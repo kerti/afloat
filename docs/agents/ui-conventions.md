@@ -146,14 +146,14 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     along the outside of the ring, "<n> days left" at the marker in `--marker` and "<percent> spent"
     at the arc's end; each starts just clear of its own point and runs away from the other, so they
     never overlap, and both are read once more, plainly, to a screen reader.
-  - **The disc**'s top two thirds hold the label (medium), the figure (the display role: bold,
+  - **The disc**'s top three quarters hold the label (medium), the figure (the display role: bold,
     `tabular-nums`, neutral whatever its sign, never coloured or clamped) and "of <Today's
     allowance>" (muted), left out when the allowance is zero or less. Sizes are in `cqw`, shares of
     the dial's width, so the words shrink with it. **The figure's size steps down by the length of
     the formatted string** (`lib/heroSize.ts`), to fit the disc's chord at its line: 9.9cqw to 10
     characters, 8.2 to 13, 7 to 16, 5.6 to 19, 4.6 to 24 (the worst case and its negative), 4
     beyond; at a 304px dial 9.9cqw is 30px.
-  - **The sea** holds the disc's bottom third whatever the State; a boat (a small motor boat side on,
+  - **The sea** holds the disc's bottom quarter (lowered from the bottom third, with the words, 29 Nov 2026) whatever the State; a boat (a small motor boat side on,
     the hull in `--marker`, the cabin and mast in `--foreground`) rides it at one of three fixed
     depths: the whole hull above the water when Afloat, the water nearly over the deck when Drifting,
     only the cabin and mast above it when Taking on water. The waves are a little rougher at each
@@ -162,19 +162,29 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     nothing moves behind the figure while it is read; under reduced motion they are drawn settled.
     The drawing is hidden from assistive technology and the State's name is read instead. No sea and
     no boat when the server sends no State.
-  - **Under the dial**, the pace sentence (Muted body, centred), then a rule and the supporting
-    figures in one row, each a muted label over a semibold `tabular-nums` amount: the Baseline
-    (adaptive mode only, and not while fully committed) and the Remaining Daily Pool.
+  - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
+    Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard` of `FigureRow`s for the
+    Baseline (adaptive mode only, and not while fully committed), the Remaining Daily Pool and the
+    **Pace** ("Rp420.000 behind", "On pace"; absent while the server sends no variance); then the
+    chart card (D5). Each face is a `role="group"` named "Today", "Figures" or "This Period", and
+    all three stay in the accessibility tree. The faces share one grid cell and sit a width to the
+    left or right of the one showing, so a swipe either way always has a face to bring; past the
+    last comes the first, and the face that changes sides moves off screen with no transition.
+    The swipe is pointer events (`touch-pan-y`, so a vertical drag still scrolls the page; 8px
+    before a drag starts; a fifth of the width or a flick moves a face), no carousel library;
+    300ms ease-out, none under reduced motion. Under the faces, a dot for each (8px, `bg-primary`
+    for the face showing and `bg-border` for the rest, each a 24px `button` named for its face
+    with `aria-current` on the one showing) picks the face. Home opens on the dial every visit.
+    Nothing sits under the dots: the pace sentence and the figures row that were there are the
+    Figures face now.
   (Uruni `web/src/screens/Home.tsx` hero card and its `heroSize`, stepped by length; the waterline is
   `VISION.md` §4's identity. Its colours are provisional until the brand session, PRD §9.)
 - **The chart card (D5)** (R17 approved the card and `recharts`; its look, the "This Period" title,
   the error boundary and the flat target while fully committed confirmed by the maintainer on the
-  phone preview, 27 Nov 2026, for #155 PR 8.) A
-  `Section` titled **This Period** (a `SectionTitle` h2) holding `ChartCard`
-  (`components/ChartCard.tsx`): a card surface (`rounded-lg border bg-card p-3`, the surface of
-  `NoticeCard`) around the cumulative target line against the actual line for the Period, one point
-  for every Period Day, from the server's `chart.points` and nothing else. It follows the State and the
-  pace and comes before By Category. **Drawing** (`components/ChartCardImpl.tsx`, Recharts, the only
+  phone preview, 27 Nov 2026, for #155 PR 8; moved into the hero as its second face, 29 Nov 2026.)
+  `ChartCard` (`components/ChartCard.tsx`), the hero's "This Period" face, with no card surface of
+  its own inside the hero's: the cumulative target line against the actual line for the Period, one point
+  for every Period Day, from the server's `chart.points` and nothing else. **Drawing** (`components/ChartCardImpl.tsx`, Recharts, the only
   file that imports it): the target is `--muted-foreground`, dashed; the actual is `--primary`, solid;
   Today's last stretch (the day that is not over, the server's `in_progress`) is dashed again and ends
   in an open dot. **Line style tells the lines apart, never colour**: no red, no green, no fill, no
@@ -237,7 +247,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   `DashboardScreen` breakdown bar; ruled by the maintainer on the phone preview, 28 Nov 2026.)
 - **Home's By Category and By Pocket rows (D7)** (confirmed by the maintainer on the phone preview,
   27 Nov 2026, for #155 PR 7, R18.) Each section is a `Section` (a `SectionTitle` h2, "By Category"
-  and "By Pocket") holding a `ListCard` of `FigureRow`s, after the State and the pace and the chart, and the last
+  and "By Pocket") holding a `ListCard` of `FigureRow`s, after the hero and Commitments, and the last
   thing on Home for now. Where the Category has an allocation in force, the amount is the **share
   figure** "Rp40.000 / Rp1.500.000 (2%)", set `small` (the Hint size, 14px, still `tabular-nums`
   medium) so the longer line sits beside its name, over a `ShareBar` (ruled 28 Nov 2026, replacing
@@ -255,7 +265,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   27 Nov 2026). There is no meter, difference or other colour, and no live region. A section with no row shows the sentence "Nothing recorded
   yet this Period." (the Empty rule) and keeps its heading.
 - **Home's Commitments section (D6)** (confirmed by the maintainer on the phone preview, 27 Nov 2026,
-  for #155 PR 9, per R16.) A `Section` ("Commitments") between the chart and By Category, holding a
+  for #155 PR 9, per R16.) A `Section` ("Commitments") between the hero and By Category, holding a
   `ListCard` of `FigureRow`s: a "Total" row first, then one row per Commitment in the order the server
   sent (the Category list's order, not by name). Every row, the Total's too, reads as D7's share
   figure, paid for spent: "Rp1.500.000 / Rp2.000.000 (75%)", `small`, over a `ShareBar` (ruled

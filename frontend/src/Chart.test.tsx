@@ -97,20 +97,22 @@ describe("the chart card", () => {
     expect(await chartImage()).toHaveAttribute("aria-label", "Rp420.000 di belakang laju");
   });
 
-  it("is a section titled This Period, after the State and the pace and before By Category", async () => {
-    const dashboard = dashboardOf(pointsOf());
-    dashboard.categories = [{ spent: "45000.0000" }];
-    await home(signedIn(dashboard));
-    const title = await screen.findByRole("heading", {
-      level: 2,
-      name: enGB.dashboard.chart.title,
-    });
-    const pace = screen.getByText("Rp420,000 ahead of pace");
-    const byCategory = screen.getByRole("heading", { level: 2, name: "By Category" });
-    expect(pace.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("is the hero's third face, after the dial and the figures", async () => {
+    await home(signedIn(dashboardOf(pointsOf())));
+    const hero = await screen.findByRole("region", { name: enGB.dashboard.leftToSpendToday });
+    const names = within(hero)
+      .getAllByRole("group")
+      .map((g) => g.getAttribute("aria-label"));
+    expect(names).toEqual([
+      enGB.dashboard.faces.dial,
+      enGB.dashboard.faces.figures,
+      enGB.dashboard.chart.title,
+    ]);
+    const face = within(hero).getByRole("group", { name: enGB.dashboard.chart.title });
+    expect(within(face).getByRole("img")).toBeInTheDocument();
     expect(
-      title.compareDocumentPosition(byCategory) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByRole("heading", { level: 2, name: enGB.dashboard.chart.title }),
+    ).not.toBeInTheDocument();
   });
 
   it("is absent when the server sent no chart, and nothing says so", async () => {
@@ -120,6 +122,9 @@ describe("the chart card", () => {
       screen.queryByRole("heading", { name: enGB.dashboard.chart.title }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /./ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: enGB.dashboard.chart.title }),
+    ).not.toBeInTheDocument();
   });
 
   it("is absent while there is no Monthly Budget", async () => {

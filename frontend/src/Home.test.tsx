@@ -35,8 +35,12 @@ const signedIn = (dashboard?: Dashboard, mode: "adaptive" | "fixed" = "adaptive"
 
 const hero = async () =>
   within(await screen.findByRole("region", { name: enGB.dashboard.leftToSpendToday }));
-// The supporting figures sit at the card's foot: a dt and its dd.
-const figureOf = (label: string) => screen.getByText(label).closest("div")!;
+// The supporting figures are the hero's second face: a FigureRow each.
+const figureOf = (label: string) => screen.getByText(label).closest("li")!;
+const figureLabels = (pool: HTMLElement) =>
+  within(pool.closest("ul")!)
+    .getAllByRole("listitem")
+    .map((row) => row.firstElementChild?.textContent);
 
 // A Period of `days` days with Today at `today` (0-based), the target line
 // ending at `pool` and `actual` spent through Today.
@@ -139,7 +143,7 @@ describe("Today's allowance, under the hero, and the Baseline", () => {
   });
 });
 
-describe("the card's foot: the Baseline and the Remaining Daily Pool", () => {
+describe("the figures face: the Baseline, the Remaining Daily Pool and the pace", () => {
   it("shows the server's pool, half-up where the allowance is cut", async () => {
     await home(signedIn(dashboardOf({ remaining_daily_pool: "2999999.5000" })));
     expect(await (await hero()).findByText("Remaining Daily Pool")).toBeInTheDocument();
@@ -150,17 +154,29 @@ describe("the card's foot: the Baseline and the Remaining Daily Pool", () => {
     await home(signedIn(dashboardOf(), "fixed"));
     const pool = await screen.findByText("Remaining Daily Pool");
     expect(document.body.textContent).not.toMatch(/[×*]/);
-    expect(within(pool.closest("dl")!).getAllByRole("term")).toHaveLength(1);
+    expect(figureLabels(pool)).toEqual(["Remaining Daily Pool"]);
   });
 
   it("is in order, the Baseline first in adaptive mode", async () => {
     await home(signedIn(dashboardOf()));
     const pool = await screen.findByText("Remaining Daily Pool");
-    expect(
-      within(pool.closest("dl")!)
-        .getAllByRole("term")
-        .map((d) => d.textContent),
-    ).toEqual(["Baseline", "Remaining Daily Pool"]);
+    expect(figureLabels(pool)).toEqual(["Baseline", "Remaining Daily Pool"]);
+  });
+
+  it("has the pace last, when the server sent one", async () => {
+    await home(signedIn(dashboardOf({ state: "afloat", trajectory_variance: "-420000.0000" })));
+    const pool = await screen.findByText("Remaining Daily Pool");
+    expect(figureLabels(pool)).toEqual(["Baseline", "Remaining Daily Pool", "Pace"]);
+    expect(figureOf("Pace")).toHaveTextContent("Rp420,000 behind");
+  });
+
+  it("is the hero's second face, named Figures, after the dial", async () => {
+    await home(signedIn(dashboardOf()));
+    const region = await hero();
+    const dial = region.getByRole("group", { name: enGB.dashboard.faces.dial });
+    const face = region.getByRole("group", { name: enGB.dashboard.faces.figures });
+    expect(dial.compareDocumentPosition(face) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(face).getByText("Remaining Daily Pool")).toBeInTheDocument();
   });
 
   it("shows a negative pool as it is", async () => {
@@ -367,7 +383,7 @@ describe("the State (D2): the name and nothing else", () => {
   it("reads plain Afloat while the warm-up pins it, beside the pace as it is", async () => {
     await home(signedIn(dashboardOf({ state: "afloat", trajectory_variance: "-200000.0000" })));
     expect(await screen.findByText("Afloat", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.getByText("Rp200,000 behind pace")).toBeInTheDocument();
+    expect(screen.getByText("Rp200,000 behind")).toBeInTheDocument();
   });
 
   it("reads Afloat on day one with no pace sentence, because nothing has settled", async () => {
@@ -399,7 +415,7 @@ describe("the State (D2): the name and nothing else", () => {
   });
 });
 
-describe("the pace sentence (D3, R8)", () => {
+describe("the pace (D3, R8), the figures face's last row", () => {
   const pace = async (variance: string) => {
     await home(signedIn(dashboardOf({ state: "afloat", trajectory_variance: variance })));
     await screen.findByText("Remaining Daily Pool");
@@ -407,12 +423,12 @@ describe("the pace sentence (D3, R8)", () => {
 
   it("says ahead of pace for a variance above zero, which is less spent than the target", async () => {
     await pace("420000.0000");
-    expect(screen.getByText("Rp420,000 ahead of pace")).toBeInTheDocument();
+    expect(screen.getByText("Rp420,000 ahead")).toBeInTheDocument();
   });
 
   it("says behind pace for a variance below zero, with no sign character", async () => {
     await pace("-420000.0000");
-    const sentence = screen.getByText("Rp420,000 behind pace");
+    const sentence = screen.getByText("Rp420,000 behind");
     expect(sentence).toBeInTheDocument();
     expect(sentence.textContent).not.toMatch(/[-+\u2212]/);
   });
@@ -427,9 +443,9 @@ describe("the pace sentence (D3, R8)", () => {
   );
 
   it.each([
-    ["0.5000", "Rp1 ahead of pace"],
-    ["-0.5000", "Rp1 behind pace"],
-    ["-0.5", "Rp1 behind pace"],
+    ["0.5000", "Rp1 ahead"],
+    ["-0.5000", "Rp1 behind"],
+    ["-0.5", "Rp1 behind"],
   ])("rounds %s half away from zero, then reads %s", async (variance, sentence) => {
     await pace(variance);
     expect(screen.getByText(sentence)).toBeInTheDocument();
@@ -438,15 +454,15 @@ describe("the pace sentence (D3, R8)", () => {
 
   it("writes the whole amount, never abbreviated", async () => {
     await pace("-1234567.8900");
-    expect(screen.getByText("Rp1,234,568 behind pace")).toBeInTheDocument();
+    expect(screen.getByText("Rp1,234,568 behind")).toBeInTheDocument();
     expect(screen.queryByText(/\d\s?(k|rb|jt|m)\b/i)).not.toBeInTheDocument();
   });
 
-  it("is the muted sentence under the State, in no colour", async () => {
+  it("is a figure in no colour", async () => {
     await pace("420000.0000");
-    const sentence = screen.getByText("Rp420,000 ahead of pace");
-    expect(sentence.className).toMatch(/text-muted-foreground/);
-    expect(sentence.className).not.toMatch(/attention|destructive|red|green/);
+    const figure = screen.getByText("Rp420,000 ahead");
+    expect(figure.className).toMatch(/tabular-nums/);
+    expect(figure.className).not.toMatch(/attention|destructive|red|green/);
   });
 
   it("is absent with the State alone when the server sent no variance", async () => {
@@ -467,7 +483,7 @@ describe("the pace sentence (D3, R8)", () => {
       trajectory: { ...trajectory, state: "afloat", trajectory_variance: "12.3450" },
     });
     await home(state);
-    expect(await screen.findByText(/^USD\s12\.35 ahead of pace$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^USD\s12\.35 ahead$/)).toBeInTheDocument();
   });
 });
 
@@ -512,12 +528,12 @@ describe("the State and the pace in Indonesian (Q-10, ruled 27 Nov 2026)", () =>
 
   it("words ahead, behind and on pace, with dots grouping the amount", async () => {
     await inIndonesian({ state: "afloat", trajectory_variance: "1420000.0000" });
-    expect(screen.getByText("Rp1.420.000 di depan laju")).toBeInTheDocument();
+    expect(screen.getByText("Rp1.420.000 di depan")).toBeInTheDocument();
   });
 
   it("words behind pace", async () => {
     await inIndonesian({ state: "drifting", trajectory_variance: "-420000.0000" });
-    expect(screen.getByText("Rp420.000 di belakang laju")).toBeInTheDocument();
+    expect(screen.getByText("Rp420.000 di belakang")).toBeInTheDocument();
   });
 
   it("words on pace for an amount that shows as zero", async () => {

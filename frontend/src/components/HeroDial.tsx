@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { heroSize } from "@/lib/heroSize";
 import { cn } from "@/lib/utils";
 
@@ -17,8 +17,8 @@ export type DialRing = {
   spentLabel: string | null;
 };
 
-// The sea holds the bottom third of the disc whatever the State, so the top
-// two thirds are the figure's. The State moves the boat, in three fixed steps,
+// The sea holds the bottom quarter of the disc whatever the State, so the top
+// three quarters are the figure's. The State moves the boat, in three fixed steps,
 // never a slider: a step is the State's and no figure's, so the picture cannot
 // become a gauge (D9). `waterline` is where the sea meets the boat, in the
 // boat's own units (its deck at -8, its cabin roof at -24): under the deck when
@@ -36,8 +36,9 @@ const DISC = 108;
 const TICKS_OUT = 138;
 const TIME_R = 130;
 const SPENT_R = 119;
-// The sea's surface at rest: the bottom third of the disc.
-const SEA_TOP = C + DISC - (2 * DISC) / 3;
+// The sea's surface at rest: the bottom quarter of the disc (ruled 29 Nov 2026,
+// lowered from the bottom third, the words lowered with it).
+const SEA_TOP = C + DISC - (2 * DISC) / 4;
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
 const at = (r: number, deg: number) =>
@@ -252,11 +253,11 @@ function RingLabel({
 }
 
 /** Home's hero: one card holding a dial and the figures that support it. The
- * disc's top two thirds carry the label, the figure in the display role and
- * what it is out of; its bottom third is the sea, with a boat riding it that
+ * disc's top three quarters carry the label, the figure in the display role and
+ * what it is out of; its bottom quarter is the sea, with a boat riding it that
  * sits higher or lower by the State, in three steps. The State's name is for
  * screen readers; the eye reads the boat. The ring is the Period (DialRing).
- * Under the dial, the pace sentence, then the supporting figures in a row.
+ * The figures and the chart are further faces, swiped to (Faces, below).
  * Nothing drawn reaches the words: the boat's mast stays under the "of" line.
  * Ruled 28 Nov 2026, replacing the card with a disclosure. A labelled figure,
  * not a live region: a refetch announces nothing. `className` is for layout
@@ -267,9 +268,9 @@ export function HeroDial({
   of,
   state,
   stateLabel,
-  pace,
   ring,
-  figures,
+  dialLabel,
+  faces = [],
   className,
 }: {
   label: string;
@@ -277,9 +278,11 @@ export function HeroDial({
   of?: string;
   state?: DialState;
   stateLabel?: string;
-  pace?: string;
   ring?: DialRing;
-  figures: { label: string; value: string }[];
+  // The dial's name as a face, for its dot and its group.
+  dialLabel: string;
+  // The faces swiped to after the dial, each named for its dot and its group.
+  faces?: { label: string; content: ReactNode }[];
   className?: string;
 }) {
   const labelId = useId();
@@ -293,121 +296,222 @@ export function HeroDial({
   const spentEnd = spent === null ? null : Math.min(Math.max(spent, 0), 2);
   const todayFirst = spentEnd === null || elapsed <= spentEnd;
 
+  const dial = (
+    <div className="@container relative mx-auto aspect-square w-full max-w-[304px]">
+      <svg viewBox="0 0 300 300" aria-hidden="true" className="absolute inset-0 overflow-visible">
+        {ring &&
+          Array.from({ length: ring.days }, (_, day) => {
+            const deg = angleOf(day / ring.days);
+            const major = day % 5 === 0;
+            return (
+              <line
+                key={day}
+                x1={C + TICKS_OUT * Math.cos(rad(deg))}
+                y1={C + TICKS_OUT * Math.sin(rad(deg))}
+                x2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.cos(rad(deg))}
+                y2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.sin(rad(deg))}
+                stroke="var(--muted-foreground)"
+                strokeOpacity={major ? 1 : 0.4}
+                strokeWidth={major ? 1.6 : 1}
+              />
+            );
+          })}
+        <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
+        {ring && (
+          <>
+            <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
+            {spent !== null && (
+              <>
+                <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
+                <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
+              </>
+            )}
+            <polygon
+              points={[
+                at(TIME_R + 2, angleOf(elapsed)),
+                at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
+                at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
+              ].join(" ")}
+              fill="var(--marker)"
+            />
+            <RingLabel
+              id={`${uid}-today`}
+              deg={angleOf(elapsed)}
+              side={todayFirst ? "ccw" : "cw"}
+              colour="var(--marker)"
+            >
+              {ring.daysLeftLabel}
+            </RingLabel>
+            {spentEnd !== null && ring.spentLabel !== null && (
+              <RingLabel
+                id={`${uid}-spent`}
+                deg={angleOf(spentEnd)}
+                side={todayFirst ? "cw" : "ccw"}
+                colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
+              >
+                {ring.spentLabel}
+              </RingLabel>
+            )}
+          </>
+        )}
+        <clipPath id={`${uid}-disc`}>
+          <circle cx={C} cy={C} r={DISC} />
+        </clipPath>
+        <g clipPath={`url(#${uid}-disc)`}>
+          <rect width={300} height={300} fill="var(--sky)" />
+          {sea && <Sea y={SEA_TOP} chop={sea.chop} waterline={sea.waterline} />}
+        </g>
+        <circle cx={C} cy={C} r={DISC} fill="none" stroke="var(--border)" strokeWidth={1.5} />
+      </svg>
+      <p
+        id={labelId}
+        className="absolute inset-x-0 top-[27%] text-center text-[4.3cqw] font-medium"
+      >
+        {label}
+      </p>
+      <p
+        className={cn(
+          "absolute inset-x-[15%] top-[33%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
+          heroSize(figure),
+        )}
+      >
+        {figure}
+      </p>
+      {of !== undefined && (
+        <p className="absolute inset-x-0 top-[46%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
+          {of}
+        </p>
+      )}
+      {stateLabel !== undefined && <p className="sr-only">{stateLabel}</p>}
+      {ring && (
+        <p className="sr-only">
+          {ring.spentLabel === null
+            ? ring.daysLeftLabel
+            : `${ring.daysLeftLabel}, ${ring.spentLabel}`}
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <section
       aria-labelledby={labelId}
       className={cn(
-        "relative flex flex-col rounded-2xl bg-card px-4 pt-3 pb-3.5 text-card-foreground hero-glass",
+        "relative flex flex-col rounded-2xl bg-card px-4 pt-3 pb-2 text-card-foreground hero-glass",
         className,
       )}
     >
-      <div className="@container relative mx-auto aspect-square w-full max-w-[304px]">
-        <svg viewBox="0 0 300 300" aria-hidden="true" className="absolute inset-0 overflow-visible">
-          {ring &&
-            Array.from({ length: ring.days }, (_, day) => {
-              const deg = angleOf(day / ring.days);
-              const major = day % 5 === 0;
-              return (
-                <line
-                  key={day}
-                  x1={C + TICKS_OUT * Math.cos(rad(deg))}
-                  y1={C + TICKS_OUT * Math.sin(rad(deg))}
-                  x2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.cos(rad(deg))}
-                  y2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.sin(rad(deg))}
-                  stroke="var(--muted-foreground)"
-                  strokeOpacity={major ? 1 : 0.4}
-                  strokeWidth={major ? 1.6 : 1}
-                />
-              );
-            })}
-          <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
-          {ring && (
-            <>
-              <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
-              {spent !== null && (
-                <>
-                  <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
-                  <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
-                </>
-              )}
-              <polygon
-                points={[
-                  at(TIME_R + 2, angleOf(elapsed)),
-                  at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
-                  at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
-                ].join(" ")}
-                fill="var(--marker)"
-              />
-              <RingLabel
-                id={`${uid}-today`}
-                deg={angleOf(elapsed)}
-                side={todayFirst ? "ccw" : "cw"}
-                colour="var(--marker)"
-              >
-                {ring.daysLeftLabel}
-              </RingLabel>
-              {spentEnd !== null && ring.spentLabel !== null && (
-                <RingLabel
-                  id={`${uid}-spent`}
-                  deg={angleOf(spentEnd)}
-                  side={todayFirst ? "cw" : "ccw"}
-                  colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
-                >
-                  {ring.spentLabel}
-                </RingLabel>
-              )}
-            </>
-          )}
-          <clipPath id={`${uid}-disc`}>
-            <circle cx={C} cy={C} r={DISC} />
-          </clipPath>
-          <g clipPath={`url(#${uid}-disc)`}>
-            <rect width={300} height={300} fill="var(--sky)" />
-            {sea && <Sea y={SEA_TOP} chop={sea.chop} waterline={sea.waterline} />}
-          </g>
-          <circle cx={C} cy={C} r={DISC} fill="none" stroke="var(--border)" strokeWidth={1.5} />
-        </svg>
-        <p
-          id={labelId}
-          className="absolute inset-x-0 top-[21%] text-center text-[4.3cqw] font-medium"
-        >
-          {label}
-        </p>
-        <p
-          className={cn(
-            "absolute inset-x-[16%] top-[27%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
-            heroSize(figure),
-          )}
-        >
-          {figure}
-        </p>
-        {of !== undefined && (
-          <p className="absolute inset-x-0 top-[40%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
-            {of}
-          </p>
-        )}
-        {stateLabel !== undefined && <p className="sr-only">{stateLabel}</p>}
-        {ring && (
-          <p className="sr-only">
-            {ring.spentLabel === null
-              ? ring.daysLeftLabel
-              : `${ring.daysLeftLabel}, ${ring.spentLabel}`}
-          </p>
-        )}
-      </div>
-      {pace !== undefined && (
-        <p className="mt-1 text-center text-sm text-muted-foreground">{pace}</p>
-      )}
-      {figures.length > 0 && (
-        <dl className="mt-3 flex justify-between gap-3 border-t border-border pt-2.5 text-sm">
-          {figures.map((f, i) => (
-            <div key={f.label} className={cn(i > 0 && "text-right")}>
-              <dt className="text-muted-foreground">{f.label}</dt>
-              <dd className="font-semibold tabular-nums">{f.value}</dd>
-            </div>
-          ))}
-        </dl>
+      {faces.length === 0 ? (
+        dial
+      ) : (
+        <Faces faces={[{ label: dialLabel, content: dial }, ...faces]} />
       )}
     </section>
+  );
+}
+
+/** The hero's faces in a loop: one shows, a swipe or a dot brings the next, and
+ * past the last comes the first again. Each face sits a width to the left or
+ * right of the one showing, so its neighbours are always on hand both ways; the
+ * one that changes sides does it off screen, without a transition. Every face
+ * stays in the accessibility tree (none holds a control); the dots are the way
+ * between them without a swipe. Home opens on the first. Ruled 29 Nov 2026. */
+function Faces({ faces }: { faces: { label: string; content: ReactNode }[] }) {
+  const n = faces.length;
+  const [shown, setShown] = useState({ now: 0, before: 0 });
+  const [drag, setDrag] = useState<number | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const press = useRef<{ x: number; y: number; t: number; id: number } | null>(null);
+
+  const go = (i: number) => setShown((s) => ({ now: ((i % n) + n) % n, before: s.now }));
+
+  // Where face i sits, in widths from the one showing: 0, or one either side.
+  // With two faces the other goes on the side the drag comes from.
+  const place = (i: number, now: number, from: number) => {
+    let at = (((i - now) % n) + n) % n;
+    if (at > n / 2 || (n === 2 && at === 1 && from > 0)) at -= n;
+    return at;
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    press.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, id: e.pointerId };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    if (drag === null) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - p.y)) return;
+      box.current?.setPointerCapture?.(e.pointerId);
+    }
+    setDrag(dx);
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const p = press.current;
+    press.current = null;
+    if (!p || drag === null) return;
+    const dx = e.clientX - p.x;
+    const width = box.current?.clientWidth || 1;
+    const speed = dx / Math.max(e.timeStamp - p.t, 1);
+    if (dx < -width * 0.2 || speed < -0.3) go(shown.now + 1);
+    else if (dx > width * 0.2 || speed > 0.3) go(shown.now - 1);
+    setDrag(null);
+  };
+  const onPointerCancel = () => {
+    press.current = null;
+    setDrag(null);
+  };
+
+  const moving = !stillWanted();
+  return (
+    <>
+      <div
+        ref={box}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        className="relative -mx-4 grid touch-pan-y overflow-hidden select-none"
+      >
+        {faces.map((f, i) => {
+          const at = place(i, shown.now, drag ?? 0);
+          const was = place(i, shown.before, drag ?? 0);
+          const slide = moving && drag === null && Math.abs(at - was) <= 1;
+          return (
+            <div
+              key={f.label}
+              role="group"
+              aria-label={f.label}
+              style={{ transform: `translateX(calc(${at * 100}% + ${drag ?? 0}px))` }}
+              className={cn(
+                "col-start-1 row-start-1 flex flex-col justify-center px-4",
+                slide && "transition-transform duration-300 ease-out",
+              )}
+            >
+              {f.content}
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex justify-center">
+        {faces.map((f, i) => (
+          <button
+            key={f.label}
+            type="button"
+            aria-label={f.label}
+            aria-current={shown.now === i ? "true" : undefined}
+            onClick={() => go(i)}
+            className="grid size-6 place-items-center"
+          >
+            <span
+              className={cn(
+                "size-2 rounded-full transition-colors",
+                shown.now === i ? "bg-primary" : "bg-border",
+              )}
+            />
+          </button>
+        ))}
+      </div>
+    </>
   );
 }

@@ -170,6 +170,47 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
     expect(figureOf("Pace")).toHaveTextContent("Rp420,000 behind");
   });
 
+  it("has the pace in days under the pace, at one decimal, when the server sent it", async () => {
+    await home(
+      signedIn(
+        dashboardOf({
+          state: "drifting",
+          trajectory_variance: "-225000.0000",
+          buffer_days: "-2.2500",
+        }),
+      ),
+    );
+    const pool = await screen.findByText("Remaining Daily Pool");
+    expect(figureLabels(pool)).toEqual([
+      "Baseline",
+      "Remaining Daily Pool",
+      "Pace",
+      "Pace in days",
+    ]);
+    expect(figureOf("Pace in days")).toHaveTextContent("2.3 days behind");
+  });
+
+  it("reads On pace in days when the days show as zero, whatever the money says", async () => {
+    await home(
+      signedIn(
+        dashboardOf({ state: "afloat", trajectory_variance: "4000.0000", buffer_days: "0.0400" }),
+      ),
+    );
+    await screen.findByText("Remaining Daily Pool");
+    expect(figureOf("Pace in days")).toHaveTextContent("On pace");
+    expect(figureOf("Pace")).toHaveTextContent("Rp4,000 ahead");
+  });
+
+  it("words the pace in days in Indonesian", async () => {
+    const state = signedIn(
+      dashboardOf({ state: "afloat", trajectory_variance: "931060.0000", buffer_days: "9.3106" }),
+    );
+    state.me = { ...state.me, locale: "id-ID" };
+    await home(state);
+    await screen.findByText(idID.dashboard.remainingDailyPool);
+    expect(figureOf(idID.dashboard.pace.daysLabel)).toHaveTextContent("9,3 hari di depan");
+  });
+
   it("is the hero's second face, named Figures, after the dial", async () => {
     await home(signedIn(dashboardOf()));
     const region = await hero();

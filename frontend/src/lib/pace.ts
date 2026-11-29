@@ -23,3 +23,27 @@ export function paceOf(variance: string, currency: string, locale: string): Pace
   if (!/[1-9]/.test(amount)) return { direction: "on" };
   return { direction: m[1] === "-" ? "behind" : "ahead", amount };
 }
+
+export type PaceDays = { direction: "on" } | { direction: "ahead" | "behind"; days: string };
+
+/** The pace in days, from the server's Buffer Days (four decimals, signed):
+ * shown at one decimal, half away from zero, as the locale writes it, with no
+ * sign character. The direction follows the money pace's rule: chosen from
+ * what is shown, so 0.04 reads On pace and never "0.0 days ahead". Formatting
+ * only: the figure is the server's (ruled 29 Nov 2026, overruling #155 R7).
+ * Null when the figure is not a plain decimal. */
+export function paceDaysOf(bufferDays: string, locale: string): PaceDays | null {
+  const m = PLAIN.exec(bufferDays);
+  if (!m) return null;
+  const frac = (m[3] ?? "").padEnd(4, "0");
+  // Tenths, half away from zero: the whole part and the first decimal, plus
+  // one when the rest is half a tenth or more.
+  const tenths =
+    BigInt(m[2]!) * 10n + BigInt(frac[0]!) + (Number(frac.slice(1, 4)) >= 500 ? 1n : 0n);
+  if (tenths === 0n) return { direction: "on" };
+  const days = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(Number(tenths) / 10);
+  return { direction: m[1] === "-" ? "behind" : "ahead", days };
+}

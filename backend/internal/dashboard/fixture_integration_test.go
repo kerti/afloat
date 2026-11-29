@@ -184,7 +184,7 @@ func checkPool(t *testing.T, got dashboard.Assembly, want fixtureExpected) {
 }
 
 // checkPace pins what the calculation reads against the line, Buffer Days
-// included, which the wire never carries.
+// included; the wire's copy of them is compared whole in the row's `wire`.
 func checkPace(t *testing.T, got dashboard.Assembly, want fixtureExpected) {
 	t.Helper()
 	pace := got.Figures.Pace

@@ -85,7 +85,10 @@
       "on": "On pace",
       "label": "Pace",
       "aheadBy": "{{amount}} ahead",
-      "behindBy": "{{amount}} behind"
+      "behindBy": "{{amount}} behind",
+      "daysLabel": "Pace in days",
+      "aheadByDays": "{{days}} days ahead",
+      "behindByDays": "{{days}} days behind"
     },
     "chart": {
       "title": "This Period",

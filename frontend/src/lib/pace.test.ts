@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { paceOf } from "@/lib/pace";
+import { paceDaysOf, paceOf } from "@/lib/pace";
 
 describe("paceOf (#155 R8)", () => {
   it("reads a positive variance as ahead, with the amount half-up and unsigned", () => {
@@ -46,5 +46,36 @@ describe("paceOf (#155 R8)", () => {
     for (const v of ["", "abc", "1e6", "+5", "--5", "1,000"]) {
       expect(paceOf(v, "IDR", "en-GB"), v).toBeNull();
     }
+  });
+});
+
+describe("paceDaysOf (ruled 29 Nov 2026)", () => {
+  it.each([
+    ["9.3106", "ahead", "9.3"],
+    ["-2.2500", "behind", "2.3"],
+    ["-2.2499", "behind", "2.2"],
+    ["0.0500", "ahead", "0.1"],
+    ["-0.0500", "behind", "0.1"],
+    ["1.0000", "ahead", "1.0"],
+    ["13.0000", "ahead", "13.0"],
+    ["-1234.9500", "behind", "1,235.0"],
+  ])("reads %s as %s by %s days, half away from zero", (raw, direction, days) => {
+    expect(paceDaysOf(raw, "en-GB")).toEqual({ direction, days });
+  });
+
+  it.each(["0.0000", "-0.0000", "0.0499", "-0.0499", "0"])(
+    "reads %s as On pace, chosen from what shows",
+    (raw) => {
+      expect(paceDaysOf(raw, "en-GB")).toEqual({ direction: "on" });
+    },
+  );
+
+  it("writes the decimal as the locale does", () => {
+    expect(paceDaysOf("-2.2500", "id-ID")).toEqual({ direction: "behind", days: "2,3" });
+  });
+
+  it("says nothing for a figure that is not a plain decimal", () => {
+    expect(paceDaysOf("1e3", "en-GB")).toBeNull();
+    expect(paceDaysOf("", "en-GB")).toBeNull();
   });
 });

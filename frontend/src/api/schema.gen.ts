@@ -1963,6 +1963,16 @@ export interface components {
          *       of pace"), negative means more ("behind pace"). Rounded half-up at four
          *       decimals. Absent on the Period's first day, when nothing has settled,
          *       and while the Household is fully committed.
+         *     - `buffer_days`: Buffer Days (CONTEXT.md §Buffer Days): `trajectory_variance`
+         *       divided by `baseline_daily_budget`'s exact value, the baseline in force
+         *       Today that `state` is decided against, so how many days' worth of
+         *       baseline the Household is ahead of (positive) or behind (negative).
+         *       **Days, not money**: it carries no `currency`, and is a string only so
+         *       that it is exact. Four decimals, rounded half-up, from the exact
+         *       variance and the exact baseline and not from the two rounded figures.
+         *       Present exactly when `trajectory_variance` is, and absent exactly when
+         *       it is (the Period's first day, and while the Household is fully
+         *       committed), never `null`.
          *
          *     Only a Commitment's Expense is left out of these figures: an
          *     uncategorised Expense is Daily. Nothing here says what the Household
@@ -1981,6 +1991,13 @@ export interface components {
             baseline_daily_budget?: components["schemas"]["Money"];
             state?: components["schemas"]["TrajectoryState"];
             trajectory_variance?: components["schemas"]["Money"];
+            /**
+             * @description Days, not money: `trajectory_variance` divided by the baseline in
+             *     force Today, signed, at exactly four decimal places and rounded
+             *     half-up (CONTEXT.md R2). A string for exactness, never a JSON number.
+             * @example -1.5000
+             */
+            buffer_days?: string;
         };
         /**
          * @description The reading of the trajectory (CONTEXT.md §State; PRD D2): `afloat`,

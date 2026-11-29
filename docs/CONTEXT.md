@@ -224,7 +224,9 @@ sign. *Ahead* never means the spending is ahead: it means the Household is.
 **Buffer Days**: `Trajectory Variance ÷ the Baseline Daily Budget in force`, signed, in days: how many
 days' worth of baseline the Household is ahead of or behind. It is the input to State, and it scales with
 Budget size automatically, so State thresholds need no per-Household tuning. It is not what the Household
-is shown: the pace is stated in money (Trajectory Variance), and Buffer Days is not on the wire (#155 R7).
+is shown first: the pace is stated in money (Trajectory Variance), and Buffer Days is on the wire as
+`trajectory.buffer_days` (four decimals, half-up) and shown under it as the pace in days, at one decimal
+(ruled 29 Nov 2026, overruling #155 R7, which had kept it off the wire).
 Undefined while fully committed.
 
 **Fully committed**: The Household's baseline in force is zero: its Daily Pool is at or below zero, or it
@@ -283,11 +285,12 @@ JSON. Blank means not yet in the UI.
 | Days Remaining | sisa hari | approved 27 Nov 2026 (#155 PR 5), provisional; off the screen as a label since 28 Nov 2026: the dial's ring says "<n> days left", id-ID "sisa <n> hari" (approved 28 Nov 2026, provisional) |
 | Remaining Daily Pool | sisa dana harian | approved 27 Nov 2026 (#155 PR 5), provisional; "dana harian" is the Daily Pool's word |
 | State names: Afloat / Drifting / Taking on water | aman / bocor / nyaris tenggelam | approved 27 Nov 2026 (#155 PR 6, Q-10); "nyaris tenggelam" (nearly sinking), never "tenggelam", which is terminal (VISION §4); read to screen readers only on Home since 28 Nov 2026, where the dial's boat shows the State |
-| *ahead of pace* / *behind pace* / *On pace* | di depan laju / di belakang laju / sesuai laju | approved 27 Nov 2026 (#155 PR 6, Q-10); Buffer Days is not shown, so needs no word |
+| *ahead of pace* / *behind pace* / *On pace* | di depan laju / di belakang laju / sesuai laju | approved 27 Nov 2026 (#155 PR 6, Q-10); Buffer Days is shown since 29 Nov 2026: see *Pace in days* |
 | Target / Actual (the chart's two lines, as its legend and table read them) | target / aktual | approved 27 Nov 2026 (#155 PR 8), provisional; "target" is borrowed as it stands |
 | This Period (the chart's name, the hero's third face since 29 Nov 2026) | periode anggaran ini | approved 27 Nov 2026 (#155 PR 8), provisional; "periode anggaran" is the Period's word |
 | Today (the name of the hero's dial face, read by its dot) | hari ini | approved 29 Nov 2026 (the hero's faces), provisional |
 | Figures (the hero's second face) | angka | proposed 29 Nov 2026 (the hero's faces), awaiting the maintainer |
+| Pace in days, and *<days> days ahead* / *<days> days behind* (the Figures face's row under Pace) | laju dalam hari, *<days> hari di depan* / *<days> hari di belakang* | proposed 29 Nov 2026 (Buffer Days on Home), awaiting the maintainer |
 | Pace, and *<amount> ahead* / *<amount> behind* (the Figures face's row) | laju, *<amount> di depan* / *<amount> di belakang* | proposed 29 Nov 2026 (the hero's faces), provisional; the short forms of the pace sentence's words |
 | Date (the chart table's column) | tanggal | approved 27 Nov 2026 (#155 PR 8), provisional |
 | By Category / By Pocket (the Home sections) | per kategori / per kantong | approved 27 Nov 2026 (#155 PR 7), provisional |

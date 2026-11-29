@@ -16,7 +16,7 @@ import { ErrorState, Loading } from "@/components/states";
 import { BodyText, EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
 import { compareMoney, formatAllowance, formatMoney, formatPercent, percentOf } from "@/lib/money";
-import { paceOf } from "@/lib/pace";
+import { paceDaysOf, paceOf } from "@/lib/pace";
 import { routes } from "@/lib/routes";
 
 // What silent founding hands Home through router state (R2): the name of the
@@ -146,6 +146,15 @@ function Figures({
       ? t("dashboard.pace.on")
       : t(`dashboard.pace.${pace.direction}By`, { amount: pace.amount })
     : undefined;
+  // The same pace in days, the server's Buffer Days, under it (ruled 29 Nov
+  // 2026, overruling #155 R7); absent exactly when the server sends none.
+  const days =
+    trajectory.buffer_days !== undefined ? paceDaysOf(trajectory.buffer_days, locale) : null;
+  const daysFigure = days
+    ? days.direction === "on"
+      ? t("dashboard.pace.on")
+      : t(`dashboard.pace.${days.direction}ByDays`, { days: days.days })
+    : undefined;
   const of =
     compareMoney(trajectory.todays_allowance, "0") === 1
       ? t("dashboard.heroOf", {
@@ -179,6 +188,9 @@ function Figures({
                 </FigureRow>
                 {paceFigure !== undefined && (
                   <FigureRow label={t("dashboard.pace.label")}>{paceFigure}</FigureRow>
+                )}
+                {daysFigure !== undefined && (
+                  <FigureRow label={t("dashboard.pace.daysLabel")}>{daysFigure}</FigureRow>
                 )}
               </ListCard>
             ),

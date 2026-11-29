@@ -8,3 +8,5 @@ func (b Breakdown) CategoriesOnTheWireForTest() *[]api.CategoryFigure { return b
 func (b Breakdown) PocketsOnTheWireForTest() *[]api.PocketFigure      { return b.pocketsOnTheWire() }
 
 func (c Commitments) OnTheWireForTest() *api.Commitments { return c.onTheWire() }
+
+func (a Assembly) TrajectoryOnTheWireForTest() *api.Trajectory { return a.trajectoryOnTheWire() }

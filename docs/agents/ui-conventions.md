@@ -162,16 +162,21 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     nothing moves behind the figure while it is read; under reduced motion they are drawn settled.
     The drawing is hidden from assistive technology and the State's name is read instead. No sea and
     no boat when the server sends no State.
-  - **Two faces** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither Uruni nor
-    Balances has a carousel): the dial, then the chart card (D5), side by side in a track that
-    swipes by CSS scroll-snap (`snap-x snap-mandatory`, `no-scrollbar`, no carousel library). Each
-    face is a `role="group"` named "Today" or "This Period"; under them, two dots (8px, `bg-primary`
-    for the face showing and `bg-border` for the other, each a 24px `button` named for its face with
-    `aria-current` on the one showing) pick the face. Home opens on the dial every visit. With no
-    chart from the server the hero is the dial alone, with no dots.
-  - **Under the faces**, the same for both, the pace sentence (Muted body, centred), then a rule and the supporting
-    figures in one row, each a muted label over a semibold `tabular-nums` amount: the Baseline
-    (adaptive mode only, and not while fully committed) and the Remaining Daily Pool.
+  - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
+    Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard` of `FigureRow`s for the
+    Baseline (adaptive mode only, and not while fully committed), the Remaining Daily Pool and the
+    **Pace** ("Rp420.000 behind", "On pace"; absent while the server sends no variance); then the
+    chart card (D5). Each face is a `role="group"` named "Today", "Figures" or "This Period", and
+    all three stay in the accessibility tree. The faces share one grid cell and sit a width to the
+    left or right of the one showing, so a swipe either way always has a face to bring; past the
+    last comes the first, and the face that changes sides moves off screen with no transition.
+    The swipe is pointer events (`touch-pan-y`, so a vertical drag still scrolls the page; 8px
+    before a drag starts; a fifth of the width or a flick moves a face), no carousel library;
+    300ms ease-out, none under reduced motion. Under the faces, a dot for each (8px, `bg-primary`
+    for the face showing and `bg-border` for the rest, each a 24px `button` named for its face
+    with `aria-current` on the one showing) picks the face. Home opens on the dial every visit.
+    Nothing sits under the dots: the pace sentence and the figures row that were there are the
+    Figures face now.
   (Uruni `web/src/screens/Home.tsx` hero card and its `heroSize`, stepped by length; the waterline is
   `VISION.md` §4's identity. Its colours are provisional until the brand session, PRD §9.)
 - **The chart card (D5)** (R17 approved the card and `recharts`; its look, the "This Period" title,

@@ -300,10 +300,12 @@ The first screen answers the core question with no navigation.
   so the words are chosen from the amount as shown and not from the raw sign (R8, 2026-11-27). Shown
   only while the server sends the variance: not on a Period's first day, when nothing has settled, and
   not while fully committed. The basis is money, never Buffer Days (R7). Localised Indonesian wording
-  was ruled at PR 6's phone preview (Q-10, answered; `CONTEXT.md`'s id-ID table).
+  was ruled at PR 6's phone preview (Q-10, answered; `CONTEXT.md`'s id-ID table). **Where:** a
+  "Pace" row on the hero's Figures face ("Rp420.000 behind", "Rp420.000 ahead", "On pace"; 29 Nov
+  2026), and the full sentence names the chart for a screen reader (D5).
 - **D4. Baseline beside the adaptive figure.** **Today's allowance** is what the hero is out of,
   a line under it ("of Rp312.500"), left out when the allowance is zero or less, since "of" nothing
-  or of a debt says nothing. The **Baseline** is at the dial card's foot, so an inflated allowance
+  or of a debt says nothing. The **Baseline** is on the hero's Figures face (D8), so an inflated allowance
   reads as borrowed from the Household's own future rather than as found money; one name each, and
   no sentence about borrowing. No cap (Q-04). **In fixed mode** the allowance is the baseline, so
   there is no Baseline figure, chosen from the Household's `allowance_mode` and never by comparing
@@ -318,9 +320,9 @@ The first screen answers the core question with no navigation.
   Household is fully committed (the chart is still there); `actual` is the daily-bucket spend through
   that day (a Commitment's never in it), present up to and including Today and absent after, so a
   future-dated Expense is on no point before its date; `in_progress` is `true` on Today's point only.
-  The chart is the hero's **second face** (29 Nov 2026): the hero swipes from the dial to it, two
-  dots under the faces show and pick which, Home opens on the dial, and the pace sentence and the
-  supporting figures stay under both; there is no separate chart section. It is two lines drawn by `recharts`, a lazy chunk, named for a screen reader by the
+  The chart is the hero's **third face** (29 Nov 2026), after the dial and the figures (D3, D4, D8):
+  the faces loop, swiped between either way or picked by a dot each, and Home opens on the dial;
+  there is no separate chart section. It is two lines drawn by `recharts`, a lazy chunk, named for a screen reader by the
   pace sentence and followed by a visually hidden table of the same points; line style and not colour
   tells the lines apart (D9, §9).
 - **D6. Commitments panel.** Planned versus paid, and what is still due, **per Budget Period**
@@ -354,7 +356,7 @@ The first screen answers the core question with no navigation.
   inactive row wears the muted title and the "Inactive" badge. A section with no row says what will
   appear. Over-allocation is presented as information, never as a violation.
 - **D8. Remaining Daily Pool and Days Remaining**, as supporting figures: the Remaining Daily Pool
-  at the dial card's foot beside the Baseline, and Days Remaining as the dial's ring. The ring has a
+  on the hero's Figures face after the Baseline, and Days Remaining as the dial's ring. The ring has a
   tick for each day of the Period, a thin arc for the days gone by with a marker at Today labelled
   "<n> days left", and a thick arc for the share of the Daily Pool spent, labelled "<percent> spent",
   whose part past the whole laps the ring again in the attention colour, as a share bar does past
@@ -559,6 +561,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-11-29 | The hero's three faces, in a loop (the frontend only, no contract, schema or backend change). The hero is now **the dial, Figures, then the chart**, swiped either way with no end (past the last comes the first) or picked by a dot each; the swipe is pointer events, so the scroll-snap track is gone. **Figures** is a table of the Baseline (adaptive, not while fully committed), the Remaining Daily Pool and a **Pace** row ("Rp420.000 behind", "Rp420.000 ahead", "On pace"); the pace sentence and the figures row under the dial are removed, and the sentence now only names the chart for a screen reader. D3, D4, D5 and D8 reworded. New strings: "Figures" (id-ID "angka"), "Pace" ("laju"), "<amount> ahead" / "<amount> behind" ("<amount> di depan" / "<amount> di belakang"), all provisional. |
 | 2026-11-29 | The chart moves into the hero (the frontend only, no contract, schema or backend change). **D5 is reworded:** the hero has two faces, the dial and then the cumulative chart, swiped between (CSS scroll-snap, no new dependency) or picked by two dots under them, and Home opens on the dial every visit; the pace sentence and the supporting figures stay under both faces. The "This Period" section is removed, so Commitments follows the hero, and the chart loses its own card surface inside the hero's. The faces are named "Today" and "This Period" (id-ID "hari ini", provisional, and "periode anggaran ini"). With no chart from the server the hero is the dial alone, with no dots. Neither Uruni nor Balances has a carousel; the maintainer accepted it at the phone preview. |
 | 2026-11-28 | Home's dial, Capture's Category, the row chevron (polish pass; the frontend only, no contract, schema or backend change). **The hero becomes a dial** (D1, D2, D4, D8, D9): one card holding a ring for the Budget Period (a tick a day, the days gone by to a marker at Today labelled "<n> days left", the Daily Pool's share spent as a thick arc labelled "<percent> spent", the part past the whole in `--attention`), a disc with the label, the figure and its "of <Today's allowance>" line in its top two thirds and the sea in its bottom third, then the pace sentence and the Baseline and Remaining Daily Pool at its foot. Today's allowance and Days Remaining are no longer rows; the "of" line is left out when the allowance is zero or less. **The State is a boat** riding the sea at one of three fixed depths, replacing R12's name-only State (now for screen readers); the waterline the brand session was to bring (§9) arrives here, and its colours (`--sky`, `--sea`, `--sea-back`, `--sea-crest`, `--marker`) are provisional until that session. The sea and the boat settle over about three seconds as Home opens, then are still, and do not move at all under reduced motion. The maintainer ruled the low boat stands for Taking on water as it is, against `VISION.md` §4's reason for refusing "Sinking". The share spent is an N5a exception worked out in the client for now; the maintainer means to move it to the server. **Capture's Category starts at "No Category"**, as the edit route does for an Expense without one, so the two read alike (an exception to "a picker starts blank"). **Rows that go to another screen share `RowChevron`.** All ruled by the maintainer at the phone preview. |
 | 2026-11-28 | Share bars and one figure form on Home (polish pass; the frontend only, no contract, schema or backend change). **The maintainer overrules R15 and R16's "no bar, no share, no colour"**, whose recorded reason was that a bar is "a gauge by another name (D9) and a verdict by shape (§10)": a row that has an allocation now reads **"<spent> / <allocation> (<percent>)"**, D6's paid for spent, over a **share bar** (`ShareBar`), on every Commitment row, the Commitments totals row and each By Category row with an allocation above zero; By Pocket, the uncategorised row and a Category with no allocation keep spent alone. The percent is whole and toward zero (99.6% reads 99%), absent against an allocation of zero, and grouped as the locale groups. The bar's track runs to 125% with a tick at 100%, the share past 100% wears `--attention` and the fill stops at the track's end; it is hidden from assistive technology, since the figures say it. D6's still-due words ("still due", "Paid", "more than you set aside") and the "paid of" and "of <allocation>" lines are retired; `still_due` stays on the wire. N5a gains the share as its one exception: a ratio of two wire figures for display, worked out on the digits. The longer figure is set a step smaller (`FigureRow` `small`). **The UI typeface is Plus Jakarta Sans** (Uruni's), replacing Figtree, whose figures read too rounded: self-hosted variable `woff2` from `@fontsource-variable/plus-jakarta-sans@5.3.0`, SIL OFL 1.1, weights 200 to 800. All ruled by the maintainer at the phone preview. |

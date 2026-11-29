@@ -175,11 +175,3 @@
     inset 0 0 12px rgb(255 255 255 / 0.06),
     0 8px 28px -6px var(--glass-shadow);
 }
-
-/* A swiped track with no scrollbar of its own (the hero's faces; the dots say where it is). */
-@utility no-scrollbar {
-  scrollbar-width: none;
-  &::-webkit-scrollbar {
-    display: none;
-  }
-}

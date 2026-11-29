@@ -81,7 +81,10 @@
     "pace": {
       "ahead": "{{amount}} di depan laju",
       "behind": "{{amount}} di belakang laju",
-      "on": "Sesuai laju"
+      "on": "Sesuai laju",
+      "label": "Laju",
+      "aheadBy": "{{amount}} di depan",
+      "behindBy": "{{amount}} di belakang"
     },
     "chart": {
       "title": "Periode anggaran ini",
@@ -105,7 +108,8 @@
     "noBudget": "Atur anggaran bulanan untuk melihat sisa yang bisa dibelanjakan hari ini.",
     "noBudgetLink": "Buka Anggaran",
     "faces": {
-      "dial": "Hari ini"
+      "dial": "Hari ini",
+      "figures": "Angka"
     }
   },
   "pwa": {

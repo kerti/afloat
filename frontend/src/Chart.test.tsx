@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ChartPoint, Dashboard } from "@/api/client";
 import { alice, defaultHandlers, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
@@ -98,20 +97,19 @@ describe("the chart card", () => {
     expect(await chartImage()).toHaveAttribute("aria-label", "Rp420.000 di belakang laju");
   });
 
-  it("is the hero's second face, swiped or picked by its dot, and the dial shows first", async () => {
+  it("is the hero's third face, after the dial and the figures", async () => {
     await home(signedIn(dashboardOf(pointsOf())));
     const hero = await screen.findByRole("region", { name: enGB.dashboard.leftToSpendToday });
-    const dial = within(hero).getByRole("group", { name: enGB.dashboard.faces.dial });
+    const names = within(hero)
+      .getAllByRole("group")
+      .map((g) => g.getAttribute("aria-label"));
+    expect(names).toEqual([
+      enGB.dashboard.faces.dial,
+      enGB.dashboard.faces.figures,
+      enGB.dashboard.chart.title,
+    ]);
     const face = within(hero).getByRole("group", { name: enGB.dashboard.chart.title });
-    expect(dial.compareDocumentPosition(face) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(face).getByRole("img")).toBeInTheDocument();
-    const dialDot = within(hero).getByRole("button", { name: enGB.dashboard.faces.dial });
-    const chartDot = within(hero).getByRole("button", { name: enGB.dashboard.chart.title });
-    expect(dialDot).toHaveAttribute("aria-current", "true");
-    expect(chartDot).not.toHaveAttribute("aria-current");
-    await userEvent.click(chartDot);
-    expect(chartDot).toHaveAttribute("aria-current", "true");
-    expect(dialDot).not.toHaveAttribute("aria-current");
     expect(
       screen.queryByRole("heading", { level: 2, name: enGB.dashboard.chart.title }),
     ).not.toBeInTheDocument();
@@ -125,7 +123,7 @@ describe("the chart card", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /./ })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: enGB.dashboard.faces.dial }),
+      screen.queryByRole("button", { name: enGB.dashboard.chart.title }),
     ).not.toBeInTheDocument();
   });
 

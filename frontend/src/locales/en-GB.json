@@ -82,7 +82,10 @@
     "pace": {
       "ahead": "{{amount}} ahead of pace",
       "behind": "{{amount}} behind pace",
-      "on": "On pace"
+      "on": "On pace",
+      "label": "Pace",
+      "aheadBy": "{{amount}} ahead",
+      "behindBy": "{{amount}} behind"
     },
     "chart": {
       "title": "This Period",
@@ -106,7 +109,8 @@
     "noBudget": "Set a Monthly Budget to see how much is left to spend today.",
     "noBudgetLink": "Go to Budget",
     "faces": {
-      "dial": "Today"
+      "dial": "Today",
+      "figures": "Figures"
     }
   },
   "pwa": {

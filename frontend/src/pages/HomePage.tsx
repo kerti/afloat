@@ -32,9 +32,10 @@ function foundedPocket(state: unknown): string | null {
 // the server's, shown and never derived (PRD N5a); the allowance figures are
 // cut toward minus infinity at the currency's minor unit and the rest are
 // half-up (#155 R11). Whether the allowance stands alone or beside the Baseline
-// is `allowance_mode`, never a comparison of the amounts (R10). The State and
-// the pace sentence are words only (R12), then the chart (D5: the server's
-// points, drawn, with the pace sentence as its name), then Commitments (R16,
+// is `allowance_mode`, never a comparison of the amounts (R10). The hero's
+// faces are the dial (the State as its boat), the figures (the pace a row) and
+// the chart (D5: the server's points, with the pace sentence as its name), in
+// a loop (ruled 29 Nov 2026); then Commitments (R16,
 // per Budget Period), then By Category and By Pocket (R15); each is there
 // exactly when the server sent it. The Shell around it carries the app name.
 export function HomePage({ me }: { me: Me }) {
@@ -136,19 +137,15 @@ function Figures({
     : undefined;
   // Today's Allowance is what the hero is out of, so it sits under it, unless
   // it is zero or less: "of" nothing, or of a debt, says nothing. The Baseline
-  // (adaptive only, and none while fully committed) and the Remaining Daily
-  // Pool sit at the card's foot; Days remaining is the ring's (ruled 28 Nov
-  // 2026). Fixed mode has no Baseline.
+  // (adaptive only, and none while fully committed), the Remaining Daily Pool
+  // and the pace are the hero's second face, the chart its third; Days
+  // remaining is the ring's (ruled 29 Nov 2026). Fixed mode has no Baseline.
   const baseline = mode === "adaptive" ? trajectory.baseline_daily_budget : undefined;
-  const figures = [
-    ...(baseline === undefined
-      ? []
-      : [{ label: t("dashboard.baseline"), value: formatAllowance(baseline, currency, locale) }]),
-    {
-      label: t("dashboard.remainingDailyPool"),
-      value: formatMoney(trajectory.remaining_daily_pool, currency, locale),
-    },
-  ];
+  const paceFigure = pace
+    ? pace.direction === "on"
+      ? t("dashboard.pace.on")
+      : t(`dashboard.pace.${pace.direction}By`, { amount: pace.amount })
+    : undefined;
   const of =
     compareMoney(trajectory.todays_allowance, "0") === 1
       ? t("dashboard.heroOf", {
@@ -165,20 +162,43 @@ function Figures({
         stateLabel={
           trajectory.state === undefined ? undefined : t(`dashboard.state.${trajectory.state}`)
         }
-        pace={paceSentence}
         ring={chart && ringOf(chart.points, trajectory.days_remaining, t, locale)}
-        figures={figures}
-        chart={
-          chart && (
-            <ChartCard
-              points={chart.points}
-              currency={currency}
-              locale={locale}
-              paceSentence={paceSentence}
-            />
-          )
-        }
-        faceLabels={[t("dashboard.faces.dial"), t("dashboard.chart.title")]}
+        dialLabel={t("dashboard.faces.dial")}
+        faces={[
+          {
+            label: t("dashboard.faces.figures"),
+            content: (
+              <ListCard>
+                {baseline !== undefined && (
+                  <FigureRow label={t("dashboard.baseline")}>
+                    {formatAllowance(baseline, currency, locale)}
+                  </FigureRow>
+                )}
+                <FigureRow label={t("dashboard.remainingDailyPool")}>
+                  {formatMoney(trajectory.remaining_daily_pool, currency, locale)}
+                </FigureRow>
+                {paceFigure !== undefined && (
+                  <FigureRow label={t("dashboard.pace.label")}>{paceFigure}</FigureRow>
+                )}
+              </ListCard>
+            ),
+          },
+          ...(chart
+            ? [
+                {
+                  label: t("dashboard.chart.title"),
+                  content: (
+                    <ChartCard
+                      points={chart.points}
+                      currency={currency}
+                      locale={locale}
+                      paceSentence={paceSentence}
+                    />
+                  ),
+                },
+              ]
+            : []),
+        ]}
       />
       <Section id="commitments" title={t("dashboard.commitments.title")}>
         {commitments === undefined ? (

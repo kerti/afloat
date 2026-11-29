@@ -17,8 +17,8 @@ export type DialRing = {
   spentLabel: string | null;
 };
 
-// The sea holds the bottom third of the disc whatever the State, so the top
-// two thirds are the figure's. The State moves the boat, in three fixed steps,
+// The sea holds the bottom quarter of the disc whatever the State, so the top
+// three quarters are the figure's. The State moves the boat, in three fixed steps,
 // never a slider: a step is the State's and no figure's, so the picture cannot
 // become a gauge (D9). `waterline` is where the sea meets the boat, in the
 // boat's own units (its deck at -8, its cabin roof at -24): under the deck when
@@ -36,8 +36,9 @@ const DISC = 108;
 const TICKS_OUT = 138;
 const TIME_R = 130;
 const SPENT_R = 119;
-// The sea's surface at rest: the bottom third of the disc.
-const SEA_TOP = C + DISC - (2 * DISC) / 3;
+// The sea's surface at rest: the bottom quarter of the disc (ruled 29 Nov 2026,
+// lowered from the bottom third, the words lowered with it).
+const SEA_TOP = C + DISC - (2 * DISC) / 4;
 
 const rad = (deg: number) => (deg * Math.PI) / 180;
 const at = (r: number, deg: number) =>
@@ -252,8 +253,8 @@ function RingLabel({
 }
 
 /** Home's hero: one card holding a dial and the figures that support it. The
- * disc's top two thirds carry the label, the figure in the display role and
- * what it is out of; its bottom third is the sea, with a boat riding it that
+ * disc's top three quarters carry the label, the figure in the display role and
+ * what it is out of; its bottom quarter is the sea, with a boat riding it that
  * sits higher or lower by the State, in three steps. The State's name is for
  * screen readers; the eye reads the boat. The ring is the Period (DialRing).
  * Under the dial, the pace sentence, then the supporting figures in a row.
@@ -324,7 +325,7 @@ export function HeroDial({
         onScroll={faced ? onScroll : undefined}
         className={cn(
           faced &&
-            "-mx-4 flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain no-scrollbar",
+            "relative -mx-4 flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain no-scrollbar",
         )}
       >
         <div
@@ -411,20 +412,20 @@ export function HeroDial({
             </svg>
             <p
               id={labelId}
-              className="absolute inset-x-0 top-[21%] text-center text-[4.3cqw] font-medium"
+              className="absolute inset-x-0 top-[27%] text-center text-[4.3cqw] font-medium"
             >
               {label}
             </p>
             <p
               className={cn(
-                "absolute inset-x-[16%] top-[27%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
+                "absolute inset-x-[15%] top-[33%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
                 heroSize(figure),
               )}
             >
               {figure}
             </p>
             {of !== undefined && (
-              <p className="absolute inset-x-0 top-[40%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
+              <p className="absolute inset-x-0 top-[46%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
                 {of}
               </p>
             )}

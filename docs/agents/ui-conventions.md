@@ -146,14 +146,14 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     along the outside of the ring, "<n> days left" at the marker in `--marker` and "<percent> spent"
     at the arc's end; each starts just clear of its own point and runs away from the other, so they
     never overlap, and both are read once more, plainly, to a screen reader.
-  - **The disc**'s top two thirds hold the label (medium), the figure (the display role: bold,
+  - **The disc**'s top three quarters hold the label (medium), the figure (the display role: bold,
     `tabular-nums`, neutral whatever its sign, never coloured or clamped) and "of <Today's
     allowance>" (muted), left out when the allowance is zero or less. Sizes are in `cqw`, shares of
     the dial's width, so the words shrink with it. **The figure's size steps down by the length of
     the formatted string** (`lib/heroSize.ts`), to fit the disc's chord at its line: 9.9cqw to 10
     characters, 8.2 to 13, 7 to 16, 5.6 to 19, 4.6 to 24 (the worst case and its negative), 4
     beyond; at a 304px dial 9.9cqw is 30px.
-  - **The sea** holds the disc's bottom third whatever the State; a boat (a small motor boat side on,
+  - **The sea** holds the disc's bottom quarter (lowered from the bottom third, with the words, 29 Nov 2026) whatever the State; a boat (a small motor boat side on,
     the hull in `--marker`, the cabin and mast in `--foreground`) rides it at one of three fixed
     depths: the whole hull above the water when Afloat, the water nearly over the deck when Drifting,
     only the cabin and mast above it when Taking on water. The waves are a little rougher at each

@@ -281,9 +281,9 @@ The first screen answers the core question with no navigation.
   display unit: the Rp1.000 floor was dropped on 2026-11-26 (it entered in Draft 1's synthesis and
   has no recorded rationale). Negative is shown as negative, not clamped, and neutral. It sits
   in the disc of Home's **dial** (ruled 28 Nov 2026): one card whose ring is the Period (D8) and
-  whose disc carries the figure in its top two thirds and the sea in its bottom third (D2).
+  whose disc carries the figure in its top three quarters and the sea in its bottom quarter (D2).
 - **D2. State.** One of Afloat / Drifting / Taking on water, **shown as a boat on the dial's sea**
-  (ruled 28 Nov 2026, replacing R12's name-only State): the sea holds the bottom third of the disc
+  (ruled 28 Nov 2026, replacing R12's name-only State): the sea holds the bottom quarter of the disc
   whatever the State, and the boat sits in it at one of three fixed depths, the whole hull showing
   when Afloat, the water nearly over the deck when Drifting, and only the cabin and mast above it
   when Taking on water; the waves are a little rougher at each step. The sea and the boat settle as

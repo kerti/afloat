@@ -3,7 +3,8 @@
 // from the string that is shown (formatting, not derivation: nothing is
 // computed from the amount). Sizes are in cqw, a share of the dial's width, so
 // the figure shrinks with the dial on a narrow phone. The room is the disc's
-// chord at the figure's line, about 63% of the dial. The bounds assume the
+// chord at the figure's line, about 69% of the dial
+// since the sea was lowered to the disc's bottom quarter (it was 63%). The bounds assume the
 // widest glyphs: tabular bold digits at about 0.62em, a separator at 0.28em,
 // "Rp" at 1.25em and a minus at 0.4em. So `Rp999.999.999` (13 characters) is
 // about 7.4em, and 8.2cqw makes it 61% of the dial. The worst case,

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { heroSize } from "@/lib/heroSize";
 import { cn } from "@/lib/utils";
 
@@ -270,6 +270,8 @@ export function HeroDial({
   pace,
   ring,
   figures,
+  chart,
+  faceLabels,
   className,
 }: {
   label: string;
@@ -280,8 +282,24 @@ export function HeroDial({
   pace?: string;
   ring?: DialRing;
   figures: { label: string; value: string }[];
+  // The second face, swiped to from the dial: the Period's chart (D5).
+  chart?: ReactNode;
+  // The names of the two faces, for the dots and the slide groups.
+  faceLabels?: [string, string];
   className?: string;
 }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [face, setFace] = useState(0);
+  const faced = chart !== undefined && faceLabels !== undefined;
+  const onScroll = () => {
+    const el = track.current;
+    if (el && el.clientWidth > 0) setFace(Math.round(el.scrollLeft / el.clientWidth));
+  };
+  const show = (i: number) => {
+    const el = track.current;
+    el?.scrollTo?.({ left: i * el.clientWidth, behavior: stillWanted() ? "auto" : "smooth" });
+    setFace(i);
+  };
   const labelId = useId();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const sea = state ? SEA[state] : undefined;
@@ -301,100 +319,156 @@ export function HeroDial({
         className,
       )}
     >
-      <div className="@container relative mx-auto aspect-square w-full max-w-[304px]">
-        <svg viewBox="0 0 300 300" aria-hidden="true" className="absolute inset-0 overflow-visible">
-          {ring &&
-            Array.from({ length: ring.days }, (_, day) => {
-              const deg = angleOf(day / ring.days);
-              const major = day % 5 === 0;
-              return (
-                <line
-                  key={day}
-                  x1={C + TICKS_OUT * Math.cos(rad(deg))}
-                  y1={C + TICKS_OUT * Math.sin(rad(deg))}
-                  x2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.cos(rad(deg))}
-                  y2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.sin(rad(deg))}
-                  stroke="var(--muted-foreground)"
-                  strokeOpacity={major ? 1 : 0.4}
-                  strokeWidth={major ? 1.6 : 1}
-                />
-              );
-            })}
-          <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
-          {ring && (
-            <>
-              <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
-              {spent !== null && (
+      <div
+        ref={track}
+        onScroll={faced ? onScroll : undefined}
+        className={cn(
+          faced &&
+            "-mx-4 flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain no-scrollbar",
+        )}
+      >
+        <div
+          role={faced ? "group" : undefined}
+          aria-label={faced ? faceLabels[0] : undefined}
+          className={cn(faced && "w-full shrink-0 snap-center px-4")}
+        >
+          <div className="@container relative mx-auto aspect-square w-full max-w-[304px]">
+            <svg
+              viewBox="0 0 300 300"
+              aria-hidden="true"
+              className="absolute inset-0 overflow-visible"
+            >
+              {ring &&
+                Array.from({ length: ring.days }, (_, day) => {
+                  const deg = angleOf(day / ring.days);
+                  const major = day % 5 === 0;
+                  return (
+                    <line
+                      key={day}
+                      x1={C + TICKS_OUT * Math.cos(rad(deg))}
+                      y1={C + TICKS_OUT * Math.sin(rad(deg))}
+                      x2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.cos(rad(deg))}
+                      y2={C + (TICKS_OUT - (major ? 7 : 4)) * Math.sin(rad(deg))}
+                      stroke="var(--muted-foreground)"
+                      strokeOpacity={major ? 1 : 0.4}
+                      strokeWidth={major ? 1.6 : 1}
+                    />
+                  );
+                })}
+              <circle
+                cx={C}
+                cy={C}
+                r={SPENT_R}
+                fill="none"
+                stroke="var(--border)"
+                strokeWidth={8}
+              />
+              {ring && (
                 <>
-                  <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
-                  <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
+                  <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
+                  {spent !== null && (
+                    <>
+                      <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
+                      <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
+                    </>
+                  )}
+                  <polygon
+                    points={[
+                      at(TIME_R + 2, angleOf(elapsed)),
+                      at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
+                      at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
+                    ].join(" ")}
+                    fill="var(--marker)"
+                  />
+                  <RingLabel
+                    id={`${uid}-today`}
+                    deg={angleOf(elapsed)}
+                    side={todayFirst ? "ccw" : "cw"}
+                    colour="var(--marker)"
+                  >
+                    {ring.daysLeftLabel}
+                  </RingLabel>
+                  {spentEnd !== null && ring.spentLabel !== null && (
+                    <RingLabel
+                      id={`${uid}-spent`}
+                      deg={angleOf(spentEnd)}
+                      side={todayFirst ? "cw" : "ccw"}
+                      colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
+                    >
+                      {ring.spentLabel}
+                    </RingLabel>
+                  )}
                 </>
               )}
-              <polygon
-                points={[
-                  at(TIME_R + 2, angleOf(elapsed)),
-                  at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
-                  at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
-                ].join(" ")}
-                fill="var(--marker)"
-              />
-              <RingLabel
-                id={`${uid}-today`}
-                deg={angleOf(elapsed)}
-                side={todayFirst ? "ccw" : "cw"}
-                colour="var(--marker)"
-              >
-                {ring.daysLeftLabel}
-              </RingLabel>
-              {spentEnd !== null && ring.spentLabel !== null && (
-                <RingLabel
-                  id={`${uid}-spent`}
-                  deg={angleOf(spentEnd)}
-                  side={todayFirst ? "cw" : "ccw"}
-                  colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
-                >
-                  {ring.spentLabel}
-                </RingLabel>
+              <clipPath id={`${uid}-disc`}>
+                <circle cx={C} cy={C} r={DISC} />
+              </clipPath>
+              <g clipPath={`url(#${uid}-disc)`}>
+                <rect width={300} height={300} fill="var(--sky)" />
+                {sea && <Sea y={SEA_TOP} chop={sea.chop} waterline={sea.waterline} />}
+              </g>
+              <circle cx={C} cy={C} r={DISC} fill="none" stroke="var(--border)" strokeWidth={1.5} />
+            </svg>
+            <p
+              id={labelId}
+              className="absolute inset-x-0 top-[21%] text-center text-[4.3cqw] font-medium"
+            >
+              {label}
+            </p>
+            <p
+              className={cn(
+                "absolute inset-x-[16%] top-[27%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
+                heroSize(figure),
               )}
-            </>
-          )}
-          <clipPath id={`${uid}-disc`}>
-            <circle cx={C} cy={C} r={DISC} />
-          </clipPath>
-          <g clipPath={`url(#${uid}-disc)`}>
-            <rect width={300} height={300} fill="var(--sky)" />
-            {sea && <Sea y={SEA_TOP} chop={sea.chop} waterline={sea.waterline} />}
-          </g>
-          <circle cx={C} cy={C} r={DISC} fill="none" stroke="var(--border)" strokeWidth={1.5} />
-        </svg>
-        <p
-          id={labelId}
-          className="absolute inset-x-0 top-[21%] text-center text-[4.3cqw] font-medium"
-        >
-          {label}
-        </p>
-        <p
-          className={cn(
-            "absolute inset-x-[16%] top-[27%] overflow-hidden text-center leading-tight font-bold whitespace-nowrap tabular-nums",
-            heroSize(figure),
-          )}
-        >
-          {figure}
-        </p>
-        {of !== undefined && (
-          <p className="absolute inset-x-0 top-[40%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
-            {of}
-          </p>
-        )}
-        {stateLabel !== undefined && <p className="sr-only">{stateLabel}</p>}
-        {ring && (
-          <p className="sr-only">
-            {ring.spentLabel === null
-              ? ring.daysLeftLabel
-              : `${ring.daysLeftLabel}, ${ring.spentLabel}`}
-          </p>
+            >
+              {figure}
+            </p>
+            {of !== undefined && (
+              <p className="absolute inset-x-0 top-[40%] text-center text-[4.3cqw] text-muted-foreground tabular-nums">
+                {of}
+              </p>
+            )}
+            {stateLabel !== undefined && <p className="sr-only">{stateLabel}</p>}
+            {ring && (
+              <p className="sr-only">
+                {ring.spentLabel === null
+                  ? ring.daysLeftLabel
+                  : `${ring.daysLeftLabel}, ${ring.spentLabel}`}
+              </p>
+            )}
+          </div>
+        </div>
+        {faced && (
+          <div
+            role="group"
+            aria-label={faceLabels[1]}
+            className="flex w-full shrink-0 snap-center flex-col justify-center px-4"
+          >
+            <div className="mx-auto aspect-square w-full max-w-[304px]">{chart}</div>
+          </div>
         )}
       </div>
+      {faced && (
+        <div className="flex justify-center">
+          {faceLabels.map((name, i) => (
+            <button
+              key={name}
+              type="button"
+              aria-label={name}
+              aria-current={face === i ? "true" : undefined}
+              onClick={() => show(i)}
+              className="grid size-6 place-items-center"
+            >
+              <span
+                className={cn(
+                  "size-2 rounded-full transition-colors",
+                  face === i ? "bg-primary" : "bg-border",
+                )}
+              />
+            </button>
+          ))}
+        </div>
+      )}
       {pace !== undefined && (
         <p className="mt-1 text-center text-sm text-muted-foreground">{pace}</p>
       )}

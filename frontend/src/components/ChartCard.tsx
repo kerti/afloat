@@ -41,7 +41,7 @@ export function ChartCard({ points, currency, locale, paceSentence }: ChartCardP
       <div
         role="img"
         aria-label={paceSentence ?? t("dashboard.chart.label")}
-        className="min-h-48 rounded-lg border bg-card p-3 text-card-foreground"
+        className="flex h-full flex-col justify-center"
       >
         <ChartBoundary>
           <Suspense fallback={<Loading />}>

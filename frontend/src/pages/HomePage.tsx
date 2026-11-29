@@ -168,17 +168,18 @@ function Figures({
         pace={paceSentence}
         ring={chart && ringOf(chart.points, trajectory.days_remaining, t, locale)}
         figures={figures}
+        chart={
+          chart && (
+            <ChartCard
+              points={chart.points}
+              currency={currency}
+              locale={locale}
+              paceSentence={paceSentence}
+            />
+          )
+        }
+        faceLabels={[t("dashboard.faces.dial"), t("dashboard.chart.title")]}
       />
-      {chart && (
-        <Section id="chart" title={t("dashboard.chart.title")}>
-          <ChartCard
-            points={chart.points}
-            currency={currency}
-            locale={locale}
-            paceSentence={paceSentence}
-          />
-        </Section>
-      )}
       <Section id="commitments" title={t("dashboard.commitments.title")}>
         {commitments === undefined ? (
           <EmptyState>{t("dashboard.commitments.empty")}</EmptyState>

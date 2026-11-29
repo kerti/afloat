@@ -285,7 +285,8 @@ JSON. Blank means not yet in the UI.
 | State names: Afloat / Drifting / Taking on water | aman / bocor / nyaris tenggelam | approved 27 Nov 2026 (#155 PR 6, Q-10); "nyaris tenggelam" (nearly sinking), never "tenggelam", which is terminal (VISION §4); read to screen readers only on Home since 28 Nov 2026, where the dial's boat shows the State |
 | *ahead of pace* / *behind pace* / *On pace* | di depan laju / di belakang laju / sesuai laju | approved 27 Nov 2026 (#155 PR 6, Q-10); Buffer Days is not shown, so needs no word |
 | Target / Actual (the chart's two lines, as its legend and table read them) | target / aktual | approved 27 Nov 2026 (#155 PR 8), provisional; "target" is borrowed as it stands |
-| This Period (the chart's section title) | periode anggaran ini | approved 27 Nov 2026 (#155 PR 8), provisional; "periode anggaran" is the Period's word |
+| This Period (the chart's name, the hero's second face since 29 Nov 2026) | periode anggaran ini | approved 27 Nov 2026 (#155 PR 8), provisional; "periode anggaran" is the Period's word |
+| Today (the name of the hero's dial face, read by its dot) | hari ini | approved 29 Nov 2026 (the hero's faces), provisional |
 | Date (the chart table's column) | tanggal | approved 27 Nov 2026 (#155 PR 8), provisional |
 | By Category / By Pocket (the Home sections) | per kategori / per kantong | approved 27 Nov 2026 (#155 PR 7), provisional |
 | *of* (an allocation: "of Rp1.500.000") | dari | approved 27 Nov 2026 (#155 PR 7), provisional; off the screen since 28 Nov 2026 (the share figure "<spent> / <allocation> (<percent>)" replaced it); back on the screen as the hero's "of <Today's allowance>" (28 Nov 2026) |

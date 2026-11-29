@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ChartPoint, Dashboard } from "@/api/client";
 import { alice, defaultHandlers, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
@@ -97,20 +98,23 @@ describe("the chart card", () => {
     expect(await chartImage()).toHaveAttribute("aria-label", "Rp420.000 di belakang laju");
   });
 
-  it("is a section titled This Period, after the State and the pace and before By Category", async () => {
-    const dashboard = dashboardOf(pointsOf());
-    dashboard.categories = [{ spent: "45000.0000" }];
-    await home(signedIn(dashboard));
-    const title = await screen.findByRole("heading", {
-      level: 2,
-      name: enGB.dashboard.chart.title,
-    });
-    const pace = screen.getByText("Rp420,000 ahead of pace");
-    const byCategory = screen.getByRole("heading", { level: 2, name: "By Category" });
-    expect(pace.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("is the hero's second face, swiped or picked by its dot, and the dial shows first", async () => {
+    await home(signedIn(dashboardOf(pointsOf())));
+    const hero = await screen.findByRole("region", { name: enGB.dashboard.leftToSpendToday });
+    const dial = within(hero).getByRole("group", { name: enGB.dashboard.faces.dial });
+    const face = within(hero).getByRole("group", { name: enGB.dashboard.chart.title });
+    expect(dial.compareDocumentPosition(face) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(face).getByRole("img")).toBeInTheDocument();
+    const dialDot = within(hero).getByRole("button", { name: enGB.dashboard.faces.dial });
+    const chartDot = within(hero).getByRole("button", { name: enGB.dashboard.chart.title });
+    expect(dialDot).toHaveAttribute("aria-current", "true");
+    expect(chartDot).not.toHaveAttribute("aria-current");
+    await userEvent.click(chartDot);
+    expect(chartDot).toHaveAttribute("aria-current", "true");
+    expect(dialDot).not.toHaveAttribute("aria-current");
     expect(
-      title.compareDocumentPosition(byCategory) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByRole("heading", { level: 2, name: enGB.dashboard.chart.title }),
+    ).not.toBeInTheDocument();
   });
 
   it("is absent when the server sent no chart, and nothing says so", async () => {
@@ -120,6 +124,9 @@ describe("the chart card", () => {
       screen.queryByRole("heading", { name: enGB.dashboard.chart.title }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("img", { name: /./ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: enGB.dashboard.faces.dial }),
+    ).not.toBeInTheDocument();
   });
 
   it("is absent while there is no Monthly Budget", async () => {

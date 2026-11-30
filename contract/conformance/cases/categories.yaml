@@ -9,13 +9,13 @@
 #
 # What a Category is planned at is the Budget's, per Period (PRD S8): a create
 # may carry an `allocation`, required for a Commitment, written in the same
-# transaction to the current Period's Budget, dated Today, and bringing the
+# transaction to the current Period's Budget, and bringing the
 # Period into being if this is the first request to find it missing (S13). The
 # seed is one Household with period_start_day 1 and day_starts_at 04:00, and
 # Alice's time zone is Asia/Jakarta, so Today is the Postgres clock in Jakarta
-# less four hours; a case asserts the allocation's Period and date relative to it
-# (`in_period`, `dated_today`), never as a literal, and the exact-date assertions
-# live in the backend's suite, which injects a clock.
+# less four hours; a case asserts the allocation's Period relative to it
+# (`in_period`), never as a literal, and the exact-date assertions live in the
+# backend's suite, which injects a clock.
 #
 # The Household is always the session's, never the body's. fixtures/seed.sql holds
 # one; a case that proves another is untouched adds a second in `given:`. `rows:`
@@ -137,7 +137,7 @@
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
-- name: "categories - create answers 201 with a Daily Category and its allocation, dated Today in the current Period"
+- name: "categories - create answers 201 with a Daily Category and its allocation in the current Period"
   issue: "130"
   given:
     - request:
@@ -161,9 +161,9 @@
       - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
           - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, (effective_on = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS dated_today, allocation::text AS allocation FROM allocations ORDER BY category_id, effective_on
+      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, dated_today: true, allocation: "2000000.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "2000000.0000"}
       - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
         rows:
           - {categories: 1, budgets: 1, allocations: 1}
@@ -192,9 +192,9 @@
       - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
           - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, (effective_on = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS dated_today, allocation::text AS allocation FROM allocations ORDER BY category_id, effective_on
+      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, dated_today: true, allocation: "3000000.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "3000000.0000"}
       - sql: SELECT (SELECT count(*) FROM budgets WHERE year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'))::int AS in_period, (SELECT count(*) FROM budgets)::int AS budgets
         rows:
           - {in_period: 1, budgets: 1}
@@ -220,9 +220,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Retired gym", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, (effective_on = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS dated_today, allocation::text AS allocation FROM allocations ORDER BY category_id, effective_on
+      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, dated_today: true, allocation: "0.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "0.0000"}
 
 - name: "categories - a null allocation on a Daily Category is none, and writes no Budget"
   issue: "130"
@@ -301,8 +301,8 @@
     - sql: |
         INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'));
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 10, '0192f0a0-0000-7000-8003-000000000001', 3200000)
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3200000)
     - request:
         method: POST
         path: /auth/local/login
@@ -321,13 +321,13 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "School", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, (effective_on = date_trunc('month', ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date)::date) AS first_day, (effective_on = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS dated_today, allocation::text AS allocation FROM allocations WHERE year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM') ORDER BY category_id
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations WHERE year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM') ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", in_period: true, first_day: true, dated_today: false, allocation: "3200000.0000"}
-          - {category_id: "0192f0a0-0000-7000-8003-000000000002", in_period: true, first_day: false, dated_today: true, allocation: "500000.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", in_period: true, allocation: "3200000.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000002", in_period: true, allocation: "500000.0000"}
       - sql: SELECT count(*)::int AS n FROM allocations WHERE year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')
         rows:
-          - {n: 2}
+          - {n: 1}
       - sql: SELECT count(*)::int AS n FROM budgets
         rows:
           - {n: 2}
@@ -338,7 +338,7 @@
     - sql: |
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -373,7 +373,7 @@
     - sql: |
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -485,7 +485,7 @@
     - sql: |
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -887,7 +887,7 @@
         INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -928,7 +928,7 @@
         INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -958,7 +958,7 @@
         INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
         INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
     - request:
         method: POST
         path: /auth/local/login

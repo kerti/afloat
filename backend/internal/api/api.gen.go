@@ -216,7 +216,7 @@ func (e TrajectoryState) Valid() bool {
 	}
 }
 
-// Allocation A Category's planned amount in the Budget's Period (PRD S8): its latest
+// Allocation A Category's planned amount in the Budget's Period (PRD S8): its
 // value, in force for the whole Period.
 type Allocation struct {
 	// Allocation A decimal serialised as a string at exactly four decimal places (PRD
@@ -292,7 +292,7 @@ type Bucket string
 // Pool or Unallocated below zero is sent as such: it is information,
 // never an error (PRD S9).
 type Budget struct {
-	// Allocations The allocations in force (each Category's latest) whose Category is
+	// Allocations The allocations in force whose Category is
 	// live (active or inactive), in the Categories' creation order. A Category with
 	// none is absent: the client reads that as "no allocation". Empty
 	// while no Category has one.
@@ -464,8 +464,8 @@ type Chart struct {
 //
 // `target` is `T(j)` of CONTEXT.md §Mid-period Budget changes for the
 // day's number `j`: the same target line `trajectory_variance` and the
-// baseline are read from: one straight line from the Budget in force (its
-// latest value), `j` times the baseline, so a change of the Budget redraws
+// baseline are read from: one straight line from the Budget in force (as it
+// stands), `j` times the baseline, so a change of the Budget redraws
 // the whole line and leaves no kink, half-up at four decimals. It never
 // falls. While the Household is fully committed (the Daily Pool is at or
 // below zero, so no baseline) the line is flat at zero from the first day.
@@ -751,7 +751,7 @@ type Dashboard struct {
 
 	// Trajectory The Period's daily-bucket spending read against its Daily Pool (CONTEXT.md
 	// §Trajectory), computed on the server from the Budget in force (the Monthly
-	// Budget's and the Commitments' allocations at their latest values) and
+	// Budget's and the Commitments' allocations as they stand) and
 	// the Expenses dated in the Period. Present once the Household has a Monthly
 	// Budget, absent before, never `null`. Every `Money` is in the answer's
 	// `currency` and is exact at four decimals; a negative one is information
@@ -1226,7 +1226,7 @@ type SignedMoneyInput = string
 
 // Trajectory The Period's daily-bucket spending read against its Daily Pool (CONTEXT.md
 // §Trajectory), computed on the server from the Budget in force (the Monthly
-// Budget's and the Commitments' allocations at their latest values) and
+// Budget's and the Commitments' allocations as they stand) and
 // the Expenses dated in the Period. Present once the Household has a Monthly
 // Budget, absent before, never `null`. Every `Money` is in the answer's
 // `currency` and is exact at four decimals; a negative one is information

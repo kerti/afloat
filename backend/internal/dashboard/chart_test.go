@@ -156,7 +156,7 @@ func TestTheTargetIsTheExactLineRoundedHalfUpAtFourDecimals(t *testing.T) {
 	}
 }
 
-// The Budget in force is its latest value, so the line is one straight stretch:
+// A Period has one Budget, so the line is one straight stretch:
 // 3.000.000 a Period is 100.000 a day from the first day to the last, and a Budget
 // that was cut to 500.000 on day 21 (or raised on day 11) is read as the pool it
 // is now: the whole line is 500.000 / 30 a day, with no kink at the change.

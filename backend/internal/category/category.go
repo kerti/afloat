@@ -390,7 +390,7 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 // Category, now live), and carries it forward with budget.CarryCategoryForward, the
 // copy's own rule for one Category. A Period it was deleted and restored within
 // already holds its allocation and gets none written. It never invents an amount:
-// a Daily Category whose latest state is "none", or that never had one, gets none,
+// a Daily Category whose allocation there is "none", or that never had one, gets none,
 // and so does one that no other Period holds an allocation for.
 //
 // The order is the deadlock-free one. A request materialising the Period copies

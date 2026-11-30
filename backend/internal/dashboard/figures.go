@@ -17,7 +17,7 @@ import (
 // it answered. The answer is the wire's source; the rest is kept so a fixture
 // can pin the inputs (the pool) as well as the outputs.
 type Assembly struct {
-	// DailyPool is P, the Daily Pool in force: the Budget's latest value, the
+	// DailyPool is P, the Daily Pool in force: the Period's one Budget, the
 	// one GET /budget answers as `daily_pool` on the same state. There is one
 	// for the whole Period: a change of the Budget redraws every day.
 	DailyPool decimal.Decimal
@@ -52,7 +52,7 @@ func (a Assembly) RemainingDailyPool() decimal.Decimal {
 // T2, T3). ok is false while the Household has no Monthly Budget, which is not
 // an error: there is nothing to read the spending against.
 //
-// The Budget in force is its latest value (budget.ReadCurrent, the one read GET
+// The Budget in force is the Period's one row of each (budget.ReadCurrent, the one read GET
 // /budget makes too), so the target line is straight and an edit anywhere in
 // the Period redraws all of it. It must run inside the dashboard's snapshot,
 // after the Period was ensured, and every statement filters on the Household.

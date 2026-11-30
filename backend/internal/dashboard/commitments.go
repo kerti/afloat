@@ -38,7 +38,7 @@ type Commitments struct {
 }
 
 // FoldCommitments works D6 out of PeriodSpend's rows, the Household's live
-// Categories and the allocations in force (the latest of each). It reads no statement of its
+// Categories and the allocations in force. It reads no statement of its
 // own: the Expenses are the ones the trajectory folded and the allocations are
 // the rows the Daily Pool was made of, so the panel and the pool
 // cannot disagree about one of them (R16).

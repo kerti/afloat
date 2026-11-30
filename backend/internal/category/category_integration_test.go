@@ -192,17 +192,17 @@ func (f fixture) count(t *testing.T, table string) int {
 	return n
 }
 
-// allocations is every allocation row as "year_month effective_on name amount".
+// allocations is every allocation row as "year_month name amount".
 func (f fixture) allocations(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT coalesce(string_agg(a.year_month || ' ' || a.effective_on || ' ' || c.category_display_name || ' ' || coalesce(a.allocation::text, 'none'),
-	                                       '; ' ORDER BY a.year_month, a.effective_on, c.category_display_name), '')
+	return f.scalar(t, `SELECT coalesce(string_agg(a.year_month || ' ' || c.category_display_name || ' ' || coalesce(a.allocation::text, 'none'),
+	                                       '; ' ORDER BY a.year_month, c.category_display_name), '')
 		FROM allocations a JOIN categories c ON c.id = a.category_id`)
 }
 
 func (f fixture) allocationRows(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, effective_on, category_id), '') FROM allocations a`)
+	return f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, category_id), '') FROM allocations a`)
 }
 
 func (f fixture) markers(t *testing.T) string {
@@ -340,7 +340,7 @@ func TestAReplayAppliesNoAllocation(t *testing.T) {
 	if after := f.allocationRows(t); after != before {
 		t.Errorf("allocations changed by a replay:\n%s\n%s", before, after)
 	}
-	if v := f.allocations(t); v != "2026-11 2026-11-14 Rent 3000000.0000" {
+	if v := f.allocations(t); v != "2026-11 Rent 3000000.0000" {
 		t.Errorf("allocations = %q", v)
 	}
 }
@@ -511,7 +511,7 @@ func TestACommitmentAllocatedZeroIsAccepted(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	assertCreated(t, f.create(ctx, t, newID(t), "Retired gym", api.Commitment, ptr("0")))
-	if v := f.allocations(t); v != "2026-11 2026-11-14 Retired gym 0.0000" {
+	if v := f.allocations(t); v != "2026-11 Retired gym 0.0000" {
 		t.Errorf("allocations = %q: zero is an allocation", v)
 	}
 }
@@ -524,24 +524,24 @@ func TestADailyCategoryMayHaveNoAllocationOrOne(t *testing.T) {
 		t.Errorf("a Daily Category with none wrote allocations %d, markers %q: it is the single statement a Pocket's is", n, f.markers(t))
 	}
 	assertCreated(t, f.create(ctx, t, newID(t), "Transport", api.Daily, ptr("1500000")))
-	if v := f.allocations(t); v != "2026-11 2026-11-14 Transport 1500000.0000" {
+	if v := f.allocations(t); v != "2026-11 Transport 1500000.0000" {
 		t.Errorf("allocations = %q", v)
 	}
 }
 
-// The allocation is dated the writer's Today, the Period Day that ends at the
-// Household's day_starts_at and not at midnight, and lands in the Period Today
-// belongs to.
-func TestTheAllocationIsDatedTheWritersTodayInTheirOwnZone(t *testing.T) {
+// The allocation lands in the Period the writer's Today belongs to, a Period Day
+// that ends at the Household's day_starts_at and not at midnight, in their own
+// zone.
+func TestTheAllocationLandsInThePeriodOfTheWritersTodayInTheirOwnZone(t *testing.T) {
 	for _, tc := range []struct {
 		name, now, zone, wantRow string
 	}{
-		{"midday", "2026-11-14T10:00:00+07:00", "Asia/Jakarta", "2026-11 2026-11-14"},
-		{"03:59:59 is still yesterday", "2026-11-15T03:59:59+07:00", "Asia/Jakarta", "2026-11 2026-11-14"},
-		{"04:00 starts the day", "2026-11-15T04:00:00+07:00", "Asia/Jakarta", "2026-11 2026-11-15"},
-		{"the last day of a Period", "2026-12-01T03:59:59+07:00", "Asia/Jakarta", "2026-11 2026-11-30"},
-		{"the first day of the next", "2026-12-01T04:00:00+07:00", "Asia/Jakarta", "2026-12 2026-12-01"},
-		{"another zone, the same instant", "2026-12-01T04:00:00+07:00", "America/Los_Angeles", "2026-11 2026-11-30"},
+		{"midday", "2026-11-14T10:00:00+07:00", "Asia/Jakarta", "2026-11"},
+		{"03:59:59 is still yesterday", "2026-11-15T03:59:59+07:00", "Asia/Jakarta", "2026-11"},
+		{"04:00 starts the day", "2026-11-15T04:00:00+07:00", "Asia/Jakarta", "2026-11"},
+		{"the last day of a Period", "2026-12-01T03:59:59+07:00", "Asia/Jakarta", "2026-11"},
+		{"the first day of the next", "2026-12-01T04:00:00+07:00", "Asia/Jakarta", "2026-12"},
+		{"another zone, the same instant", "2026-12-01T04:00:00+07:00", "America/Los_Angeles", "2026-11"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -589,7 +589,7 @@ func TestACreateWithAnAllocationMaterialisesThePeriodAndCarriesTheLastForward(t 
 	if got := f.markers(t); got != "2026-10,2026-11" {
 		t.Errorf("budgets = %q, want November materialised by the create", got)
 	}
-	if v := f.allocations(t); v != "2026-10 2026-10-10 Rent 3000000.0000; 2026-11 2026-11-01 Rent 3000000.0000; 2026-11 2026-11-03 School 500000.0000" {
+	if v := f.allocations(t); v != "2026-10 Rent 3000000.0000; 2026-11 Rent 3000000.0000; 2026-11 School 500000.0000" {
 		t.Errorf("allocations = %q: want the copy dated the 1st and the new one dated the 3rd", v)
 	}
 	got := f.getBudget(ctx, t)
@@ -758,7 +758,7 @@ func (f fixture) snapshotOf(t *testing.T, householdName string) string {
 	return strings.Join([]string{
 		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(c)::text, E'\n' ORDER BY id), '') FROM categories c WHERE household_id = `+hh),
 		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(b)::text, E'\n' ORDER BY year_month), '') FROM budgets b WHERE household_id = `+hh),
-		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, effective_on, category_id), '') FROM allocations a WHERE household_id = `+hh),
+		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = `+hh),
 	}, "\n--\n")
 }
 
@@ -997,7 +997,8 @@ func TestConcurrentCreatesIntoAFreshPeriodMaterialiseItOnce(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
-	assertCreated(t, f.create(ctx, t, newID(t), "Rent", api.Commitment, ptr("3000000")))
+	rent := newID(t)
+	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
 	f.setClock(t, "2026-11-10T10:00:00+07:00")
 	const n = 16
 
@@ -1015,7 +1016,7 @@ func TestConcurrentCreatesIntoAFreshPeriodMaterialiseItOnce(t *testing.T) {
 	if got := f.count(t, "allocations"); got != 1+1+n {
 		t.Errorf("allocations = %d, want %d", got, 1+1+n)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE year_month = '2026-11' AND effective_on = '2026-11-01'`); got != "1" {
+	if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE year_month = '2026-11' AND category_id = $1`, rent); got != "1" {
 		t.Errorf("copies of the October rent = %s, want exactly 1", got)
 	}
 }
@@ -1264,7 +1265,7 @@ func TestAFailureAnywhereInTheCreateTransactionLeavesNothingBehind(t *testing.T)
 		{"the Household lookup", breakingBeginner{failOn: "FROM households"}},
 		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}},
 		{"the source choice", breakingBeginner{failOn: "FROM budgets b"}},
-		{"the copy", breakingBeginner{failOn: "FROM allocations s"}},
+		{"the copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}},
 		{"the allocation", breakingBeginner{failOn: "DO UPDATE SET allocation"}},
 		{"commit", breakingBeginner{failCommit: true}},
 	} {
@@ -1275,7 +1276,7 @@ func TestAFailureAnywhereInTheCreateTransactionLeavesNothingBehind(t *testing.T)
 			// A source Period holds an allocation, so the copy has something to copy.
 			old := f.tdb.CreateCategory(t, householdID, "Existing", "commitment")
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-10', '2026-10-01', $2, 1)`, householdID, old)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 1)`, householdID, old)
 			var buf bytes.Buffer
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -1287,7 +1288,7 @@ func TestAFailureAnywhereInTheCreateTransactionLeavesNothingBehind(t *testing.T)
 			if n := f.count(t, "categories"); n != 1 {
 				t.Errorf("categories = %d, want only the existing one", n)
 			}
-			if got := f.allocations(t); got != "2026-10 2026-10-01 Existing 1.0000" {
+			if got := f.allocations(t); got != "2026-10 Existing 1.0000" {
 				t.Errorf("allocations = %q, want only the existing one", got)
 			}
 			if got := f.markers(t); got != "2026-10" {

@@ -275,7 +275,7 @@ func TestADeletedCategoryIsNotCarriedForward(t *testing.T) {
 	if len(got.Allocations) != 1 || got.Allocations[0].CategoryId != food {
 		t.Errorf("December allocations = %+v, want only Food", got.Allocations)
 	}
-	if v := f.allocations(t); v != "2026-11 2026-11-05 Food 1000.0000; 2026-11 2026-11-05 Rent 3000000.0000; 2026-12 2026-12-01 Food 1000.0000" {
+	if v := f.allocations(t); v != "2026-11 Food 1000.0000; 2026-11 Rent 3000000.0000; 2026-12 Food 1000.0000" {
 		t.Errorf("allocations = %q: Rent must not be copied into December", v)
 	}
 }
@@ -347,16 +347,18 @@ func TestAnAllocationInALaterPeriodAlsoBlocks(t *testing.T) {
 }
 
 // The test is the amount, not the row: an earlier Period that holds only "none"
-// for the Category does not block (a Daily Category may have none), while one
-// that held an amount and later cleared it still does (it is part of that
-// Period's record).
+// for the Category does not block (a Daily Category may have none), nor does one
+// whose amount was cleared (the edit overwrote it: a Period keeps no history of
+// its edits), while one that holds an amount does (it is part of that Period's
+// record).
 func TestOnlyANonNullAmountInAnotherPeriodBlocks(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
-	onlyNone, clearedLater := newID(t), newID(t)
+	onlyNone, clearedLater, held := newID(t), newID(t), newID(t)
 	assertCreated(t, f.create(ctx, t, onlyNone, "OnlyNone", api.Daily, nil))
 	assertCreated(t, f.create(ctx, t, clearedLater, "ClearedLater", api.Daily, ptr("500")))
+	assertCreated(t, f.create(ctx, t, held, "Held", api.Daily, ptr("700")))
 	f.setBudget(ctx, t, api.AllocationChange{CategoryId: onlyNone, Allocation: nullable.NewNullNullable[string]()})
 	f.setClock(t, "2026-10-12T10:00:00+07:00")
 	f.setBudget(ctx, t, api.AllocationChange{CategoryId: clearedLater, Allocation: nullable.NewNullNullable[string]()})
@@ -368,8 +370,11 @@ func TestOnlyANonNullAmountInAnotherPeriodBlocks(t *testing.T) {
 	if got := deleteStatus(f.del(ctx, t, onlyNone)); got != "204" {
 		t.Errorf("a Category with only a none row in October: %s, want 204", got)
 	}
-	if got := deleteStatus(f.del(ctx, t, clearedLater)); got != "409 CATEGORY_IN_USE" {
-		t.Errorf("a Category that held an amount in October and cleared it: %s, want 409", got)
+	if got := deleteStatus(f.del(ctx, t, clearedLater)); got != "204" {
+		t.Errorf("a Category that held an amount in October and cleared it: %s, want 204: the clear overwrote the amount", got)
+	}
+	if got := deleteStatus(f.del(ctx, t, held)); got != "409 CATEGORY_IN_USE" {
+		t.Errorf("a Category that holds an amount in October: %s, want 409", got)
 	}
 }
 
@@ -460,7 +465,7 @@ func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing
 
 	f.setClock(t, "2026-12-02T10:00:00+07:00")
 	f.getBudget(ctx, t)
-	if v := f.allocations(t); strings.Contains(v, "2026-12 2026-12-01 Rent") {
+	if v := f.allocations(t); strings.Contains(v, "2026-12 Rent") {
 		t.Fatalf("setup: December carried the deleted Rent: %q", v)
 	}
 
@@ -468,10 +473,10 @@ func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing
 	if got.Bucket != api.Commitment || !got.Active || got.CategoryDisplayName != "Rent" {
 		t.Errorf("restore = %+v", got)
 	}
-	want := "2026-11 2026-11-14 Food 1000.0000; 2026-11 2026-11-14 Rent 3000000.0000; 2026-11 2026-11-20 Rent 3100000.0000; " +
-		"2026-12 2026-12-01 Food 1000.0000; 2026-12 2026-12-01 Rent 3100000.0000"
+	want := "2026-11 Food 1000.0000; 2026-11 Rent 3100000.0000; " +
+		"2026-12 Food 1000.0000; 2026-12 Rent 3100000.0000"
 	if v := f.allocations(t); v != want {
-		t.Errorf("allocations = %q, want %q: the latest November state, dated December's first day", v, want)
+		t.Errorf("allocations = %q, want %q: November's allocation as it stands", v, want)
 	}
 	b := f.getBudget(ctx, t)
 	if len(b.Allocations) != 2 || b.CommitmentsBudget != "3100000.0000" || *b.DailyPool != "5900000.0000" {
@@ -509,7 +514,7 @@ func TestARestoreInAPeriodNobodyHasReadMaterialisesItAndCarriesOnce(t *testing.T
 	if got := f.markers(t); got != "2026-11,2026-12" {
 		t.Errorf("budgets = %q, want December brought into being", got)
 	}
-	want := "2026-11 2026-11-14 Food 1000.0000; 2026-11 2026-11-14 Rent 3000000.0000; 2026-12 2026-12-01 Food 1000.0000; 2026-12 2026-12-01 Rent 3000000.0000"
+	want := "2026-11 Food 1000.0000; 2026-11 Rent 3000000.0000; 2026-12 Food 1000.0000; 2026-12 Rent 3000000.0000"
 	if v := f.allocations(t); v != want {
 		t.Errorf("allocations = %q, want %q", v, want)
 	}
@@ -537,7 +542,7 @@ func TestARestoreTwoPeriodsLaterTakesTheNearestPeriodThatHeldItsAllocation(t *te
 	f.setClock(t, "2026-12-10T10:00:00+07:00")
 	assertRestored(t, f.restore(ctx, t, rent))
 
-	if v := f.allocations(t); !strings.HasSuffix(v, "2026-12 2026-12-01 Food 1000.0000; 2026-12 2026-12-01 Rent 3000000.0000") {
+	if v := f.allocations(t); !strings.HasSuffix(v, "2026-12 Food 1000.0000; 2026-12 Rent 3000000.0000") {
 		t.Errorf("allocations = %q: December must carry Rent from October, as if it had never been deleted", v)
 	}
 }
@@ -561,9 +566,9 @@ func TestARestoreWithinThePeriodItWasDeletedInWritesNothing(t *testing.T) {
 	}
 }
 
-// A Daily Category is carried only if its latest allocation was an amount: "none"
+// A Daily Category is carried only if its allocation was an amount: "none"
 // is a value and stays none, and one that never had an allocation gets none.
-func TestARestoredDailyCategoryIsCarriedOnlyIfItsLatestAllocationWasAnAmount(t *testing.T) {
+func TestARestoredDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
@@ -582,7 +587,7 @@ func TestARestoredDailyCategoryIsCarriedOnlyIfItsLatestAllocationWasAnAmount(t *
 	for _, id := range []uuid.UUID{amount, cleared, never} {
 		assertRestored(t, f.restore(ctx, t, id))
 	}
-	want := "2026-11 2026-11-01 Amount 500.0000; 2026-11 2026-11-01 Anchor 1.0000"
+	want := "2026-11 Amount 500.0000; 2026-11 Anchor 1.0000"
 	if v := f.allocations(t); !strings.HasSuffix(v, want) {
 		t.Errorf("allocations = %q, want November to end %q: Cleared stays none and Never has none", v, want)
 	}
@@ -639,7 +644,7 @@ func TestARestoreCarriesFromALaterPeriodWhenNoEarlierOneHoldsAnAllocation(t *tes
 	assertDeleted(t, f.del(ctx, t, rent))
 	f.setClock(t, day14)
 	assertRestored(t, f.restore(ctx, t, rent))
-	if v := f.allocations(t); v != "2026-11 2026-11-01 Rent 3000000.0000; 2026-12 2026-12-03 Rent 3000000.0000" {
+	if v := f.allocations(t); v != "2026-11 Rent 3000000.0000; 2026-12 Rent 3000000.0000" {
 		t.Errorf("allocations = %q", v)
 	}
 }
@@ -702,7 +707,7 @@ func TestTheCopyMeetingAConcurrentInsertOfTheSameRowWritesNothingAndFailsNothing
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(bg) }()
-	if _, err := tx.Exec(bg, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-11', '2026-11-01', $2, 9)`, householdID, rent); err != nil {
+	if _, err := tx.Exec(bg, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, 9)`, householdID, rent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -715,7 +720,6 @@ func TestTheCopyMeetingAConcurrentInsertOfTheSameRowWritesNothingAndFailsNothing
 		n, err := f.tdb.Queries.CopyAllocationsForward(bg, db.CopyAllocationsForwardParams{
 			HouseholdID: householdID,
 			YearMonth:   "2026-11",
-			EffectiveOn: pgtype.Date{Time: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), Valid: true},
 			Source:      "2026-10",
 		})
 		done <- result{n, err}
@@ -732,29 +736,51 @@ func TestTheCopyMeetingAConcurrentInsertOfTheSameRowWritesNothingAndFailsNothing
 	}
 }
 
-// A Category that already has ANY row in the Period is not carried again, whatever
-// day the row is dated: the copy writes nothing next to a version a writer dated
-// Today.
+// A Category that already has ANY row in the Period is not carried again, an
+// amount or "none" (a NULL row): the copy writes nothing over it.
 func TestTheCopyWritesNothingForACategoryThatAlreadyHasARowInThePeriod(t *testing.T) {
-	f := newFixture(t)
-	householdID, ctx := f.member(t, "Home", "a@example.com")
-	f.setClock(t, "2026-10-10T10:00:00+07:00")
-	rent := newID(t)
-	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-11', '2026-11-20', $2, 9)`, householdID, rent)
+	for _, tc := range []struct {
+		name string
+		row  any
+		want string
+	}{
+		{"an amount", "9", "9.0000"},
+		{"none", nil, "<nil>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			householdID, ctx := f.member(t, "Home", "a@example.com")
+			f.setClock(t, "2026-10-10T10:00:00+07:00")
+			rent := newID(t)
+			assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
+			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, $3)`, householdID, rent, tc.row)
 
-	n, err := f.tdb.Queries.CopyAllocationsForward(context.Background(), db.CopyAllocationsForwardParams{
-		HouseholdID: householdID,
-		YearMonth:   "2026-11",
-		EffectiveOn: pgtype.Date{Time: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), Valid: true},
-		Source:      "2026-10",
-	})
-	if err != nil || n != 0 {
-		t.Errorf("copy = %d rows, %v; want 0 rows and no error", n, err)
-	}
-	if got := f.count(t, "allocations"); got != 2 {
-		t.Errorf("allocations = %d, want the October row and the November one", got)
+			n, err := f.tdb.Queries.CopyAllocationsForward(context.Background(), db.CopyAllocationsForwardParams{
+				HouseholdID: householdID,
+				YearMonth:   "2026-11",
+				Source:      "2026-10",
+			})
+			if err != nil || n != 0 {
+				t.Errorf("copy = %d rows, %v; want 0 rows and no error", n, err)
+			}
+			if got := f.count(t, "allocations"); got != 2 {
+				t.Errorf("allocations = %d, want the October row and the November one", got)
+			}
+			var got *string
+			if err := f.tdb.Pool.QueryRow(context.Background(),
+				`SELECT allocation::text FROM allocations WHERE household_id = $1 AND year_month = '2026-11' AND category_id = $2`,
+				householdID, rent).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			gotText := "<nil>"
+			if got != nil {
+				gotText = *got
+			}
+			if gotText != tc.want {
+				t.Errorf("November's row = %s, want %s, untouched", gotText, tc.want)
+			}
+		})
 	}
 }
 
@@ -1063,9 +1089,9 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 		{"the Household lookup", breakingBeginner{failOn: "FROM households"}, false},
 		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}, false},
 		{"the Period's source choice", breakingBeginner{failOn: "FROM budgets b"}, false},
-		{"the Period's copy", breakingBeginner{failOn: "FROM allocations s"}, false},
+		{"the Period's copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}, false},
 		{"the Category's source choice", breakingBeginner{failOn: "x.category_id = $"}, true},
-		{"the Category's copy", breakingBeginner{failOn: "FROM allocations s"}, true},
+		{"the Category's copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}, true},
 		{"commit", breakingBeginner{failCommit: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1076,7 +1102,7 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 			rent := newID(t)
 			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ($1, $2, 'Secret Rent Name', 'commitment', now())`, rent, householdID)
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-10', '2026-10-01', $2, 424242)`, householdID, rent)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 424242)`, householdID, rent)
 			if tc.materialised {
 				f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
 			}
@@ -1454,7 +1480,7 @@ func TestAnAllocationWriteRacingADeleteIsRefusedOrNotCopied(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("materialise: %v", err)
 		}
-		if v := f.allocations(t); v != "2026-11 2026-11-14 Food 1000.0000; 2026-11 2026-11-14 Rent 3000000.0000; 2026-12 2026-12-01 Food 1000.0000" {
+		if v := f.allocations(t); v != "2026-11 Food 1000.0000; 2026-11 Rent 3000000.0000; 2026-12 Food 1000.0000" {
 			t.Errorf("allocations = %q: December must carry Food and not the Category being deleted", v)
 		}
 	})
@@ -1487,7 +1513,7 @@ func TestAnAllocationWriteRacingADeleteIsRefusedOrNotCopied(t *testing.T) {
 		if !is || bad.Code != api.VALIDATION || fmt.Sprint(*bad.Args) != "map[field:category_id rule:invalid]" {
 			t.Errorf("UpdateBudget = %#v, want 400 VALIDATION {category_id, invalid}", resp)
 		}
-		if got := f.allocations(t); got != "2026-11 2026-11-14 Rent 3000000.0000" {
+		if got := f.allocations(t); got != "2026-11 Rent 3000000.0000" {
 			t.Errorf("allocations = %q, want only the original", got)
 		}
 	})

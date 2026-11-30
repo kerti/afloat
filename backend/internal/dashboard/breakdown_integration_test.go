@@ -16,16 +16,20 @@ import (
 // D7 through the real statements, on the 14th of November 2026 (the fixture's
 // clock). The rows are written as the lists answer them.
 
-func (f fixture) monthlyBudget(t *testing.T, householdID pgtype.UUID, effectiveOn, amount string) {
+// monthlyBudget and allocate write the Period's one row, as an edit does: a
+// second call for the same Household (and Category) overwrites the first.
+func (f fixture) monthlyBudget(t *testing.T, householdID pgtype.UUID, amount string) {
 	t.Helper()
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11') ON CONFLICT DO NOTHING`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets VALUES ($1, '2026-11', $2::date, $3::numeric)`, householdID, effectiveOn, amount)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', $2::numeric)
+		ON CONFLICT (household_id, year_month) DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget`, householdID, amount)
 }
 
-func (f fixture) allocate(t *testing.T, householdID, category pgtype.UUID, effectiveOn, amount string) {
+func (f fixture) allocate(t *testing.T, householdID, category pgtype.UUID, amount string) {
 	t.Helper()
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-11', $2::date, $3, $4::numeric)`,
-		householdID, effectiveOn, category, amount)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, $3::numeric)
+		ON CONFLICT (household_id, year_month, category_id) DO UPDATE SET allocation = EXCLUDED.allocation`,
+		householdID, category, amount)
 }
 
 // categoryAs and pocketAs insert a row under an id the test chose, so a tie is
@@ -114,7 +118,7 @@ func TestWithAMonthlyBudgetAndNothingSpentNorAllocatedNeitherListIsOnTheWire(t *
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
 	f.tdb.CreateCategory(t, hh, "Food", "daily") // a Category with neither spend nor allocation has no row
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 
 	got := f.get(ctx, t)
 
@@ -144,13 +148,11 @@ func TestTheBreakdownsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, snacks)
 	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, oldCard)
 
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
-	f.allocate(t, hh, food, "2026-11-01", "1000000")
-	f.allocate(t, hh, food, "2026-11-20", "9000000") // dated after Today, written before the next
-	f.allocate(t, hh, food, "2026-11-10", "1500000") // the last write: in force, whatever its date
-	f.allocate(t, hh, gym, "2026-11-12", "200000")   // an allocation and no spending
-	f.allocate(t, hh, rent, "2026-11-01", "2000000") // a Commitment is never in categories
-	f.allocate(t, hh, gone, "2026-11-01", "777000")
+	f.monthlyBudget(t, hh, "6000000")
+	f.allocate(t, hh, food, "1500000")
+	f.allocate(t, hh, gym, "200000")   // an allocation and no spending
+	f.allocate(t, hh, rent, "2000000") // a Commitment is never in categories
+	f.allocate(t, hh, gone, "777000")
 	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone) // deleted: its allocation is in no row
 
 	f.expense(t, hh, wallet, food, "2026-11-13", "30000")
@@ -169,14 +171,14 @@ func TestTheBreakdownsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 	// Another Household with the same names, an allocation and bigger numbers.
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
 	oFood := f.tdb.CreateCategory(t, other, "Food", "daily")
-	f.monthlyBudget(t, other, "2026-11-01", "60000000")
-	f.allocate(t, other, oFood, "2026-11-01", "99999999")
+	f.monthlyBudget(t, other, "60000000")
+	f.allocate(t, other, oFood, "99999999")
 	f.expense(t, other, oWallet, oFood, "2026-11-13", "99999")
 	f.expense(t, other, oWallet, pgtype.UUID{}, "2026-11-13", "99999")
 
 	got := f.get(ctx, t)
 
-	// Food: 30000 + 15000 - 5000 = 40000, of 1.500.000 (the last write, not the greatest effective_on).
+	// Food: 30000 + 15000 - 5000 = 40000, of 1.500.000.
 	// Uncategorised: 25000. Snacks: 4000, inactive. Gym: nothing spent, 200.000 allocated.
 	wantCategories := "Food 40000.0000/1500000.0000 | (none) 25000.0000 | Snacks 4000.0000! | Gym 0.0000/200000.0000"
 	if g := categoryRows(got); g != wantCategories {
@@ -215,7 +217,7 @@ func TestEqualSpendIsOrderedByIdAscendingAndTheUncategorisedRowFollowsItsTies(t 
 	c3 := f.categoryAs(t, hh, "01900000-0000-7000-8000-0000000000c3", "C three", "daily")
 	c1 := f.categoryAs(t, hh, "01900000-0000-7000-8000-0000000000c1", "C one", "daily")
 	c2 := f.categoryAs(t, hh, "01900000-0000-7000-8000-0000000000c2", "C two", "daily")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 	for _, p := range []pgtype.UUID{p3, p1, p2} {
 		f.expense(t, hh, p, pgtype.UUID{}, "2026-11-05", "100")
 	}
@@ -245,7 +247,7 @@ func TestTheUncategorisedRowFollowsTheCategoriesItTiesWith(t *testing.T) {
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	c1 := f.categoryAs(t, hh, "01900000-0000-7000-8000-0000000000c1", "C one", "daily")
 	c2 := f.categoryAs(t, hh, "01900000-0000-7000-8000-0000000000c2", "C two", "daily")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 	f.expense(t, hh, wallet, c2, "2026-11-06", "100")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-06", "100")
 	f.expense(t, hh, wallet, c1, "2026-11-06", "100")
@@ -257,16 +259,14 @@ func TestTheUncategorisedRowFollowsTheCategoriesItTiesWith(t *testing.T) {
 
 // Today decides what counts: the same rows, read a day earlier, leave the
 // Expense of the 14th out of both lists. The allocation is the Budget in force,
-// its latest value, whichever day is read: the one dated the 14th is in force on
-// the 13th too.
+// whichever day is read: it is in force on the 13th too.
 func TestTheBreakdownsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	food := f.tdb.CreateCategory(t, hh, "Food", "daily")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
-	f.allocate(t, hh, food, "2026-11-01", "100000")
-	f.allocate(t, hh, food, "2026-11-14", "200000")
+	f.monthlyBudget(t, hh, "3000000")
+	f.allocate(t, hh, food, "200000")
 	f.expense(t, hh, wallet, food, "2026-11-13", "10")
 	f.expense(t, hh, wallet, food, "2026-11-14", "5")
 
@@ -290,10 +290,10 @@ func TestAnotherHouseholdsCategoriesAndAllocationsAreInNoRowOfThisOne(t *testing
 	hh, ctx := f.member(t, "Mine", "a@example.com")
 	other, _ := f.member(t, "Theirs", "b@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
-	f.monthlyBudget(t, other, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
+	f.monthlyBudget(t, other, "3000000")
 	theirs := f.tdb.CreateCategory(t, other, "Theirs only", "daily")
-	f.allocate(t, other, theirs, "2026-11-01", "123456")
+	f.allocate(t, other, theirs, "123456")
 
 	got := f.get(ctx, t)
 
@@ -315,8 +315,8 @@ func TestACategoryRenamedBetweenTheStatementsIsInTheBreakdownAsItWas(t *testing.
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
 	gym := f.tdb.CreateCategory(t, hh, "Gym", "daily")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
-	f.allocate(t, hh, gym, "2026-11-01", "200000")
+	f.monthlyBudget(t, hh, "3000000")
+	f.allocate(t, hh, gym, "200000")
 
 	before := categoryRows(f.get(ctx, t))
 	if before != "Gym 0.0000/200000.0000" {
@@ -345,7 +345,7 @@ func TestAnExpenseCommittedBetweenTheStatementsIsInNeitherListOfTheAnswer(t *tes
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	food := f.tdb.CreateCategory(t, hh, "Food", "daily")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 	f.expense(t, hh, wallet, food, "2026-11-05", "1000")
 
 	before := f.answerOf(ctx, t)

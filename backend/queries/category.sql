@@ -69,9 +69,9 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id)
 FOR UPDATE;
 
 -- The in-use guard (#130 C8, R9): does the Category hold an allocation, a
--- non-null amount, in any Budget Period but the current one? Any row counts, not
--- only the latest of a Period: a Category an earlier Period held an amount for
--- is part of that Period's record, even if a later version cleared it. Run
+-- non-null amount, in any Budget Period but the current one? Any Period's
+-- amount counts: a Category an earlier Period holds an amount for is part of that
+-- Period's record. Run
 -- after LockCategory, in the same transaction, and never inside the UPDATE.
 -- name: CategoryHeldElsewhere :one
 SELECT EXISTS (

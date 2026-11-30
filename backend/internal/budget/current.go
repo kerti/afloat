@@ -14,11 +14,9 @@ import (
 )
 
 // Current is the Budget in force for a Budget Period: the Monthly Budget and
-// the allocations at their latest values, the last write of each, never the
-// one with the greatest effective_on and never read as of a day (CONTEXT.md
+// the allocations as they stand, never read as of a day (CONTEXT.md
 // §Mid-period Budget changes). An edit anywhere in a Period therefore redraws
-// the whole Period's figures. The older rows are the account of the edits and
-// are read by nothing here.
+// the whole Period's figures.
 type Current struct {
 	HasMonthlyBudget bool
 	MonthlyBudget    decimal.Decimal

@@ -12,7 +12,6 @@ import (
 type Allocation struct {
 	HouseholdID pgtype.UUID
 	YearMonth   string
-	EffectiveOn pgtype.Date
 	CategoryID  pgtype.UUID
 	Allocation  decimal.NullDecimal
 	UpdatedAt   pgtype.Timestamptz
@@ -94,7 +93,6 @@ type LoginAttempt struct {
 type MonthlyBudget struct {
 	HouseholdID   pgtype.UUID
 	YearMonth     string
-	EffectiveOn   pgtype.Date
 	MonthlyBudget decimal.Decimal
 	UpdatedAt     pgtype.Timestamptz
 }

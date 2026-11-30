@@ -78,7 +78,7 @@ func DefaultParameters() Parameters {
 // Inputs are the daily-bucket aggregates for one read (CONTEXT.md §Symbols:
 // P, D, e, S_settled, S_today, S_future). Every money field is DECIMAL(20,4).
 type Inputs struct {
-	DailyPool    decimal.Decimal // P: the Daily Pool in force, the Budget's latest value
+	DailyPool    decimal.Decimal // P: the Daily Pool in force, the Period's one Budget
 	PeriodDays   int             // D: Total Period Days
 	DaysElapsed  int             // e: settled days, strictly before Today
 	SettledSpend decimal.Decimal // S_settled: occurred_on strictly before Today

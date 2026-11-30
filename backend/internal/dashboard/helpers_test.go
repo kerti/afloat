@@ -176,8 +176,8 @@ func (f fixture) periodRows(t *testing.T, householdID pgtype.UUID) string {
 	t.Helper()
 	return f.scan(t, `
 		SELECT (SELECT coalesce(string_agg(to_jsonb(b)::text, ';' ORDER BY year_month), '') FROM budgets b WHERE household_id = $1) || '|' ||
-		       (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY year_month, effective_on), '') FROM monthly_budgets m WHERE household_id = $1) || '|' ||
-		       (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY year_month, effective_on, category_id), '') FROM allocations a WHERE household_id = $1)`,
+		       (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY year_month), '') FROM monthly_budgets m WHERE household_id = $1) || '|' ||
+		       (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = $1)`,
 		householdID)
 }
 
@@ -216,16 +216,12 @@ type fixtureHousehold struct {
 	} `json:"expenses"`
 	MonthlyBudgets []struct {
 		YearMonth     string `json:"year_month"`
-		EffectiveOn   string `json:"effective_on"`
-		UpdatedAt     string `json:"updated_at"`
 		MonthlyBudget string `json:"monthly_budget"`
 	} `json:"monthly_budgets"`
 	Allocations []struct {
-		YearMonth   string `json:"year_month"`
-		EffectiveOn string `json:"effective_on"`
-		UpdatedAt   string `json:"updated_at"`
-		Category    string `json:"category"`
-		Allocation  string `json:"allocation"`
+		YearMonth  string `json:"year_month"`
+		Category   string `json:"category"`
+		Allocation string `json:"allocation"`
 	} `json:"allocations"`
 	Reads []fixtureRead `json:"reads"`
 }
@@ -342,19 +338,13 @@ func (f fixture) seed(t *testing.T, file fixtureFile) []seeded {
 		}
 		for _, m := range h.MonthlyBudgets {
 			mark(m.YearMonth)
-			if m.UpdatedAt == "" {
-				t.Fatalf("fixture Household %q: a monthly_budgets row has no updated_at: the Budget in force is the last write, so the file says when", h.Name)
-			}
-			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, $2, $3::date, $4::numeric, $5::timestamptz)`,
-				householdID, m.YearMonth, m.EffectiveOn, m.MonthlyBudget, m.UpdatedAt)
+			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, $3::numeric)`,
+				householdID, m.YearMonth, m.MonthlyBudget)
 		}
 		for _, a := range h.Allocations {
 			mark(a.YearMonth)
-			if a.UpdatedAt == "" {
-				t.Fatalf("fixture Household %q: an allocations row has no updated_at: the Budget in force is the last write, so the file says when", h.Name)
-			}
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, $2, $3::date, $4, $5::numeric, $6::timestamptz)`,
-				householdID, a.YearMonth, a.EffectiveOn, categories[a.Category], a.Allocation, a.UpdatedAt)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, $2, $3, $4::numeric)`,
+				householdID, a.YearMonth, categories[a.Category], a.Allocation)
 		}
 		for _, e := range h.Expenses {
 			var category any

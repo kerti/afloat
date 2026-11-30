@@ -23,9 +23,9 @@ type Querier interface {
 	// Served by (household_id, category_id) WHERE category_id IS NOT NULL.
 	CategoryHasExpenses(ctx context.Context, arg CategoryHasExpensesParams) (bool, error)
 	// The in-use guard (#130 C8, R9): does the Category hold an allocation, a
-	// non-null amount, in any Budget Period but the current one? Any row counts, not
-	// only the latest of a Period: a Category an earlier Period held an amount for
-	// is part of that Period's record, even if a later version cleared it. Run
+	// non-null amount, in any Budget Period but the current one? Any Period's
+	// amount counts: a Category an earlier Period holds an amount for is part of that
+	// Period's record. Run
 	// after LockCategory, in the same transaction, and never inside the UPDATE.
 	CategoryHeldElsewhere(ctx context.Context, arg CategoryHeldElsewhereParams) (bool, error)
 	// The commit's claim. Run inside the founding transaction: a second concurrent
@@ -33,9 +33,9 @@ type Querier interface {
 	// commits, then finds it gone and gets no row, so only one of them can found.
 	ClaimOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)
 	ClearLoginAttempts(ctx context.Context, keys []string) error
-	// Carries every allocation's latest state (the last write, as everywhere) from
-	// the source into the Period being materialised, dated the Period's first day: only the non-null ones (a Category
-	// whose latest row is "none" has nothing to carry), and only Categories that
+	// Carries every allocation from the source into the Period being materialised,
+	// as it stands: only the non-null ones (a Category whose allocation is "none" has
+	// nothing to carry), and only Categories that
 	// are not deleted, inactive ones included, so deactivating changes no figure
 	// (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
 	// FOR UPDATE on the row) and this copy cannot both succeed against one Category.
@@ -43,23 +43,21 @@ type Querier interface {
 	// With a category_id it carries that Category alone, which is what a restore does
 	// (the source then comes from CopySource with the same category_id): the same
 	// rule, so there is one place that decides what a Period starts with. A Category
-	// that already has ANY row in the Period is left alone (nothing to carry: it was
+	// that already has a row in the Period is left alone (nothing to carry: it was
 	// deleted and restored within the Period, or the copy already took it), and ON
 	// CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
-	// the same first-day row, so the second writes nothing and fails nothing.
+	// the same row, so the second writes nothing and fails nothing.
 	CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error)
-	// Carries the Monthly Budget's latest value from the source into the Period
-	// being materialised, dated the Period's first day (PRD S12). Nothing when the
-	// source holds none. "Latest" is the last write (updated_at), never the greatest
-	// effective_on, as everywhere (CONTEXT.md §Mid-period Budget changes).
+	// Carries the Monthly Budget from the source into the Period being materialised,
+	// as it stands (PRD S12). Nothing when the source holds none.
 	CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error)
 	// Where a Period being materialised copies from (PRD S12): the nearest EARLIER
 	// Period that holds a Monthly Budget or an allocation, else the nearest LATER
 	// one (reachable only after a period_start_day change re-labelled Today, #130
 	// C3), else no row (the HAVING: an aggregate would otherwise answer one NULL),
 	// which is the Household's first Period. A marker alone is
-	// not a source, and a Period whose allocations were all cleared still is (its
-	// latest state is "none"). The target is never its own source: the comparisons
+	// not a source, and a Period whose allocations were all cleared still is (each
+	// is "none"). The target is never its own source: the comparisons
 	// are strict, and the marker was just created in this transaction.
 	//
 	// With a category_id the question is the same for ONE Category (a restore carrying
@@ -108,18 +106,12 @@ type Querier interface {
 	CreatePocket(ctx context.Context, arg CreatePocketParams) (Pocket, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
-	// The allocations in force, for the Categories that are live, active or
-	// inactive, non-null only (a Category with none is absent). The Budget in force
-	// is always its latest value (CONTEXT.md §Mid-period Budget changes): per
-	// Category, the last write (updated_at), with effective_on only breaking a tie.
-	// The older rows are the account of the edits and are read by nothing here.
-	// bucket rides along because the figures sum by it. The order follows the
-	// Category list's, so the wire is stable.
+	// The Period's allocations, for the Categories that are live, active or
+	// inactive, non-null only (a Category with none is absent). bucket rides along
+	// because the figures sum by it. The order follows the Category list's, so the
+	// wire is stable.
 	CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error)
-	// The Period's Monthly Budget in force: its latest value, the last write
-	// (updated_at), with effective_on only breaking a tie. No row means the Period
-	// has no Monthly Budget yet. The other rows are the account of the edits, kept,
-	// and read by no figure.
+	// The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error)
 	DeleteExpiredOnboardingHandshakes(ctx context.Context) error
 	DeleteExpiredSessions(ctx context.Context) error
@@ -552,16 +544,14 @@ type Querier interface {
 	// only) is the race-free answer to "is it taken": a violation is EMAIL_TAKEN,
 	// and there is no lookup beforehand for it to race (BOOTSTRAP.md §5.1.1).
 	UpdateUserEmail(ctx context.Context, arg UpdateUserEmailParams) (User, error)
-	// One statement per field, keyed by the version's date and Category, so two
-	// writers of different Categories both land and a second change on the same
-	// Period Day overwrites the first. effective_on is the writer's Today. The
+	// One statement per field, keyed by Period and Category, so two writers of
+	// different Categories both land and a second change overwrites the first. The
 	// Category must be the Household's own and live, checked and share-locked in the
 	// same statement: zero rows means it is not.
 	UpsertAllocation(ctx context.Context, arg UpsertAllocationParams) (int64, error)
 	UpsertCredential(ctx context.Context, arg UpsertCredentialParams) error
-	// One statement per field, keyed by the version's date, so two writers of
-	// different fields both land (BOOTSTRAP.md §4) and a second change on the same
-	// Period Day overwrites the first. effective_on is the writer's Today.
+	// One statement per field, keyed by the Period, so two writers of different
+	// fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
 	UpsertMonthlyBudget(ctx context.Context, arg UpsertMonthlyBudgetParams) error
 }
 

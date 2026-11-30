@@ -46,7 +46,7 @@ type Breakdown struct {
 
 // FoldBreakdown works the two lists out of PeriodSpend's rows, the Household's
 // live Categories (the names of an allocation with no spending) and the
-// allocations in force (the latest of each). It reads no statement of its own: the Expenses
+// allocations in force. It reads no statement of its own: the Expenses
 // are the ones the trajectory folded, so the breakdowns and the hero cannot
 // disagree about one of them.
 //

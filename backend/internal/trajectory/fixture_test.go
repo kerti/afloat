@@ -126,7 +126,7 @@ func parametersFor(t *testing.T, fx fixture, row figureRow) trajectory.Parameter
 }
 
 // inputsFor builds Calculate's inputs the way the dashboard does: the Daily
-// Pool in force, which is the Budget's latest value, and nothing about when it
+// Pool in force, which is the Period's one Budget, and nothing about when it
 // changed.
 func inputsFor(t *testing.T, fx fixture, row figureRow) trajectory.Inputs {
 	t.Helper()

@@ -129,8 +129,8 @@ func TestDeleteACategoryHeldInAnotherPeriodIs409ThroughTheRouter(t *testing.T) {
 	f.createRent(t)
 	for _, q := range []string{
 		`INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`,
-		`INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation)
-		 VALUES ($1, '2026-10', '2026-10-01', $2, 2900000)`,
+		`INSERT INTO allocations (household_id, year_month, category_id, allocation)
+		 VALUES ($1, '2026-10', $2, 2900000)`,
 	} {
 		args := []any{f.householdID}
 		if strings.Contains(q, "$2") {
@@ -163,7 +163,7 @@ func (f budgetFixture) allocationRows(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY a.year_month, a.effective_on), '') FROM allocations a`).Scan(&s); err != nil {
+		`SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY a.year_month, a.category_id), '') FROM allocations a`).Scan(&s); err != nil {
 		t.Fatalf("read allocations: %v", err)
 	}
 	return s

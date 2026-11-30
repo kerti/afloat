@@ -30,8 +30,8 @@ RETURNING year_month;
 -- one (reachable only after a period_start_day change re-labelled Today, #130
 -- C3), else no row (the HAVING: an aggregate would otherwise answer one NULL),
 -- which is the Household's first Period. A marker alone is
--- not a source, and a Period whose allocations were all cleared still is (its
--- latest state is "none"). The target is never its own source: the comparisons
+-- not a source, and a Period whose allocations were all cleared still is (each
+-- is "none"). The target is never its own source: the comparisons
 -- are strict, and the marker was just created in this transaction.
 --
 -- With a category_id the question is the same for ONE Category (a restore carrying
@@ -57,21 +57,17 @@ WHERE b.household_id = sqlc.arg(household_id) AND b.year_month <> sqlc.arg(year_
       END
 HAVING count(*) > 0;
 
--- Carries the Monthly Budget's latest value from the source into the Period
--- being materialised, dated the Period's first day (PRD S12). Nothing when the
--- source holds none. "Latest" is the last write (updated_at), never the greatest
--- effective_on, as everywhere (CONTEXT.md §Mid-period Budget changes).
+-- Carries the Monthly Budget from the source into the Period being materialised,
+-- as it stands (PRD S12). Nothing when the source holds none.
 -- name: CopyMonthlyBudgetForward :execrows
-INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget)
-SELECT m.household_id, sqlc.arg(year_month), sqlc.arg(effective_on), m.monthly_budget
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
+SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget
 FROM monthly_budgets m
-WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source)
-ORDER BY m.updated_at DESC, m.effective_on DESC
-LIMIT 1;
+WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source);
 
--- Carries every allocation's latest state (the last write, as everywhere) from
--- the source into the Period being materialised, dated the Period's first day: only the non-null ones (a Category
--- whose latest row is "none" has nothing to carry), and only Categories that
+-- Carries every allocation from the source into the Period being materialised,
+-- as it stands: only the non-null ones (a Category whose allocation is "none" has
+-- nothing to carry), and only Categories that
 -- are not deleted, inactive ones included, so deactivating changes no figure
 -- (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
 -- FOR UPDATE on the row) and this copy cannot both succeed against one Category.
@@ -79,72 +75,58 @@ LIMIT 1;
 -- With a category_id it carries that Category alone, which is what a restore does
 -- (the source then comes from CopySource with the same category_id): the same
 -- rule, so there is one place that decides what a Period starts with. A Category
--- that already has ANY row in the Period is left alone (nothing to carry: it was
+-- that already has a row in the Period is left alone (nothing to carry: it was
 -- deleted and restored within the Period, or the copy already took it), and ON
 -- CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
--- the same first-day row, so the second writes nothing and fails nothing.
+-- the same row, so the second writes nothing and fails nothing.
 -- name: CopyAllocationsForward :execrows
-INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation)
-SELECT c.household_id, sqlc.arg(year_month), sqlc.arg(effective_on), c.id, a.allocation
-FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
-      FROM allocations s
-      WHERE s.household_id = sqlc.arg(household_id) AND s.year_month = sqlc.arg(source)
-      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
+INSERT INTO allocations (household_id, year_month, category_id, allocation)
+SELECT c.household_id, sqlc.arg(year_month), c.id, a.allocation
+FROM allocations a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
-WHERE a.allocation IS NOT NULL
+WHERE a.household_id = sqlc.arg(household_id) AND a.year_month = sqlc.arg(source)
+  AND a.allocation IS NOT NULL
   AND (sqlc.narg(category_id)::uuid IS NULL OR c.id = sqlc.narg(category_id)::uuid)
   AND NOT EXISTS (SELECT 1 FROM allocations e
                   WHERE e.household_id = c.household_id AND e.year_month = sqlc.arg(year_month) AND e.category_id = c.id)
 FOR SHARE OF c
-ON CONFLICT (household_id, year_month, effective_on, category_id) DO NOTHING;
+ON CONFLICT (household_id, year_month, category_id) DO NOTHING;
 
--- The allocations in force, for the Categories that are live, active or
--- inactive, non-null only (a Category with none is absent). The Budget in force
--- is always its latest value (CONTEXT.md §Mid-period Budget changes): per
--- Category, the last write (updated_at), with effective_on only breaking a tie.
--- The older rows are the account of the edits and are read by nothing here.
--- bucket rides along because the figures sum by it. The order follows the
--- Category list's, so the wire is stable.
+-- The Period's allocations, for the Categories that are live, active or
+-- inactive, non-null only (a Category with none is absent). bucket rides along
+-- because the figures sum by it. The order follows the Category list's, so the
+-- wire is stable.
 -- name: CurrentAllocations :many
 SELECT c.id AS category_id, c.bucket, a.allocation
-FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
-      FROM allocations s
-      WHERE s.household_id = sqlc.arg(household_id) AND s.year_month = sqlc.arg(year_month)
-      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
+FROM allocations a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
-WHERE a.allocation IS NOT NULL
+WHERE a.household_id = sqlc.arg(household_id) AND a.year_month = sqlc.arg(year_month)
+  AND a.allocation IS NOT NULL
 ORDER BY c.created_at, c.id;
 
--- One statement per field, keyed by the version's date and Category, so two
--- writers of different Categories both land and a second change on the same
--- Period Day overwrites the first. effective_on is the writer's Today. The
+-- One statement per field, keyed by Period and Category, so two writers of
+-- different Categories both land and a second change overwrites the first. The
 -- Category must be the Household's own and live, checked and share-locked in the
 -- same statement: zero rows means it is not.
 -- name: UpsertAllocation :execrows
-INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation)
-SELECT c.household_id, sqlc.arg(year_month), sqlc.arg(effective_on), c.id, sqlc.narg(allocation)
+INSERT INTO allocations (household_id, year_month, category_id, allocation)
+SELECT c.household_id, sqlc.arg(year_month), c.id, sqlc.narg(allocation)
 FROM categories c
 WHERE c.id = sqlc.arg(category_id) AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 FOR SHARE OF c
-ON CONFLICT (household_id, year_month, effective_on, category_id)
+ON CONFLICT (household_id, year_month, category_id)
 DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = now();
 
--- The Period's Monthly Budget in force: its latest value, the last write
--- (updated_at), with effective_on only breaking a tie. No row means the Period
--- has no Monthly Budget yet. The other rows are the account of the edits, kept,
--- and read by no figure.
+-- The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 -- name: CurrentMonthlyBudget :one
 SELECT monthly_budget
 FROM monthly_budgets
-WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
-ORDER BY updated_at DESC, effective_on DESC
-LIMIT 1;
+WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month);
 
--- One statement per field, keyed by the version's date, so two writers of
--- different fields both land (BOOTSTRAP.md §4) and a second change on the same
--- Period Day overwrites the first. effective_on is the writer's Today.
+-- One statement per field, keyed by the Period, so two writers of different
+-- fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
 -- name: UpsertMonthlyBudget :exec
-INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget)
-VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(effective_on), sqlc.arg(monthly_budget))
-ON CONFLICT (household_id, year_month, effective_on)
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
+VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget))
+ON CONFLICT (household_id, year_month)
 DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = now();

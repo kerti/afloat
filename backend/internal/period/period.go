@@ -15,7 +15,7 @@ import (
 )
 
 // Date is a calendar date with no time of day and no zone: a Period Day, a
-// Period's first or last day, an effective_on. A bare time.Time would carry a
+// Period's first or last day. A bare time.Time would carry a
 // zone that means nothing here and compare unequal for the same day.
 type Date struct {
 	Year  int

@@ -131,10 +131,9 @@ func TestPeriodSpendWindowIsInclusiveAndSkipsTheDeleted(t *testing.T) {
 	}
 }
 
-// The Budget in force is its latest value: the Monthly Budget row with the latest
-// updated_at, not the one with the greatest effective_on, with effective_on only
-// breaking a tie; of this Household's Period alone; and none before any row.
-func TestCurrentMonthlyBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.T) {
+// The Budget in force is the Period's one Monthly Budget row, of this Household's
+// Period alone; and none before any row.
+func TestCurrentMonthlyBudgetIsThePeriodsOwnRow(t *testing.T) {
 	f := newFixture(t)
 	mine, _ := f.member(t, "Mine", "a@example.com")
 	theirs, _ := f.member(t, "Theirs", "b@example.com")
@@ -143,29 +142,19 @@ func TestCurrentMonthlyBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
 		}
 	}
-	ins := func(h pgtype.UUID, ym, day, amount, writtenAt string) {
-		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, $2, $3::date, $4::numeric, $5::timestamptz)`,
-			h, ym, day, amount, writtenAt)
+	ins := func(h pgtype.UUID, ym, amount string) {
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, $3::numeric)`, h, ym, amount)
 	}
-	ins(mine, "2026-11", "2026-11-01", "6000000", "2026-11-01T09:00:00+07:00")
-	ins(mine, "2026-11", "2026-11-28", "9999999", "2026-11-05T09:00:00+07:00") // the greatest effective_on, written early
-	ins(mine, "2026-11", "2026-11-11", "7500000", "2026-11-11T09:00:00+07:00") // the last write
-	ins(mine, "2026-10", "2026-10-31", "1", "2026-10-31T09:00:00+07:00")       // another Period
-	ins(theirs, "2026-11", "2026-11-30", "2", "2026-11-30T09:00:00+07:00")     // another Household
+	ins(mine, "2026-11", "7500000")
+	ins(mine, "2026-10", "1")   // another Period
+	ins(theirs, "2026-11", "2") // another Household
 
 	got, err := f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-11"})
 	if err != nil {
 		t.Fatalf("CurrentMonthlyBudget: %v", err)
 	}
 	if got.StringFixed(0) != "7500000" {
-		t.Errorf("the Monthly Budget in force = %s, want 7500000: the last write, not the greatest effective_on", got)
-	}
-
-	// The same instant on two days: effective_on breaks the tie.
-	ins(mine, "2026-10", "2026-10-30", "3", "2026-10-31T09:00:00+07:00")
-	got, err = f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-10"})
-	if err != nil || got.StringFixed(0) != "1" {
-		t.Errorf("the tie = %s, %v, want 1: the greater effective_on", got, err)
+		t.Errorf("the Monthly Budget in force = %s, want 7500000: this Household's, this Period's", got)
 	}
 
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, mine)
@@ -174,10 +163,10 @@ func TestCurrentMonthlyBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.
 	}
 }
 
-// Likewise for each Category's allocation: its last write, "none" included
-// (a null latest row leaves the Category out), a deleted Category left out, and
+// Likewise for each Category's allocation: its row in the Period, "none"
+// included (a null row leaves the Category out), a deleted Category left out, and
 // this Household's Period alone.
-func TestCurrentAllocationsAreEachCategorysLastWrite(t *testing.T) {
+func TestCurrentAllocationsAreEachCategorysRowInThePeriod(t *testing.T) {
 	f := newFixture(t)
 	mine, _ := f.member(t, "Mine", "a@example.com")
 	theirs, _ := f.member(t, "Theirs", "b@example.com")
@@ -189,19 +178,15 @@ func TestCurrentAllocationsAreEachCategorysLastWrite(t *testing.T) {
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
 		}
 	}
-	ins := func(h pgtype.UUID, ym, day string, c pgtype.UUID, amount any, writtenAt string) {
-		f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, $2, $3::date, $4, $5::numeric, $6::timestamptz)`,
-			h, ym, day, c, amount, writtenAt)
+	ins := func(h pgtype.UUID, ym string, c pgtype.UUID, amount any) {
+		f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, $2, $3, $4::numeric)`, h, ym, c, amount)
 	}
-	ins(mine, "2026-11", "2026-11-01", rent, "2000000", "2026-11-01T09:00:00+07:00")
-	ins(mine, "2026-11", "2026-11-12", rent, "2500000", "2026-11-12T09:00:00+07:00")
-	ins(mine, "2026-11", "2026-11-20", food, "900000", "2026-11-03T09:00:00+07:00") // dated late, written early
-	ins(mine, "2026-11", "2026-11-04", food, "1500000", "2026-11-04T09:00:00+07:00")
-	ins(mine, "2026-11", "2026-11-02", snacks, "100", "2026-11-02T09:00:00+07:00")
-	ins(mine, "2026-11", "2026-11-09", snacks, nil, "2026-11-09T09:00:00+07:00") // cleared: none
-	ins(mine, "2026-11", "2026-11-02", gone, "7", "2026-11-02T09:00:00+07:00")
-	ins(mine, "2026-10", "2026-10-05", rent, "1", "2026-10-05T09:00:00+07:00")        // another Period
-	ins(theirs, "2026-11", "2026-11-07", theirRent, "5", "2026-11-07T09:00:00+07:00") // another Household
+	ins(mine, "2026-11", rent, "2500000")
+	ins(mine, "2026-11", food, "1500000")
+	ins(mine, "2026-11", snacks, nil) // none
+	ins(mine, "2026-11", gone, "7")
+	ins(mine, "2026-10", rent, "1")        // another Period
+	ins(theirs, "2026-11", theirRent, "5") // another Household
 	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
 
 	rows, err := f.tdb.Queries.CurrentAllocations(context.Background(), db.CurrentAllocationsParams{HouseholdID: mine, YearMonth: "2026-11"})

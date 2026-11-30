@@ -194,27 +194,27 @@ func (f fixture) patchResp(ctx context.Context, t *testing.T, monthly string) ap
 	return resp
 }
 
-// versions is the household's Monthly Budget log, whole rows, ordered.
-func (f fixture) versions(t *testing.T, householdID pgtype.UUID) string {
+// monthlyRows is the household's Monthly Budget rows, whole, ordered.
+func (f fixture) monthlyRows(t *testing.T, householdID pgtype.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(m)::text, E'\n' ORDER BY year_month, effective_on), '')
+		`SELECT coalesce(string_agg(to_jsonb(m)::text, E'\n' ORDER BY year_month), '')
 		 FROM monthly_budgets m WHERE household_id = $1`, householdID).Scan(&s); err != nil {
-		t.Fatalf("read versions: %v", err)
+		t.Fatalf("read monthly budgets: %v", err)
 	}
 	return s
 }
 
-// shape is the log reduced to "year_month effective_on amount", for assertions
+// shape is the rows reduced to "year_month amount", for assertions
 // that care about what, not about every column.
 func (f fixture) shape(t *testing.T, householdID pgtype.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(year_month || ' ' || effective_on || ' ' || monthly_budget, '; ' ORDER BY year_month, effective_on), '')
+		`SELECT coalesce(string_agg(year_month || ' ' || monthly_budget, '; ' ORDER BY year_month), '')
 		 FROM monthly_budgets WHERE household_id = $1`, householdID).Scan(&s); err != nil {
-		t.Fatalf("read versions: %v", err)
+		t.Fatalf("read monthly budgets: %v", err)
 	}
 	return s
 }
@@ -311,21 +311,21 @@ func TestARequestThatFindsThePeriodThereOpensNoWriteTransactionAndWritesNothing(
 	}
 }
 
-func TestTheFirstMonthlyBudgetOnDay14IsDatedDay14AndReadAsInForceFromDay1(t *testing.T) {
+func TestTheFirstMonthlyBudgetIsInForceFromDay1ForEveryMember(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, jakarta := f.member(t, "Home", "a@example.com")
 	// A second member whose zone is a day behind at this instant: their Today
-	// is 13 Nov, before the version's date.
+	// is 13 Nov.
 	losAngeles := f.userInZone(t, householdID, "b@example.com", "America/Los_Angeles")
 
 	got := f.patch(jakarta, t, "9000000")
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "9000000.0000", "9000000.0000", "9000000.0000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-14 9000000.0000" {
-		t.Errorf("monthly_budgets = %q, want one version dated 2026-11-14", v)
+	if v := f.shape(t, householdID); v != "2026-11 9000000.0000" {
+		t.Errorf("monthly_budgets = %q, want the Period's one row", v)
 	}
 
-	// Their Today (13 Nov) is before 14 Nov, the date of the one row: the Budget in
-	// force is its latest value for everyone, not as no Budget.
+	// Their Today (13 Nov) is a day behind the writer's: the Budget in force is
+	// the Period's one row for everyone, not no Budget.
 	got = f.get(losAngeles, t)
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "9000000.0000", "9000000.0000", "9000000.0000")
 }
@@ -337,7 +337,7 @@ func (f fixture) userInZone(t *testing.T, householdID pgtype.UUID, email, zone s
 	return f.ctxOf(t, userID)
 }
 
-func TestASecondChangeTheSameDayOverwritesTheFirst(t *testing.T) {
+func TestASecondChangeOverwritesTheFirst(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 
@@ -346,59 +346,51 @@ func TestASecondChangeTheSameDayOverwritesTheFirst(t *testing.T) {
 	got := f.patch(ctx, t, "9500000")
 
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "9500000.0000", "9500000.0000", "9500000.0000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-14 9500000.0000" {
-		t.Errorf("monthly_budgets = %q, want the one version, overwritten", v)
+	if v := f.shape(t, householdID); v != "2026-11 9500000.0000" {
+		t.Errorf("monthly_budgets = %q, want the one row, overwritten", v)
 	}
 }
 
-// 03:59 and 04:00 are the same calendar day, and different Period Days.
-func TestTheSamePeriodDayIsTheDayThatEndsAt0400NotAtMidnight(t *testing.T) {
+// 03:59 and 04:00 are the same calendar day, and different Period Days: a change
+// at 03:59 on a Period's first day is still the last day of the Period before.
+func TestAChangeAtTheFourAmBoundaryLandsInThePeriodOfThePeriodDayNotTheCalendarDay(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 
-	f.clock.set(t, "2026-11-14T10:00:00+07:00")
-	f.patch(ctx, t, "1000000")
-	// 02:00 on the 15th, Jakarta: still the 14th's Period Day.
-	f.clock.set(t, "2026-11-15T02:00:00+07:00")
+	f.clock.set(t, "2026-12-01T03:59:00+07:00")
 	f.patch(ctx, t, "2000000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-14 2000000.0000" {
-		t.Errorf("after a change at 02:00 the next calendar day = %q, want it to overwrite the 14th", v)
+	if v := f.shape(t, householdID); v != "2026-11 2000000.0000" {
+		t.Errorf("after a change at 03:59 on 1 December = %q, want it in November's Period", v)
 	}
-	// 04:00 sharp is the 15th.
-	f.clock.set(t, "2026-11-15T04:00:00+07:00")
+	f.clock.set(t, "2026-12-01T04:00:00+07:00")
 	f.patch(ctx, t, "3000000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-14 2000000.0000; 2026-11 2026-11-15 3000000.0000" {
-		t.Errorf("after a change at 04:00 = %q, want a new version dated the 15th", v)
+	if v := f.shape(t, householdID); v != "2026-11 2000000.0000; 2026-12 3000000.0000" {
+		t.Errorf("after a change at 04:00 = %q, want December's own row", v)
 	}
 }
 
-// A change on a later day is a new row, kept beside the first as the account of
-// the edits; the Budget in force is the latest, for every member, whatever their
-// own Today: nothing is dated, so nothing before the change keeps the old value.
-func TestAChangeOnALaterDayIsANewRowAndTheWholePeriodReadsItForEveryone(t *testing.T) {
+// A change on a later day overwrites the Period's one row; the Budget in force is
+// that row, for every member, whatever their own Today: nothing is dated, so
+// nothing before the change keeps the old value.
+func TestAChangeOnALaterDayOverwritesTheRowAndTheWholePeriodReadsItForEveryone(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, jakarta := f.member(t, "Home", "a@example.com")
 	losAngeles := f.userInZone(t, householdID, "b@example.com", "America/Los_Angeles")
 
 	f.clock.set(t, "2026-11-01T10:00:00+07:00")
 	f.patch(jakarta, t, "6000000")
-	first := f.versions(t, householdID)
 
 	f.clock.set(t, "2026-11-11T10:00:00+07:00")
 	got := f.patch(jakarta, t, "7500000")
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "7500000.0000", "7500000.0000", "7500000.0000")
 
-	rows := f.versions(t, householdID)
-	if !strings.HasPrefix(rows, first+"\n") {
-		t.Errorf("the first version was rewritten:\nwas  %s\nnow  %s", first, rows)
-	}
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-11 2026-11-11 7500000.0000" {
-		t.Errorf("monthly_budgets = %q", v)
+	if v := f.shape(t, householdID); v != "2026-11 7500000.0000" {
+		t.Errorf("monthly_budgets = %q, want the one row, overwritten", v)
 	}
 
 	// 10:00 on the 11th in Jakarta is 19:00 on the 10th in Los Angeles: their
 	// Today is the 10th, the day before the change, and the Budget they read is
-	// still the latest one, 7.500.000.
+	// still the one row, 7.500.000.
 	got = f.get(losAngeles, t)
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "7500000.0000", "7500000.0000", "7500000.0000")
 }
@@ -417,11 +409,11 @@ func TestAnEmptyPatchMaterialisesAndChangesNothingElse(t *testing.T) {
 	}
 
 	f.patch(ctx, t, "5000000")
-	before := f.versions(t, householdID)
+	before := f.monthlyRows(t, householdID)
 	got = f.patch(ctx, t, "")
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "5000000.0000", "5000000.0000", "5000000.0000")
-	if after := f.versions(t, householdID); after != before {
-		t.Errorf("an empty PATCH changed the log:\n%s\n%s", before, after)
+	if after := f.monthlyRows(t, householdID); after != before {
+		t.Errorf("an empty PATCH changed the rows:\n%s\n%s", before, after)
 	}
 }
 
@@ -453,7 +445,7 @@ func TestEveryAnswerIsAtFourDecimals(t *testing.T) {
 			householdID, _, ctx := f.member(t, "Home", "a@example.com")
 			got := f.patch(ctx, t, in)
 			assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", want, want, want)
-			if v := f.shape(t, householdID); v != "2026-11 2026-11-14 "+want {
+			if v := f.shape(t, householdID); v != "2026-11 "+want {
 				t.Errorf("stored %q, want %s", v, want)
 			}
 			// And the read says the same.
@@ -463,34 +455,34 @@ func TestEveryAnswerIsAtFourDecimals(t *testing.T) {
 	}
 }
 
-func TestANewPeriodCarriesTheLatestMonthlyBudgetForwardDatedItsFirstDay(t *testing.T) {
+func TestANewPeriodCarriesTheMonthlyBudgetForwardAsItStands(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.clock.set(t, "2026-11-01T10:00:00+07:00")
 	f.patch(ctx, t, "6000000")
 	f.clock.set(t, "2026-11-11T10:00:00+07:00")
 	f.patch(ctx, t, "7500000")
-	novBefore := f.versions(t, householdID)
+	novBefore := f.monthlyRows(t, householdID)
 
 	f.clock.set(t, "2026-12-05T10:00:00+07:00")
 	got := f.get(ctx, t)
 
 	assertBudget(t, got, "2026-12", "2026-12-01", "2026-12-31", "7500000.0000", "7500000.0000", "7500000.0000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-11 2026-11-11 7500000.0000; 2026-12 2026-12-01 7500000.0000" {
-		t.Errorf("monthly_budgets = %q: want the latest version copied, dated 2026-12-01", v)
+	if v := f.shape(t, householdID); v != "2026-11 7500000.0000; 2026-12 7500000.0000" {
+		t.Errorf("monthly_budgets = %q: want November's row copied as it stands", v)
 	}
-	if !strings.HasPrefix(f.versions(t, householdID), novBefore+"\n") {
+	if !strings.HasPrefix(f.monthlyRows(t, householdID), novBefore+"\n") {
 		t.Error("the carry-forward rewrote November")
 	}
 
 	// An edit in the new Period does not reach back.
 	f.patch(ctx, t, "8000000")
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-11 2026-11-11 7500000.0000; 2026-12 2026-12-01 7500000.0000; 2026-12 2026-12-05 8000000.0000" {
+	if v := f.shape(t, householdID); v != "2026-11 7500000.0000; 2026-12 8000000.0000" {
 		t.Errorf("monthly_budgets = %q", v)
 	}
 }
 
-func TestACarriedCopyDatedTheFirstDayIsOverwrittenByAChangeThatDay(t *testing.T) {
+func TestACarriedCopyIsOverwrittenByAChange(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.clock.set(t, "2026-11-01T10:00:00+07:00")
@@ -500,8 +492,8 @@ func TestACarriedCopyDatedTheFirstDayIsOverwrittenByAChangeThatDay(t *testing.T)
 	f.get(ctx, t)
 	f.patch(ctx, t, "6500000")
 
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-12 2026-12-01 6500000.0000" {
-		t.Errorf("monthly_budgets = %q: a change on the first day corrects the copy", v)
+	if v := f.shape(t, householdID); v != "2026-11 6000000.0000; 2026-12 6500000.0000" {
+		t.Errorf("monthly_budgets = %q: a change overwrites the copy", v)
 	}
 }
 
@@ -517,7 +509,7 @@ func TestAPeriodNobodyOpenedIsNotMaterialisedAndTheNextOneCopiesFromTheLastThatE
 	if labels := f.markerLabels(t, householdID); labels != "2026-11,2027-02" {
 		t.Errorf("budgets = %q, want only the two Periods that were opened", labels)
 	}
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-14 6000000.0000; 2027-02 2027-02-01 6000000.0000" {
+	if v := f.shape(t, householdID); v != "2026-11 6000000.0000; 2027-02 6000000.0000" {
 		t.Errorf("monthly_budgets = %q", v)
 	}
 }
@@ -547,7 +539,7 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.clock.set(t, "2026-11-10T10:00:00+07:00")
 	f.patch(ctx, t, "6000000")
-	novBefore := f.versions(t, householdID)
+	novBefore := f.monthlyRows(t, householdID)
 
 	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, householdID)
 	got := f.get(ctx, t)
@@ -558,10 +550,10 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	if labels := f.markerLabels(t, householdID); labels != "2026-10,2026-11" {
 		t.Errorf("budgets = %q", labels)
 	}
-	if v := f.shape(t, householdID); v != "2026-10 2026-10-25 6000000.0000; 2026-11 2026-11-10 6000000.0000" {
-		t.Errorf("monthly_budgets = %q: want the copy dated the re-cut Period's first day", v)
+	if v := f.shape(t, householdID); v != "2026-10 6000000.0000; 2026-11 6000000.0000" {
+		t.Errorf("monthly_budgets = %q: want the copy in the re-cut Period", v)
 	}
-	if !strings.HasSuffix(f.versions(t, householdID), novBefore) {
+	if !strings.HasSuffix(f.monthlyRows(t, householdID), novBefore) {
 		t.Error("November's rows changed with period_start_day")
 	}
 
@@ -573,45 +565,12 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "6000000.0000", "6000000.0000", "6000000.0000")
 }
 
-// "Latest" is the last write for the carry-forward too, never the greatest
-// effective_on: October's row dated the 28th was written before the one dated the
-// 5th, so the 5th's Monthly Budget and the 6th's allocation are what November
-// starts from.
-func TestACarriedForwardBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.T) {
-	f := newFixture(t)
-	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	rent := f.category(t, householdID, "Rent", "commitment")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	for _, row := range [][3]string{
-		{"2026-10-01", "6000000", "2026-10-01T09:00:00+07:00"},
-		{"2026-10-28", "9000000", "2026-10-02T09:00:00+07:00"}, // the greatest effective_on, written early
-		{"2026-10-05", "7000000", "2026-10-05T09:00:00+07:00"}, // the last write
-	} {
-		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, '2026-10', $2::date, $3::numeric, $4::timestamptz)`,
-			householdID, row[0], row[1], row[2])
-	}
-	for _, row := range [][3]string{
-		{"2026-10-30", "8000000", "2026-10-02T09:00:00+07:00"},
-		{"2026-10-06", "2000000", "2026-10-06T09:00:00+07:00"},
-	} {
-		f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, '2026-10', $2::date, $3, $4::numeric, $5::timestamptz)`,
-			householdID, row[0], rent, row[1], row[2])
-	}
-
-	got := f.get(ctx, t) // 14 Nov: 2026-11 has no row, so it carries October's latest state forward
-
-	if deref(got.MonthlyBudget) != "7000000.0000" || got.CommitmentsBudget != "2000000.0000" || deref(got.DailyPool) != "5000000.0000" {
-		t.Errorf("monthly %s, commitments %s, pool %s; want the last writes: 7000000.0000, 2000000.0000, 5000000.0000",
-			deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool))
-	}
-}
-
 func TestARelabelledPeriodPrefersTheNearestEarlierSourceOverALaterOne(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-09'), ($1, '2026-12')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES
-		($1, '2026-09', '2026-09-01', 1000000), ($1, '2026-09', '2026-09-20', 1100000), ($1, '2026-12', '2026-12-01', 9000000)`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
+		($1, '2026-09', 1100000), ($1, '2026-12', 9000000)`, householdID)
 
 	got := f.get(ctx, t) // 14 Nov: 2026-11, which has no row; 2026-09 is the nearest earlier.
 
@@ -679,7 +638,7 @@ func TestEachHouseholdSeesAndChangesOnlyItsOwnBudget(t *testing.T) {
 	theirs, _, theirCtx := f.member(t, "Other", "b@example.com")
 
 	f.patch(theirCtx, t, "1234567")
-	theirMarkers, theirVersions := f.markers(t, theirs), f.versions(t, theirs)
+	theirMarkers, theirMonthly := f.markers(t, theirs), f.monthlyRows(t, theirs)
 
 	if got := f.get(myCtx, t); got.MonthlyBudget != nil {
 		t.Errorf("a Household with no Budget sees %s from another's", *got.MonthlyBudget)
@@ -699,12 +658,12 @@ func TestEachHouseholdSeesAndChangesOnlyItsOwnBudget(t *testing.T) {
 	if got := f.markers(t, theirs); got != theirMarkers {
 		t.Errorf("the other Household's budgets changed:\n%s\n%s", theirMarkers, got)
 	}
-	if got := f.versions(t, theirs); got != theirVersions {
-		t.Errorf("the other Household's Monthly Budget changed:\n%s\n%s", theirVersions, got)
+	if got := f.monthlyRows(t, theirs); got != theirMonthly {
+		t.Errorf("the other Household's Monthly Budget changed:\n%s\n%s", theirMonthly, got)
 	}
 	// The copy into 2026-12 is the caller's own amount, not the other
 	// Household's: the source is scoped by household_id.
-	if v := f.shape(t, mine); v != "2026-11 2026-11-14 9100000.0000; 2026-12 2026-12-01 9100000.0000" {
+	if v := f.shape(t, mine); v != "2026-11 9100000.0000; 2026-12 9100000.0000" {
 		t.Errorf("monthly_budgets = %q", v)
 	}
 }
@@ -734,8 +693,8 @@ func TestTheLaterSourceIsAlsoScopedToTheCallersHousehold(t *testing.T) {
 	mine, _, myCtx := f.member(t, "Home", "a@example.com")
 	theirs, _, _ := f.member(t, "Other", "b@example.com")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12'), ($2, '2026-11')`, mine, theirs)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES
-		($1, '2026-12', '2026-12-01', 2000000), ($2, '2026-11', '2026-11-01', 99999999)`, mine, theirs)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
+		($1, '2026-12', 2000000), ($2, '2026-11', 99999999)`, mine, theirs)
 
 	f.clock.set(t, "2026-10-10T10:00:00+07:00")
 	got := f.get(myCtx, t) // nothing earlier anywhere: my December, not their nearer November
@@ -791,7 +750,7 @@ func TestAConcurrentFirstReadOfOnePeriodMaterialisesOnceAndEveryAnswerAgrees(t *
 	if labels := f.markerLabels(t, householdID); labels != "2026-10,2026-11" {
 		t.Errorf("budgets = %q, want one marker per Period", labels)
 	}
-	if v := f.shape(t, householdID); v != "2026-10 2026-10-10 6000000.0000; 2026-11 2026-11-01 6000000.0000" {
+	if v := f.shape(t, householdID); v != "2026-10 6000000.0000; 2026-11 6000000.0000" {
 		t.Errorf("monthly_budgets = %q, want exactly one copy", v)
 	}
 }
@@ -1026,9 +985,9 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 		{"the allocation copy", breakingBeginner{failOn: "INSERT INTO allocations"}, true, nothing},
 		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}, true, nothing},
 		{"commit", breakingBeginner{failCommit: true}, true, nothing},
-		{"the Monthly Budget read", breakingBeginner{failOn: "ORDER BY updated_at DESC, effective_on DESC"}, true, whole},
+		{"the Monthly Budget read", breakingBeginner{failOn: "SELECT monthly_budget\nFROM monthly_budgets"}, true, whole},
 		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}, true, whole},
-		{"the version", breakingBeginner{failOn: "DO UPDATE SET monthly_budget"}, false, nothing},
+		{"the Monthly Budget write", breakingBeginner{failOn: "DO UPDATE SET monthly_budget"}, false, nothing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			brk := tc.brk
@@ -1036,17 +995,17 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 			householdID, _, ctx := f.member(t, "Home", "a@example.com")
 			// A source Period exists, so the copy has something to copy.
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ($1, '2026-10', '2026-10-01', 123456)`, householdID)
-			f.allocate(t, householdID, "2026-10", "2026-10-01", f.category(t, householdID, "Rent", "commitment"), "654321")
+			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 123456)`, householdID)
+			f.allocate(t, householdID, "2026-10", f.category(t, householdID, "Rent", "commitment"), "654321")
 			logs := capturedLog(t)
 
 			wantMarkers := "2026-10"
-			wantMonthly := "2026-10 2026-10-01 123456.0000"
-			wantAllocations := "2026-10 2026-10-01 Rent 654321.0000"
+			wantMonthly := "2026-10 123456.0000"
+			wantAllocations := "2026-10 Rent 654321.0000"
 			if tc.get && tc.left == whole {
 				wantMarkers = "2026-10,2026-11"
-				wantMonthly += "; 2026-11 2026-11-01 123456.0000"
-				wantAllocations += "; 2026-11 2026-11-01 Rent 654321.0000"
+				wantMonthly += "; 2026-11 123456.0000"
+				wantAllocations += "; 2026-11 Rent 654321.0000"
 			}
 			assertLeft := func(when string) {
 				t.Helper()
@@ -1081,7 +1040,7 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 				t.Errorf("UpdateBudget = %#v, want 500 INTERNAL", uresp)
 			}
 			if tc.left == whole && tc.get {
-				wantMonthly += "; 2026-11 2026-11-14 9000000.0000"
+				wantMonthly = "2026-10 123456.0000; 2026-11 9000000.0000" // the change overwrote the copy
 			}
 			assertLeft("after a failed change")
 			for _, secret := range []string{"123456", "654321", "9000000", "Home", "Rent", "a@example.com"} {
@@ -1101,7 +1060,7 @@ func TestAFailureOfTheSnapshotReadIs500(t *testing.T) {
 		brk  breakingBeginner
 	}{
 		{"begin", breakingBeginner{failBegin: true}},
-		{"the Monthly Budget read", breakingBeginner{failOn: "ORDER BY updated_at DESC, effective_on DESC"}},
+		{"the Monthly Budget read", breakingBeginner{failOn: "SELECT monthly_budget\nFROM monthly_budgets"}},
 		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1125,7 +1084,7 @@ func TestAFailureOfTheSnapshotReadIs500(t *testing.T) {
 	}
 }
 
-// A failure of the version write rolls back the marker and the copy with it.
+// A failure of the Monthly Budget write rolls back the marker and the copy with it.
 func TestAFailedChangeOnAFreshPeriodRollsBackItsMarker(t *testing.T) {
 	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner {
 		return breakingBeginner{Beginner: b, failOn: "DO UPDATE SET monthly_budget"}
@@ -1359,9 +1318,8 @@ func mustWindow(t *testing.T, label string) period.Period {
 }
 
 // A change that is a Period's first request carries the Budget forward and
-// writes in one transaction, so both rows share now()'s updated_at; the change
-// is the later-dated row and wins on effective_on.
-func TestAChangeThatOpensAPeriodNobodyReadWinsOverTheCarriedCopy(t *testing.T) {
+// writes in one transaction; the change overwrites the copy, so it is the answer.
+func TestAChangeThatOpensAPeriodNobodyReadIsTheChange(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.clock.set(t, "2026-11-01T10:00:00+07:00")
@@ -1374,7 +1332,7 @@ func TestAChangeThatOpensAPeriodNobodyReadWinsOverTheCarriedCopy(t *testing.T) {
 	if deref(patched.MonthlyBudget) != "6500000.0000" || deref(got.MonthlyBudget) != "6500000.0000" {
 		t.Errorf("monthly %s then %s, want the change, 6500000.0000, both times", deref(patched.MonthlyBudget), deref(got.MonthlyBudget))
 	}
-	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-12 2026-12-01 6000000.0000; 2026-12 2026-12-10 6500000.0000" {
-		t.Errorf("monthly_budgets = %q, want the carried copy kept beside the change", v)
+	if v := f.shape(t, householdID); v != "2026-11 6000000.0000; 2026-12 6500000.0000" {
+		t.Errorf("monthly_budgets = %q, want the carried copy overwritten by the change", v)
 	}
 }

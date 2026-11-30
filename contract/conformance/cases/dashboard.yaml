@@ -87,12 +87,11 @@
       - trajectory.trajectory_variance
       - trajectory.buffer_days
 
-# The Budget in force is its latest value, so a Budget edited partway through the
-# Period redraws the whole target line (issue #172, ruling A): the same slope on
-# every day, no kink where the edit was made. With nothing spent, the variance is
-# the line's whole elapsed length, so the pace in days is exactly the days
-# settled; a line kinked at an edit dated Today (6.000.000 until yesterday, a cut to
-# 3.000.000 now) would read a quotient that is not a whole number of days. The
+# The Period has one Budget, so a Budget edited partway through the Period
+# redraws the whole target line (issue #172, ruling A): the same slope on every
+# day, no kink where the edit was made. With nothing spent, the variance is the
+# line's whole elapsed length, so the pace in days is exactly the days settled; a
+# line kinked at an edit (6.000.000 until yesterday, a cut to 3.000.000 now) would read a quotient that is not a whole number of days. The
 # figures themselves are the backend's suite's, whose clock is injected. The start
 # day makes the days settled 1 on most dates and at most 6 (the LEAST(28, ...) days
 # at a month's end), hence [1-6]; the exact proof is the injected-clock Go test
@@ -117,10 +116,7 @@
           Content-Type: application/json
         body: '{"monthly_budget":"6000000"}'
       status: 200
-    # That row is the Budget as it stood yesterday: dated a day back and written long ago.
-    - sql: |
-        UPDATE monthly_budgets SET effective_on = effective_on - 1, updated_at = '2000-01-01T00:00:00Z'
-    # The cut: a row dated Today, written now.
+    # The cut: it overwrites the Period's one row.
     - request:
         method: PATCH
         path: /budget

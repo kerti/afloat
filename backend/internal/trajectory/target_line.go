@@ -9,7 +9,7 @@ import (
 
 // TargetLine is the cumulative target line of a Period (CONTEXT.md §Calculation
 // spec): straight, T(j) = j x max(P, 0) / D, from the Daily Pool in force and
-// the Period's length. The Budget in force is always its latest value, so a
+// the Period's length. A Period has one Budget, so a
 // change of the Daily Pool partway through the Period redraws the whole line
 // and leaves no kink: there is one pool and one slope for every day.
 //

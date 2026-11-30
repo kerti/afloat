@@ -894,8 +894,8 @@ paths:
         so it is not deleted: **any Expense that references it, live or in the
         Recycle Bin**, or an allocation, a non-null amount, in a Budget Period
         **other than the current one** (the caller's, by their Today). Neither
-        reason is told from the other, since one code serves both. The Budget's
-        history and the Expenses are records the Household's past figures are read
+        reason is told from the other, since one code serves both. Earlier
+        Periods' Budgets and the Expenses are records the Household's past figures are read
         from: retire the Category with `PATCH {active: false}`, which keeps it
         listed, keeps its allocations and keeps labelling what it labels.
         The Category's allocation in the current Period alone never refuses a
@@ -947,11 +947,11 @@ paths:
         figures come back exactly. A Period that was first read while the Category
         was deleted did not carry it forward, so the restore does what that copy
         skipped: it gives the Category the allocation the carry-forward would have
-        given it, the latest state of the nearest earlier Period that holds an
-        allocation for it, dated the current Period's first day (bringing the
+        given it, the allocation of the nearest earlier Period that holds one for
+        it, as it stands (bringing the
         current Period into being first, as a first read does, if no request
         has). A Commitment therefore always comes back with an allocation. A Daily
-        Category whose latest allocation was `none`, or that never had one, comes
+        Category whose allocation there was `none`, or that never had one, comes
         back with none. A Category that already has an allocation in the current
         Period (deleted and restored within it) gets nothing written. A restore
         racing the Period's first read leaves exactly one allocation row, never an
@@ -1009,10 +1009,9 @@ paths:
         returned never differs from what a read that did not write would have
         returned.
 
-        The Budget in force is always its latest value (CONTEXT.md §Mid-period
-        Budget changes): the Monthly Budget row, and each Category's allocation
-        row, that was written last (`updated_at`, never the greatest
-        `effective_on`), for the whole Period, whatever day the caller's Today
+        The Budget in force is the Period's one row (CONTEXT.md §Mid-period
+        Budget changes): the Monthly Budget, and each Category's allocation, as
+        they stand, for the whole Period, whatever day the caller's Today
         is. An edit redraws every figure of the Period, the days before it
         included, and an allocation typed before the Monthly Budget is part of
         the same setup. `monthly_budget`,
@@ -1044,12 +1043,9 @@ paths:
         `{}` is a valid no-op. The answer is the whole Budget. Last write wins,
         per field.
 
-        A change is recorded as a row dated the writer's Today, kept as the
-        account of the edits (CONTEXT.md §Mid-period Budget changes): a second
-        change on the same Period Day overwrites the first, and one on a later
-        day is a new row. The Budget in force is always the latest value, so a
-        change applies to the whole Period, the days before it included, and
-        no figure reads an earlier row. Like `GET /budget`, this materialises the current Period if it is the
+        A change overwrites the Period's one row, and no account of the edits is
+        kept (CONTEXT.md §Mid-period Budget changes), so a change applies to
+        the whole Period, the days before it included. Like `GET /budget`, this materialises the current Period if it is the
         first request to find it missing, even for `{}`.
 
         `monthly_budget` is a `MoneyInput`; more than four decimals is refused,
@@ -1059,7 +1055,7 @@ paths:
         `allocations` changes what Categories are planned at, **in the current
         Budget Period only**: earlier Periods keep what they held, and nothing
         here applies "from now on" to the Periods that follow (a Period carries
-        the latest state forward when it is first read). Each item is a
+        it forward as it stands when it is first read). Each item is a
         `category_id` and an `allocation`, a `MoneyInput` or `null`; a Category
         not listed is untouched. `"0"` is an allocation (it is how a retired
         Commitment is freed). `null` means none, and is allowed only for a
@@ -2459,7 +2455,7 @@ components:
     Allocation:
       type: object
       description: |
-        A Category's planned amount in the Budget's Period (PRD S8): its latest
+        A Category's planned amount in the Budget's Period (PRD S8): its
         value, in force for the whole Period.
       required: [category_id, allocation]
       properties:
@@ -2490,7 +2486,7 @@ components:
         allocations:
           type: array
           description: |
-            The allocations in force (each Category's latest) whose Category is
+            The allocations in force whose Category is
             live (active or inactive), in the Categories' creation order. A Category with
             none is absent: the client reads that as "no allocation". Empty
             while no Category has one.
@@ -2657,8 +2653,8 @@ components:
 
         `target` is `T(j)` of CONTEXT.md §Mid-period Budget changes for the
         day's number `j`: the same target line `trajectory_variance` and the
-        baseline are read from: one straight line from the Budget in force (its
-        latest value), `j` times the baseline, so a change of the Budget redraws
+        baseline are read from: one straight line from the Budget in force (as it
+        stands), `j` times the baseline, so a change of the Budget redraws
         the whole line and leaves no kink, half-up at four decimals. It never
         falls. While the Household is fully committed (the Daily Pool is at or
         below zero, so no baseline) the line is flat at zero from the first day.
@@ -2761,7 +2757,7 @@ components:
       description: |
         The Period's daily-bucket spending read against its Daily Pool (CONTEXT.md
         §Trajectory), computed on the server from the Budget in force (the Monthly
-        Budget's and the Commitments' allocations at their latest values) and
+        Budget's and the Commitments' allocations as they stand) and
         the Expenses dated in the Period. Present once the Household has a Monthly
         Budget, absent before, never `null`. Every `Money` is in the answer's
         `currency` and is exact at four decimals; a negative one is information

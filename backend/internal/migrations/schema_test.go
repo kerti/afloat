@@ -39,8 +39,8 @@ func categoryInsert(id, household, name, bucket string) string {
 }
 
 // allocationInsert is the INSERT of one allocation row, for Period 2026-11.
-func allocationInsert(household, effectiveOn, category, amount string) string {
-	return `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ('` + household + `', '2026-11', '` + effectiveOn + `', '` + category + `', ` + amount + `)`
+func allocationInsert(household, category, amount string) string {
+	return `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ('` + household + `', '2026-11', '` + category + `', ` + amount + `)`
 }
 
 // pocketInsert is the INSERT of a live, active Pocket.
@@ -161,20 +161,20 @@ func TestSchemaRefuses(t *testing.T) {
 		{"a year_month with a date's day on it", `INSERT INTO budgets (household_id, year_month) VALUES ('` + hh + `', '2026-11-01')`,
 			checkViolation, "budgets_year_month_shape"},
 		{"a negative Monthly Budget", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', -0.0001)`,
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', -0.0001)`,
 			checkViolation, "monthly_budgets_monthly_budget_non_negative"},
-		{"a Monthly Budget for a Period with no Budget row", `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 1)`,
+		{"a Monthly Budget for a Period with no Budget row", `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 1)`,
 			fkViolation, "monthly_budgets_household_id_year_month_fkey"},
 		{"a Monthly Budget under another Household's Budget", budgetInsert("2026-11") + `;
 			INSERT INTO households (id, household_display_name) VALUES ('` + hhOther + `', 'Other');
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hhOther + `', '2026-11', '2026-11-01', 1)`,
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hhOther + `', '2026-11', 1)`,
 			fkViolation, "monthly_budgets_household_id_year_month_fkey"},
-		{"two Monthly Budget versions on one day", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 1), ('` + hh + `', '2026-11', '2026-11-01', 2)`,
+		{"two Monthly Budgets for one Period", budgetInsert("2026-11") + `;
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 1), ('` + hh + `', '2026-11', 2)`,
 			uniqueViolation, "monthly_budgets_pkey"},
 		// A Monthly Budget that is more than the type holds is refused, not rounded.
 		{"a Monthly Budget past DECIMAL(20,4)", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 100000000000000000)`,
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 100000000000000000)`,
 			"22003", ""},
 		{"blank category_display_name", `INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES (gen_random_uuid(), '` + hh + `', '   ', 'daily')`,
 			checkViolation, "categories_category_display_name_not_blank"},
@@ -195,20 +195,20 @@ func TestSchemaRefuses(t *testing.T) {
 			uniqueViolation, "categories_pkey"},
 		{"Category for a Household that doesn't exist", `INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', 'daily')`,
 			fkViolation, "categories_household_id_fkey"},
-		{"a negative allocation", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "-0.0001"),
+		{"a negative allocation", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "-0.0001"),
 			checkViolation, "allocations_allocation_non_negative"},
-		{"an allocation for a Period with no Budget row", categoryInsert(c1, hh, "Rent", "commitment") + `;` + allocationInsert(hh, "2026-11-01", c1, "1"),
+		{"an allocation for a Period with no Budget row", categoryInsert(c1, hh, "Rent", "commitment") + `;` + allocationInsert(hh, c1, "1"),
 			fkViolation, "allocations_household_id_year_month_fkey"},
-		{"an allocation for a Category that doesn't exist", budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "1"),
+		{"an allocation for a Category that doesn't exist", budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1"),
 			fkViolation, "allocations_household_id_category_id_fkey"},
 		// The composite foreign key: the Household's own Budget row and another
 		// Household's Category, which a plain category_id key would accept.
 		{"an allocation for another Household's Category", budgetInsert("2026-11") + `;
-			INSERT INTO households (id, household_display_name) VALUES ('` + hhOther + `', 'Other');` + categoryInsert(c1, hhOther, "Theirs", "commitment") + `;` + allocationInsert(hh, "2026-11-01", c1, "1"),
+			INSERT INTO households (id, household_display_name) VALUES ('` + hhOther + `', 'Other');` + categoryInsert(c1, hhOther, "Theirs", "commitment") + `;` + allocationInsert(hh, c1, "1"),
 			fkViolation, "allocations_household_id_category_id_fkey"},
-		{"two allocations for one Category on one day", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "1") + `;` + allocationInsert(hh, "2026-11-01", c1, "2"),
+		{"two allocations for one Category in one Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1") + `;` + allocationInsert(hh, c1, "2"),
 			uniqueViolation, "allocations_pkey"},
-		{"an allocation past DECIMAL(20,4)", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "100000000000000000"),
+		{"an allocation past DECIMAL(20,4)", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "100000000000000000"),
 			"22003", ""},
 		// Expenses (#140). Every refusal is named by SQLSTATE and constraint.
 		{"a zero amount", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "0", "", ""),
@@ -302,11 +302,11 @@ func TestSchemaAccepts(t *testing.T) {
 			INSERT INTO pockets (id, household_id, pocket_display_name) VALUES (gen_random_uuid(), '` + hh + `', 'ovo')`},
 		{"two soft-deleted Pockets under one name", `INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at) VALUES (gen_random_uuid(), '` + hh + `', 'OVO', now()), (gen_random_uuid(), '` + hh + `', 'OVO', now())`},
 		{"a Monthly Budget of zero: a real answer", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 0)`},
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 0)`},
 		{"the largest Monthly Budget the type holds", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 9999999999999999.9999)`},
-		{"two versions on different days of one Period", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('` + hh + `', '2026-11', '2026-11-01', 1), ('` + hh + `', '2026-11', '2026-11-14', 2)`},
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 9999999999999999.9999)`},
+		{"a Monthly Budget in each of two Periods", budgetInsert("2026-11") + `;` + budgetInsert("2026-12") + `;
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 1), ('` + hh + `', '2026-12', 2)`},
 		{"the same Period for two Households", `INSERT INTO households (id, household_display_name) VALUES ('` + hhOther + `', 'Other');
 			INSERT INTO budgets (household_id, year_month) VALUES ('` + hh + `', '2026-11'), ('` + hhOther + `', '2026-11')`},
 		{"a December Period and the January after it", `INSERT INTO budgets (household_id, year_month) VALUES ('` + hh + `', '2026-12'), ('` + hh + `', '2027-01')`},
@@ -314,13 +314,13 @@ func TestSchemaAccepts(t *testing.T) {
 			categoryInsert(c1, hh, "Rent", "commitment") + `;` + categoryInsert(c2, hhOther, "Rent", "commitment")},
 		{"a Category name whose earlier holder is soft-deleted", `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('` + c1 + `', '` + hh + `', 'Rent', 'commitment', now());` + categoryInsert(c2, hh, "rent", "daily")},
 		{"two soft-deleted Categories under one name", `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('` + c1 + `', '` + hh + `', 'Rent', 'daily', now()), ('` + c2 + `', '` + hh + `', 'Rent', 'daily', now())`},
-		{"an allocation of zero: how a retired Commitment is freed", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "0")},
-		{"a NULL allocation: none from that day", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "NULL")},
-		{"the largest allocation the type holds", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "9999999999999999.9999")},
-		{"an allocation for a Category with no Monthly Budget in the Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "1")},
-		{"two Categories' allocations on one day, and one Category's on two days", categoryInsert(c1, hh, "Rent", "commitment") + `;` + categoryInsert(c2, hh, "Food", "daily") + `;` + budgetInsert("2026-11") + `;` +
-			allocationInsert(hh, "2026-11-01", c1, "1") + `;` + allocationInsert(hh, "2026-11-01", c2, "2") + `;` + allocationInsert(hh, "2026-11-14", c1, "3")},
-		{"an allocation for a deleted Category: nothing in the schema forbids the log keeping it", `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('` + c1 + `', '` + hh + `', 'Rent', 'commitment', now());` + budgetInsert("2026-11") + `;` + allocationInsert(hh, "2026-11-01", c1, "1")},
+		{"an allocation of zero: how a retired Commitment is freed", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "0")},
+		{"a NULL allocation: none", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "NULL")},
+		{"the largest allocation the type holds", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "9999999999999999.9999")},
+		{"an allocation for a Category with no Monthly Budget in the Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1")},
+		{"two Categories' allocations in one Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + categoryInsert(c2, hh, "Food", "daily") + `;` + budgetInsert("2026-11") + `;` +
+			allocationInsert(hh, c1, "1") + `;` + allocationInsert(hh, c2, "2")},
+		{"an allocation for a deleted Category: nothing in the schema forbids keeping it", `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('` + c1 + `', '` + hh + `', 'Rent', 'commitment', now());` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1")},
 		// Expenses (#140).
 		{"an Expense with only what is required", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "25000", "", "")},
 		{"a negative amount: a refund with no recorded original", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "-25000", "", "")},
@@ -463,16 +463,16 @@ func TestHardDeletingAUserCascadesItsAuthState(t *testing.T) {
 }
 
 // The Budget tables' shape is a set of rulings (#130 R11, R14): composite
-// natural keys with no id, no deleted_at because nothing deletes from a version
-// log, and no currency because a plan is in the Household's reporting_currency.
+// natural keys with no id, no deleted_at because nothing deletes from
+// them, and no currency because a plan is in the Household's reporting_currency.
 // A column added to one of them by a later edit should be a decision, so the
 // columns are pinned.
 func TestBudgetTablesHaveExactlyTheRuledColumns(t *testing.T) {
 	tdb := seeded(t)
 	for table, want := range map[string]string{
 		"budgets":         "created_at,household_id,year_month",
-		"monthly_budgets": "effective_on,household_id,monthly_budget,updated_at,year_month",
-		"allocations":     "allocation,category_id,effective_on,household_id,updated_at,year_month",
+		"monthly_budgets": "household_id,monthly_budget,updated_at,year_month",
+		"allocations":     "allocation,category_id,household_id,updated_at,year_month",
 	} {
 		got := scalar(t, tdb, `SELECT string_agg(column_name, ',' ORDER BY column_name)
 			FROM information_schema.columns WHERE table_schema = 'public' AND table_name = '`+table+`'`)
@@ -485,7 +485,7 @@ func TestBudgetTablesHaveExactlyTheRuledColumns(t *testing.T) {
 func TestBudgetDefaults(t *testing.T) {
 	tdb := seeded(t)
 	mustExec(t, tdb, budgetInsert("2026-11"))
-	mustExec(t, tdb, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('`+hh+`', '2026-11', '2026-11-01', 9000000)`)
+	mustExec(t, tdb, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('`+hh+`', '2026-11', 9000000)`)
 	if got := scalar(t, tdb, `SELECT (created_at IS NOT NULL)::text FROM budgets`); got != "true" {
 		t.Errorf("budgets.created_at defaulted = %s, want true", got)
 	}
@@ -494,7 +494,7 @@ func TestBudgetDefaults(t *testing.T) {
 		t.Errorf("monthly_budget = %s, want 9000000.0000", got)
 	}
 	mustExec(t, tdb, categoryInsert(c1, hh, "Rent", "commitment"))
-	mustExec(t, tdb, allocationInsert(hh, "2026-11-01", c1, "3000000"))
+	mustExec(t, tdb, allocationInsert(hh, c1, "3000000"))
 	if got := scalar(t, tdb, `SELECT allocation::text FROM allocations`); got != "3000000.0000" {
 		t.Errorf("allocation = %s, want 3000000.0000", got)
 	}

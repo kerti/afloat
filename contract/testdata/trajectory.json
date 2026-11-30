@@ -17,7 +17,7 @@
     "4dp (R1); left_to_spend_today is floored A minus the exact S_today, never independently",
     "rounded. trajectory_variance and buffer_days go on the wire half-up (half away from zero) at",
     "4dp (R2), computed from exact values, never from another figure's rounded output.",
-    "The Budget in force is always its LATEST value (ruling A of issue #172), so a Period has one Daily Pool",
+    "The Budget in force is the Period's one Budget, as it stands after any edit (ruling A of issue #172; an edit overwrites, no history is kept), so a Period has one Daily Pool",
     "and one straight target line: T(j) = j x max(P, 0) / D, B = max(P / D, 0), the same on every day. A Budget",
     "changed partway through the Period redraws the whole line, so a row has only the pool in force: there is no",
     "`changes` list and no kink, and V = r x (A_adaptive - B) holds for every row with a positive pool and no",

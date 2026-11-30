@@ -631,7 +631,7 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         gone,
       );
       // The real handler restores within the Period as it was, and after a
-      // rollover carries the latest allocation forward into the current Period.
+      // rollover carries the allocation forward into the current Period.
       // This fake has one Period, so both are the stashed allocation put back.
       const cur = state.budget ?? emptyBudget;
       state.budget = withFigures(

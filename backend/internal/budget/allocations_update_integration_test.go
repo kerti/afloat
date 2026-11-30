@@ -78,14 +78,14 @@ func (f fixture) everything(t *testing.T) string {
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
 		`SELECT (SELECT coalesce(string_agg(to_jsonb(b)::text, ';' ORDER BY household_id, year_month), '') FROM budgets b) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY household_id, year_month, effective_on), '') FROM monthly_budgets m) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY household_id, year_month, effective_on, category_id), '') FROM allocations a)`).Scan(&s); err != nil {
+		        (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY household_id, year_month), '') FROM monthly_budgets m) || '|' ||
+		        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY household_id, year_month, category_id), '') FROM allocations a)`).Scan(&s); err != nil {
 		t.Fatalf("read everything: %v", err)
 	}
 	return s
 }
 
-func TestAnAllocationIsSetInTheCurrentPeriodDatedTodayAndMovesTheFigures(t *testing.T) {
+func TestAnAllocationIsSetInTheCurrentPeriodAndMovesTheFigures(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
@@ -100,8 +100,8 @@ func TestAnAllocationIsSetInTheCurrentPeriodDatedTodayAndMovesTheFigures(t *test
 	if got.CommitmentsBudget != "3000000.0000" || deref(got.DailyPool) != "6000000.0000" || deref(got.Unallocated) != "3999999.5000" {
 		t.Errorf("commitments %s, pool %s, unallocated %s", got.CommitmentsBudget, deref(got.DailyPool), deref(got.Unallocated))
 	}
-	if v := f.allocationShape(t, householdID); v != "2026-11 2026-11-14 Food 2000000.5000; 2026-11 2026-11-14 Rent 3000000.0000" {
-		t.Errorf("allocations rows = %q, want two versions dated Today in the current Period", v)
+	if v := f.allocationShape(t, householdID); v != "2026-11 Food 2000000.5000; 2026-11 Rent 3000000.0000" {
+		t.Errorf("allocations rows = %q, want two rows in the current Period", v)
 	}
 	if again := f.get(ctx, t); listed(again) != listed(got) {
 		t.Errorf("a read after = %q, want what the write answered, %q", listed(again), listed(got))
@@ -116,7 +116,7 @@ func TestAPatchNeverTouchesAnotherPeriod(t *testing.T) {
 	rent := f.category(t, householdID, "Rent", "commitment")
 	f.clock.set(t, "2026-10-10T10:00:00+07:00")
 	f.patch(ctx, t, "9000000")
-	f.allocate(t, householdID, "2026-10", "2026-10-10", rent, "3000000")
+	f.allocate(t, householdID, "2026-10", rent, "3000000")
 	f.clock.set(t, "2026-11-14T10:00:00+07:00")
 	octoberBefore := f.allocationsRows(t, householdID)
 
@@ -125,8 +125,8 @@ func TestAPatchNeverTouchesAnotherPeriod(t *testing.T) {
 	if listed(got) != rent.String()+"=3500000.0000" {
 		t.Errorf("November = %q", listed(got))
 	}
-	if v := f.allocationShape(t, householdID); v != "2026-10 2026-10-10 Rent 3000000.0000; 2026-11 2026-11-01 Rent 3000000.0000; 2026-11 2026-11-14 Rent 3500000.0000" {
-		t.Errorf("allocations = %q: October untouched, November's carried copy kept and the change a version dated Today", v)
+	if v := f.allocationShape(t, householdID); v != "2026-10 Rent 3000000.0000; 2026-11 Rent 3500000.0000" {
+		t.Errorf("allocations = %q: October untouched, November's carried copy overwritten by the change", v)
 	}
 	if !strings.HasPrefix(f.allocationsRows(t, householdID), octoberBefore) {
 		t.Errorf("October's row changed:\n%s\n%s", octoberBefore, f.allocationsRows(t, householdID))
@@ -155,8 +155,8 @@ func TestZeroIsAnAllocationAndNullClearsADailyCategoryOnly(t *testing.T) {
 	if listed(got) != rent.String()+"=0.0000" || deref(got.Unallocated) != "9000000.0000" {
 		t.Errorf("after clearing Daily: %q unallocated %s", listed(got), deref(got.Unallocated))
 	}
-	// A NULL version, the same Period Day: the row that said 2000000 now says none.
-	if v := f.allocationShape(t, householdID); v != "2026-11 2026-11-14 Food none; 2026-11 2026-11-14 Rent 0.0000" {
+	// A NULL: the row that said 2000000 now says none.
+	if v := f.allocationShape(t, householdID); v != "2026-11 Food none; 2026-11 Rent 0.0000" {
 		t.Errorf("allocations = %q", v)
 	}
 
@@ -339,9 +339,9 @@ func TestAMonthlyBudgetOnlyAndAnAllocationOnlyPatchEachLeaveTheOtherAlone(t *tes
 	}
 }
 
-// The same Period Day overwrites; a later one adds a row, kept beside the first as
-// the account of the edits, and is the allocation in force for the whole Period.
-func TestAnAllocationChangedTheSameDayOverwritesAndOnALaterDayIsANewRow(t *testing.T) {
+// A change overwrites the Period's row, the same Period Day or a later one, and
+// is the allocation in force for the whole Period.
+func TestAnAllocationChangedTheSameDayOrALaterDayOverwritesTheRow(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
@@ -349,20 +349,20 @@ func TestAnAllocationChangedTheSameDayOverwritesAndOnALaterDayIsANewRow(t *testi
 
 	f.clock.set(t, "2026-11-14T22:00:00+07:00")
 	f.mustPatchAllocs(ctx, t, "", alloc(rent, "3100000"))
-	if v := f.allocationShape(t, householdID); v != "2026-11 2026-11-14 Rent 3100000.0000" {
-		t.Errorf("same day: %q, want the one version overwritten", v)
+	if v := f.allocationShape(t, householdID); v != "2026-11 Rent 3100000.0000" {
+		t.Errorf("same day: %q, want the row overwritten", v)
 	}
 
 	f.clock.set(t, "2026-11-15T10:00:00+07:00")
 	got := f.mustPatchAllocs(ctx, t, "", alloc(rent, "3200000"))
-	if v := f.allocationShape(t, householdID); v != "2026-11 2026-11-14 Rent 3100000.0000; 2026-11 2026-11-15 Rent 3200000.0000" {
-		t.Errorf("next day: %q, want a second version", v)
+	if v := f.allocationShape(t, householdID); v != "2026-11 Rent 3200000.0000" {
+		t.Errorf("next day: %q, want the row overwritten again, no second one", v)
 	}
 	if got.CommitmentsBudget != "3200000.0000" {
 		t.Errorf("commitments = %s, want the newer row in force", got.CommitmentsBudget)
 	}
-	// The day before is not read as it was: the Budget is its latest value, so the
-	// whole Period reads the newer row and no figure is dated.
+	// The day before is not read as it was: the Period has one row, so the
+	// whole Period reads it and no figure is dated.
 	f.clock.set(t, "2026-11-14T23:00:00+07:00")
 	if got := f.get(ctx, t); got.CommitmentsBudget != "3200000.0000" {
 		t.Errorf("on the 14th: commitments = %s, want 3200000.0000", got.CommitmentsBudget)
@@ -396,17 +396,17 @@ func TestAllocationWritesNeverCrossHouseholds(t *testing.T) {
 	myFood := f.category(t, mine, "Food", "daily")
 	theirFood := f.category(t, theirs, "Food", "daily")
 	f.mustPatchAllocs(theirCtx, t, "20000000", alloc(theirFood, "7"))
-	theirBefore := f.allocationsRows(t, theirs) + f.versions(t, theirs) + f.markers(t, theirs)
+	theirBefore := f.allocationsRows(t, theirs) + f.monthlyRows(t, theirs) + f.markers(t, theirs)
 
 	f.mustPatchAllocs(myCtx, t, "9000000", alloc(myFood, "1"))
 
-	if now := f.allocationsRows(t, theirs) + f.versions(t, theirs) + f.markers(t, theirs); now != theirBefore {
+	if now := f.allocationsRows(t, theirs) + f.monthlyRows(t, theirs) + f.markers(t, theirs); now != theirBefore {
 		t.Errorf("the other Household's rows changed:\n%s\n%s", theirBefore, now)
 	}
 	if got := refusal(t, f.patchAllocs(myCtx, t, "", alloc(theirFood, "999"))); got != "category_id invalid" {
 		t.Errorf("naming the other Household's Category: %q", got)
 	}
-	if now := f.allocationsRows(t, theirs) + f.versions(t, theirs) + f.markers(t, theirs); now != theirBefore {
+	if now := f.allocationsRows(t, theirs) + f.monthlyRows(t, theirs) + f.markers(t, theirs); now != theirBefore {
 		t.Errorf("the other Household's rows changed after a refused request:\n%s\n%s", theirBefore, now)
 	}
 	if got := f.get(theirCtx, t); listed(got) != theirFood.String()+"=7.0000" || deref(got.MonthlyBudget) != "20000000.0000" {
@@ -727,7 +727,7 @@ func TestAConcurrentEditCannotTearAGetBudget(t *testing.T) {
 // The answer is read after the write commits (the maintainer's ruling): a read
 // that fails is a 500, the change stands, and repeating the request is safe.
 func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.T) {
-	for _, failOn := range []string{"ORDER BY updated_at DESC, effective_on DESC", "c.bucket, a.allocation"} {
+	for _, failOn := range []string{"SELECT monthly_budget\nFROM monthly_budgets", "c.bucket, a.allocation"} {
 		t.Run(failOn, func(t *testing.T) {
 			brk := breakingBeginner{failOn: failOn}
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })
@@ -740,10 +740,10 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 			if got, ok := resp.(api.UpdateBudget500JSONResponse); !ok || got.Code != api.INTERNAL {
 				t.Fatalf("UpdateBudget = %#v, want 500 INTERNAL", resp)
 			}
-			if v := f.shape(t, householdID); v != "2026-11 2026-11-14 9000000.0000" {
+			if v := f.shape(t, householdID); v != "2026-11 9000000.0000" {
 				t.Errorf("monthly_budgets = %q, want the change saved", v)
 			}
-			if v := f.allocationShape(t, householdID); v != "2026-11 2026-11-14 Groceries 123456.0000" {
+			if v := f.allocationShape(t, householdID); v != "2026-11 Groceries 123456.0000" {
 				t.Errorf("allocations = %q, want the change saved", v)
 			}
 			for _, secret := range []string{"123456", "9000000", "Groceries", "Home", "a@example.com"} {

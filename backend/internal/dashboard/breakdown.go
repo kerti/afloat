@@ -24,7 +24,7 @@ type CategoryRow struct {
 	Name   string
 	Active bool
 	Spent  decimal.Decimal
-	// Allocation is the allocation in force Today; nil where there is none, and
+	// Allocation is the allocation in force, the Category's latest; nil where there is none, and
 	// always nil on the uncategorised row.
 	Allocation *decimal.Decimal
 }
@@ -46,7 +46,7 @@ type Breakdown struct {
 
 // FoldBreakdown works the two lists out of PeriodSpend's rows, the Household's
 // live Categories (the names of an allocation with no spending) and the
-// allocations in force Today. It reads no statement of its own: the Expenses
+// allocations in force (the latest of each). It reads no statement of its own: the Expenses
 // are the ones the trajectory folded, so the breakdowns and the hero cannot
 // disagree about one of them.
 //
@@ -55,12 +55,12 @@ type Breakdown struct {
 // future-dated refund does not lower one). Only occurred_on decides.
 //
 // categories holds the live Categories, so a deleted one is not in it, and
-// AllocationsAsOf leaves a deleted Category's allocation out. A deleted
+// CurrentAllocations leaves a deleted Category's allocation out. A deleted
 // Category or Pocket never has an Expense to show: it cannot be deleted while
 // any Expense, live or deleted, references it (CATEGORY_IN_USE, POCKET_IN_USE).
 // Inactive ones are in, with their flag: they still hold what they were
 // spent on.
-func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.AllocationsAsOfRow, at budget.Position) (Breakdown, error) {
+func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.CurrentAllocationsRow, at budget.Position) (Breakdown, error) {
 	byCategory := map[pgtype.UUID]*CategoryRow{}
 	var uncategorised *CategoryRow
 	byPocket := map[pgtype.UUID]*PocketRow{}

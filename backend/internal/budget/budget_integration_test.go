@@ -324,8 +324,8 @@ func TestTheFirstMonthlyBudgetOnDay14IsDatedDay14AndReadAsInForceFromDay1(t *tes
 		t.Errorf("monthly_budgets = %q, want one version dated 2026-11-14", v)
 	}
 
-	// Their Today (13 Nov) is before 14 Nov, the first version: it reads as of
-	// that one, not as no Budget.
+	// Their Today (13 Nov) is before 14 Nov, the date of the one row: the Budget in
+	// force is its latest value for everyone, not as no Budget.
 	got = f.get(losAngeles, t)
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "9000000.0000", "9000000.0000", "9000000.0000")
 }
@@ -372,7 +372,10 @@ func TestTheSamePeriodDayIsTheDayThatEndsAt0400NotAtMidnight(t *testing.T) {
 	}
 }
 
-func TestAChangeOnALaterDayIsANewVersionAndTheEarlierDayIsNotRedrawn(t *testing.T) {
+// A change on a later day is a new row, kept beside the first as the account of
+// the edits; the Budget in force is the latest, for every member, whatever their
+// own Today: nothing is dated, so nothing before the change keeps the old value.
+func TestAChangeOnALaterDayIsANewRowAndTheWholePeriodReadsItForEveryone(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, jakarta := f.member(t, "Home", "a@example.com")
 	losAngeles := f.userInZone(t, householdID, "b@example.com", "America/Los_Angeles")
@@ -394,10 +397,10 @@ func TestAChangeOnALaterDayIsANewVersionAndTheEarlierDayIsNotRedrawn(t *testing.
 	}
 
 	// 10:00 on the 11th in Jakarta is 19:00 on the 10th in Los Angeles: their
-	// Today is the 10th, the day before the change, and the earlier version is
-	// the one in force for them.
+	// Today is the 10th, the day before the change, and the Budget they read is
+	// still the latest one, 7.500.000.
 	got = f.get(losAngeles, t)
-	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "6000000.0000", "6000000.0000", "6000000.0000")
+	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "7500000.0000", "7500000.0000", "7500000.0000")
 }
 
 func TestAnEmptyPatchMaterialisesAndChangesNothingElse(t *testing.T) {
@@ -568,6 +571,39 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	f.exec(t, `UPDATE households SET period_start_day = 1 WHERE id = $1`, householdID)
 	got = f.get(ctx, t)
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "6000000.0000", "6000000.0000", "6000000.0000")
+}
+
+// "Latest" is the last write for the carry-forward too, never the greatest
+// effective_on: October's row dated the 28th was written before the one dated the
+// 5th, so the 5th's Monthly Budget and the 6th's allocation are what November
+// starts from.
+func TestACarriedForwardBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.T) {
+	f := newFixture(t)
+	householdID, _, ctx := f.member(t, "Home", "a@example.com")
+	rent := f.category(t, householdID, "Rent", "commitment")
+	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
+	for _, row := range [][3]string{
+		{"2026-10-01", "6000000", "2026-10-01T09:00:00+07:00"},
+		{"2026-10-28", "9000000", "2026-10-02T09:00:00+07:00"}, // the greatest effective_on, written early
+		{"2026-10-05", "7000000", "2026-10-05T09:00:00+07:00"}, // the last write
+	} {
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, '2026-10', $2::date, $3::numeric, $4::timestamptz)`,
+			householdID, row[0], row[1], row[2])
+	}
+	for _, row := range [][3]string{
+		{"2026-10-30", "8000000", "2026-10-02T09:00:00+07:00"},
+		{"2026-10-06", "2000000", "2026-10-06T09:00:00+07:00"},
+	} {
+		f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, '2026-10', $2::date, $3, $4::numeric, $5::timestamptz)`,
+			householdID, row[0], rent, row[1], row[2])
+	}
+
+	got := f.get(ctx, t) // 14 Nov: 2026-11 has no row, so it carries October's latest state forward
+
+	if deref(got.MonthlyBudget) != "7000000.0000" || got.CommitmentsBudget != "2000000.0000" || deref(got.DailyPool) != "5000000.0000" {
+		t.Errorf("monthly %s, commitments %s, pool %s; want the last writes: 7000000.0000, 2000000.0000, 5000000.0000",
+			deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool))
+	}
 }
 
 func TestARelabelledPeriodPrefersTheNearestEarlierSourceOverALaterOne(t *testing.T) {
@@ -990,7 +1026,7 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 		{"the allocation copy", breakingBeginner{failOn: "INSERT INTO allocations"}, true, nothing},
 		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}, true, nothing},
 		{"commit", breakingBeginner{failCommit: true}, true, nothing},
-		{"the version read", breakingBeginner{failOn: "ORDER BY effective_on"}, true, whole},
+		{"the Monthly Budget read", breakingBeginner{failOn: "ORDER BY updated_at DESC, effective_on DESC"}, true, whole},
 		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}, true, whole},
 		{"the version", breakingBeginner{failOn: "DO UPDATE SET monthly_budget"}, false, nothing},
 	} {
@@ -1065,7 +1101,7 @@ func TestAFailureOfTheSnapshotReadIs500(t *testing.T) {
 		brk  breakingBeginner
 	}{
 		{"begin", breakingBeginner{failBegin: true}},
-		{"the version read", breakingBeginner{failOn: "ORDER BY effective_on"}},
+		{"the Monthly Budget read", breakingBeginner{failOn: "ORDER BY updated_at DESC, effective_on DESC"}},
 		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1320,4 +1356,25 @@ func mustWindow(t *testing.T, label string) period.Period {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// A change that is a Period's first request carries the Budget forward and
+// writes in one transaction, so both rows share now()'s updated_at; the change
+// is the later-dated row and wins on effective_on.
+func TestAChangeThatOpensAPeriodNobodyReadWinsOverTheCarriedCopy(t *testing.T) {
+	f := newFixture(t)
+	householdID, _, ctx := f.member(t, "Home", "a@example.com")
+	f.clock.set(t, "2026-11-01T10:00:00+07:00")
+	f.patch(ctx, t, "6000000")
+
+	f.clock.set(t, "2026-12-10T10:00:00+07:00")
+	patched := f.patch(ctx, t, "6500000")
+	got := f.get(ctx, t)
+
+	if deref(patched.MonthlyBudget) != "6500000.0000" || deref(got.MonthlyBudget) != "6500000.0000" {
+		t.Errorf("monthly %s then %s, want the change, 6500000.0000, both times", deref(patched.MonthlyBudget), deref(got.MonthlyBudget))
+	}
+	if v := f.shape(t, householdID); v != "2026-11 2026-11-01 6000000.0000; 2026-12 2026-12-01 6000000.0000; 2026-12 2026-12-10 6500000.0000" {
+		t.Errorf("monthly_budgets = %q, want the carried copy kept beside the change", v)
+	}
 }

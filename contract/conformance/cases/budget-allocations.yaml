@@ -1,8 +1,8 @@
 # PATCH /budget's `allocations` (#130, PR 3 of 4): what Categories are planned at,
 # in the CURRENT Budget Period only (R1, R2: earlier Periods keep what they held,
-# nothing is applied "from now on"). An allocation is a version dated Today, the
-# writer's Period Day (CONTEXT.md §Mid-period Budget changes): the same day
-# overwrites, and the answer is the whole Budget with its figures recomputed on
+# nothing is applied "from now on"). An allocation is a row dated Today, the
+# writer's Period Day, and the allocation in force is its latest (CONTEXT.md
+# §Mid-period Budget changes): the same day overwrites, and the answer is the whole Budget with its figures recomputed on
 # the server. `null` means none and is allowed for a Daily Category only: a
 # Commitment always has an allocation (PRD S8, R10), and "0" is an allocation.
 # What can be refused is refused before anything is written, so a refused request
@@ -21,7 +21,7 @@
 #   0192f0a0-0000-7000-8003-000000000009  Theirs     commitment  Household 2
 
 
-- name: "budget allocations - a change is a version dated Today in the current Period, and the answer is the whole Budget"
+- name: "budget allocations - a change is a row dated Today in the current Period, and the answer is the whole Budget"
   issue: "130"
   given: &planned
     - sql: |

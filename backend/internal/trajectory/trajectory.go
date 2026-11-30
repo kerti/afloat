@@ -1,6 +1,6 @@
 // Package trajectory computes the daily-bucket spending trajectory: Today's
 // Allowance, Left to Spend Today, Forward Daily Rate, Trajectory Variance,
-// Buffer Days and State, plus the mid-period Budget-change target line. It is
+// Buffer Days and State, plus the target line they are read against. It is
 // pure — no DB, no HTTP, no clock read — and takes the aggregates it needs as
 // arguments (docs/CONTEXT.md §Calculation spec). Commitment exclusion, Period
 // Day math and date comparisons are the caller's job, not this package's
@@ -53,7 +53,7 @@ type Parameters struct {
 	WarmUpDays int
 
 	// DriftingBelow and TakingOnWaterBelow are dimensionless multipliers of
-	// the baseline in force (B_now). State compares Trajectory Variance (V)
+	// the Baseline Daily Budget (B). State compares Trajectory Variance (V)
 	// against threshold x B directly, with no division, so a non-terminating
 	// B never enters the comparison as a rounded number (ruling R2):
 	// V >= DriftingBelow*B is Afloat, V >= TakingOnWaterBelow*B is Drifting,
@@ -78,7 +78,7 @@ func DefaultParameters() Parameters {
 // Inputs are the daily-bucket aggregates for one read (CONTEXT.md §Symbols:
 // P, D, e, S_settled, S_today, S_future). Every money field is DECIMAL(20,4).
 type Inputs struct {
-	DailyPool    decimal.Decimal // P: the Daily Pool in force Today
+	DailyPool    decimal.Decimal // P: the Daily Pool in force, the Budget's latest value
 	PeriodDays   int             // D: Total Period Days
 	DaysElapsed  int             // e: settled days, strictly before Today
 	SettledSpend decimal.Decimal // S_settled: occurred_on strictly before Today
@@ -86,23 +86,14 @@ type Inputs struct {
 	FutureSpend  decimal.Decimal // S_future: occurred_on after Today
 	Mode         Mode
 	Parameters   Parameters
-
-	// TargetThroughElapsed is T(e), the exact cumulative target through the e
-	// settled days, and BaselineInForce is B_now, the exact slope of the
-	// target line on Today. Both come from a TargetLine (AtToday) and are
-	// given together or not at all. Both nil means the Daily Pool never
-	// changed in the Period, so the line is flat: B_now = max(P / D, 0) and
-	// T(e) = B_now x e. Neither is ever rounded on the way in.
-	TargetThroughElapsed *big.Rat
-	BaselineInForce      *big.Rat
 }
 
 // Pace is what reads the trajectory against the target line: it exists only
 // while a baseline is in force. Present means a State can be said.
 type Pace struct {
-	BaselineDailyBudget decimal.Decimal // B_now, floored (R1)
+	BaselineDailyBudget decimal.Decimal // B, floored (R1)
 	TrajectoryVariance  decimal.Decimal // V = T(e) - S_settled, half-up (R2)
-	BufferDays          decimal.Decimal // V / B_now, half-up (R2)
+	BufferDays          decimal.Decimal // V / B, half-up (R2)
 	State               State
 }
 
@@ -140,27 +131,19 @@ func Calculate(in Inputs) (Figures, error) {
 	if in.Mode != ModeAdaptive && in.Mode != ModeFixed {
 		return Figures{}, fmt.Errorf("trajectory: unknown mode %q", in.Mode)
 	}
-	if (in.TargetThroughElapsed == nil) != (in.BaselineInForce == nil) {
-		return Figures{}, fmt.Errorf("trajectory: target_through_elapsed and baseline_in_force are given together or not at all")
-	}
 
 	p := in.DailyPool.Rat()
-	e := big.NewRat(int64(in.DaysElapsed), 1)
 	rRat := big.NewRat(int64(r), 1)
 	sSettled := in.SettledSpend.Rat()
 	sToday := in.TodaySpend.Rat()
 
-	var bNow, target *big.Rat
-	if in.BaselineInForce != nil {
-		bNow, target = in.BaselineInForce, in.TargetThroughElapsed
-		if bNow.Sign() < 0 || target.Sign() < 0 {
-			return Figures{}, fmt.Errorf("trajectory: a target line never runs below zero (baseline %s, target %s)", bNow.RatString(), target.RatString())
-		}
-	} else {
-		// A pool at or below zero is a flat target at zero, like every segment.
-		bNow = clampAtZero(new(big.Rat).Quo(p, big.NewRat(int64(in.PeriodDays), 1)))
-		target = new(big.Rat).Mul(bNow, e)
+	// The line is straight: B = max(P / D, 0) on every day, T(e) = B x e. A pool
+	// at or below zero is a flat target at zero.
+	line, err := NewTargetLine(in.PeriodDays, in.DailyPool)
+	if err != nil {
+		return Figures{}, err
 	}
+	baseline, target := line.Slope(), line.ThroughDay(in.DaysElapsed)
 
 	// P' = P - max(S_future, 0): a refund dated in the future never raises
 	// Today's Allowance (#155 R3). Rounding-free: both are already at scale <= 4.
@@ -169,7 +152,7 @@ func Calculate(in Inputs) (Figures, error) {
 
 	var a *big.Rat
 	if in.Mode == ModeFixed {
-		a = bNow // A = B_now [fixed mode]; zero when fully committed
+		a = baseline // A = B [fixed mode]; zero when fully committed
 	} else {
 		a = new(big.Rat).Quo(new(big.Rat).Sub(pPrime, sSettled), rRat) // A = (P' - S_settled) / r [adaptive mode]
 	}
@@ -189,24 +172,23 @@ func Calculate(in Inputs) (Figures, error) {
 		LeftToSpendToday: aFloored.Sub(in.TodaySpend), // Left = floored A - S_today (R1); S_today is exact at 4dp
 		ForwardDailyRate: forwardRate,
 	}
-	if bNow.Sign() == 0 {
+	if baseline.Sign() == 0 {
 		return figures, nil
 	}
 
 	v := new(big.Rat).Sub(target, sSettled) // V = T(e) - S_settled
-	buffer := new(big.Rat).Quo(v, bNow)     // Buffer Days = V / B_now
+	buffer := new(big.Rat).Quo(v, baseline) // Buffer Days = V / B
 	figures.Pace = &Pace{
-		BaselineDailyBudget: floorAt4dp(bNow),
+		BaselineDailyBudget: floorAt4dp(baseline),
 		TrajectoryVariance:  halfUpAt4dp(v),
 		BufferDays:          halfUpAt4dp(buffer),
-		State:               decideState(in.DaysElapsed, in.Parameters, v, bNow),
+		State:               decideState(in.DaysElapsed, in.Parameters, v, baseline),
 	}
 	return figures, nil
 }
 
 // decideState never divides: it compares V against threshold x B directly, on
-// the exact (unrounded) V and B, per ruling R2. B is the baseline in force
-// (B_now), so a household that cut its Budget is read against its new pace.
+// the exact (unrounded) V and B, per ruling R2.
 func decideState(daysElapsed int, params Parameters, v, b *big.Rat) State {
 	if daysElapsed < params.WarmUpDays {
 		return StateAfloat

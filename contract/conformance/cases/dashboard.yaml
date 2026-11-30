@@ -1,7 +1,7 @@
 # GET /dashboard's trajectory, the pace in days (#155, Buffer Days overruling R7).
 #
 # `buffer_days` is present exactly when `trajectory_variance` is: Trajectory
-# Variance divided by the baseline in force Today, in days, a string at four
+# Variance divided by the baseline, in days, a string at four
 # decimals. Today comes from the server's clock, which a black-box case cannot
 # pin, and the answer's chart has a point for each day of a Period whose length
 # Today decides, so these cases assert the parts of the answer that matter by
@@ -86,3 +86,54 @@
       - trajectory.baseline_daily_budget
       - trajectory.trajectory_variance
       - trajectory.buffer_days
+
+# The Budget in force is its latest value, so a Budget edited partway through the
+# Period redraws the whole target line (issue #172, ruling A): the same slope on
+# every day, no kink where the edit was made. With nothing spent, the variance is
+# the line's whole elapsed length, so the pace in days is exactly the days
+# settled; a line kinked at an edit dated Today (6.000.000 until yesterday, a cut to
+# 3.000.000 now) would read a quotient that is not a whole number of days. The
+# figures themselves are the backend's suite's, whose clock is injected. The start
+# day makes the days settled 1 on most dates and at most 6 (the LEAST(28, ...) days
+# at a month's end), hence [1-6]; the exact proof is the injected-clock Go test
+# TestACutPartwayThroughThePeriodRedrawsTheWholeLine.
+- name: dashboard - a Budget cut partway through the Period redraws the whole line, so the pace in days is the days settled
+  issue: "172"
+  given:
+    - sql: |
+        UPDATE households SET period_start_day = LEAST(28, extract(day FROM (((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 1))::int)
+        WHERE id = '0192f0a0-0000-7000-8000-000000000001'
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PATCH
+        path: /budget
+        headers:
+          Content-Type: application/json
+        body: '{"monthly_budget":"6000000"}'
+      status: 200
+    # That row is the Budget as it stood yesterday: dated a day back and written long ago.
+    - sql: |
+        UPDATE monthly_budgets SET effective_on = effective_on - 1, updated_at = '2000-01-01T00:00:00Z'
+    # The cut: a row dated Today, written now.
+    - request:
+        method: PATCH
+        path: /budget
+        headers:
+          Content-Type: application/json
+        body: '{"monthly_budget":"3000000"}'
+      status: 200
+  request:
+    method: GET
+    path: /dashboard
+  expect:
+    status: 200
+    body_json_at:
+      trajectory.state: afloat
+      trajectory.remaining_daily_pool: "3000000.0000"
+      trajectory.buffer_days: "<re:[1-6]\\.0000>"

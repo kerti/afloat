@@ -57,19 +57,20 @@ WHERE b.household_id = sqlc.arg(household_id) AND b.year_month <> sqlc.arg(year_
       END
 HAVING count(*) > 0;
 
--- Carries the Monthly Budget's latest version from the source into the Period
+-- Carries the Monthly Budget's latest value from the source into the Period
 -- being materialised, dated the Period's first day (PRD S12). Nothing when the
--- source holds none.
+-- source holds none. "Latest" is the last write (updated_at), never the greatest
+-- effective_on, as everywhere (CONTEXT.md §Mid-period Budget changes).
 -- name: CopyMonthlyBudgetForward :execrows
 INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget)
 SELECT m.household_id, sqlc.arg(year_month), sqlc.arg(effective_on), m.monthly_budget
 FROM monthly_budgets m
 WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source)
-ORDER BY m.effective_on DESC
+ORDER BY m.updated_at DESC, m.effective_on DESC
 LIMIT 1;
 
--- Carries every allocation's latest state from the source into the Period being
--- materialised, dated the Period's first day: only the non-null ones (a Category
+-- Carries every allocation's latest state (the last write, as everywhere) from
+-- the source into the Period being materialised, dated the Period's first day: only the non-null ones (a Category
 -- whose latest row is "none" has nothing to carry), and only Categories that
 -- are not deleted, inactive ones included, so deactivating changes no figure
 -- (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
@@ -88,7 +89,7 @@ SELECT c.household_id, sqlc.arg(year_month), sqlc.arg(effective_on), c.id, a.all
 FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
       FROM allocations s
       WHERE s.household_id = sqlc.arg(household_id) AND s.year_month = sqlc.arg(source)
-      ORDER BY s.category_id, s.effective_on DESC) a
+      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 WHERE a.allocation IS NOT NULL
   AND (sqlc.narg(category_id)::uuid IS NULL OR c.id = sqlc.narg(category_id)::uuid)
@@ -97,18 +98,19 @@ WHERE a.allocation IS NOT NULL
 FOR SHARE OF c
 ON CONFLICT (household_id, year_month, effective_on, category_id) DO NOTHING;
 
--- The allocations in force on a day, for the Categories that are live, active or
--- inactive, non-null only (a Category with none is absent). The day is the one
--- budget.InForceDay works out, passed in: the as-of rule is written once, in Go.
+-- The allocations in force, for the Categories that are live, active or
+-- inactive, non-null only (a Category with none is absent). The Budget in force
+-- is always its latest value (CONTEXT.md §Mid-period Budget changes): per
+-- Category, the last write (updated_at), with effective_on only breaking a tie.
+-- The older rows are the account of the edits and are read by nothing here.
 -- bucket rides along because the figures sum by it. The order follows the
 -- Category list's, so the wire is stable.
--- name: AllocationsAsOf :many
+-- name: CurrentAllocations :many
 SELECT c.id AS category_id, c.bucket, a.allocation
 FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
       FROM allocations s
       WHERE s.household_id = sqlc.arg(household_id) AND s.year_month = sqlc.arg(year_month)
-        AND s.effective_on <= sqlc.arg(as_of)
-      ORDER BY s.category_id, s.effective_on DESC) a
+      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 WHERE a.allocation IS NOT NULL
 ORDER BY c.created_at, c.id;
@@ -127,16 +129,16 @@ FOR SHARE OF c
 ON CONFLICT (household_id, year_month, effective_on, category_id)
 DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = now();
 
--- Every version of the Period's Monthly Budget, oldest first. A Period holds at
--- most one per day it was edited, so the list is short, and the as-of rule
--- (budget.MonthlyBudgetAsOf) is one Go function over it rather than a second copy in SQL.
--- One statement, so the version in force and the first version, which the rule
--- needs, come from the same snapshot.
--- name: ListMonthlyBudgetVersions :many
-SELECT effective_on, monthly_budget
+-- The Period's Monthly Budget in force: its latest value, the last write
+-- (updated_at), with effective_on only breaking a tie. No row means the Period
+-- has no Monthly Budget yet. The other rows are the account of the edits, kept,
+-- and read by no figure.
+-- name: CurrentMonthlyBudget :one
+SELECT monthly_budget
 FROM monthly_budgets
 WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
-ORDER BY effective_on;
+ORDER BY updated_at DESC, effective_on DESC
+LIMIT 1;
 
 -- One statement per field, keyed by the version's date, so two writers of
 -- different fields both land (BOOTSTRAP.md §4) and a second change on the same

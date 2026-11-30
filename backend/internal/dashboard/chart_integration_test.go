@@ -99,9 +99,9 @@ func TestTheChartCountsTheDailyBucketAndNothingElse(t *testing.T) {
 
 // The chart and the pace are read from one line and one fold, so they agree:
 // the target on the day before Today, less what has settled, is the Trajectory
-// Variance, to the digit, after the pool kinked twice (a raise, then a
-// Commitment's allocation).
-func TestTheChartAgreesWithTheTrajectoryVarianceAfterTheLineKinked(t *testing.T) {
+// Variance, to the digit, after the Budget was edited twice (a raise, then a
+// Commitment's allocation): the line is one straight line from the latest pool.
+func TestTheChartAgreesWithTheTrajectoryVarianceAfterTheBudgetWasEdited(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")

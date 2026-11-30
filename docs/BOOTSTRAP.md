@@ -136,7 +136,7 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   *A clarification, not a second exception (#130, R14):* the rule is about **rows a client creates**.
   A row that **only the server creates, and no request ever addresses by id** (the Budget tables:
   `budgets`, `monthly_budgets` and `allocations`, which materialise on the first read of a Budget
-  Period) has a **composite natural key** (`household_id`, `year_month`, and for a version log its
+  Period) has a **composite natural key** (`household_id`, `year_month`, and for an edit history its
   `effective_on`, and for `allocations` its `category_id`) and no `id` column. Minting a UUIDv7 for
   it in Go would be a second server-minted key with nothing
   to ever name it by.
@@ -263,13 +263,13 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   (`409 CURRENCY_LOCKED`; the stored currency is a no-op).** It is the same recipe as every guard
   below, with the Household's row as the lock.
 - **Dates:** `occurred_on` is a `date` (the Period Day). `captured_at` is `timestamptz`. Everything
-  else that is an instant is `timestamptz`. A Budget version's `effective_on` is a `date`, the writer's
+  else that is an instant is `timestamptz`. A Budget edit row's `effective_on` is a `date`, the writer's
   Today (#130).
 - **Period Day is computed server-side only.** `day_starts_at` plus per-User `time_zone` is real
   arithmetic; if the frontend also derives it, the two disagree at 03:59.
 - **Soft delete everywhere:** nullable `deleted_at`. Hard delete is not exposed. *A clarification
-  (#130, R14):* the rule covers **anything that can be deleted**. A version log that has **no delete
-  operation** (a Budget is never removed, and a changed amount is a newer version, not a delete:
+  (#130, R14):* the rule covers **anything that can be deleted**. An edit history that has **no delete
+  operation** (a Budget is never removed, and a changed amount is a newer row, not a delete:
   `budgets`, `monthly_budgets`, `allocations`) carries no `deleted_at`: a column nothing sets is a
   filter every read must remember. **Deactivating is not
   a delete** (#121, R1): a row that history references is retired with an `active` boolean, changed by
@@ -1084,10 +1084,10 @@ it answers `500 INTERNAL` instead of `401`, so every session-requiring operation
 nothing. This keeps one source of truth.
 
 **`contract/testdata/trajectory.json` is a test fixture** holding the reference rows from
-`CONTEXT.md` §Worked check. The backend's unit tests read it. Since #155 (PR 2) its `figures` rows may
-carry a `base_daily_pool` and `changes` for a Period whose Daily Pool changed (the kinked target line),
-and a `target_line_changes` section pins the line itself; a test pins `DefaultParameters()` to its
-`parameters`. The conformance harness proves the
+`CONTEXT.md` §Worked check. The backend's unit tests read it. Its `figures` rows take the one Daily
+Pool in force (the Budget in force is its latest value, so the target line is straight and a change of
+the Budget leaves no trace in a row, #172), and a `target_line` section pins the line itself; a test
+pins `DefaultParameters()` to its `parameters`. The conformance harness proves the
 backend serves the contract's *shape*; only this proves it computes the right *numbers*.
 
 **`contract/testdata/periods.json` pins the Period Day arithmetic** (#130): which day Today is across
@@ -1111,13 +1111,12 @@ are seeded together, so another Household's rows are present in every row, and e
 instant, the Today and the Period it lands in, the daily bucket's spend by day with its `settled`, `today`
 and `future` parts (a Commitment's Expense in none, an uncategorised one Daily, a deleted one out, an
 inactive Category's counted, a refund negative, an Expense outside the window in no figure, `captured_at`
-never read), the Daily Pool through the Period (`pool`: today's, the base as of the first day, and the days
-it really changed on) and the figures made of it (`pace`: State, Trajectory Variance and Buffer Days, which
+never read), the Daily Pool in force (`pool`) and the figures made of it (`pace`: State, Trajectory Variance and Buffer Days, which
 the wire does not carry yet; `wire`: what `GET /dashboard` answers at that stage of the slice). The Budget's
-history is in the rows: a Monthly Budget and a Commitment's allocation each kink, a Daily Category's does not,
-versions are dated before, inside and after a re-cut window, one is dated after the viewer's Today, a Period
-nobody wrote carries the previous one forward, and the allowance mode, a negative pool and a future-dated
-refund each have a Household. **The expected figures were worked out in exact rationals by a script that reads
+edit history is in the rows, each with the `updated_at` it was written at, since the Budget in force is its
+latest write and no row is read as of a day (#172): a row dated after the window's last day can be an earlier
+write than one dated before it, a Period nobody wrote carries the previous one's latest state forward, and the
+allowance mode, a negative pool, a pool of exactly zero and a future-dated refund each have a Household. **The expected figures were worked out in exact rationals by a script that reads
 the rows and `CONTEXT.md`'s spec and not the backend**, so a row is an independent check; a change to the
 assembly or the calculation changes this file and `trajectory.json` together. Each PR of #155 adds the figures
 it puts on the wire to the rows already there (PR 7: the `categories` and `pockets` lists, in the `wire`, with a

@@ -346,9 +346,11 @@ CREATE TABLE budgets (
         CHECK (year_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')
 );
 
--- The Monthly Budget, as a version log within its Period (CONTEXT §Mid-period
--- Budget changes). The value on a day is the row with the greatest effective_on
--- on or before it. A write is an upsert on the key, so a second change on the
+-- The Monthly Budget, as an edit history within its Period (CONTEXT §Mid-period
+-- Budget changes). The Budget in force is always its LATEST value: the row with
+-- the latest updated_at (the last write, with effective_on only breaking a tie),
+-- for the whole Period; the other rows are the account of the edits and no
+-- figure reads them. A write is an upsert on the key, so a second change on the
 -- same Period Day overwrites the first. No currency column: the amount is in the
 -- Household's reporting_currency, as expected_monthly_income is (PRD N3).
 CREATE TABLE monthly_budgets (
@@ -365,9 +367,9 @@ CREATE TABLE monthly_budgets (
         CHECK (monthly_budget >= 0)
 );
 
--- What a Category is planned at, as a version log within its Period, like
--- monthly_budgets: the value on a day is the latest row on or before it, per
--- Category, and a NULL allocation is "none from that day". No currency (PRD N3)
+-- What a Category is planned at, as an edit history within its Period, like
+-- monthly_budgets: the allocation in force is the latest row (by updated_at) per
+-- Category, and a NULL allocation is "none". No currency (PRD N3)
 -- and no deleted_at (nothing deletes one). The composite foreign key onto
 -- categories is what keeps a Household's allocations on its own Categories.
 CREATE TABLE allocations (

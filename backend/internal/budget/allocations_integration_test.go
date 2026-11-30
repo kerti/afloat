@@ -207,11 +207,11 @@ func (f fixture) idOf(t *testing.T, householdID pgtype.UUID, name string) string
 	return id.String()
 }
 
-// ---- the as-of rule for allocations ----------------------------------------
+// ---- the Budget in force, for allocations ---------------------------------
 
-// #130 C4: allocations are read as of max(Today, F), F being the Period's first
-// Monthly Budget, so a Commitment typed before the Monthly Budget is part of
-// the same setup.
+// A Commitment typed before the Monthly Budget is part of the same setup: the
+// allocation is in force from the moment it is written, whatever its date, and
+// the pool figures wait for the Monthly Budget.
 func TestAnAllocationTypedBeforeTheMonthlyBudgetIsPartOfTheSameSetup(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
@@ -234,26 +234,30 @@ func TestAnAllocationTypedBeforeTheMonthlyBudgetIsPartOfTheSameSetup(t *testing.
 	}
 }
 
-// A Commitment changed after the first day moves the Daily Pool from that day:
-// the version in force is the latest one on or before Today.
-func TestAnAllocationChangeOnALaterDayIsReadAsOfTodayAndNotBefore(t *testing.T) {
+// The Budget in force is its latest value, the last write of each allocation,
+// never the one with the greatest effective_on and never read as of a day: a
+// Commitment changed on the 20th is in force on the 14th and the 19th too, and
+// so is the one dated the 28th that was written before them both.
+func TestTheLatestAllocationIsInForceOnEveryDayOfThePeriod(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
-	f.patch(ctx, t, "9000000") // 14 Nov
+	f.patch(ctx, t, "9000000")                                           // 14 Nov
+	f.allocate(t, householdID, "2026-11", "2026-11-28", rent, "8000000") // the greatest effective_on, written first
 	f.allocate(t, householdID, "2026-11", "2026-11-14", rent, "3000000")
-	f.allocate(t, householdID, "2026-11", "2026-11-20", rent, "4000000")
+	f.allocate(t, householdID, "2026-11", "2026-11-20", rent, "4000000") // the last write
 
-	for _, tc := range []struct{ now, pool string }{
-		{"2026-11-14T10:00:00+07:00", "6000000.0000"},
-		{"2026-11-19T10:00:00+07:00", "6000000.0000"},
-		{"2026-11-20T03:59:59+07:00", "6000000.0000"}, // still the 19th
-		{"2026-11-20T04:00:00+07:00", "5000000.0000"},
-		{"2026-11-28T10:00:00+07:00", "5000000.0000"},
+	for _, now := range []string{
+		"2026-11-14T10:00:00+07:00",
+		"2026-11-19T10:00:00+07:00",
+		"2026-11-20T03:59:59+07:00", // still the 19th
+		"2026-11-20T04:00:00+07:00",
+		"2026-11-28T10:00:00+07:00",
 	} {
-		f.clock.set(t, tc.now)
-		if got := f.get(ctx, t); deref(got.DailyPool) != tc.pool {
-			t.Errorf("at %s the Daily Pool = %s, want %s", tc.now, deref(got.DailyPool), tc.pool)
+		f.clock.set(t, now)
+		got := f.get(ctx, t)
+		if deref(got.DailyPool) != "5000000.0000" || got.CommitmentsBudget != "4000000.0000" {
+			t.Errorf("at %s the Daily Pool = %s and the Commitments Budget %s, want 5000000.0000 and 4000000.0000", now, deref(got.DailyPool), got.CommitmentsBudget)
 		}
 	}
 }
@@ -733,5 +737,28 @@ func TestConcurrentFirstReadsAndChangesNeverShowAMarkerWithoutItsAllocations(t *
 	}
 	if n := f.countAllocations(t); n != 12 {
 		t.Errorf("allocations rows = %d, want 12: one per Period", n)
+	}
+}
+
+// The allocation half of the same tie: a change that opens the Period shares
+// the carried copy's updated_at and wins on effective_on.
+func TestAnAllocationChangeThatOpensAPeriodNobodyReadWinsOverTheCarriedCopy(t *testing.T) {
+	f := newFixture(t)
+	householdID, _, ctx := f.member(t, "Home", "a@example.com")
+	rent := f.category(t, householdID, "Rent", "commitment")
+	f.clock.set(t, "2026-11-01T10:00:00+07:00")
+	f.patch(ctx, t, "9000000")
+	if err := f.setAllocation(ctx, t, rent, "3000000"); err != nil {
+		t.Fatal(err)
+	}
+
+	f.clock.set(t, "2026-12-10T10:00:00+07:00")
+	if err := f.setAllocation(ctx, t, rent, "3500000"); err != nil {
+		t.Fatal(err)
+	}
+	got := f.get(ctx, t)
+
+	if listed(got) != rent.String()+"=3500000.0000" || deref(got.DailyPool) != "5500000.0000" {
+		t.Errorf("allocations %q pool %s, want the change: Rent 3500000.0000, pool 5500000.0000", listed(got), deref(got.DailyPool))
 	}
 }

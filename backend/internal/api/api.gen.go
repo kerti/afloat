@@ -216,8 +216,8 @@ func (e TrajectoryState) Valid() bool {
 	}
 }
 
-// Allocation A Category's planned amount in the Budget's Period (PRD S8), in force
-// as of Today.
+// Allocation A Category's planned amount in the Budget's Period (PRD S8): its latest
+// value, in force for the whole Period.
 type Allocation struct {
 	// Allocation A decimal serialised as a string at exactly four decimal places (PRD
 	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
@@ -292,8 +292,8 @@ type Bucket string
 // Pool or Unallocated below zero is sent as such: it is information,
 // never an error (PRD S9).
 type Budget struct {
-	// Allocations The allocations in force as of Today whose Category is live (active
-	// or inactive), in the Categories' creation order. A Category with
+	// Allocations The allocations in force (each Category's latest) whose Category is
+	// live (active or inactive), in the Categories' creation order. A Category with
 	// none is absent: the client reads that as "no allocation". Empty
 	// while no Category has one.
 	Allocations []Allocation `json:"allocations"`
@@ -396,7 +396,7 @@ type Category struct {
 // Expenses with no Category. `spent` is the sum of the Category's live
 // Expenses dated in the Budget Period and on or before the caller's
 // Today, signed (a refund subtracts), the same Expenses the Pockets add
-// up. `allocation` is the Category's allocation in force Today and is
+// up. `allocation` is the Category's allocation in force and is
 // absent where it has none (and always on the uncategorised row). Nothing
 // else is derived from the pair: no difference, no share, no pace.
 type CategoryFigure struct {
@@ -464,13 +464,13 @@ type Chart struct {
 //
 // `target` is `T(j)` of CONTEXT.md §Mid-period Budget changes for the
 // day's number `j`: the same target line `trajectory_variance` and the
-// baseline are read from, kinked where the Daily Pool changed on or before
-// the caller's Today and never redrawn for a change after it, with every
-// segment's slope clamped at zero, half-up at four decimals. It never
-// falls. While the Household is fully committed (no baseline in force) the
-// line is flat: zero from the first day, or at the value the line had
-// reached when the pool was cut to at or below it. The chart is still
-// present then; `trajectory` is what says there is no pace.
+// baseline are read from: one straight line from the Budget in force (its
+// latest value), `j` times the baseline, so a change of the Budget redraws
+// the whole line and leaves no kink, half-up at four decimals. It never
+// falls. While the Household is fully committed (the Daily Pool is at or
+// below zero, so no baseline) the line is flat at zero from the first day.
+// The chart is still present then; `trajectory` is what says there is no
+// pace.
 // `trajectory_variance` is `target` on the point before Today's, less what
 // has settled, and Today's point reads about one `baseline_daily_budget`
 // further on (to 0.0001: the target is half-up, the baseline floored).
@@ -518,7 +518,7 @@ type ChartPoint struct {
 }
 
 // CommitmentFigure One Commitment Category's row of the Commitments panel. `allocation` is
-// what the Category is set at in force Today. `paid` is the sum of the
+// what the Category is set at in force. `paid` is the sum of the
 // Category's live Expenses dated in the Budget Period and on or before the
 // caller's Today, signed (a refund subtracts): an Expense dated after
 // Today is not paid until its day. `still_due` is `allocation` less
@@ -702,7 +702,7 @@ type CreatePocketRequest struct {
 type Dashboard struct {
 	// Categories The Daily Categories' share of the Period's spending (PRD D7): one
 	// row for each live Daily Category, active or inactive, that has
-	// spending counted or an allocation in force Today, and one row
+	// spending counted or an allocation in force, and one row
 	// without a `category_id` for the spending no Category classifies
 	// (an uncategorised Expense is Daily). A Commitment Category is never
 	// in it: its Expenses are in `pockets` and, once the Household's
@@ -750,9 +750,9 @@ type Dashboard struct {
 	Pockets *[]PocketFigure `json:"pockets,omitempty"`
 
 	// Trajectory The Period's daily-bucket spending read against its Daily Pool (CONTEXT.md
-	// §Trajectory), computed on the server from the Monthly Budget's and the
-	// Commitments' versions as they stand on the caller's Today and the
-	// Expenses dated in the Period. Present once the Household has a Monthly
+	// §Trajectory), computed on the server from the Budget in force (the Monthly
+	// Budget's and the Commitments' allocations at their latest values) and
+	// the Expenses dated in the Period. Present once the Household has a Monthly
 	// Budget, absent before, never `null`. Every `Money` is in the answer's
 	// `currency` and is exact at four decimals; a negative one is information
 	// and is never clamped.
@@ -767,11 +767,11 @@ type Dashboard struct {
 	//   after the spending that has settled before Today (PRD D8). Today's
 	//   spending is not in it, so it stays still through the day. Negative
 	//   once the Pool is used up.
-	// - `baseline_daily_budget`: the slope of the target line on Today: the
-	//   Daily Pool's even share of one day until the pool changes in the
-	//   Period, then the slope set by the latest change (PRD D4). Absent while the Household is fully committed
-	//   (the baseline in force is zero), which is not the same as having no
-	//   money left.
+	// - `baseline_daily_budget`: the slope of the target line: the Daily Pool's
+	//   even share of one day, the same on every day of the Period (PRD D4).
+	//   Absent while the Household is fully committed (the baseline is zero,
+	//   which is exactly a Daily Pool at or below zero), which is not the same
+	//   as having no money left.
 	// - `state`: how the trajectory reads (PRD D2), decided on the server from
 	//   exact figures. It reads `afloat` while the first few days settle (the
 	//   warm-up), plainly and on day one too. Absent while the Household is
@@ -783,8 +783,8 @@ type Dashboard struct {
 	//   decimals. Absent on the Period's first day, when nothing has settled,
 	//   and while the Household is fully committed.
 	// - `buffer_days`: Buffer Days (CONTEXT.md §Buffer Days): `trajectory_variance`
-	//   divided by `baseline_daily_budget`'s exact value, the baseline in force
-	//   Today that `state` is decided against, so how many days' worth of
+	//   divided by `baseline_daily_budget`'s exact value, the baseline that
+	//   `state` is decided against, so how many days' worth of
 	//   baseline the Household is ahead of (positive) or behind (negative).
 	//   **Days, not money**: it carries no `currency`, and is a string only so
 	//   that it is exact. Four decimals, rounded half-up, from the exact
@@ -1225,9 +1225,9 @@ type PocketList struct {
 type SignedMoneyInput = string
 
 // Trajectory The Period's daily-bucket spending read against its Daily Pool (CONTEXT.md
-// §Trajectory), computed on the server from the Monthly Budget's and the
-// Commitments' versions as they stand on the caller's Today and the
-// Expenses dated in the Period. Present once the Household has a Monthly
+// §Trajectory), computed on the server from the Budget in force (the Monthly
+// Budget's and the Commitments' allocations at their latest values) and
+// the Expenses dated in the Period. Present once the Household has a Monthly
 // Budget, absent before, never `null`. Every `Money` is in the answer's
 // `currency` and is exact at four decimals; a negative one is information
 // and is never clamped.
@@ -1242,11 +1242,11 @@ type SignedMoneyInput = string
 //     after the spending that has settled before Today (PRD D8). Today's
 //     spending is not in it, so it stays still through the day. Negative
 //     once the Pool is used up.
-//   - `baseline_daily_budget`: the slope of the target line on Today: the
-//     Daily Pool's even share of one day until the pool changes in the
-//     Period, then the slope set by the latest change (PRD D4). Absent while the Household is fully committed
-//     (the baseline in force is zero), which is not the same as having no
-//     money left.
+//   - `baseline_daily_budget`: the slope of the target line: the Daily Pool's
+//     even share of one day, the same on every day of the Period (PRD D4).
+//     Absent while the Household is fully committed (the baseline is zero,
+//     which is exactly a Daily Pool at or below zero), which is not the same
+//     as having no money left.
 //   - `state`: how the trajectory reads (PRD D2), decided on the server from
 //     exact figures. It reads `afloat` while the first few days settle (the
 //     warm-up), plainly and on day one too. Absent while the Household is
@@ -1258,8 +1258,8 @@ type SignedMoneyInput = string
 //     decimals. Absent on the Period's first day, when nothing has settled,
 //     and while the Household is fully committed.
 //   - `buffer_days`: Buffer Days (CONTEXT.md §Buffer Days): `trajectory_variance`
-//     divided by `baseline_daily_budget`'s exact value, the baseline in force
-//     Today that `state` is decided against, so how many days' worth of
+//     divided by `baseline_daily_budget`'s exact value, the baseline that
+//     `state` is decided against, so how many days' worth of
 //     baseline the Household is ahead of (positive) or behind (negative).
 //     **Days, not money**: it carries no `currency`, and is a string only so
 //     that it is exact. Four decimals, rounded half-up, from the exact
@@ -1283,8 +1283,8 @@ type Trajectory struct {
 	// Example: 9000000.0000
 	BaselineDailyBudget *Money `json:"baseline_daily_budget,omitempty"`
 
-	// BufferDays Days, not money: `trajectory_variance` divided by the baseline in
-	// force Today, signed, at exactly four decimal places and rounded
+	// BufferDays Days, not money: `trajectory_variance` divided by the baseline,
+	// signed, at exactly four decimal places and rounded
 	// half-up (CONTEXT.md R2). A string for exactness, never a JSON number.
 	//
 	//

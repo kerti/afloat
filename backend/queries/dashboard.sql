@@ -41,16 +41,3 @@ GROUP BY e.occurred_on, e.category_id, e.pocket_id,
          c.bucket, c.category_display_name, c.active,
          p.pocket_display_name, p.active
 ORDER BY e.occurred_on, e.category_id NULLS FIRST, e.pocket_id;
-
--- The days of the Period on which some allocation took effect: the primary
--- key's prefix (household_id, year_month, effective_on), read as a distinct
--- scan. The dashboard keeps those after the Period's first day and on or before
--- Today, asks AllocationsAsOf once for each, and lets equal neighbouring pools
--- merge, so a Daily Category's change (the pool is unchanged) is no kink. A
--- deleted Category's days are listed too and are harmless for the same reason:
--- AllocationsAsOf leaves its allocation out, so the pool does not move.
--- name: ListAllocationChangeDays :many
-SELECT DISTINCT effective_on
-FROM allocations
-WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
-ORDER BY effective_on;

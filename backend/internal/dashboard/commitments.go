@@ -19,7 +19,7 @@ type CommitmentRow struct {
 	ID     pgtype.UUID
 	Name   string
 	Active bool
-	// Allocation is the allocation in force Today.
+	// Allocation is the allocation in force: the Category's latest.
 	Allocation decimal.Decimal
 	// Paid is the Category's live Expenses dated in the Period and on or before
 	// Today, signed.
@@ -32,15 +32,15 @@ type CommitmentRow struct {
 // in the Category list's order and the totals of them. It is empty (no Items)
 // while the Household has no live Commitment Category.
 type Commitments struct {
-	// Budget is the Commitments Budget as in force Today: the rows' allocations.
+	// Budget is the Commitments Budget in force: the rows' allocations.
 	Budget, Paid, StillDue decimal.Decimal
 	Items                  []CommitmentRow
 }
 
 // FoldCommitments works D6 out of PeriodSpend's rows, the Household's live
-// Categories and the allocations in force Today. It reads no statement of its
+// Categories and the allocations in force (the latest of each). It reads no statement of its
 // own: the Expenses are the ones the trajectory folded and the allocations are
-// the rows the Daily Pool of Today was made of, so the panel and the pool
+// the rows the Daily Pool was made of, so the panel and the pool
 // cannot disagree about one of them (R16).
 //
 // Paid is the actual line's rule: a live Expense dated in the Period and on or
@@ -49,10 +49,9 @@ type Commitments struct {
 // Period; the accepted distortion waits for the plan object (Q-20).
 //
 // categories is in the Category list's order, which is the order of the rows. A
-// Commitment always has an allocation; where a viewer's Today is before the day
-// it was first set (a zone behind the writer's) none is in force and it reads
-// as zero, as the Daily Pool already reads it, and the row stays.
-func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.AllocationsAsOfRow, at budget.Position) (Commitments, error) {
+// Commitment always has an allocation; one that somehow has none reads as zero,
+// as the Daily Pool already reads it, and the row stays.
+func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.CurrentAllocationsRow, at budget.Position) (Commitments, error) {
 	var out Commitments
 	index := map[pgtype.UUID]int{}
 	for _, c := range categories {

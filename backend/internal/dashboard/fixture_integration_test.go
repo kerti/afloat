@@ -2,11 +2,9 @@ package dashboard_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http/httptest"
 	"reflect"
-	"slices"
 	"testing"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -17,8 +15,8 @@ import (
 
 // contract/testdata/dashboard.json, read row by row through the real
 // statements: where Today and the Period land for an instant, what PeriodSpend
-// returns and what the daily bucket folds into, the Daily Pool through the
-// Period and the figures made of it, and what the wire carries at this stage of
+// returns and what the daily bucket folds into, the Daily Pool in force and the
+// figures made of it, and what the wire carries at this stage of
 // #155 (the breakdowns' rows in the fixture's terms: a key for an id). Every Household of the file is in the database for every
 // row, so another Household's rows are present throughout (tenancy).
 func TestTheFixtureRowsAreAnsweredAsPinned(t *testing.T) {
@@ -156,30 +154,15 @@ func TestEveryHouseholdSeesItsOwnCurrencyAndNeverAnothers(t *testing.T) {
 	}
 }
 
-// checkPool pins the Daily Pool the target line is built from: the pool in force
-// Today, the pool the Period's first day is read as of, and the days it really
-// changed on.
+// checkPool pins the Daily Pool in force, the one the straight target line is
+// built from.
 func checkPool(t *testing.T, got dashboard.Assembly, want fixtureExpected) {
 	t.Helper()
 	if want.Pool == nil {
 		t.Fatal("the row has a trajectory and no pool to pin")
 	}
-	if g := got.DailyPool.StringFixed(4); g != want.Pool.Today {
-		t.Errorf("the Daily Pool today = %s, want %s", g, want.Pool.Today)
-	}
-	if g := got.BasePool.StringFixed(4); g != want.Pool.Base {
-		t.Errorf("the base Daily Pool = %s, want %s", g, want.Pool.Base)
-	}
-	var gotChanges []string
-	for _, c := range got.Changes {
-		gotChanges = append(gotChanges, fmt.Sprintf("day %d: %s", c.EffectiveDay, c.DailyPool.StringFixed(4)))
-	}
-	var wantChanges []string
-	for _, c := range want.Pool.Changes {
-		wantChanges = append(wantChanges, fmt.Sprintf("day %d: %s", c.Day, c.Pool))
-	}
-	if !slices.Equal(gotChanges, wantChanges) {
-		t.Errorf("the pool's changes = %v, want %v", gotChanges, wantChanges)
+	if g := got.DailyPool.StringFixed(4); g != *want.Pool {
+		t.Errorf("the Daily Pool = %s, want %s", g, *want.Pool)
 	}
 }
 

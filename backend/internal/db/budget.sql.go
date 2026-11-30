@@ -12,55 +12,6 @@ import (
 	decimal "github.com/shopspring/decimal"
 )
 
-const allocationsAsOf = `-- name: AllocationsAsOf :many
-SELECT c.id AS category_id, c.bucket, a.allocation
-FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
-      FROM allocations s
-      WHERE s.household_id = $1 AND s.year_month = $2
-        AND s.effective_on <= $3
-      ORDER BY s.category_id, s.effective_on DESC) a
-JOIN categories c ON c.id = a.category_id AND c.household_id = $1 AND c.deleted_at IS NULL
-WHERE a.allocation IS NOT NULL
-ORDER BY c.created_at, c.id
-`
-
-type AllocationsAsOfParams struct {
-	HouseholdID pgtype.UUID
-	YearMonth   string
-	AsOf        pgtype.Date
-}
-
-type AllocationsAsOfRow struct {
-	CategoryID pgtype.UUID
-	Bucket     string
-	Allocation decimal.NullDecimal
-}
-
-// The allocations in force on a day, for the Categories that are live, active or
-// inactive, non-null only (a Category with none is absent). The day is the one
-// budget.InForceDay works out, passed in: the as-of rule is written once, in Go.
-// bucket rides along because the figures sum by it. The order follows the
-// Category list's, so the wire is stable.
-func (q *Queries) AllocationsAsOf(ctx context.Context, arg AllocationsAsOfParams) ([]AllocationsAsOfRow, error) {
-	rows, err := q.db.Query(ctx, allocationsAsOf, arg.HouseholdID, arg.YearMonth, arg.AsOf)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AllocationsAsOfRow{}
-	for rows.Next() {
-		var i AllocationsAsOfRow
-		if err := rows.Scan(&i.CategoryID, &i.Bucket, &i.Allocation); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const budgetExists = `-- name: BudgetExists :one
 
 SELECT EXISTS (
@@ -93,7 +44,7 @@ SELECT c.household_id, $1, $2, c.id, a.allocation
 FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
       FROM allocations s
       WHERE s.household_id = $3 AND s.year_month = $4
-      ORDER BY s.category_id, s.effective_on DESC) a
+      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
 JOIN categories c ON c.id = a.category_id AND c.household_id = $3 AND c.deleted_at IS NULL
 WHERE a.allocation IS NOT NULL
   AND ($5::uuid IS NULL OR c.id = $5::uuid)
@@ -111,8 +62,8 @@ type CopyAllocationsForwardParams struct {
 	CategoryID  pgtype.UUID
 }
 
-// Carries every allocation's latest state from the source into the Period being
-// materialised, dated the Period's first day: only the non-null ones (a Category
+// Carries every allocation's latest state (the last write, as everywhere) from
+// the source into the Period being materialised, dated the Period's first day: only the non-null ones (a Category
 // whose latest row is "none" has nothing to carry), and only Categories that
 // are not deleted, inactive ones included, so deactivating changes no figure
 // (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
@@ -144,7 +95,7 @@ INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_bud
 SELECT m.household_id, $1, $2, m.monthly_budget
 FROM monthly_budgets m
 WHERE m.household_id = $3 AND m.year_month = $4
-ORDER BY m.effective_on DESC
+ORDER BY m.updated_at DESC, m.effective_on DESC
 LIMIT 1
 `
 
@@ -155,9 +106,10 @@ type CopyMonthlyBudgetForwardParams struct {
 	Source      string
 }
 
-// Carries the Monthly Budget's latest version from the source into the Period
+// Carries the Monthly Budget's latest value from the source into the Period
 // being materialised, dated the Period's first day (PRD S12). Nothing when the
-// source holds none.
+// source holds none. "Latest" is the last write (updated_at), never the greatest
+// effective_on, as everywhere (CONTEXT.md §Mid-period Budget changes).
 func (q *Queries) CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error) {
 	result, err := q.db.Exec(ctx, copyMonthlyBudgetForward,
 		arg.YearMonth,
@@ -217,6 +169,79 @@ func (q *Queries) CopySource(ctx context.Context, arg CopySourceParams) (string,
 	return year_month, err
 }
 
+const currentAllocations = `-- name: CurrentAllocations :many
+SELECT c.id AS category_id, c.bucket, a.allocation
+FROM (SELECT DISTINCT ON (s.category_id) s.category_id, s.allocation
+      FROM allocations s
+      WHERE s.household_id = $1 AND s.year_month = $2
+      ORDER BY s.category_id, s.updated_at DESC, s.effective_on DESC) a
+JOIN categories c ON c.id = a.category_id AND c.household_id = $1 AND c.deleted_at IS NULL
+WHERE a.allocation IS NOT NULL
+ORDER BY c.created_at, c.id
+`
+
+type CurrentAllocationsParams struct {
+	HouseholdID pgtype.UUID
+	YearMonth   string
+}
+
+type CurrentAllocationsRow struct {
+	CategoryID pgtype.UUID
+	Bucket     string
+	Allocation decimal.NullDecimal
+}
+
+// The allocations in force, for the Categories that are live, active or
+// inactive, non-null only (a Category with none is absent). The Budget in force
+// is always its latest value (CONTEXT.md §Mid-period Budget changes): per
+// Category, the last write (updated_at), with effective_on only breaking a tie.
+// The older rows are the account of the edits and are read by nothing here.
+// bucket rides along because the figures sum by it. The order follows the
+// Category list's, so the wire is stable.
+func (q *Queries) CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error) {
+	rows, err := q.db.Query(ctx, currentAllocations, arg.HouseholdID, arg.YearMonth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CurrentAllocationsRow{}
+	for rows.Next() {
+		var i CurrentAllocationsRow
+		if err := rows.Scan(&i.CategoryID, &i.Bucket, &i.Allocation); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const currentMonthlyBudget = `-- name: CurrentMonthlyBudget :one
+SELECT monthly_budget
+FROM monthly_budgets
+WHERE household_id = $1 AND year_month = $2
+ORDER BY updated_at DESC, effective_on DESC
+LIMIT 1
+`
+
+type CurrentMonthlyBudgetParams struct {
+	HouseholdID pgtype.UUID
+	YearMonth   string
+}
+
+// The Period's Monthly Budget in force: its latest value, the last write
+// (updated_at), with effective_on only breaking a tie. No row means the Period
+// has no Monthly Budget yet. The other rows are the account of the edits, kept,
+// and read by no figure.
+func (q *Queries) CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error) {
+	row := q.db.QueryRow(ctx, currentMonthlyBudget, arg.HouseholdID, arg.YearMonth)
+	var monthly_budget decimal.Decimal
+	err := row.Scan(&monthly_budget)
+	return monthly_budget, err
+}
+
 const insertBudget = `-- name: InsertBudget :one
 INSERT INTO budgets (household_id, year_month)
 VALUES ($1, $2)
@@ -242,48 +267,6 @@ func (q *Queries) InsertBudget(ctx context.Context, arg InsertBudgetParams) (str
 	var year_month string
 	err := row.Scan(&year_month)
 	return year_month, err
-}
-
-const listMonthlyBudgetVersions = `-- name: ListMonthlyBudgetVersions :many
-SELECT effective_on, monthly_budget
-FROM monthly_budgets
-WHERE household_id = $1 AND year_month = $2
-ORDER BY effective_on
-`
-
-type ListMonthlyBudgetVersionsParams struct {
-	HouseholdID pgtype.UUID
-	YearMonth   string
-}
-
-type ListMonthlyBudgetVersionsRow struct {
-	EffectiveOn   pgtype.Date
-	MonthlyBudget decimal.Decimal
-}
-
-// Every version of the Period's Monthly Budget, oldest first. A Period holds at
-// most one per day it was edited, so the list is short, and the as-of rule
-// (budget.MonthlyBudgetAsOf) is one Go function over it rather than a second copy in SQL.
-// One statement, so the version in force and the first version, which the rule
-// needs, come from the same snapshot.
-func (q *Queries) ListMonthlyBudgetVersions(ctx context.Context, arg ListMonthlyBudgetVersionsParams) ([]ListMonthlyBudgetVersionsRow, error) {
-	rows, err := q.db.Query(ctx, listMonthlyBudgetVersions, arg.HouseholdID, arg.YearMonth)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListMonthlyBudgetVersionsRow{}
-	for rows.Next() {
-		var i ListMonthlyBudgetVersionsRow
-		if err := rows.Scan(&i.EffectiveOn, &i.MonthlyBudget); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const upsertAllocation = `-- name: UpsertAllocation :execrows

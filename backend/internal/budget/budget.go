@@ -96,9 +96,9 @@ func (h *Handlers) GetBudget(ctx context.Context, _ api.GetBudgetRequestObject) 
 }
 
 // readSnapshot answers the Budget from one snapshot. The answer is built from
-// several statements (the Monthly Budget's versions, then the allocations as of
-// a day the versions decide), and a concurrent edit that commits between two of
-// them would otherwise be half in the answer: the old Monthly Budget with the
+// several statements (the Monthly Budget, then the allocations), and a
+// concurrent edit that commits between two of them would otherwise be half in
+// the answer: the old Monthly Budget with the
 // new allocations, a Budget that never existed. REPEATABLE READ gives every
 // statement of the transaction the first one's snapshot, and READ ONLY means it
 // can never fail to serialise or hold a lock a writer would wait on.
@@ -120,9 +120,11 @@ func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, at
 // Periods are never touched, and the following ones carry the latest state
 // forward when first read.
 //
-// A change is a version dated the writer's Today. One upsert on its key, so a
-// second change the same Period Day overwrites the first and two writers of
-// different fields both land; the Period before the change is never redrawn.
+// A change is a row dated the writer's Today, kept as the account of the edits.
+// The Budget in force is always its latest value (the last write, ReadCurrent),
+// so a change redraws every figure of its Period, the days before it included.
+// One upsert on its key, so a second change the same Period Day overwrites the
+// first and two writers of different fields both land.
 // What can be refused is refused before anything is written (checkAllocations).
 // Materialising, the Monthly Budget and every allocation are one transaction, so
 // a failure at any of them changes nothing. The answer is read afterwards, from
@@ -464,16 +466,16 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 	return nil
 }
 
-// SetAllocation records a Category's allocation as a version dated the writer's
+// SetAllocation records a Category's allocation as a row dated the writer's
 // Today in the Period they are in, which the caller has materialised in the same
 // transaction: ChangeAllocation for an amount.
 func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.Decimal) error {
 	return ChangeAllocation(ctx, q, householdID, at, categoryID, decimal.NullDecimal{Decimal: amount, Valid: true})
 }
 
-// ChangeAllocation records what a Category is planned at as a version dated the
+// ChangeAllocation records what a Category is planned at as a row dated the
 // writer's Today in the Period they are in, which the caller has materialised
-// in the same transaction; an invalid amount is "none from that day". One upsert
+// in the same transaction; an invalid amount is "none". One upsert
 // on its key: a second change the same Period Day overwrites the first, and two
 // writers of different Categories both land. The statement checks the Category
 // is the Household's own and live, and share-locks it; zero rows is a Category
@@ -499,56 +501,28 @@ func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUI
 // another Household's or deleted: the three are one.
 var ErrCategoryNotLive = errors.New("the Category is not a live Category of the Household")
 
-// read answers the Budget as of Today. The figures are computed here, and the
-// client derives none (PRD N5a). The Monthly Budget's versions come from one
-// statement and the allocations from another, both read as of the one day
-// InForceDay names, and every allocation figure is summed from the one list
-// that is sent, so the list and the sums cannot disagree.
+// read answers the Budget in force: its latest value, the last write of the
+// Monthly Budget and of each allocation (ReadCurrent). The figures are computed
+// here, and the client derives none (PRD N5a). Every allocation figure is summed
+// from the one list that is sent, so the list and the sums cannot disagree.
 func read(ctx context.Context, q db.Querier, householdID pgtype.UUID, at Position) (api.Budget, error) {
-	rows, err := q.ListMonthlyBudgetVersions(ctx, db.ListMonthlyBudgetVersionsParams{
-		HouseholdID: householdID,
-		YearMonth:   at.Period.YearMonth,
-	})
+	current, err := ReadCurrent(ctx, q, householdID, at.Period.YearMonth)
 	if err != nil {
-		return api.Budget{}, fmt.Errorf("list monthly budget versions: %w", err)
+		return api.Budget{}, err
 	}
-	versions := make([]Version, 0, len(rows))
-	for _, row := range rows {
-		versions = append(versions, Version{
-			EffectiveOn:   period.DateOf(row.EffectiveOn.Time),
-			MonthlyBudget: row.MonthlyBudget,
-		})
-	}
-	monthly, has := MonthlyBudgetAsOf(versions, at.Today)
-
-	allocated, err := q.AllocationsAsOf(ctx, db.AllocationsAsOfParams{
-		HouseholdID: householdID,
-		YearMonth:   at.Period.YearMonth,
-		AsOf:        pgDate(InForceDay(versions, at.Today)),
-	})
-	if err != nil {
-		return api.Budget{}, fmt.Errorf("list allocations: %w", err)
-	}
-	allocations := make([]api.Allocation, 0, len(allocated))
-	commitments, daily := decimal.Zero, decimal.Zero
-	for _, row := range allocated {
+	allocations := make([]api.Allocation, 0, len(current.Allocations))
+	for _, row := range current.Allocations {
 		allocations = append(allocations, api.Allocation{
 			CategoryId: openapi_types.UUID(row.CategoryID.Bytes),
 			Allocation: money(row.Allocation.Decimal),
 		})
-		switch api.Bucket(row.Bucket) {
-		case api.Commitment:
-			commitments = commitments.Add(row.Allocation.Decimal)
-		case api.Daily:
-			daily = daily.Add(row.Allocation.Decimal)
-		default:
-			// The CHECK on categories.bucket makes this unreachable; failing
-			// loudly beats a figure that quietly leaves a Category out.
-			return api.Budget{}, fmt.Errorf("a Category has the bucket %q", row.Bucket)
-		}
+	}
+	commitments, daily, err := current.Sums()
+	if err != nil {
+		return api.Budget{}, err
 	}
 
-	f := ComputeFigures(monthly, has, commitments, daily)
+	f := ComputeFigures(current.MonthlyBudget, current.HasMonthlyBudget, commitments, daily)
 
 	out := api.Budget{
 		Period: api.BudgetPeriod{

@@ -56,8 +56,9 @@ Categories freely because that is what actually happens.
 missing metadata. Correction is a normal, expected, frictionless act — not an exception path.
 
 **Mutable by design.** Edits and deletions are ordinary. Every derived figure recomputes cleanly from
-current data. The one exception is the Budget itself, which is versioned, because a target line that
-silently rewrites its own history is a lie (see `CONTEXT.md` §Mid-period budget changes).
+current data, the Budget included: the Budget in force is always its latest value, and an edit
+redraws the target line for its whole Period. Afloat keeps an account of the edits, but the account
+is a record, never an input to a figure.
 
 **Emotionally non-punitive.** Financial feedback should read like an instrument, not a report card.
 Afloat never uses shame as a motivator, never implies moral failure, and never presents a recoverable

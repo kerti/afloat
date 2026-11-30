@@ -136,8 +136,8 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   *A clarification, not a second exception (#130, R14):* the rule is about **rows a client creates**.
   A row that **only the server creates, and no request ever addresses by id** (the Budget tables:
   `budgets`, `monthly_budgets` and `allocations`, which materialise on the first read of a Budget
-  Period) has a **composite natural key** (`household_id`, `year_month`, and for an edit history its
-  `effective_on`, and for `allocations` its `category_id`) and no `id` column. Minting a UUIDv7 for
+  Period) has a **composite natural key** (`household_id`, `year_month`, and for `allocations` its
+  `category_id`) and no `id` column. Minting a UUIDv7 for
   it in Go would be a second server-minted key with nothing
   to ever name it by.
 - **Idempotent create:** `POST` accepts the client-supplied id; a replay returns **200** with the
@@ -263,14 +263,14 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   (`409 CURRENCY_LOCKED`; the stored currency is a no-op).** It is the same recipe as every guard
   below, with the Household's row as the lock.
 - **Dates:** `occurred_on` is a `date` (the Period Day). `captured_at` is `timestamptz`. Everything
-  else that is an instant is `timestamptz`. A Budget edit row's `effective_on` is a `date`, the writer's
-  Today (#130).
+  else that is an instant is `timestamptz`. The Budget rows carry no date of their own: a Period has one
+  row for each field, and an edit overwrites it (#172 follow-up ruling).
 - **Period Day is computed server-side only.** `day_starts_at` plus per-User `time_zone` is real
   arithmetic; if the frontend also derives it, the two disagree at 03:59.
 - **Soft delete everywhere:** nullable `deleted_at`. Hard delete is not exposed. *A clarification
-  (#130, R14):* the rule covers **anything that can be deleted**. An edit history that has **no delete
-  operation** (a Budget is never removed, and a changed amount is a newer row, not a delete:
-  `budgets`, `monthly_budgets`, `allocations`) carries no `deleted_at`: a column nothing sets is a
+  (#130, R14):* the rule covers **anything that can be deleted**. A table that has **no delete
+  operation** (a Budget is never removed, and a changed amount is an overwrite of the Period's row, not a
+  delete: `budgets`, `monthly_budgets`, `allocations`) carries no `deleted_at`: a column nothing sets is a
   filter every read must remember. **Deactivating is not
   a delete** (#121, R1): a row that history references is retired with an `active` boolean, changed by
   an ordinary merge `PATCH`. It stays visible and in the list (the client filters), keeps its name and
@@ -376,9 +376,9 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
     a second one**: `CopySource` and `CopyAllocationsForward` take an optional `category_id`, so there
     is one place that decides what a Period starts with (the hook for a recurring default, Q-17, or an
     annual plan, Q-20). The source for one Category is the nearest earlier Period that holds an
-    allocation row **for it** (the Period's own copy may have come from one that never did); its latest
-    state is carried when it is an amount, dated the Period's first day. Nothing is written when the
-    Category already has any row in the Period, when its latest state is "none", or when no other
+    allocation row **for it** (the Period's own copy may have come from one that never did); its allocation
+    is carried as it stands when it is an amount. Nothing is written when the
+    Category already has a row in the Period, when its allocation there is "none", or when no other
     Period holds one. Writes to `allocations` that can meet (the first-read copy and a restore) are
     `ON CONFLICT (natural key) DO NOTHING` and the copy has a `NOT EXISTS`, so two rows or a `23505`
     cannot result. Lock order: the restore holds the Category's row and may wait on a materialiser's
@@ -1085,7 +1085,7 @@ nothing. This keeps one source of truth.
 
 **`contract/testdata/trajectory.json` is a test fixture** holding the reference rows from
 `CONTEXT.md` §Worked check. The backend's unit tests read it. Its `figures` rows take the one Daily
-Pool in force (the Budget in force is its latest value, so the target line is straight and a change of
+Pool in force (a Period has one Budget, so the target line is straight and a change of
 the Budget leaves no trace in a row, #172), and a `target_line` section pins the line itself; a test
 pins `DefaultParameters()` to its `parameters`. The conformance harness proves the
 backend serves the contract's *shape*; only this proves it computes the right *numbers*.
@@ -1112,10 +1112,10 @@ instant, the Today and the Period it lands in, the daily bucket's spend by day w
 and `future` parts (a Commitment's Expense in none, an uncategorised one Daily, a deleted one out, an
 inactive Category's counted, a refund negative, an Expense outside the window in no figure, `captured_at`
 never read), the Daily Pool in force (`pool`) and the figures made of it (`pace`: State, Trajectory Variance and Buffer Days, which
-the wire does not carry yet; `wire`: what `GET /dashboard` answers at that stage of the slice). The Budget's
-edit history is in the rows, each with the `updated_at` it was written at, since the Budget in force is its
-latest write and no row is read as of a day (#172): a row dated after the window's last day can be an earlier
-write than one dated before it, a Period nobody wrote carries the previous one's latest state forward, and the
+the wire does not carry yet; `wire`: what `GET /dashboard` answers at that stage of the slice). The Budget
+is in the rows, one `monthly_budgets` row for each Period and one `allocations` row for each Period and
+Category, since an edit overwrites the Period's row and no row is read as of a day (#172 and its follow-up
+ruling): a Period nobody wrote carries the previous one's rows forward as they stand, and the
 allowance mode, a negative pool, a pool of exactly zero and a future-dated refund each have a Household. **The expected figures were worked out in exact rationals by a script that reads
 the rows and `CONTEXT.md`'s spec and not the backend**, so a row is an independent check; a change to the
 assembly or the calculation changes this file and `trajectory.json` together. Each PR of #155 adds the figures

@@ -34,7 +34,7 @@ func TestWithAMonthlyBudgetAndNothingSpentTheChartHasATargetAndAZeroActual(t *te
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 
 	got := f.get(ctx, t)
 
@@ -59,8 +59,8 @@ func TestTheChartCountsTheDailyBucketAndNothingElse(t *testing.T) {
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	food := f.tdb.CreateCategory(t, hh, "Food", "daily")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
-	f.allocate(t, hh, rent, "2026-11-01", "2000000") // a Daily Pool of 4.000.000, so 133.333,3333 a day
+	f.monthlyBudget(t, hh, "6000000")
+	f.allocate(t, hh, rent, "2000000") // a Daily Pool of 4.000.000, so 133.333,3333 a day
 
 	f.expense(t, hh, wallet, food, "2026-11-13", "30000")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-13", "12000") // uncategorised is Daily
@@ -74,7 +74,7 @@ func TestTheChartCountsTheDailyBucketAndNothingElse(t *testing.T) {
 	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at)
 		VALUES (gen_random_uuid(), $1, '2026-11-08', 99000, 'IDR', $2, $3, now())`, hh, wallet, food) // deleted
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
-	f.monthlyBudget(t, other, "2026-11-01", "60000000")
+	f.monthlyBudget(t, other, "60000000")
 	f.expense(t, other, oWallet, pgtype.UUID{}, "2026-11-13", "99999")
 	f.expense(t, other, oWallet, pgtype.UUID{}, "2026-11-14", "99999")
 
@@ -100,16 +100,16 @@ func TestTheChartCountsTheDailyBucketAndNothingElse(t *testing.T) {
 // The chart and the pace are read from one line and one fold, so they agree:
 // the target on the day before Today, less what has settled, is the Trajectory
 // Variance, to the digit, after the Budget was edited twice (a raise, then a
-// Commitment's allocation): the line is one straight line from the latest pool.
+// Commitment's allocation): the line is one straight line from the pool as it stands.
 func TestTheChartAgreesWithTheTrajectoryVarianceAfterTheBudgetWasEdited(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
-	f.monthlyBudget(t, hh, "2026-11-11", "7500000")
-	f.allocate(t, hh, rent, "2026-11-01", "2000000")
-	f.allocate(t, hh, rent, "2026-11-12", "2500000")
+	f.monthlyBudget(t, hh, "6000000")
+	f.monthlyBudget(t, hh, "7500000")
+	f.allocate(t, hh, rent, "2000000")
+	f.allocate(t, hh, rent, "2500000")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-03", "123456.7891")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-13", "42000")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-14", "9000")
@@ -147,7 +147,7 @@ func TestTheChartOnTheWireIsStringsAndOneTrue(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
 
 	raw, err := json.Marshal(f.get(ctx, t).Chart)
 	if err != nil {

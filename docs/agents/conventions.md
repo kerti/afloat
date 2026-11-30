@@ -52,7 +52,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
 - **Dates:** `occurred_on` is a `date` (the Period Day); `captured_at` is `timestamptz`; everything
   else that's an instant is `timestamptz`. Period Day (`day_starts_at` + per-User `time_zone`) is
   computed server-side only — if the frontend also derives it, the two disagree at 03:59.
-- **Soft delete everywhere:** nullable `deleted_at`. No hard-delete endpoint. An edit history with no delete operation (the Budget tables: budgets, monthly budgets, allocations) carries
+- **Soft delete everywhere:** nullable `deleted_at`. No hard-delete endpoint. A table with no delete operation (the Budget tables: budgets, monthly budgets, allocations; an edit overwrites the Period's row) carries
   no `deleted_at`. Scoped to Household-scoped domain data — instance-local auth state (`sessions`, `credentials`,
   `invitations`) is exempt and hard-deletes, because session revocation *is* the row delete.
   `DELETE /<entity>/{id}` is soft (`204`), `POST /<entity>/{id}/restore` is its Undo (`200` with the

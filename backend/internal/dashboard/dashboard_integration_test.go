@@ -55,17 +55,17 @@ func TestTheFirstReadOfANewPeriodCarriesTheBudgetForwardAsGetBudgetDoes(t *testi
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.tdb.CreateCategory(t, householdID, "Rent", "commitment")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets VALUES ($1, '2026-10', '2026-10-10', 6000000)`, householdID)
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, '2026-10', '2026-10-10', $2, 2000000)`, householdID, rent)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 2000000)`, householdID, rent)
 
 	f.get(ctx, t)
 
 	afterDashboard := f.periodRows(t, householdID)
-	if got := f.scan(t, `SELECT monthly_budget::text || ' ' || effective_on::text FROM monthly_budgets WHERE household_id = $1 AND year_month = '2026-11'`, householdID); got != "6000000.0000 2026-11-01" {
-		t.Errorf("the copied Monthly Budget = %q, want 6000000.0000 dated the Period's first day", got)
+	if got := f.scan(t, `SELECT monthly_budget::text FROM monthly_budgets WHERE household_id = $1 AND year_month = '2026-11'`, householdID); got != "6000000.0000" {
+		t.Errorf("the copied Monthly Budget = %q, want 6000000.0000 as the October one stands", got)
 	}
-	if got := f.scan(t, `SELECT allocation::text || ' ' || effective_on::text FROM allocations WHERE household_id = $1 AND year_month = '2026-11'`, householdID); got != "2000000.0000 2026-11-01" {
-		t.Errorf("the copied allocation = %q, want 2000000.0000 dated the Period's first day", got)
+	if got := f.scan(t, `SELECT allocation::text FROM allocations WHERE household_id = $1 AND year_month = '2026-11'`, householdID); got != "2000000.0000" {
+		t.Errorf("the copied allocation = %q, want 2000000.0000 as the October one stands", got)
 	}
 
 	// The same state reached by GET /budget instead: the rows are identical,
@@ -132,7 +132,7 @@ func TestConcurrentFirstReadsOfOnePeriodLeaveOnePeriodAndNeverAMarkerWithoutItsC
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-01')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets VALUES ($1, '2026-01', '2026-01-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-01', 6000000)`, householdID)
 	budgets := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
 
 	for month := 2; month <= 12; month++ {
@@ -329,7 +329,7 @@ func (f fixture) seedTearHousehold(t *testing.T) (householdID, pocket pgtype.UUI
 	householdID, ctx = f.member(t, "Home", "a@example.com")
 	pocket = f.tdb.CreatePocket(t, householdID, "Wallet")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets VALUES ($1, '2026-11', '2026-11-01', 3000000)`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`, householdID)
 	f.expense(t, householdID, pocket, pgtype.UUID{}, "2026-11-05", "100000")
 	return householdID, pocket, ctx
 }
@@ -360,7 +360,7 @@ func TestAWriteCommittedBetweenTheStatementsIsInTheAnswerWholeOrNotAtAll(t *test
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
 		for _, sql := range []string{
-			`INSERT INTO monthly_budgets VALUES ($1, '2026-11', '2026-11-14', 6000000)`,
+			`UPDATE monthly_budgets SET monthly_budget = 6000000, updated_at = now() WHERE household_id = $1 AND year_month = '2026-11'`,
 			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id) VALUES (gen_random_uuid(), $1, '2026-11-10', 500000, 'IDR', $2)`,
 		} {
 			args := []any{householdID}
@@ -592,7 +592,7 @@ func TestNewWithoutAClockUsesTheRealOne(t *testing.T) {
 	}
 }
 
-// Ruling A of #172, end to end: the Budget in force is its latest value, so a
+// Ruling A of #172, end to end: a Period has one Budget, so a
 // cut partway through the Period redraws the whole target line and no kink is
 // left. 6.000.000 over 30 days with 3.800.000 settled reads Afloat on day 20,
 // exactly on the line; cut to 4.500.000 the same day, the same spend reads
@@ -602,7 +602,7 @@ func TestACutPartwayThroughThePeriodRedrawsTheWholeLine(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
+	f.monthlyBudget(t, hh, "6000000")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-10", "3800000")
 	f.clock.set(t, "2026-11-20T10:00:00+07:00")
 
@@ -611,7 +611,7 @@ func TestACutPartwayThroughThePeriodRedrawsTheWholeLine(t *testing.T) {
 		t.Fatalf("before the cut: %+v, want Afloat at 0.0 days on a baseline of 200000", before.Trajectory)
 	}
 
-	f.monthlyBudget(t, hh, "2026-11-20", "4500000")
+	f.monthlyBudget(t, hh, "4500000")
 	after := f.get(ctx, t)
 
 	tr := after.Trajectory
@@ -649,14 +649,14 @@ func TestARaisePartwayThroughThePeriodRedrawsTheWholeLine(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
+	f.monthlyBudget(t, hh, "6000000")
 	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-05", "2600000")
 	f.clock.set(t, "2026-11-11T10:00:00+07:00")
 
 	if tr := f.get(ctx, t).Trajectory; tr == nil || *tr.State != api.Drifting || *tr.BufferDays != "-3.0000" {
 		t.Fatalf("before the raise: %+v, want Drifting at -3.0 days", tr)
 	}
-	f.monthlyBudget(t, hh, "2026-11-11", "7500000")
+	f.monthlyBudget(t, hh, "7500000")
 	tr := f.get(ctx, t).Trajectory
 	if tr == nil || *tr.State != api.Afloat || *tr.BufferDays != "-0.4000" || *tr.TrajectoryVariance != "-100000.0000" {
 		t.Errorf("after the raise: %+v, want Afloat at -0.4 days (-100000)", tr)

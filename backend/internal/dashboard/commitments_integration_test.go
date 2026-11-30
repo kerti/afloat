@@ -35,14 +35,14 @@ func TestCommitmentsAreAbsentWhileThereIsNoMonthlyBudgetOrNoCommitment(t *testin
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
 	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, hh) // a Period with allocations and no Monthly Budget
-	f.allocate(t, hh, rent, "2026-11-01", "2000000")
+	f.allocate(t, hh, rent, "2000000")
 	f.expense(t, hh, wallet, rent, "2026-11-05", "2000000")
 	if got := f.get(ctx, t); got.Commitments != nil {
 		t.Errorf("commitments = %s, want absent: no Monthly Budget, nothing to read against", commitmentRows(got))
 	}
 
 	other, otherCtx := f.member(t, "Other", "b@example.com")
-	f.monthlyBudget(t, other, "2026-11-01", "3000000")
+	f.monthlyBudget(t, other, "3000000")
 	f.tdb.CreateCategory(t, other, "Food", "daily")
 	got := f.get(otherCtx, t)
 	if got.Trajectory == nil || got.Commitments != nil {
@@ -67,15 +67,13 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 	gone := f.tdb.CreateCategory(t, hh, "Gone", "commitment")
 	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
 
-	f.monthlyBudget(t, hh, "2026-11-01", "9000000")
-	f.allocate(t, hh, rent, "2026-11-01", "2000000")
-	f.allocate(t, hh, rent, "2026-11-20", "9000000") // dated after Today, written before the next
-	f.allocate(t, hh, rent, "2026-11-10", "2500000") // the last write: in force, whatever its date
-	f.allocate(t, hh, tax, "2026-11-01", "1000000")
-	f.allocate(t, hh, school, "2026-11-01", "0") // an allocation of zero
-	f.allocate(t, hh, gym, "2026-11-01", "300000")
-	f.allocate(t, hh, food, "2026-11-01", "777000") // a Daily Category is in no row
-	f.allocate(t, hh, gone, "2026-11-01", "555000") // deleted: no row, no part of the budget
+	f.monthlyBudget(t, hh, "9000000")
+	f.allocate(t, hh, rent, "2500000")
+	f.allocate(t, hh, tax, "1000000")
+	f.allocate(t, hh, school, "0") // an allocation of zero
+	f.allocate(t, hh, gym, "300000")
+	f.allocate(t, hh, food, "777000") // a Daily Category is in no row
+	f.allocate(t, hh, gone, "555000") // deleted: no row, no part of the budget
 
 	f.expense(t, hh, wallet, rent, "2026-11-07", "2000000")
 	f.expense(t, hh, card, rent, "2026-11-14", "300000")   // Today counts
@@ -92,8 +90,8 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
 	oRent := f.tdb.CreateCategory(t, other, "Rent", "commitment")
-	f.monthlyBudget(t, other, "2026-11-01", "60000000")
-	f.allocate(t, other, oRent, "2026-11-01", "99999999")
+	f.monthlyBudget(t, other, "60000000")
+	f.allocate(t, other, oRent, "99999999")
 	f.expense(t, other, oWallet, oRent, "2026-11-13", "99999")
 
 	got := f.get(ctx, t)
@@ -115,9 +113,8 @@ func TestTheCommitmentsBudgetIsWhatTheDailyPoolWasMadeOf(t *testing.T) {
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
-	f.allocate(t, hh, rent, "2026-11-01", "2000000")
-	f.allocate(t, hh, rent, "2026-11-12", "2500000")
+	f.monthlyBudget(t, hh, "6000000")
+	f.allocate(t, hh, rent, "2500000")
 
 	before := f.get(ctx, t)
 	f.expense(t, hh, wallet, rent, "2026-11-13", "2500000")
@@ -139,9 +136,8 @@ func TestCommitmentsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
-	f.allocate(t, hh, rent, "2026-11-01", "1000000")
-	f.allocate(t, hh, rent, "2026-11-14", "2000000")
+	f.monthlyBudget(t, hh, "6000000")
+	f.allocate(t, hh, rent, "2000000")
 	f.expense(t, hh, wallet, rent, "2026-11-13", "10")
 	f.expense(t, hh, wallet, rent, "2026-11-14", "5")
 
@@ -149,8 +145,8 @@ func TestCommitmentsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 	if g, want := commitmentRows(f.get(ctx, t)), "Rent 2000000.0000/15.0000/1999985.0000 ; 2000000.0000/15.0000/1999985.0000"; g != want {
 		t.Errorf("at 04:00 on the 14th: %s, want %s", g, want)
 	}
-	// The allocation is the Budget in force, its latest value, whichever day is
-	// read: the one dated the 14th is in force on the 13th too. Only what is paid moves.
+	// The allocation is the Budget in force, whichever day is read: it is in
+	// force on the 13th too. Only what is paid moves.
 	f.clock.set(t, "2026-11-14T03:59:59+07:00")
 	if g, want := commitmentRows(f.get(ctx, t)), "Rent 2000000.0000/10.0000/1999990.0000 ; 2000000.0000/10.0000/1999990.0000"; g != want {
 		t.Errorf("a second earlier, still the 13th: %s, want %s", g, want)
@@ -164,10 +160,10 @@ func TestAnotherHouseholdsCommitmentsAreInNoRowOfThisOne(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Mine", "a@example.com")
 	other, _ := f.member(t, "Theirs", "b@example.com")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
-	f.monthlyBudget(t, other, "2026-11-01", "3000000")
+	f.monthlyBudget(t, hh, "3000000")
+	f.monthlyBudget(t, other, "3000000")
 	theirs := f.tdb.CreateCategory(t, other, "Theirs only", "commitment")
-	f.allocate(t, other, theirs, "2026-11-01", "123456")
+	f.allocate(t, other, theirs, "123456")
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
 	f.expense(t, other, oWallet, theirs, "2026-11-05", "123456")
 
@@ -185,8 +181,8 @@ func TestACommitmentRenamedBetweenTheStatementsIsInThePanelAsItWas(t *testing.T)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.monthlyBudget(t, hh, "2026-11-01", "3000000")
-	f.allocate(t, hh, rent, "2026-11-01", "1000000")
+	f.monthlyBudget(t, hh, "3000000")
+	f.allocate(t, hh, rent, "1000000")
 
 	before := commitmentRows(f.get(ctx, t))
 	hook.fn = func() {

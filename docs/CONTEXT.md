@@ -78,11 +78,11 @@ is planned for it is its **allocation**, which belongs to a Period's Budget, not
 _Avoid_: Budget (as a noun for a category — the scratch drafts' term "Budget/category" is retired), Tag.
 
 **Budget**: The Household's plan for one Budget Period: its Monthly Budget and its Category
-allocations. There is one per Period, and **the Budget in force is always its latest value**: an edit
-anywhere in the Period redraws every figure of the whole Period, the days before the edit included (see
-Mid-period Budget changes). Each edit is kept as a row dated the writer's Today, as an account of the
-edits that no figure reads. A Period's Budget comes into being on the first read of that Period, carrying
-forward the latest state of the nearest earlier Period that had one. A Period's window (derived from
+allocations. There is one per Period, stored as one Monthly Budget row and one row per allocation, and
+**an edit overwrites it**: an edit anywhere in the Period redraws every figure of the whole Period, the days
+before the edit included (see Mid-period Budget changes), and the Period keeps no account of its edits. A
+Period's Budget comes into being on the first read of that Period, carrying forward the nearest earlier
+Period's Budget as it stands, if one had a Budget. A Period's window (derived from
 `period_start_day`) and the rows stored for it are separate things: changing `period_start_day`
 re-cuts the window and moves which label Today falls in, and rewrites no row.
 
@@ -90,7 +90,7 @@ re-cuts the window and moves which label Today falls in, and rewrites no row.
 not a property of the Category, so a Period's allocation never moves when a later Period's does.
 Optional for a Daily Category and required for a Commitment; zero is an allocation, and a Commitment's
 is never cleared (a Daily Category's can be: "none" is a value too). Changing one changes the
-**current** Period's Budget only; a following Period carries the latest state forward when it is first
+**current** Period's Budget only; a following Period carries it forward as it stands when it is first
 read. A Commitment's allocation is part of the Commitments Budget and so moves the Daily Pool; a Daily
 Category's moves only Unallocated.
 
@@ -100,9 +100,9 @@ refused (`CATEGORY_IN_USE`) while any **other** Period holds an allocation for t
 Period's Budget is a record; the current Period's own allocation never blocks. A Category that cannot be
 deleted is **deactivated**, which changes no figure. **Restoring** is "as if it was never deleted": within the Period it was
 deleted in the figures come back exactly; after a following Period was first read (its carry-forward
-skipped the Category) the restore gives the Category what that carry-forward would have, its latest
-state from the nearest earlier Period that holds an allocation for it, dated the current Period's first
-day. A Daily Category whose latest state is "none", or that never had one, comes back with none.
+skipped the Category) the restore gives the Category what that carry-forward would have, its allocation
+as it stands in the nearest earlier Period that holds one for it. A Daily Category whose allocation there
+is "none", or that never had one, comes back with none.
 
 > **Cross-app note:** Balances reserves **Category** for *Income* categories and **Tag** for
 > user-defined grouping labels. Afloat's Category is a *spending* bucket. The two apps own separate
@@ -183,7 +183,7 @@ double-counts and is the single most likely way for a Household to corrupt its o
 
 **Baseline Daily Budget** (`B`): The slope of the target line: *"the daily number if spending were even
 across the Period."* It is `Daily Pool ÷ Total Period Days`, and never below zero: one slope for every day
-of the Period, since the Budget in force is its latest value and the line is straight (see Mid-period
+of the Period, since a Period has one Budget and the line is straight (see Mid-period
 Budget changes). It is zero when the Household is **fully committed**. Used for the target line and for
 reading the State.
 
@@ -317,7 +317,7 @@ of them and reported separately.
 
 | Symbol | Meaning |
 |---|---|
-| `P` | Daily Pool in force: the Budget's latest value, one for the whole Period |
+| `P` | Daily Pool in force: the Period's one Budget, one pool for the whole Period |
 | `D` | Total Period Days |
 | `e` | Days Elapsed (settled days, strictly before Today) |
 | `r` | Days Remaining (inclusive of Today); `r = D − e` |
@@ -398,7 +398,7 @@ committed there is no State.
 
 With no future-dated Expense, `Buffer Days < 0` is exactly equivalent to *"projected end-of-period
 spend, at the average pace so far, exceeds the Daily Pool"* — the two candidate signals are the same
-signal, so Afloat computes one. Under the latest Budget the equivalence always holds, and `V = r × (A − B)`
+signal, so Afloat computes one. Under the Period's one Budget the equivalence always holds, and `V = r × (A − B)`
 with it (the allowance and the pace are one statement); a future-dated Expense lowers `P'`, and with it
 `A`, and leaves `V` alone.
 
@@ -427,27 +427,28 @@ arrives it becomes an ordinary `S_today`.
 
 ### Mid-period Budget changes
 
-**The Budget in force is always its latest value** (issue #172, ruling A). Expenses and Budgets are both
+**A Period has one Budget, and an edit overwrites it** (issue #172, ruling A and its follow-up). Expenses and Budgets are both
 mutable current state, and every derived figure is recomputed from current data (§Recalculation): an edit
 of the Monthly Budget, or of any allocation that moves the Daily Pool, redraws the whole Period at once.
 The Period has one Daily Pool `P`, one Baseline Daily Budget `B = max(P / D, 0)` and one straight target
 line `T(j) = j × B` from day 1, whatever the Budget was on the days before the edit. There is no kink, no
 guard, no warning and no "edited" marker, in the figures, on the wire or on screen.
 
-*Latest* is **the last write** (`updated_at`), never the row with the greatest `effective_on`: a Monthly
-Budget row dated the 28th that was written before one dated the 5th (a member in a zone ahead of the
-writer of the 5th) is not the latest. A tie on `updated_at` is broken by the greater `effective_on`. `updated_at` is `now()`, the writing
-transaction's start, so two overlapping writes order by when they began, not when they committed; the
-window is milliseconds and accepted. The
-same holds for each Category's allocation, where a latest write of "none" means none, and for the
-carry-forward into a Period nobody had read, which carries each latest state. **Any change of the Daily
-Pool is one**: the Monthly Budget, or a Commitment's allocation (which moves the Commitments Budget and so
-the pool). A Daily Category's allocation moves only Unallocated, and no figure of the trajectory.
+The Budget in force is therefore the Period's one Monthly Budget row and one row for each Category's
+allocation, as they stand: an edit is a plain overwrite of that row, so there is no "latest" to choose and
+no date on a row. Two overlapping edits of one field resolve as the transaction that commits last wins.
+The same holds for each Category's allocation, where "none" is a value and means none, and for the
+carry-forward into a Period nobody had read, which copies the nearest earlier Period's rows as they stand.
+**Any change of the Daily Pool is one**: the Monthly Budget, or a Commitment's allocation (which moves the
+Commitments Budget and so the pool). A Daily Category's allocation moves only Unallocated, and no figure of
+the trajectory.
 
-Every edit is still kept as a row dated the writer's Today (one row for each Period Day it was edited on,
-the second edit of a day overwriting the first). Those rows are an account of the edits: **nothing reads
-them**, no figure is dated by them, and they are what a later view of the edits or a comparison of one
-Period with another (month to month, year on year) would read. Nothing here forecloses that.
+A Period keeps **no account of its edits** (the maintainer's follow-up ruling on #172: the history is
+dropped). No figure ever read it, and it only existed to key rows by a day and to break a tie between a
+carried-forward copy and an edit made in the same transaction, which cannot arise with one row for each
+Period. A comparison of one Period with another (month to month, year on year) needs each Period's Budget as
+it stands, which every Period keeps, so nothing here forecloses it; a view of how a Budget changed within a
+Period is not planned.
 
 **Consequences, ruled and accepted** (#172, ruling A; they reverse #155 R2's):
 
@@ -471,7 +472,7 @@ Period with another (month to month, year on year) would read. Nothing here fore
 - The consequences are not softened. A Household that cuts its Budget sees the line and the State it now
   has; Afloat informs the Household of that position and never blocks the cut or the spending (VISION §3).
 - Deleting or restoring a Category carries its allocation from the Period's first day ("as if it was never
-  deleted"), which under the latest Budget is the same as any other write of its allocation: the Category
+  deleted"), which under the Period's one Budget is the same as any other write of its allocation: the Category
   rulings' choice, unchanged here.
 
 **Fully committed** and **Available Pool used up** (the glossary) are independent: the first is about the
@@ -527,7 +528,7 @@ old line, 2.000.000 at day 10 and 2.275.000 at day 11, is not drawn.
 
 **The same Household after a change of the Budget.** `D` = 30; every row's values are in
 `contract/testdata/trajectory.json`'s `figures` rows (the table rounds to whole rupiah), each computed
-independently in exact rationals. `P` is the Daily Pool in force, the latest, and `e` the settled days on
+independently in exact rationals. `P` is the Daily Pool in force, and `e` the settled days on
 the day it is read.
 
 | Case | `e` | `P` | `S_settled` | `A` | `B` | `V` | Buffer | State |
@@ -554,8 +555,8 @@ the day it is read.
 - Every **Expense** belongs to exactly one Household, references exactly one **Pocket**, references
   at most one **Category** (nullable — an uncategorised Expense is valid and counts toward the daily
   bucket), and carries an **Ownership** mode.
-- A **Budget** has a Monthly Budget amount and 0..N Category allocations, each at its latest value, and
-  keeps the edits that led there as an account within its Period that no figure reads.
+- A **Budget** has a Monthly Budget amount and 0..N Category allocations, one row of each for the
+  Period, overwritten by an edit; it keeps no account of its edits.
 - **Pockets** have no relationships to each other. There is no transfer entity.
 - Nothing in Afloat references anything in Balances.
 
@@ -603,8 +604,8 @@ the day it is read.
   **allocation** for a Category's planned amount.
 - **"Month"** is ambiguous once `period_start_day ≠ 1`. Resolved: **Budget Period** is the modelled
   window; "month" is avoided in code and UI copy.
-- **"Latest"** (the Budget's latest value) is ambiguous between the last write and the row with the
-  greatest `effective_on`, which differ when a member in a zone ahead writes a day early. Resolved: **the
-  last write** (`updated_at`), with `effective_on` only breaking a tie (#172, ruling 1).
+- **"Latest"** (the Budget's latest value) is no longer a word of the vocabulary: a Period has one Monthly
+  Budget row and one row for each allocation, and an edit overwrites it, so there is no history to take
+  the latest of (#172 follow-up ruling; before it, the last write, never the greatest `effective_on`).
 - **"Day"** is ambiguous because of `day_starts_at`. Resolved: **Period Day** in code; UI copy says
   "today" and the offset is invisible unless the user changes it.

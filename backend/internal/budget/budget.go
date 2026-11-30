@@ -117,14 +117,13 @@ func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, at
 // Merge semantics (BOOTSTRAP.md §4): a field left out is not touched and `{}` is
 // a no-op that still answers the Budget, and still materialises a Period nobody
 // had read. Allocations change the current Period only (#130 R1, R2): earlier
-// Periods are never touched, and the following ones carry the latest state
-// forward when first read.
+// Periods are never touched, and the following ones carry it forward as it
+// stands when first read.
 //
-// A change is a row dated the writer's Today, kept as the account of the edits.
-// The Budget in force is always its latest value (the last write, ReadCurrent),
-// so a change redraws every figure of its Period, the days before it included.
-// One upsert on its key, so a second change the same Period Day overwrites the
-// first and two writers of different fields both land.
+// A change overwrites the Period's one row (no account of the edits is kept), so
+// it redraws every figure of its Period, the days before it included. One upsert
+// per field, so a later change overwrites the earlier and two writers of
+// different fields both land.
 // What can be refused is refused before anything is written (checkAllocations).
 // Materialising, the Monthly Budget and every allocation are one transaction, so
 // a failure at any of them changes nothing. The answer is read afterwards, from
@@ -186,7 +185,6 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 			if err := q.UpsertMonthlyBudget(ctx, db.UpsertMonthlyBudgetParams{
 				HouseholdID:   user.HouseholdID,
 				YearMonth:     where.Period.YearMonth,
-				EffectiveOn:   pgDate(where.Today),
 				MonthlyBudget: *monthly,
 			}); err != nil {
 				return fmt.Errorf("upsert monthly budget: %w", err)
@@ -417,7 +415,6 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 	if _, err := q.CopyMonthlyBudgetForward(ctx, db.CopyMonthlyBudgetForwardParams{
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
-		EffectiveOn: pgDate(p.StartsOn),
 		Source:      source,
 	}); err != nil {
 		return fmt.Errorf("copy monthly budget forward: %w", err)
@@ -425,7 +422,6 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 	if _, err := q.CopyAllocationsForward(ctx, db.CopyAllocationsForwardParams{
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
-		EffectiveOn: pgDate(p.StartsOn),
 		Source:      source,
 	}); err != nil {
 		return fmt.Errorf("copy allocations forward: %w", err)
@@ -435,12 +431,11 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 
 // CarryCategoryForward gives one Category the allocation a Period's carry-forward
 // would have given it had it never been deleted (#130 C8, the maintainer's
-// ruling on a restore): the latest state of the nearest earlier Period that holds
-// an allocation for it, dated the Period's first day, when that state is an
-// amount. Nothing when the Category already has any row in the Period (deleted
+// ruling on a restore): the allocation of the nearest earlier Period that holds
+// one for it, as it stands, when that is an amount. Nothing when the Category already has any row in the Period (deleted
 // and restored within it, or the copy took it), when no other Period holds one
-// for it (a Daily Category that never had an allocation) or when its latest state
-// is "none".
+// for it (a Daily Category that never had an allocation) or when its allocation
+// there is "none".
 //
 // It is Materialise's own rule, not a second one: the same two statements,
 // CopySource and CopyAllocationsForward, with the Category named. The caller
@@ -457,7 +452,6 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 	if _, err := q.CopyAllocationsForward(ctx, db.CopyAllocationsForwardParams{
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
-		EffectiveOn: pgDate(p.StartsOn),
 		Source:      source,
 		CategoryID:  categoryID,
 	}); err != nil {
@@ -466,25 +460,24 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 	return nil
 }
 
-// SetAllocation records a Category's allocation as a row dated the writer's
-// Today in the Period they are in, which the caller has materialised in the same
-// transaction: ChangeAllocation for an amount.
+// SetAllocation records a Category's allocation in the Period the writer is in,
+// which the caller has materialised in the same transaction: ChangeAllocation
+// for an amount.
 func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.Decimal) error {
 	return ChangeAllocation(ctx, q, householdID, at, categoryID, decimal.NullDecimal{Decimal: amount, Valid: true})
 }
 
-// ChangeAllocation records what a Category is planned at as a row dated the
-// writer's Today in the Period they are in, which the caller has materialised
-// in the same transaction; an invalid amount is "none". One upsert
-// on its key: a second change the same Period Day overwrites the first, and two
-// writers of different Categories both land. The statement checks the Category
+// ChangeAllocation records what a Category is planned at in the Period the
+// writer is in, which the caller has materialised in the same transaction; an
+// invalid amount is "none". One upsert on the Period and Category: a later
+// change overwrites the earlier, and two writers of different Categories both
+// land. The statement checks the Category
 // is the Household's own and live, and share-locks it; zero rows is a Category
 // that is not.
 func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.NullDecimal) error {
 	n, err := q.UpsertAllocation(ctx, db.UpsertAllocationParams{
 		HouseholdID: householdID,
 		YearMonth:   at.Period.YearMonth,
-		EffectiveOn: pgDate(at.Today),
 		CategoryID:  categoryID,
 		Allocation:  amount,
 	})
@@ -501,8 +494,8 @@ func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUI
 // another Household's or deleted: the three are one.
 var ErrCategoryNotLive = errors.New("the Category is not a live Category of the Household")
 
-// read answers the Budget in force: its latest value, the last write of the
-// Monthly Budget and of each allocation (ReadCurrent). The figures are computed
+// read answers the Budget in force: the Monthly Budget and each
+// allocation as they stand (ReadCurrent). The figures are computed
 // here, and the client derives none (PRD N5a). Every allocation figure is summed
 // from the one list that is sent, so the list and the sums cannot disagree.
 func read(ctx context.Context, q db.Querier, householdID pgtype.UUID, at Position) (api.Budget, error) {
@@ -549,10 +542,6 @@ func money(d decimal.Decimal) api.Money {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func pgDate(d period.Date) pgtype.Date {
-	return pgtype.Date{Time: d.Time(), Valid: true}
-}
 
 // getInternalError and updateInternalError are this package's own 500s: auth's
 // panics for a response type it does not list, and these are not on it.

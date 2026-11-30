@@ -9,17 +9,17 @@
 # Undo is "as if it was never deleted" (the maintainer's ruling on a restore).
 # Within the Period the Category was deleted in its rows were never touched, so the
 # figures come back exactly and nothing is written (Rent). A Period first read while
-# it was deleted did not carry it forward, so the restore carries it: its latest
-# non-null allocation from the nearest earlier Period that holds one for it, dated
-# this Period's first day (Housing, Cinema). A Daily Category whose latest state was
-# "none" (Books), or that never had an allocation (Never), gets none. A Period
+# it was deleted did not carry it forward, so the restore carries it: its non-null
+# allocation from the nearest earlier Period that holds one for it, as it stands
+# (Housing, Cinema). A Daily Category whose allocation there was "none" (Books), or
+# that never had an allocation (Never), gets none. A Period
 # nobody has read yet is brought into being by the restore, as a first read does.
 # Under an outage the session itself cannot be read, which the session middleware
 # answers 500 with the cookie left alone (#27).
 #
 # The Categories a case starts with (every row created 2026-01-NN, updated at one
 # fixed instant, a deleted one's deleted_at that instant too; allocations are in
-# the current Period unless said, dated Today by the database's clock as in
+# the current Period unless said, by the database's clock as in
 # budget.yaml; the Monthly Budget is 9.000.000):
 #   ...8003-000000000001  Rent      commitment  deleted   this Period 3.000.000
 #   ...8003-000000000002  Groceries daily       live      this Period 2.000.000
@@ -34,7 +34,7 @@
 #   ...8003-000000000011  Gone      commitment  Household 2, deleted
 #   ...8003-000000000012  Theirs    commitment  Household 2, live, this Period 1.000.000
 #   ...8003-000000000013  Cinema    daily       deleted   LAST Period 800
-#   ...8003-000000000014  Books     daily       deleted   LAST Period 500, cleared to none a day later
+#   ...8003-000000000014  Books     daily       deleted   LAST Period: cleared to none
 #   ...8003-000000000015  Never     daily       deleted   none ever
 # The allocations never change in any case: every row asserts all of them.
 
@@ -60,17 +60,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -103,7 +102,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -112,7 +111,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -144,7 +142,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -153,7 +151,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -185,7 +182,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -194,7 +191,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -226,7 +222,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -235,7 +231,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -267,7 +262,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -276,7 +271,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -308,7 +302,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -317,11 +311,10 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
-- name: "category restore - a Commitment the Period moved past is carried forward from the Period that held its allocation, dated this Period's first day"
+- name: "category restore - a Commitment the Period moved past is carried forward from the Period that held its allocation"
   issue: "130"
   given: *seeded
   request:
@@ -349,7 +342,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -359,13 +352,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
-      - sql: SELECT (effective_on = date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS first_day, allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000004' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
-        rows: [{"first_day": true, "amount": "2900000.0000"}]
+      - sql: SELECT allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000004' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
+        rows: [{"amount": "2900000.0000"}]
 
 
-- name: "category restore - a Daily Category whose latest allocation was an amount is carried the same way"
+- name: "category restore - a Daily Category whose allocation was an amount is carried the same way"
   issue: "130"
   given: *seeded
   request:
@@ -393,7 +385,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": false, "stamp_kept": false, "untouched": false}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -403,13 +395,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": true, "previous_period": false, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
-      - sql: SELECT (effective_on = date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS first_day, allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000013' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
-        rows: [{"first_day": true, "amount": "800.0000"}]
+      - sql: SELECT allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000013' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
+        rows: [{"amount": "800.0000"}]
 
 
-- name: "category restore - a Daily Category whose latest allocation was none stays none, nothing written"
+- name: "category restore - a Daily Category whose allocation was none stays none, nothing written"
   issue: "130"
   given: *seeded
   request:
@@ -437,7 +428,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": false, "stamp_kept": false, "untouched": false}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -446,7 +437,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -478,7 +468,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": false, "stamp_kept": false, "untouched": false}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -487,7 +477,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -513,17 +502,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -560,7 +548,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -569,7 +557,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -595,17 +582,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -642,7 +628,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -652,7 +638,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -678,17 +663,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -725,7 +709,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -735,10 +719,9 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
-      - sql: SELECT (effective_on = date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date) AS first_day, allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000004' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
-        rows: [{"first_day": true, "amount": "2900000.0000"}]
+      - sql: SELECT allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000004' AND year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')
+        rows: [{"amount": "2900000.0000"}]
 
 
 - name: "category restore - restoring twice is 200 twice"
@@ -763,17 +746,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -810,7 +792,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -819,7 +801,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -854,7 +835,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -863,7 +844,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -898,7 +878,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -907,7 +887,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -939,7 +918,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -948,7 +927,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -983,7 +961,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -992,7 +970,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1024,7 +1001,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1033,7 +1010,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1045,8 +1021,8 @@
           ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, '2026-01-05T00:00:00Z', '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily', true, NULL, '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'));
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000002', 1000)
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 1000)
     - request:
         method: POST
         path: /auth/local/login
@@ -1094,17 +1070,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
   request:
     method: POST
     path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
@@ -1130,7 +1105,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1139,7 +1114,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1165,17 +1139,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
   request:
     method: POST
     path: /categories/not-a-uuid/restore
@@ -1201,7 +1174,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1210,7 +1183,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1236,17 +1208,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
   request:
     method: POST
     path: /categories/0192f0a0-0000-7000-8003-000000000099/restore
@@ -1272,7 +1243,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1281,7 +1252,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1307,17 +1277,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -1351,7 +1320,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1360,7 +1329,6 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 
 
@@ -1386,17 +1354,16 @@
           ('0192f0a0-0000-7000-8003-000000000014', '0192f0a0-0000-7000-8000-000000000001', 'Books', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-05T00:00:00Z'),
           ('0192f0a0-0000-7000-8003-000000000015', '0192f0a0-0000-7000-8000-000000000001', 'Never', 'daily', true, '2026-01-05T00:00:00Z', '2026-01-16T00:00:00Z', '2026-01-05T00:00:00Z');
         INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')), ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000);
-        INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000003', 500000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000004', 2900000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000005', 100000),
-          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, '0192f0a0-0000-7000-8003-000000000012', 1000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000013', 800),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date, '0192f0a0-0000-7000-8003-000000000014', 500),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), (date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month')::date + 1, '0192f0a0-0000-7000-8003-000000000014', NULL)
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000004', 2900000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000005', 100000),
+          ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000012', 1000000),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000013', 800),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000014', NULL)
     - request:
         method: POST
         path: /auth/local/login
@@ -1430,7 +1397,7 @@
           - {"id": "0192f0a0-0000-7000-8003-000000000013", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Cinema", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000014", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Books", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
           - {"id": "0192f0a0-0000-7000-8003-000000000015", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Never", "bucket": "daily", "active": true, "deleted": true, "stamp_kept": true, "untouched": true}
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month, effective_on
+      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS current_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')) AS previous_period, (year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') + interval '1 month', 'YYYY-MM')) AS next_period, coalesce(allocation::text, 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": true, "previous_period": false, "next_period": false, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": true, "previous_period": false, "next_period": false, "amount": "2000000.0000"}
@@ -1439,6 +1406,5 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": true, "previous_period": false, "next_period": false, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": true, "previous_period": false, "next_period": false, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": false, "previous_period": true, "next_period": false, "amount": "800.0000"}
-          - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "500.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": false, "previous_period": true, "next_period": false, "amount": "none"}
 

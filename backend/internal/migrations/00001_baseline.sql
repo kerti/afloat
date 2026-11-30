@@ -17,7 +17,7 @@
 --   * Soft delete on Household-scoped domain data. Instance-local auth state
 --     (credentials, sessions, onboarding_handshakes, invitations,
 --     login_attempts) hard-deletes:
---     revocation IS the row delete. A version log no operation deletes from
+--     revocation IS the row delete. A table no operation deletes from
 --     (budgets, monthly_budgets, allocations) has no deleted_at: a column nothing sets is
 --     a filter every read must remember.
 --   * Rows only the server creates, never addressed by id on the wire (the
@@ -346,41 +346,36 @@ CREATE TABLE budgets (
         CHECK (year_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')
 );
 
--- The Monthly Budget, as an edit history within its Period (CONTEXT §Mid-period
--- Budget changes). The Budget in force is always its LATEST value: the row with
--- the latest updated_at (the last write, with effective_on only breaking a tie),
--- for the whole Period; the other rows are the account of the edits and no
--- figure reads them. A write is an upsert on the key, so a second change on the
--- same Period Day overwrites the first. No currency column: the amount is in the
--- Household's reporting_currency, as expected_monthly_income is (PRD N3).
+-- The Monthly Budget: one row per Period (CONTEXT §Mid-period Budget changes).
+-- The Budget in force is that row, for the whole Period. An edit is an upsert on
+-- the key, so a change overwrites the one before it and the Period keeps no
+-- account of its edits. No currency column: the amount is in the Household's
+-- reporting_currency, as expected_monthly_income is (PRD N3).
 CREATE TABLE monthly_budgets (
     household_id   uuid NOT NULL,
     year_month     text NOT NULL,
-    effective_on   date NOT NULL,
     monthly_budget numeric(20,4) NOT NULL,
     updated_at     timestamptz NOT NULL DEFAULT now(),
 
-    PRIMARY KEY (household_id, year_month, effective_on),
+    PRIMARY KEY (household_id, year_month),
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
     -- A plan is not a refund: zero is a real answer, negative is not.
     CONSTRAINT monthly_budgets_monthly_budget_non_negative
         CHECK (monthly_budget >= 0)
 );
 
--- What a Category is planned at, as an edit history within its Period, like
--- monthly_budgets: the allocation in force is the latest row (by updated_at) per
--- Category, and a NULL allocation is "none". No currency (PRD N3)
+-- What a Category is planned at: one row per Period and Category, overwritten by
+-- an edit like monthly_budgets, and a NULL allocation is "none". No currency (PRD N3)
 -- and no deleted_at (nothing deletes one). The composite foreign key onto
 -- categories is what keeps a Household's allocations on its own Categories.
 CREATE TABLE allocations (
     household_id uuid NOT NULL,
     year_month   text NOT NULL,
-    effective_on date NOT NULL,
     category_id  uuid NOT NULL,
     allocation   numeric(20,4),
     updated_at   timestamptz NOT NULL DEFAULT now(),
 
-    PRIMARY KEY (household_id, year_month, effective_on, category_id),
+    PRIMARY KEY (household_id, year_month, category_id),
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
     FOREIGN KEY (household_id, category_id) REFERENCES categories (household_id, id),
     CONSTRAINT allocations_allocation_non_negative

@@ -197,15 +197,15 @@ number from thin air produces confident nonsense downstream. Onboarding must the
   reactivate it (S2, S10's rules): neither touches an allocation or a figure, and a deactivated
   Commitment keeps reducing the Daily Pool until its allocation is set to zero. A Category's allocation
   is changed through the Budget, in **the current Budget Period only**: earlier Periods keep what they
-  held, and the Periods that follow carry the latest state forward when first read (S12). Clearing an
+  held, and the Periods that follow carry it forward as it stands when first read (S12). Clearing an
   allocation (`null`) is allowed for a Daily Category and is refused for a Commitment. A Category can be
   **deleted** and **restored** (the Undo of a delete), a soft delete as a Pocket's (S10). A delete takes
   the Category out of every figure of the **current** Period at once and writes no allocation. **Undo
   means "as if it was never deleted"**: a restore within the Period it was deleted in brings the figures
   back exactly, and a Period that was first read while the Category was deleted did not carry it
   forward, so the restore gives the Category the allocation that carry-forward would have given it (its
-  latest state in the nearest earlier Period that holds an allocation for it, dated the current Period's
-  first day, S12), so a Commitment always has one. A Daily Category whose latest allocation was "none",
+  allocation as it stands in the nearest earlier Period that holds one for it, S12), so a Commitment always
+  has one. A Daily Category whose allocation there was "none",
   or that never had one, comes back with none. A Category that **any other Budget Period holds an
   allocation for**, or that **any Expense, live or in the Recycle Bin, references**, cannot be deleted
   (`409 CATEGORY_IN_USE`, one code for both): it is part of the Household's record, and
@@ -233,7 +233,7 @@ number from thin air produces confident nonsense downstream. Onboarding must the
 - **S12.** On the first day of a new Budget Period, the Household's Budget (its Monthly Budget and its
   Category allocations) carries forward from the previous Period unchanged, unless a recurring default
   is set **[OPEN Q-17]**. "Previous" is the nearest earlier Period that holds a Monthly Budget or an
-  allocation, else the nearest later one, and the copy is dated the new Period's first day. Categories
+  allocation, else the nearest later one, and the copy is taken as it stands. Categories
   themselves are the Household's and are not per Period.
 - **S13.** Rollover is silent, and **lazily materialised on first read of a Period** — never a
   scheduled job. That keeps a scheduler out of the backend, avoids leader election if more than one
@@ -311,7 +311,7 @@ The first screen answers the core question with no navigation.
   amounts (the two are also equal in adaptive mode on day one). While fully committed there is no
   Baseline, with no wording about it. Both allowance figures are rounded as D1's hero is.
 - **D5. Cumulative chart.** Target line versus actual line for the Period. The target line is
-  straight, from the Budget in force (its latest value), so a Budget change redraws the whole line
+  straight, from the Budget in force (the Period's one Budget), so a Budget change redraws the whole line
   and leaves no kink (`CONTEXT.md`, #172). Today is drawn as in-progress. **On the
   wire** (`GET /dashboard`'s `chart.points`, #155 PR 8): one point for each day of the Period, first to
   last; both figures are cumulative and read at the **end** of the day, so the first point is one day's
@@ -520,7 +520,7 @@ State, baseline or variance, and a fixed-mode allowance is 0) and **Available Po
 other, with no sentence or flag by default (R4) · **Q-27** (raised and answered in the grilling, so
 never open) `V = T(e) − S_settled` on the target line; Buffer Days, the thresholds and a
 fixed-mode allowance use `B`; the slope clamped at zero; `P' = P − max(S_future, 0)` (R2, R3);
-**the target line is straight since #172 (ruling A): the Budget in force is its latest value, so the
+**the target line is straight since #172 (ruling A): a Period has one Budget, so the
 kinks, the consequences R2 accepted for them (a raise does not cure an overspend already incurred, a hair
 trigger just above a clamp) and the clamp's first-segment rule are gone, and the consequences of a
 redrawn line are in `CONTEXT.md` §Mid-period Budget changes** · **Q-26** (raised and answered in the grilling, so never open) D8's money
@@ -562,6 +562,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-11-30 | The Budget's edit history dropped (#172 follow-up ruling; backend, schema, fixtures, conformance, docs; **no wire change**, contract descriptions only). `monthly_budgets` keeps one row for each Period and `allocations` one row for each Period and Category, and an edit is a plain overwrite of that row (`INSERT ... ON CONFLICT ... DO UPDATE`, `updated_at` moved); `effective_on` is removed from both tables, every query, the code, the fixtures and the conformance cases. Under ruling A no figure read it: it keyed the history and broke the `updated_at` tie between a carried-forward copy and an edit made in the same transaction, which cannot arise with one row for each Period. The carry-forward copies the nearest earlier Period's rows as they stand, and the planned month-to-month and year-on-year comparison is unaffected (each Period keeps its own Budget). Consequence: a Category whose earlier-Period amount was later cleared no longer holds an amount there, so `CATEGORY_IN_USE` (R9) no longer counts it. `00001_baseline.sql` was edited in place (BOOTSTRAP §7.1), so a local database needs `make db-reset`. |
 | 2026-11-30 | The latest Budget wins, built (issue #172, ruling A; CONTEXT, backend, fixtures, conformance; **contract descriptions only, no wire or schema change**). The target line is one straight line `T(j) = j × B` from the Period's single Daily Pool, the latest write (`updated_at`, ties broken by the greater `effective_on`) of the Monthly Budget and of each allocation; the kink at an edit, the as-of reads and the clamp above zero are removed, and *fully committed* is only `P ≤ 0`. The carry-forward into an unread Period copies the same latest state. Budget and allocation rows stay as an account of the edits that nothing reads. `trajectory.json` and `dashboard.json` were recomputed independently in exact rationals; CONTEXT §Mid-period Budget changes carries the day-20 consequence (6.000.000 cut to 4.500.000 with 3.800.000 settled: 0.0 days afloat becomes −6.3 days taking on water). |
 | 2026-11-30 | Budget edits and past Periods, decided ahead of building (issue #172; **docs only**, no requirement, contract, fixture or code change yet). Rulings from the maintainer: **A**, the Budget in force is always its **latest** value (the last write, not the greatest `effective_on`), so an edit to the Monthly Budget or an allocation redraws the target line for its whole Period. This **reverses #130 R5's versioning as an input**: the versions stay as an account of the edits, never read by a figure, and the kinked-line machinery is deleted. `VISION.md` §3 is amended here; `CONTEXT.md` §Mid-period Budget changes, D1/D4/D8, the trajectory and dashboard fixtures and the contract descriptions change in the PR that builds A, and its consequences (a cut can read Taking on water at once, a raise can read Afloat) are written there with no guard, warning or "edited" marker. **B**, Q-18 is answered in part: a **past Period** (never "closed", never "month") can be seen on Home and its Budget edited, which **reverses #130 R2**; built after A as view, then edit. Its rulings (a past Period read with every day settled, the wire shape, refusals, no materialising on a read, re-cut by `period_start_day`, no cascade) are recorded on #172 and written into the requirements by the PRs that build them. **G4 is dropped** from §3: nothing computes it, a "within ±10% of the Budget" target sits beside the "budget adherence" non-goal, and under A it would need a rule for which Budget it means. **#131 is closed**, since every edit now applies to its whole Period; **Q-17** stays open on its own. |
 | 2026-11-29 | The pace in days (contract, backend and Home). **The maintainer overrules #155 R7**, which kept Buffer Days off the wire and the pace in money only; its recorded reason was only to settle D3 (money) against CONTEXT (days) in money's favour. `GET /dashboard`'s `Trajectory` gains the optional `buffer_days` (days, not money: `trajectory_variance` over the baseline in force Today, four decimals half-up, a string), present exactly when `trajectory_variance` is, strictly additive; the backend maps the trajectory package's existing figure and recomputes nothing. `contract/testdata/dashboard.json` gains `buffer_days` on all 22 rows with a variance, worked independently in exact rationals; conformance gains `cases/dashboard.yaml` and two path-based expectations, `body_json_at` and `body_absent`, because a black-box case cannot pin the server's Today. Home's Figures face gains **Pace in days** under Pace ("2.3 days behind", "On pace" when it shows as 0.0; one decimal, half away from zero, from the wire string, formatting only). D3 and CONTEXT's Buffer Days entry reworded. New strings provisional (id-ID "laju dalam hari", "<days> hari di depan / di belakang"). No schema change. |

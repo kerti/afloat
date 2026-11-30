@@ -33,8 +33,8 @@ func spendRow(t *testing.T, day string, category pgtype.UUID, name string, activ
 	return r
 }
 
-func allocationRow(category pgtype.UUID, bucket, amount string) db.AllocationsAsOfRow {
-	return db.AllocationsAsOfRow{CategoryID: category, Bucket: bucket, Allocation: decimal.NullDecimal{Decimal: decimal.RequireFromString(amount), Valid: true}}
+func allocationRow(category pgtype.UUID, bucket, amount string) db.CurrentAllocationsRow {
+	return db.CurrentAllocationsRow{CategoryID: category, Bucket: bucket, Allocation: decimal.NullDecimal{Decimal: decimal.RequireFromString(amount), Valid: true}}
 }
 
 func liveCategory(id pgtype.UUID, name string, active bool) db.Category {
@@ -84,7 +84,7 @@ func TestFoldBreakdownLeavesACommitmentOutOfCategoriesAndKeepsItInPockets(t *tes
 		spendRow(t, "2026-11-05", rent, "Rent", true, "commitment", card, "Card", "3000"),
 		spendRow(t, "2026-11-06", food, "Food", true, "daily", wallet, "Wallet", "10"),
 	}, []db.Category{liveCategory(food, "Food", true), {ID: rent, CategoryDisplayName: "Rent", Bucket: "commitment", Active: true}},
-		[]db.AllocationsAsOfRow{allocationRow(rent, "commitment", "3000"), allocationRow(food, "daily", "500")}, at)
+		[]db.CurrentAllocationsRow{allocationRow(rent, "commitment", "3000"), allocationRow(food, "daily", "500")}, at)
 	if err != nil {
 		t.Fatalf("FoldBreakdown: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestFoldBreakdownAllocationOnlyCategoryIsARowAtZeroAndANullAllocationIsNone
 	gym, off := uid(3), uid(4)
 	got, err := dashboard.FoldBreakdown(nil,
 		[]db.Category{liveCategory(gym, "Gym", false), liveCategory(off, "Off", true)},
-		[]db.AllocationsAsOfRow{
+		[]db.CurrentAllocationsRow{
 			allocationRow(gym, "daily", "0"), // an allocation of zero is an allocation
 			{CategoryID: off, Bucket: "daily"},
 		}, at)
@@ -144,7 +144,7 @@ func TestFoldBreakdownAllocationOnlyCategoryIsARowAtZeroAndANullAllocationIsNone
 
 func TestFoldBreakdownAnAllocationOfACategoryThatIsNotLiveIsAnError(t *testing.T) {
 	at := positionOf(t, "2026-11-14")
-	_, err := dashboard.FoldBreakdown(nil, nil, []db.AllocationsAsOfRow{allocationRow(uid(9), "daily", "5")}, at)
+	_, err := dashboard.FoldBreakdown(nil, nil, []db.CurrentAllocationsRow{allocationRow(uid(9), "daily", "5")}, at)
 	if err == nil {
 		t.Error("an allocation of an unknown Category was folded, want an error: the two reads are one snapshot")
 	}

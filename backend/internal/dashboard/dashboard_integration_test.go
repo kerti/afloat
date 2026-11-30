@@ -343,9 +343,9 @@ func (f fixture) seedTearHousehold(t *testing.T) (householdID, pocket pgtype.UUI
 // Proven red with the snapshot at READ COMMITTED: the answer was 6 days of a
 // Budget and an Expense no stored state ever held together.
 func TestAWriteCommittedBetweenTheStatementsIsInTheAnswerWholeOrNotAtAll(t *testing.T) {
-	// The write lands before the third statement (Assemble's first
-	// AllocationsAsOf): after the versions are read, before the spend. Reorder
-	// Assemble's statements and this index must move with them.
+	// The write lands before the third statement (Assemble's CurrentAllocations):
+	// after the Monthly Budget is read, before the spend. Reorder Assemble's
+	// statements and this index must move with them.
 	hook := &hookBeginner{before: 3}
 	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { hook.Beginner = b; return hook })
 	householdID, pocket, ctx := f.seedTearHousehold(t)
@@ -589,5 +589,76 @@ func TestNewWithoutAClockUsesTheRealOne(t *testing.T) {
 
 	if got, ok := resp.(api.GetDashboard200JSONResponse); err != nil || !ok || got.Currency != "IDR" {
 		t.Errorf("GetDashboard = %#v %v, want 200 IDR", resp, err)
+	}
+}
+
+// Ruling A of #172, end to end: the Budget in force is its latest value, so a
+// cut partway through the Period redraws the whole target line and no kink is
+// left. 6.000.000 over 30 days with 3.800.000 settled reads Afloat on day 20,
+// exactly on the line; cut to 4.500.000 the same day, the same spend reads
+// -6.3 days and Taking on water, the allowance 63.636 beside a baseline of
+// 150.000, and the chart's target is one straight line (T(19) = 2.850.000).
+func TestACutPartwayThroughThePeriodRedrawsTheWholeLine(t *testing.T) {
+	f := newFixture(t)
+	hh, ctx := f.member(t, "Home", "a@example.com")
+	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
+	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
+	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-10", "3800000")
+	f.clock.set(t, "2026-11-20T10:00:00+07:00")
+
+	before := f.get(ctx, t)
+	if tr := before.Trajectory; tr == nil || tr.State == nil || *tr.State != api.Afloat || *tr.BufferDays != "0.0000" || *tr.BaselineDailyBudget != "200000.0000" {
+		t.Fatalf("before the cut: %+v, want Afloat at 0.0 days on a baseline of 200000", before.Trajectory)
+	}
+
+	f.monthlyBudget(t, hh, "2026-11-20", "4500000")
+	after := f.get(ctx, t)
+
+	tr := after.Trajectory
+	if tr == nil || tr.State == nil || tr.TrajectoryVariance == nil || tr.BufferDays == nil || tr.BaselineDailyBudget == nil {
+		t.Fatalf("after the cut: %+v, want a pace", tr)
+	}
+	if *tr.State != api.TakingOnWater || *tr.TrajectoryVariance != "-950000.0000" || *tr.BufferDays != "-6.3333" {
+		t.Errorf("after the cut: state %s, variance %s, buffer days %s; want taking on water, -950000.0000, -6.3333", *tr.State, *tr.TrajectoryVariance, *tr.BufferDays)
+	}
+	if tr.TodaysAllowance != "63636.3636" || *tr.BaselineDailyBudget != "150000.0000" || tr.RemainingDailyPool != "700000.0000" {
+		t.Errorf("after the cut: allowance %s, baseline %s, remaining pool %s; want 63636.3636, 150000.0000, 700000.0000", tr.TodaysAllowance, *tr.BaselineDailyBudget, tr.RemainingDailyPool)
+	}
+
+	// One straight line from the first day: no kink at the day of the cut, and the
+	// slope is the one baseline everywhere.
+	if after.Chart == nil || len(after.Chart.Points) != 30 {
+		t.Fatalf("chart = %+v, want 30 points", after.Chart)
+	}
+	for _, day := range []int{1, 10, 19, 20, 30} {
+		want := fmt.Sprintf("%d.0000", 150000*day)
+		if got := after.Chart.Points[day-1].Target; got != want {
+			t.Errorf("target on day %d = %s, want %s", day, got, want)
+		}
+	}
+	// V is the target on the point before Today's, less what has settled.
+	if got := after.Chart.Points[18].Target; got != "2850000.0000" {
+		t.Errorf("target on day 19 = %s, want 2850000.0000", got)
+	}
+}
+
+// A raise is the same in reverse: 6.000.000 with 2.600.000 settled on day 11 is
+// -3.0 days, Drifting; raised to 7.500.000 the whole line is steeper and the
+// same spend reads -0.4 days, Afloat.
+func TestARaisePartwayThroughThePeriodRedrawsTheWholeLine(t *testing.T) {
+	f := newFixture(t)
+	hh, ctx := f.member(t, "Home", "a@example.com")
+	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
+	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
+	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-05", "2600000")
+	f.clock.set(t, "2026-11-11T10:00:00+07:00")
+
+	if tr := f.get(ctx, t).Trajectory; tr == nil || *tr.State != api.Drifting || *tr.BufferDays != "-3.0000" {
+		t.Fatalf("before the raise: %+v, want Drifting at -3.0 days", tr)
+	}
+	f.monthlyBudget(t, hh, "2026-11-11", "7500000")
+	tr := f.get(ctx, t).Trajectory
+	if tr == nil || *tr.State != api.Afloat || *tr.BufferDays != "-0.4000" || *tr.TrajectoryVariance != "-100000.0000" {
+		t.Errorf("after the raise: %+v, want Afloat at -0.4 days (-100000)", tr)
 	}
 }

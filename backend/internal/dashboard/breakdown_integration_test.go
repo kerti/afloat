@@ -146,8 +146,8 @@ func TestTheBreakdownsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 
 	f.monthlyBudget(t, hh, "2026-11-01", "6000000")
 	f.allocate(t, hh, food, "2026-11-01", "1000000")
-	f.allocate(t, hh, food, "2026-11-10", "1500000") // a mid-Period change: this is in force Today
-	f.allocate(t, hh, food, "2026-11-20", "9000000") // after Today: not in force
+	f.allocate(t, hh, food, "2026-11-20", "9000000") // dated after Today, written before the next
+	f.allocate(t, hh, food, "2026-11-10", "1500000") // the last write: in force, whatever its date
 	f.allocate(t, hh, gym, "2026-11-12", "200000")   // an allocation and no spending
 	f.allocate(t, hh, rent, "2026-11-01", "2000000") // a Commitment is never in categories
 	f.allocate(t, hh, gone, "2026-11-01", "777000")
@@ -176,7 +176,7 @@ func TestTheBreakdownsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 
 	got := f.get(ctx, t)
 
-	// Food: 30000 + 15000 - 5000 = 40000, of 1.500.000 (the change of the 10th, not the one of the 20th).
+	// Food: 30000 + 15000 - 5000 = 40000, of 1.500.000 (the last write, not the greatest effective_on).
 	// Uncategorised: 25000. Snacks: 4000, inactive. Gym: nothing spent, 200.000 allocated.
 	wantCategories := "Food 40000.0000/1500000.0000 | (none) 25000.0000 | Snacks 4000.0000! | Gym 0.0000/200000.0000"
 	if g := categoryRows(got); g != wantCategories {
@@ -256,8 +256,9 @@ func TestTheUncategorisedRowFollowsTheCategoriesItTiesWith(t *testing.T) {
 }
 
 // Today decides what counts: the same rows, read a day earlier, leave the
-// Expense of the 14th out of both lists, and the allocation that took effect on
-// the 14th is not yet in force.
+// Expense of the 14th out of both lists. The allocation is the Budget in force,
+// its latest value, whichever day is read: the one dated the 14th is in force on
+// the 13th too.
 func TestTheBreakdownsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
@@ -274,16 +275,16 @@ func TestTheBreakdownsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 		t.Errorf("at 04:00 on the 14th: categories = %s, want %s", g, want)
 	}
 	f.clock.set(t, "2026-11-14T03:59:59+07:00")
-	if g, want := categoryRows(f.get(ctx, t)), "Food 10.0000/100000.0000"; g != want {
+	if g, want := categoryRows(f.get(ctx, t)), "Food 10.0000/200000.0000"; g != want {
 		t.Errorf("a second earlier, still the 13th: categories = %s, want %s", g, want)
 	}
 }
 
-// One Household's allocation is never read as another's: were AllocationsAsOf
+// One Household's allocation is never read as another's: were CurrentAllocations
 // to lose its household_id, the answer would name a Category that is not this
 // Household's live one, which the fold refuses as a 500 rather than show. The
 // Category list's own tenancy is its statement's tests': the fold only looks
-// up ids AllocationsAsOf returned, so that list cannot surface another row.
+// up ids CurrentAllocations returned, so that list cannot surface another row.
 func TestAnotherHouseholdsCategoriesAndAllocationsAreInNoRowOfThisOne(t *testing.T) {
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Mine", "a@example.com")

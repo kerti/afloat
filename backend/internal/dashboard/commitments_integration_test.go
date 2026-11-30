@@ -69,8 +69,8 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 
 	f.monthlyBudget(t, hh, "2026-11-01", "9000000")
 	f.allocate(t, hh, rent, "2026-11-01", "2000000")
-	f.allocate(t, hh, rent, "2026-11-10", "2500000") // in force Today
-	f.allocate(t, hh, rent, "2026-11-20", "9000000") // after Today: not in force
+	f.allocate(t, hh, rent, "2026-11-20", "9000000") // dated after Today, written before the next
+	f.allocate(t, hh, rent, "2026-11-10", "2500000") // the last write: in force, whatever its date
 	f.allocate(t, hh, tax, "2026-11-01", "1000000")
 	f.allocate(t, hh, school, "2026-11-01", "0") // an allocation of zero
 	f.allocate(t, hh, gym, "2026-11-01", "300000")
@@ -149,14 +149,16 @@ func TestCommitmentsFollowTodayAcrossTheFourAmBoundary(t *testing.T) {
 	if g, want := commitmentRows(f.get(ctx, t)), "Rent 2000000.0000/15.0000/1999985.0000 ; 2000000.0000/15.0000/1999985.0000"; g != want {
 		t.Errorf("at 04:00 on the 14th: %s, want %s", g, want)
 	}
+	// The allocation is the Budget in force, its latest value, whichever day is
+	// read: the one dated the 14th is in force on the 13th too. Only what is paid moves.
 	f.clock.set(t, "2026-11-14T03:59:59+07:00")
-	if g, want := commitmentRows(f.get(ctx, t)), "Rent 1000000.0000/10.0000/999990.0000 ; 1000000.0000/10.0000/999990.0000"; g != want {
+	if g, want := commitmentRows(f.get(ctx, t)), "Rent 2000000.0000/10.0000/1999990.0000 ; 2000000.0000/10.0000/1999990.0000"; g != want {
 		t.Errorf("a second earlier, still the 13th: %s, want %s", g, want)
 	}
 }
 
 // One Household's Commitments are never read as another's: were the Category
-// list or AllocationsAsOf to lose its household_id, the other Household's
+// list or CurrentAllocations to lose its household_id, the other Household's
 // Commitment would be a row of this one.
 func TestAnotherHouseholdsCommitmentsAreInNoRowOfThisOne(t *testing.T) {
 	f := newFixture(t)

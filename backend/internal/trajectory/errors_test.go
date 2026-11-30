@@ -112,34 +112,6 @@ func TestCalculateAnswersANegativeDailyPoolWithNoStateAndAZeroFixedAllowance(t *
 	}
 }
 
-func TestCalculateRejectsHalfALineOrANegativeOne(t *testing.T) {
-	base := trajectory.Inputs{
-		DailyPool:  decimal.NewFromInt(100),
-		PeriodDays: 10,
-		Mode:       trajectory.ModeAdaptive,
-		Parameters: trajectory.DefaultParameters(),
-	}
-	cases := map[string]func(*trajectory.Inputs){
-		"target without baseline": func(in *trajectory.Inputs) { in.TargetThroughElapsed = big.NewRat(0, 1) },
-		"baseline without target": func(in *trajectory.Inputs) { in.BaselineInForce = big.NewRat(10, 1) },
-		"negative baseline": func(in *trajectory.Inputs) {
-			in.TargetThroughElapsed, in.BaselineInForce = big.NewRat(0, 1), big.NewRat(-1, 1)
-		},
-		"negative target": func(in *trajectory.Inputs) {
-			in.TargetThroughElapsed, in.BaselineInForce = big.NewRat(-1, 1), big.NewRat(1, 1)
-		},
-	}
-	for name, mutate := range cases {
-		t.Run(name, func(t *testing.T) {
-			in := base
-			mutate(&in)
-			if _, err := trajectory.Calculate(in); err == nil {
-				t.Fatal("want an error")
-			}
-		})
-	}
-}
-
 func TestCalculateIgnoresAFutureDatedRefundForThePool(t *testing.T) {
 	// P' = P - max(S_future, 0): a refund dated in the future never raises
 	// the Available Pool or Today's Allowance (#155 R3).
@@ -160,45 +132,42 @@ func TestCalculateIgnoresAFutureDatedRefundForThePool(t *testing.T) {
 }
 
 func TestNewTargetLineRejectsNonPositivePeriodDays(t *testing.T) {
-	_, err := trajectory.NewTargetLine(0, decimal.NewFromInt(100), []trajectory.PoolChange{
-		{EffectiveDay: 1, DailyPool: decimal.NewFromInt(200)},
-	})
-	if err == nil {
-		t.Fatal("want an error for period_days = 0")
-	}
-}
-
-func TestNewTargetLineRejectsAnEffectiveDayOutOfRange(t *testing.T) {
-	for _, day := range []int{0, -1, 31} {
-		_, err := trajectory.NewTargetLine(30, decimal.NewFromInt(100), []trajectory.PoolChange{
-			{EffectiveDay: day, DailyPool: decimal.NewFromInt(200)},
-		})
-		if err == nil {
-			t.Fatalf("want an error for effective_day = %d in a 30-day period", day)
+	for _, days := range []int{0, -1} {
+		if _, err := trajectory.NewTargetLine(days, decimal.NewFromInt(100)); err == nil {
+			t.Fatalf("want an error for period_days = %d", days)
 		}
 	}
 }
 
-func TestNewTargetLineRejectsChangesOutOfOrder(t *testing.T) {
-	_, err := trajectory.NewTargetLine(30, decimal.NewFromInt(100), []trajectory.PoolChange{
-		{EffectiveDay: 20, DailyPool: decimal.NewFromInt(200)},
-		{EffectiveDay: 10, DailyPool: decimal.NewFromInt(300)},
-	})
-	if err == nil {
-		t.Fatal("want an error for changes that run backwards")
-	}
-}
-
-func TestATargetLineWithNoChangesIsTheFlatLine(t *testing.T) {
-	line, err := trajectory.NewTargetLine(30, decimal.NewFromInt(6000000), nil)
+func TestTheTargetLineIsStraightFromDayZeroToThePool(t *testing.T) {
+	line, err := trajectory.NewTargetLine(30, decimal.NewFromInt(6000000))
 	if err != nil {
 		t.Fatalf("NewTargetLine: %v", err)
+	}
+	for day, want := range map[int]*big.Rat{0: big.NewRat(0, 1), 15: big.NewRat(3000000, 1), 30: big.NewRat(6000000, 1)} {
+		if got := line.ThroughDay(day); got.Cmp(want) != 0 {
+			t.Errorf("T(%d) = %s, want %s", day, got.RatString(), want.RatString())
+		}
 	}
 	if got := line.At(15).StringFixed(4); got != "3000000.0000" {
 		t.Errorf("At(15) = %s, want 3000000.0000", got)
 	}
-	target, baseline := line.AtToday(15)
-	if target.Cmp(big.NewRat(3000000, 1)) != 0 || baseline.Cmp(big.NewRat(200000, 1)) != 0 {
-		t.Errorf("AtToday(15) = %s, %s; want 3000000 and 200000", target.RatString(), baseline.RatString())
+	if got := line.Slope(); got.Cmp(big.NewRat(200000, 1)) != 0 {
+		t.Errorf("Slope() = %s, want 200000", got.RatString())
+	}
+	if got := line.Baseline().StringFixed(4); got != "200000.0000" {
+		t.Errorf("Baseline() = %s, want 200000.0000", got)
+	}
+}
+
+func TestAPoolAtOrBelowZeroIsAFlatLineAtZero(t *testing.T) {
+	for _, pool := range []int64{0, -1000000} {
+		line, err := trajectory.NewTargetLine(30, decimal.NewFromInt(pool))
+		if err != nil {
+			t.Fatalf("NewTargetLine: %v", err)
+		}
+		if line.Slope().Sign() != 0 || line.ThroughDay(30).Sign() != 0 || !line.Baseline().IsZero() {
+			t.Errorf("a pool of %d: slope %s, T(30) %s; want a flat line at zero", pool, line.Slope().RatString(), line.ThroughDay(30).RatString())
+		}
 	}
 }

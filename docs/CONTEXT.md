@@ -78,9 +78,11 @@ is planned for it is its **allocation**, which belongs to a Period's Budget, not
 _Avoid_: Budget (as a noun for a category — the scratch drafts' term "Budget/category" is retired), Tag.
 
 **Budget**: The Household's plan for one Budget Period: its Monthly Budget and its Category
-allocations. There is one per Period, versioned by effective date within it (see Mid-period Budget
-changes), and a Period's Budget comes into being on the first read of that Period, carrying forward
-the latest state of the nearest earlier Period that had one. A Period's window (derived from
+allocations. There is one per Period, and **the Budget in force is always its latest value**: an edit
+anywhere in the Period redraws every figure of the whole Period, the days before the edit included (see
+Mid-period Budget changes). Each edit is kept as a row dated the writer's Today, as an account of the
+edits that no figure reads. A Period's Budget comes into being on the first read of that Period, carrying
+forward the latest state of the nearest earlier Period that had one. A Period's window (derived from
 `period_start_day`) and the rows stored for it are separate things: changing `period_start_day`
 re-cuts the window and moves which label Today falls in, and rewrites no row.
 
@@ -122,7 +124,7 @@ counts only once its day arrives. Read per Budget Period (Q-20, interim): a paym
 than one Period, such as an annual premium, reads as over in the Period it falls in and as still
 due in the others, which is accepted until the plan object (PRD §12).
 
-**still due** (a Commitment's): `allocation − paid`, with the allocation in force Today. Signed and
+**still due** (a Commitment's): `allocation − paid`, with the allocation in force. Signed and
 never clamped: below zero, more was paid than was set aside. The panel's total row uses the same
 formula over the sums: `Commitments Budget − Σ paid`. An inactive Commitment counts in both, as it
 does in the Commitments Budget.
@@ -179,12 +181,11 @@ double-counts and is the single most likely way for a Household to corrupt its o
 
 ### Trajectory
 
-**Baseline Daily Budget** (`B`, or `B_now` where it matters which day is meant): The slope of the target
-line on the day it is read: *"if spending were even from here, this is the daily number."* It is
-`Daily Pool ÷ Total Period Days` while the Daily Pool has not changed in the Period; after a change it
-is the slope that carries the line from where it stood to the new pool by the Period's last day, and
-never below zero (see Mid-period Budget changes). It is zero when the Household is **fully committed**.
-Used for the target line and for reading the State.
+**Baseline Daily Budget** (`B`): The slope of the target line: *"the daily number if spending were even
+across the Period."* It is `Daily Pool ÷ Total Period Days`, and never below zero: one slope for every day
+of the Period, since the Budget in force is its latest value and the line is straight (see Mid-period
+Budget changes). It is zero when the Household is **fully committed**. Used for the target line and for
+reading the State.
 
 **Today's Allowance** (`A`): The adaptive per-day figure for Today. It is **frozen against today's
 spending**: it is made from settled days only, so buying a coffee does not move it. A rate that fell
@@ -209,8 +210,8 @@ no part of it), signed, and like every daily figure leaves out Commitments; zero
 Pool used up. D8's money figure, shown with Days Remaining. _Avoid_: Remaining Budget (a Budget is the whole
 plan), Remaining Daily Allowance.
 
-**Trajectory Variance** (`V`): `T(e) − settled daily-bucket spend`, where `T(e)` is the target line's
-cumulative target through the settled days (`B × e` while the Daily Pool has not changed in the Period).
+**Trajectory Variance** (`V`): `T(e) − settled daily-bucket spend`, where `T(e) = B × e` is the target
+line's cumulative target through the settled days.
 Positive means under pace. Computed on **settled days only** — it does not move during Today. This
 keeps the live wallet figure and the trend signal from restating the same fact against each other,
 and stops the variance from lurching at every purchase. It is a money figure, and what the Household
@@ -221,7 +222,7 @@ amount unsigned and unabbreviated ("Rp420.000 ahead of pace"); an amount that sh
 currency's own decimals reads **"On pace"**, so the words follow the amount as displayed and not the raw
 sign. *Ahead* never means the spending is ahead: it means the Household is.
 
-**Buffer Days**: `Trajectory Variance ÷ the Baseline Daily Budget in force`, signed, in days: how many
+**Buffer Days**: `Trajectory Variance ÷ the Baseline Daily Budget`, signed, in days: how many
 days' worth of baseline the Household is ahead of or behind. It is the input to State, and it scales with
 Budget size automatically, so State thresholds need no per-Household tuning. It is not what the Household
 is shown first: the pace is stated in money (Trajectory Variance), and Buffer Days is on the wire as
@@ -229,12 +230,15 @@ is shown first: the pace is stated in money (Trajectory Variance), and Buffer Da
 (ruled 29 Nov 2026, overruling #155 R7, which had kept it off the wire).
 Undefined while fully committed.
 
-**Fully committed**: The Household's baseline in force is zero: its Daily Pool is at or below zero, or it
-cut its Budget to at or below what the target line had already reached, so the line is flat from there
-(see Mid-period Budget changes). It is a statement about **the target line, not about money**: a cut to
-2.500.000 on day 16 with 1.000.000 settled is fully committed and has Rp1.500.000 unspent. With no pace to
-read there is no State, no Baseline Daily Budget and no Trajectory Variance; Today's Allowance and Left to
-Spend Today are still answered, and a fixed-mode allowance is 0. Nothing says the plan is used up.
+**Fully committed**: The Household's Baseline Daily Budget is zero, which is exactly when its Daily Pool
+is at or below zero: the Commitments Budget meets or exceeds the Monthly Budget, so the target line is flat
+at zero. It is a statement about **the target line, not about money**: a Monthly Budget of 6.000.000 with
+Commitments of 7.000.000 is fully committed, and so is one of 7.000.000 with Commitments of
+exactly 7.000.000, a pool of exactly zero. A change of the Budget is no longer a way to get there: a cut to 2.500.000 on
+day 16 with 1.000.000 settled leaves a pool of 2.500.000 over 30 days, a baseline of 83.333 and a State.
+With no pace to read there is no State, no Baseline Daily Budget and no Trajectory Variance; Today's
+Allowance and Left to Spend Today are still answered, and a fixed-mode allowance is 0. Nothing says the
+plan is used up.
 _Avoid_: used up, exhausted, spent (each says something about money).
 
 **Available Pool used up**: `P' − S_settled ≤ 0`: what the Household has settled is at or past what the
@@ -313,12 +317,12 @@ of them and reported separately.
 
 | Symbol | Meaning |
 |---|---|
-| `P` | Daily Pool in force Today (it may have changed in the Period) |
+| `P` | Daily Pool in force: the Budget's latest value, one for the whole Period |
 | `D` | Total Period Days |
 | `e` | Days Elapsed (settled days, strictly before Today) |
 | `r` | Days Remaining (inclusive of Today); `r = D − e` |
-| `T(j)` | The cumulative target through day `j` of the Period; `T(0) = 0` (§Mid-period Budget changes) |
-| `B_now` | The slope of the target line on Today; `P / D` while the pool has not changed in the Period; never negative |
+| `T(j)` | The cumulative target through day `j` of the Period: `j × B`; `T(0) = 0` |
+| `B` | The slope of the target line, `max(P / D, 0)`: the Baseline Daily Budget, the same on every day |
 | `S_settled` | Daily-bucket spend with `occurred_on` in the current Period and strictly before Today |
 | `S_today` | Daily-bucket spend with `occurred_on` = Today |
 | `S_future` | Daily-bucket spend with `occurred_on` after Today and on or before the current Period's last day (future-dated) |
@@ -329,15 +333,15 @@ or later, counts toward that Period's figures and none of this one's (Q-25, rule
 ### Core figures
 
 ```
-B  (Baseline Daily Budget) = B_now = max(P / D, 0)         if the Daily Pool has not changed in the Period
-                           = the slope of the target line on Today    otherwise (§Mid-period Budget changes)
+B  (Baseline Daily Budget) = max(P / D, 0)                 the target line's one slope
+T(j)                       = j × B                         the straight target line
 P' (Available Pool)        = P − max(S_future, 0)
 A  (Today's Allowance)     = (P' − S_settled) / r          [adaptive mode]
 A                          = B                             [fixed mode]
 Left to Spend Today        = A − S_today
 Forward Daily Rate         = (P' − S_settled − S_today) / (r − 1)     if r > 1
                            = undefined ("—")                          if r = 1
-V  (Trajectory Variance)   = T(e) − S_settled              (T(e) = B × e if the pool has not changed)
+V  (Trajectory Variance)   = T(e) − S_settled              (T(e) = B × e)
 Buffer Days                = V / B                         if B > 0
                            = undefined, and so is State    if B = 0  (fully committed)
 ```
@@ -378,8 +382,7 @@ the future never raises Today's Allowance (#155 R3). A refund dated before Today
 
 Adaptive is the default. Fixed (`A = B` always) is a Household setting (the Allowance choice in Settings). The
 setting changes only `A`; `V`, Buffer Days and State are read against the same target line in both
-modes. After a mid-Period change, a fixed allowance is `B_now`, the slope in force Today; while fully
-committed it is 0, never a negative raw `P / D`.
+modes. A fixed allowance is `B`; while fully committed it is 0, never a negative raw `P / D`.
 
 ### State thresholds
 
@@ -389,14 +392,15 @@ Buffer Days ≥ −1                      → afloat
 Buffer Days < −3                      → taking_on_water
 ```
 
-Buffer Days here is `V ÷ B_now`, and State is decided from `V` against `threshold × B_now`, so a Household
-that changed its Budget mid-Period is read against the pace it now has. While fully committed there is no
-State.
+Buffer Days here is `V ÷ B`, and State is decided from `V` against `threshold × B`. A Household that
+changed its Budget mid-Period is read against the Budget it has now, over the whole Period. While fully
+committed there is no State.
 
-For a Period whose Daily Pool never changed, `Buffer Days < 0` is exactly equivalent to *"projected
-end-of-period spend, at the average pace so far, exceeds the Daily Pool"* — the two candidate signals are
-the same signal, so Afloat computes one. After a change the line has a kink and the equivalence no longer
-holds, which is why `V` is defined against the line and not against a projection.
+With no future-dated Expense, `Buffer Days < 0` is exactly equivalent to *"projected end-of-period
+spend, at the average pace so far, exceeds the Daily Pool"* — the two candidate signals are the same
+signal, so Afloat computes one. Under the latest Budget the equivalence always holds, and `V = r × (A − B)`
+with it (the allowance and the pace are one statement); a future-dated Expense lowers `P'`, and with it
+`A`, and leaves `V` alone.
 
 **Warm-up rule.** While `e < 3`, State is pinned to `afloat`. Three settled days is too little
 evidence to call a trend, and a State that panics on day two is how a Household stops opening the app
@@ -423,58 +427,57 @@ arrives it becomes an ordinary `S_today`.
 
 ### Mid-period Budget changes
 
-Budgets are **versioned events with effective dates**; Expenses are mutable current state. Changing
-the Daily Pool mid-Period does not rewrite history. **Any change of the Daily Pool is one**: the Monthly
-Budget, or a Commitment's allocation (which moves the Commitments Budget and so the pool). A Daily
-Category's allocation moves only Unallocated, and is none.
+**The Budget in force is always its latest value** (issue #172, ruling A). Expenses and Budgets are both
+mutable current state, and every derived figure is recomputed from current data (§Recalculation): an edit
+of the Monthly Budget, or of any allocation that moves the Daily Pool, redraws the whole Period at once.
+The Period has one Daily Pool `P`, one Baseline Daily Budget `B = max(P / D, 0)` and one straight target
+line `T(j) = j × B` from day 1, whatever the Budget was on the days before the edit. There is no kink, no
+guard, no warning and no "edited" marker, in the figures, on the wire or on screen.
 
-The target cumulative line `T` **kinks, continuously**. If the pool changes effective day `j`
-(1-indexed), let `T(j−1)` be the target cumulative through day `j−1`, **kept as an exact value** across
-every earlier change. From day `j` onward:
+*Latest* is **the last write** (`updated_at`), never the row with the greatest `effective_on`: a Monthly
+Budget row dated the 28th that was written before one dated the 5th (a member in a zone ahead of the
+writer of the 5th) is not the latest. A tie on `updated_at` is broken by the greater `effective_on`. `updated_at` is `now()`, the writing
+transaction's start, so two overlapping writes order by when they began, not when they committed; the
+window is milliseconds and accepted. The
+same holds for each Category's allocation, where a latest write of "none" means none, and for the
+carry-forward into a Period nobody had read, which carries each latest state. **Any change of the Daily
+Pool is one**: the Monthly Budget, or a Commitment's allocation (which moves the Commitments Budget and so
+the pool). A Daily Category's allocation moves only Unallocated, and no figure of the trajectory.
 
-```
-B_new = (P_new − T(j−1)) / (D − (j − 1))
-slope = max(B_new, 0)
-```
+Every edit is still kept as a row dated the writer's Today (one row for each Period Day it was edited on,
+the second edit of a day overwriting the first). Those rows are an account of the edits: **nothing reads
+them**, no figure is dated by them, and they are what a later view of the edits or a comparison of one
+Period with another (month to month, year on year) would read. Nothing here forecloses that.
 
-The line has no vertical jump at `j`, and it still terminates exactly at `P_new` on day `D` unless the
-clamp engages. A retroactive redraw was rejected: it silently falsifies "you were ahead of pace
-yesterday". A pool in force from the Period's first day (a Budget set on day 14 is read as its Budget from
-day 1) is no change and no kink.
+**Consequences, ruled and accepted** (#172, ruling A; they reverse #155 R2's):
 
-**Every slope is clamped at zero, the first segment's included.** A Daily Pool at or below zero from day 1
-is a flat target at zero, and a later raise starts from `T(j−1) = 0`: a Monthly Budget of 6.000.000 with
-Commitments of 7.000.000 (`P` = −1.000.000), raised to `P` = 2.000.000 on day 11, has slope 100.000 from
-day 11 and ends at 2.000.000; unclamped it would have run at 116.667 from `T(10)` = −333.333. A cut to at or
-below `T(j−1)` holds the line flat at `T(j−1)` for as long as that pool stays, and a later raise starts from
-the flat value: 6.000.000, cut to 2.500.000 on day 16, raised to 5.000.000 on day 21, has slopes 200.000, 0
-and 200.000, and `T(30)` = 5.000.000.
-
-**What the figures read.** `V = T(e) − S_settled`; Buffer Days and the State thresholds use `B_now`, the
-slope in force Today; a fixed-mode allowance is `B_now`. With no change `T(e) = B × e`, so a Period whose
-pool never moved and was positive, with no future-dated refund, is read exactly as before. Where no spend is future-dated and the last segment is
-unclamped, the line ends on `P`, so `V = r × (A_adaptive − B_now)`: the pace and the allowance are one
-statement.
-
-**Fully committed** and **Available Pool used up** (the glossary) are the two situations a cut and an
-empty pool put a Household in, and they are independent: the first is about the line (the baseline in force
-is zero), the second about money (`P' − S_settled ≤ 0`). In the first there is no State, baseline or
-variance and nothing says the plan is used up; in the second the allowance reads zero or negative and the
-State is computed as usual.
-
-**Consequences, ruled and accepted** (#155 R2):
-
-- A cut can turn *afloat* into *drifting* with no new spend: 6.000.000 cut to 4.000.000 on day 16 with
-  3.150.000 settled has `V` = −150.000 against `B_now` of about 66.667, Buffer Days −2.25, *drifting*; before
-  the cut the same spend read −0.75.
-- A raise does not cure an overspend already incurred: raised to 7.500.000 on day 11 with 2.600.000 settled,
-  `V` = −600.000, Buffer Days −2.18, *drifting*, where a flat reading would have said *afloat*.
-- Just above the clamp the State is a hair trigger. A cut to 3.000.100 after a target of 3.000.000 on day 16
-  gives a `B_now` of about 6.67 rupiah a day, so an overspend of Rp7 reads *drifting* and one of Rp25 *taking on
-  water*. At zero there is no State.
+- A cut can turn *afloat* into *taking on water* with no new spend, and at once. Take D = 30 and a Monthly
+  Budget of 6.000.000 with 3.800.000 settled on day 20 (`e` = 19): the line has reached 3.800.000, so `V` = 0,
+  **0.0 days, afloat**. Cut to 4.500.000 the same day, the same spend reads **−6.3 days, taking on water**:
+  `B` = 150.000, `T(19)` = 2.850.000, `V` = −950.000, Buffer Days −6.33. Today's Allowance is 63.636
+  (700.000 over 11 days) beside a Baseline of 150.000, and `V = r × (A − B)` = 11 × (63.636 − 150.000).
+- A raise can turn *drifting* into *afloat*, on the same spend. 6.000.000 on day 11 with 2.600.000 settled
+  reads −3.00 days, *drifting* (`V` = −600.000 against `B` = 200.000). Raised to 7.500.000 the line is
+  steeper from day 1: `T(10)` = 2.500.000, `V` = −100.000 against `B` = 250.000, **−0.4 days, afloat**.
+- *Fully committed* is only ever a pool at or below zero: `P ≤ 0`. A cut to 2.500.000 on day 16 with
+  1.000.000 settled has a pool of 2.500.000 and reads *afloat* (`B` = 83.333, `V` = +250.000), and a cut to
+  2.000.000 with 1.500.000 settled reads *taking on water*. Neither is "fully committed", which the cut used
+  to make them.
+- There is no hair trigger above a clamp, since there is no clamp above zero: a pool of Rp1 over 30 days has a
+  baseline of 0.0333, and a State is read against it as against any baseline. Only a pool at or below zero has
+  no State.
+- The day of the edit is not an input. Spending before the edit is read against the new line, exactly as if
+  the Household had held the new Budget all Period.
+- The consequences are not softened. A Household that cuts its Budget sees the line and the State it now
+  has; Afloat informs the Household of that position and never blocks the cut or the spending (VISION §3).
 - Deleting or restoring a Category carries its allocation from the Period's first day ("as if it was never
-  deleted"), so it moves the line retroactively for that Category. That is the Category rulings' choice, not
-  changed here.
+  deleted"), which under the latest Budget is the same as any other write of its allocation: the Category
+  rulings' choice, unchanged here.
+
+**Fully committed** and **Available Pool used up** (the glossary) are independent: the first is about the
+line (the baseline is zero, `P ≤ 0`), the second about money (`P' − S_settled ≤ 0`). In the first there is no
+State, baseline or variance and nothing says the plan is used up; in the second the allowance reads zero or
+negative and the State is computed as usual.
 
 ### Recalculation
 
@@ -517,24 +520,29 @@ rent paid on day 2:
 The warm-up rule hides the single-pool result for three days and no longer. The bucket split, not the
 warm-up rule, is what makes the first week of a Period readable.
 
-**Target-line continuity under a mid-period change.** `P` 6.000.000 → 7.500.000 effective day 11:
-`B_old` = 200.000, `B_new` = 275.000. Target runs 2.000.000 at day 10 → 2.275.000 at day 11 (a slope
-change, no vertical jump) → exactly 7.500.000 at day 30.
+**The target line under a change of the Budget.** There is no continuity to preserve, because there is
+no seam: `P` 6.000.000 → 7.500.000 on day 11 is a Daily Pool of 7.500.000, and the target runs straight
+from 0 on day 0 through 250.000 a day (2.500.000 at day 10, 2.750.000 at day 11) to 7.500.000 at day 30. The
+old line, 2.000.000 at day 10 and 2.275.000 at day 11, is not drawn.
 
-**The same Household after a change of the Daily Pool.** `D` = 30; every row's values are in
+**The same Household after a change of the Budget.** `D` = 30; every row's values are in
 `contract/testdata/trajectory.json`'s `figures` rows (the table rounds to whole rupiah), each computed
-independently in exact rationals. `P` is the pool in force Today.
+independently in exact rationals. `P` is the Daily Pool in force, the latest, and `e` the settled days on
+the day it is read.
 
-| Case | `e` | `P` | `S_settled` | `A` | `B_now` | `V` | Buffer | State |
+| Case | `e` | `P` | `S_settled` | `A` | `B` | `V` | Buffer | State |
 |---|---|---|---|---|---|---|---|---|
-| 6.000.000 → 7.500.000 on day 11, exactly on the line | 10 | 7.500.000 | 2.000.000 | 275.000 | 275.000 | 0 | 0.00d | afloat |
-| The same, 600k over the line's 2.000.000 | 10 | 7.500.000 | 2.600.000 | 245.000 | 275.000 | −600.000 | −2.18d | drifting |
-| 6.000.000 → 4.000.000 on day 16, on the line | 15 | 4.000.000 | 3.000.000 | 66.667 | 66.667 | 0 | 0.00d | afloat |
-| The same, 150k over, with no new spend after the cut | 15 | 4.000.000 | 3.150.000 | 56.667 | 66.667 | −150.000 | −2.25d | drifting |
-| 6.000.000 → 7.500.000 on day 11 → 6.500.000 on day 21 | 20 | 6.500.000 | 4.400.000 | 210.000 | 175.000 | +350.000 | +2.00d | afloat |
-| Cut to 2.500.000 on day 16, 1.000.000 settled (fully committed, money left) | 15 | 2.500.000 | 1.000.000 | 100.000 | 0 | no State | no State | no State |
-| Cut to 2.800.000 on day 16, 3.000.000 settled (fully committed, pool used up) | 15 | 2.800.000 | 3.000.000 | −13.333 | 0 | no State | no State | no State |
-| Fixed mode, cut to 2.500.000 on day 16, 1.000.000 settled | 15 | 2.500.000 | 1.000.000 | 0 | 0 | no State | no State | no State |
+| 6.000.000 on day 20, 3.800.000 settled | 19 | 6.000.000 | 3.800.000 | 200.000 | 200.000 | 0 | 0.00d | afloat |
+| The same, **cut to 4.500.000** on day 20 | 19 | 4.500.000 | 3.800.000 | 63.636 | 150.000 | −950.000 | −6.33d | taking on water |
+| 6.000.000 on day 11, 2.600.000 settled | 10 | 6.000.000 | 2.600.000 | 170.000 | 200.000 | −600.000 | −3.00d | drifting |
+| The same, **raised to 7.500.000** on day 11 | 10 | 7.500.000 | 2.600.000 | 245.000 | 250.000 | −100.000 | −0.40d | afloat |
+| 6.000.000 on day 16, 3.150.000 settled | 15 | 6.000.000 | 3.150.000 | 190.000 | 200.000 | −150.000 | −0.75d | afloat |
+| The same, cut to 4.000.000 on day 16 | 15 | 4.000.000 | 3.150.000 | 56.667 | 133.333 | −1.150.000 | −8.63d | taking on water |
+| Cut to 2.500.000 on day 16, 1.000.000 settled | 15 | 2.500.000 | 1.000.000 | 100.000 | 83.333 | +250.000 | +3.00d | afloat |
+| Cut to 2.000.000 on day 16, 1.500.000 settled | 15 | 2.000.000 | 1.500.000 | 33.333 | 66.667 | −500.000 | −7.50d | taking on water |
+| Cut to 2.800.000 on day 16, 3.000.000 settled (pool used up) | 15 | 2.800.000 | 3.000.000 | −13.333 | 93.333 | −1.600.000 | −17.14d | taking on water |
+| Fixed mode, 7.500.000, 2.400.000 settled | 10 | 7.500.000 | 2.400.000 | 250.000 | 250.000 | +100.000 | +0.40d | afloat |
+| Monthly Budget 6.000.000, Commitments 7.000.000 (fully committed) | 5 | −1.000.000 | 0 | −40.000 | 0 | no State | no State | no State |
 | Pool used up with a healthy baseline, 6.200.000 settled | 20 | 6.000.000 | 6.200.000 | −20.000 | 200.000 | −2.200.000 | −11.00d | taking on water |
 
 ---
@@ -546,8 +554,8 @@ independently in exact rationals. `P` is the pool in force Today.
 - Every **Expense** belongs to exactly one Household, references exactly one **Pocket**, references
   at most one **Category** (nullable — an uncategorised Expense is valid and counts toward the daily
   bucket), and carries an **Ownership** mode.
-- A **Budget** has a Monthly Budget amount and 0..N Category allocations, and is versioned by
-  effective date within its Period.
+- A **Budget** has a Monthly Budget amount and 0..N Category allocations, each at its latest value, and
+  keeps the edits that led there as an account within its Period that no figure reads.
 - **Pockets** have no relationships to each other. There is no transfer entity.
 - Nothing in Afloat references anything in Balances.
 
@@ -595,5 +603,8 @@ independently in exact rationals. `P` is the pool in force Today.
   **allocation** for a Category's planned amount.
 - **"Month"** is ambiguous once `period_start_day ≠ 1`. Resolved: **Budget Period** is the modelled
   window; "month" is avoided in code and UI copy.
+- **"Latest"** (the Budget's latest value) is ambiguous between the last write and the row with the
+  greatest `effective_on`, which differ when a member in a zone ahead writes a day early. Resolved: **the
+  last write** (`updated_at`), with `effective_on` only breaking a tie (#172, ruling 1).
 - **"Day"** is ambiguous because of `day_starts_at`. Resolved: **Period Day** in code; UI copy says
   "today" and the offset is invisible unless the user changes it.

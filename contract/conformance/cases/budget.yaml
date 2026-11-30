@@ -192,8 +192,11 @@
           FROM monthly_budgets
         rows: [{dated_today: true, amount: "9500000.0000"}]
 
-- name: budget - a change on a later day is a new version and the earlier one is untouched
-  issue: "130"
+# The Budget in force is always its latest value (issue #172, ruling A): a change
+# is a row dated Today kept beside the earlier ones, which are untouched, and the
+# whole Period reads the new value.
+- name: budget - a change on a later day is a new row, and the earlier one is kept untouched
+  issue: "172"
   given:
     - sql: |
         INSERT INTO budgets (household_id, year_month) VALUES
@@ -233,8 +236,92 @@
           - {dated_today: false, amount: "6000000.0000", touched: false}
           - {dated_today: true, amount: "7500000.0000", touched: true}
 
+# "Latest" is the last write (updated_at), never the greatest effective_on (#172,
+# ruling 1): the row dated Today was written FIRST here (a member in a zone ahead
+# of the writer of the other), so the older-dated row is the Budget in force, and a
+# read changes nothing.
+- name: budget - the Budget in force is the last write, not the row with the greatest effective_on
+  issue: "172"
+  given:
+    - sql: |
+        INSERT INTO budgets (household_id, year_month) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
+        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'),
+           ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, 9000000, '2000-01-01T00:00:00Z'),
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'),
+           ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 3, 6000000, '2000-01-02T00:00:00Z')
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /budget
+  expect:
+    status: 200
+    body_json:
+      period: *period
+      monthly_budget: "6000000.0000"
+      daily_pool: "6000000.0000"
+      unallocated: "6000000.0000"
+      allocations: []
+      commitments_budget: "0.0000"
+    cookies: {}
+    rows:
+      - sql: SELECT monthly_budget::text AS amount, to_char(updated_at, 'YYYY-MM-DD') AS written FROM monthly_budgets ORDER BY updated_at
+        rows:
+          - {amount: "9000000.0000", written: "2000-01-01"}
+          - {amount: "6000000.0000", written: "2000-01-02"}
+
+# A Budget edited partway through the Period redraws the whole Period: a change
+# dated Today over a row dated earlier is the Monthly Budget in force for every
+# day, so the earlier row is no part of any figure.
+- name: budget - a change partway through the Period is the Monthly Budget for the whole Period
+  issue: "172"
+  given:
+    - sql: |
+        INSERT INTO budgets (household_id, year_month) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
+        INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'),
+           ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 5, 6000000, '2000-01-01T00:00:00Z')
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PATCH
+        path: /budget
+        headers:
+          Content-Type: application/json
+        body: '{"monthly_budget":"4500000"}'
+      status: 200
+  request:
+    method: GET
+    path: /budget
+  expect:
+    status: 200
+    body_json:
+      period: *period
+      monthly_budget: "4500000.0000"
+      daily_pool: "4500000.0000"
+      unallocated: "4500000.0000"
+      allocations: []
+      commitments_budget: "0.0000"
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS rows FROM monthly_budgets
+        rows: [{rows: 2}]
+
 # S12, S13: carried forward on the first read of a Period, dated its first day,
-# from the latest version of the nearest earlier Period that has a Monthly Budget.
+# from the latest write of the nearest earlier Period that has a Monthly Budget.
 - name: budget - a new Period carries the latest Monthly Budget forward, dated its first day
   issue: "130"
   given:

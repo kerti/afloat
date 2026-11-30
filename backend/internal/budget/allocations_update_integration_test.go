@@ -339,8 +339,9 @@ func TestAMonthlyBudgetOnlyAndAnAllocationOnlyPatchEachLeaveTheOtherAlone(t *tes
 	}
 }
 
-// C4: the same Period Day overwrites, a later one adds a version and kinks.
-func TestAnAllocationChangedTheSameDayOverwritesAndOnALaterDayIsANewVersion(t *testing.T) {
+// The same Period Day overwrites; a later one adds a row, kept beside the first as
+// the account of the edits, and is the allocation in force for the whole Period.
+func TestAnAllocationChangedTheSameDayOverwritesAndOnALaterDayIsANewRow(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
@@ -358,12 +359,13 @@ func TestAnAllocationChangedTheSameDayOverwritesAndOnALaterDayIsANewVersion(t *t
 		t.Errorf("next day: %q, want a second version", v)
 	}
 	if got.CommitmentsBudget != "3200000.0000" {
-		t.Errorf("commitments = %s, want the newer version in force", got.CommitmentsBudget)
+		t.Errorf("commitments = %s, want the newer row in force", got.CommitmentsBudget)
 	}
-	// The day before is read as it was, which is what the trajectory slice will see.
+	// The day before is not read as it was: the Budget is its latest value, so the
+	// whole Period reads the newer row and no figure is dated.
 	f.clock.set(t, "2026-11-14T23:00:00+07:00")
-	if got := f.get(ctx, t); got.CommitmentsBudget != "3100000.0000" {
-		t.Errorf("on the 14th: commitments = %s, want 3100000.0000", got.CommitmentsBudget)
+	if got := f.get(ctx, t); got.CommitmentsBudget != "3200000.0000" {
+		t.Errorf("on the 14th: commitments = %s, want 3200000.0000", got.CommitmentsBudget)
 	}
 }
 
@@ -640,9 +642,9 @@ type tearingQuerier struct {
 	hook *tearHook
 }
 
-func (q tearingQuerier) AllocationsAsOf(ctx context.Context, arg db.AllocationsAsOfParams) ([]db.AllocationsAsOfRow, error) {
+func (q tearingQuerier) CurrentAllocations(ctx context.Context, arg db.CurrentAllocationsParams) ([]db.CurrentAllocationsRow, error) {
 	q.hook.fire()
-	return q.Querier.AllocationsAsOf(ctx, arg)
+	return q.Querier.CurrentAllocations(ctx, arg)
 }
 
 type tearingBeginner struct {
@@ -725,7 +727,7 @@ func TestAConcurrentEditCannotTearAGetBudget(t *testing.T) {
 // The answer is read after the write commits (the maintainer's ruling): a read
 // that fails is a 500, the change stands, and repeating the request is safe.
 func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.T) {
-	for _, failOn := range []string{"ORDER BY effective_on", "c.bucket, a.allocation"} {
+	for _, failOn := range []string{"ORDER BY updated_at DESC, effective_on DESC", "c.bucket, a.allocation"} {
 		t.Run(failOn, func(t *testing.T) {
 			brk := breakingBeginner{failOn: failOn}
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })

@@ -310,12 +310,13 @@ The first screen answers the core question with no navigation.
   there is no Baseline figure, chosen from the Household's `allowance_mode` and never by comparing
   amounts (the two are also equal in adaptive mode on day one). While fully committed there is no
   Baseline, with no wording about it. Both allowance figures are rounded as D1's hero is.
-- **D5. Cumulative chart.** Target line versus actual line for the Period. The target line kinks at
-  Budget changes and never redraws history (`CONTEXT.md`). Today is drawn as in-progress. **On the
+- **D5. Cumulative chart.** Target line versus actual line for the Period. The target line is
+  straight, from the Budget in force (its latest value), so a Budget change redraws the whole line
+  and leaves no kink (`CONTEXT.md`, #172). Today is drawn as in-progress. **On the
   wire** (`GET /dashboard`'s `chart.points`, #155 PR 8): one point for each day of the Period, first to
   last; both figures are cumulative and read at the **end** of the day, so the first point is one day's
-  worth; `target` is the same kinked, clamped target line the Trajectory Variance and the Baseline are
-  read from, half-up at four decimals (the chart and the pace cannot disagree), flat while the
+  worth; `target` is the same straight target line, clamped at zero, the Trajectory Variance and the Baseline
+  are read from, half-up at four decimals (the chart and the pace cannot disagree), flat while the
   Household is fully committed (the chart is still there); `actual` is the daily-bucket spend through
   that day (a Commitment's never in it), present up to and including Today and absent after, so a
   future-dated Expense is on no point before its date; `in_progress` is `true` on Today's point only.
@@ -327,7 +328,7 @@ The first screen answers the core question with no navigation.
 - **D6. Commitments panel.** Planned versus paid, and what is still due, **per Budget Period**
   (Q-20's interim answer, R16): a section of Home, **Commitments**, after the chart and before
   By Category, of a totals row and then one row for each live Commitment Category (active or
-  inactive), in the Category list's order. A row has the allocation in force Today, what has been
+  inactive), in the Category list's order. A row has the allocation in force, what has been
   **paid** (the live Expenses of the Category dated in the Period and on or before Today, a
   future-dated one not paid until its day) and what is **still due**, their difference, signed and
   never clamped. A row reads "<paid> / <allocation> (<percent>)" and draws the share as a bar (as
@@ -339,7 +340,7 @@ The first screen answers the core question with no navigation.
   Commitment Category the section says what will appear.
 - **D7. Category and Pocket breakdowns.** Two sections of Home, **By Category** and **By Pocket**,
   each a list of rows. By Category lists the **Daily Categories** (active or inactive) that have
-  spending or an allocation in force Today, and one row for the spending no Category classifies
+  spending or an allocation in force, and one row for the spending no Category classifies
   (an uncategorised Expense is Daily); a Commitment Category is not in it and appears in D6 alone,
   so every Category is on Home once. By Pocket lists every Pocket with spending, over the Expenses
   of **both buckets** (a Pocket is where money went). A row shows what was **spent** and, where its
@@ -517,11 +518,12 @@ pair, one figure in fixed mode, and the pair is the mitigation (R10; PR 5) · **
 State, baseline or variance, and a fixed-mode allowance is 0) and **Available Pool used up**
 (`P' − S_settled ≤ 0`, read by the hero as it is, the State computed as usual), independent of each
 other, with no sentence or flag by default (R4) · **Q-27** (raised and answered in the grilling, so
-never open) `V = T(e) − S_settled` on the kinked target line; Buffer Days, the thresholds and a
-fixed-mode allowance use `B_now`; every slope clamped at zero, the first included;
-`P' = P − max(S_future, 0)`; the consequences accepted: a cut can turn afloat into drifting with no
-new spend, a raise does not cure an overspend already incurred, and the State is a hair trigger just
-above a clamp (R2, R3) · **Q-26** (raised and answered in the grilling, so never open) D8's money
+never open) `V = T(e) − S_settled` on the target line; Buffer Days, the thresholds and a
+fixed-mode allowance use `B`; the slope clamped at zero; `P' = P − max(S_future, 0)` (R2, R3);
+**the target line is straight since #172 (ruling A): the Budget in force is its latest value, so the
+kinks, the consequences R2 accepted for them (a raise does not cure an overspend already incurred, a hair
+trigger just above a clamp) and the clamp's first-segment rule are gone, and the consequences of a
+redrawn line are in `CONTEXT.md` §Mid-period Budget changes** · **Q-26** (raised and answered in the grilling, so never open) D8's money
 figure is `P' − S_settled`, the number Today's Allowance is made of, frozen through Today, signed, with
 Commitments left out as in every daily figure; it is named the **Remaining Daily Pool** and sent as
 `remaining_daily_pool` (R6) · **Q-05** the warm-up stays 3 settled days, pinned by a test that holds
@@ -560,6 +562,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-11-30 | The latest Budget wins, built (issue #172, ruling A; CONTEXT, backend, fixtures, conformance; **contract descriptions only, no wire or schema change**). The target line is one straight line `T(j) = j × B` from the Period's single Daily Pool, the latest write (`updated_at`, ties broken by the greater `effective_on`) of the Monthly Budget and of each allocation; the kink at an edit, the as-of reads and the clamp above zero are removed, and *fully committed* is only `P ≤ 0`. The carry-forward into an unread Period copies the same latest state. Budget and allocation rows stay as an account of the edits that nothing reads. `trajectory.json` and `dashboard.json` were recomputed independently in exact rationals; CONTEXT §Mid-period Budget changes carries the day-20 consequence (6.000.000 cut to 4.500.000 with 3.800.000 settled: 0.0 days afloat becomes −6.3 days taking on water). |
 | 2026-11-30 | Budget edits and past Periods, decided ahead of building (issue #172; **docs only**, no requirement, contract, fixture or code change yet). Rulings from the maintainer: **A**, the Budget in force is always its **latest** value (the last write, not the greatest `effective_on`), so an edit to the Monthly Budget or an allocation redraws the target line for its whole Period. This **reverses #130 R5's versioning as an input**: the versions stay as an account of the edits, never read by a figure, and the kinked-line machinery is deleted. `VISION.md` §3 is amended here; `CONTEXT.md` §Mid-period Budget changes, D1/D4/D8, the trajectory and dashboard fixtures and the contract descriptions change in the PR that builds A, and its consequences (a cut can read Taking on water at once, a raise can read Afloat) are written there with no guard, warning or "edited" marker. **B**, Q-18 is answered in part: a **past Period** (never "closed", never "month") can be seen on Home and its Budget edited, which **reverses #130 R2**; built after A as view, then edit. Its rulings (a past Period read with every day settled, the wire shape, refusals, no materialising on a read, re-cut by `period_start_day`, no cascade) are recorded on #172 and written into the requirements by the PRs that build them. **G4 is dropped** from §3: nothing computes it, a "within ±10% of the Budget" target sits beside the "budget adherence" non-goal, and under A it would need a rule for which Budget it means. **#131 is closed**, since every edit now applies to its whole Period; **Q-17** stays open on its own. |
 | 2026-11-29 | The pace in days (contract, backend and Home). **The maintainer overrules #155 R7**, which kept Buffer Days off the wire and the pace in money only; its recorded reason was only to settle D3 (money) against CONTEXT (days) in money's favour. `GET /dashboard`'s `Trajectory` gains the optional `buffer_days` (days, not money: `trajectory_variance` over the baseline in force Today, four decimals half-up, a string), present exactly when `trajectory_variance` is, strictly additive; the backend maps the trajectory package's existing figure and recomputes nothing. `contract/testdata/dashboard.json` gains `buffer_days` on all 22 rows with a variance, worked independently in exact rationals; conformance gains `cases/dashboard.yaml` and two path-based expectations, `body_json_at` and `body_absent`, because a black-box case cannot pin the server's Today. Home's Figures face gains **Pace in days** under Pace ("2.3 days behind", "On pace" when it shows as 0.0; one decimal, half away from zero, from the wire string, formatting only). D3 and CONTEXT's Buffer Days entry reworded. New strings provisional (id-ID "laju dalam hari", "<days> hari di depan / di belakang"). No schema change. |
 | 2026-11-29 | The hero's three faces, in a loop (the frontend only, no contract, schema or backend change). The hero is now **the dial, Figures, then the chart**, swiped either way with no end (past the last comes the first) or picked by a dot each; the swipe is pointer events, so the scroll-snap track is gone. **Figures** is a table of the Baseline (adaptive, not while fully committed), the Remaining Daily Pool and a **Pace** row ("Rp420.000 behind", "Rp420.000 ahead", "On pace"); the pace sentence and the figures row under the dial are removed, and the sentence now only names the chart for a screen reader. D3, D4, D5 and D8 reworded. New strings: "Figures" (id-ID "angka"), "Pace" ("laju"), "<amount> ahead" / "<amount> behind" ("<amount> di depan" / "<amount> di belakang"), all provisional. |

@@ -26,7 +26,7 @@ func TestFoldCommitmentsReadsAllocationPaidAndSignedStillDue(t *testing.T) {
 		spendRow(t, "2026-11-09", rent, "Rent", true, "commitment", wallet, "Wallet", "500"),
 		spendRow(t, "2026-11-10", tax, "Tax", true, "commitment", wallet, "Wallet", "1200"), // more than set aside
 	}, []db.Category{commitmentCategory(rent, "Rent", true), commitmentCategory(tax, "Tax", true)},
-		[]db.AllocationsAsOfRow{allocationRow(rent, "commitment", "2000"), allocationRow(tax, "commitment", "1000")}, at)
+		[]db.CurrentAllocationsRow{allocationRow(rent, "commitment", "2000"), allocationRow(tax, "commitment", "1000")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestFoldCommitmentsPaidIsNotPaidUntilItsDay(t *testing.T) {
 		spendRow(t, "2026-11-14", rent, "Rent", true, "commitment", wallet, "Wallet", "100"), // Today counts
 		spendRow(t, "2026-11-15", rent, "Rent", true, "commitment", wallet, "Wallet", "400"), // tomorrow does not
 		spendRow(t, "2026-11-30", rent, "Rent", true, "commitment", wallet, "Wallet", "-50"), // a future refund lowers nothing
-	}, []db.Category{commitmentCategory(rent, "Rent", true)}, []db.AllocationsAsOfRow{allocationRow(rent, "commitment", "1000")}, at)
+	}, []db.Category{commitmentCategory(rent, "Rent", true)}, []db.CurrentAllocationsRow{allocationRow(rent, "commitment", "1000")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestFoldCommitmentsAZeroStillDueAndARefundAreFigures(t *testing.T) {
 		spendRow(t, "2026-11-02", rent, "Rent", true, "commitment", wallet, "Wallet", "1000"),
 		spendRow(t, "2026-11-03", tax, "Tax", true, "commitment", wallet, "Wallet", "-300"), // a refund: paid goes negative
 	}, []db.Category{commitmentCategory(rent, "Rent", true), commitmentCategory(tax, "Tax", true)},
-		[]db.AllocationsAsOfRow{allocationRow(rent, "commitment", "1000"), allocationRow(tax, "commitment", "0")}, at)
+		[]db.CurrentAllocationsRow{allocationRow(rent, "commitment", "1000"), allocationRow(tax, "commitment", "0")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestFoldCommitmentsListsEveryLiveCommitmentInTheCategoryOrderWithOrWithoutS
 		spendRow(t, "2026-11-05", pgtype.UUID{}, "", false, "daily", wallet, "Wallet", "1"),
 		spendRow(t, "2026-11-06", c, "C", false, "commitment", wallet, "Wallet", "5"),
 	}, []db.Category{commitmentCategory(a, "A", true), liveCategory(food, "Food", true), commitmentCategory(b, "B", true), commitmentCategory(c, "C", false)},
-		[]db.AllocationsAsOfRow{allocationRow(a, "commitment", "10"), allocationRow(food, "daily", "50"), allocationRow(b, "commitment", "20"), allocationRow(c, "commitment", "30")}, at)
+		[]db.CurrentAllocationsRow{allocationRow(a, "commitment", "10"), allocationRow(food, "daily", "50"), allocationRow(b, "commitment", "20"), allocationRow(c, "commitment", "30")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestFoldCommitmentsHasNothingWithoutALiveCommitment(t *testing.T) {
 	food, wallet := uid(1), uid(10)
 	got, err := dashboard.FoldCommitments([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-05", food, "Food", true, "daily", wallet, "Wallet", "10"),
-	}, []db.Category{liveCategory(food, "Food", true)}, []db.AllocationsAsOfRow{allocationRow(food, "daily", "50")}, at)
+	}, []db.Category{liveCategory(food, "Food", true)}, []db.CurrentAllocationsRow{allocationRow(food, "daily", "50")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestCommitmentsOnTheWireHasFourDecimalsAndKeepsASign(t *testing.T) {
 	tax, wallet := uid(2), uid(10)
 	got, err := dashboard.FoldCommitments([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-10", tax, "Tax", false, "commitment", wallet, "Wallet", "1200"),
-	}, []db.Category{commitmentCategory(tax, "Tax", false)}, []db.AllocationsAsOfRow{allocationRow(tax, "commitment", "1000")}, at)
+	}, []db.Category{commitmentCategory(tax, "Tax", false)}, []db.CurrentAllocationsRow{allocationRow(tax, "commitment", "1000")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}

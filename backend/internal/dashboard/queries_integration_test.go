@@ -2,10 +2,12 @@ package dashboard_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
 
@@ -129,43 +131,94 @@ func TestPeriodSpendWindowIsInclusiveAndSkipsTheDeleted(t *testing.T) {
 	}
 }
 
-// ListAllocationChangeDays is the Period's distinct version dates, oldest
-// first, of this Household's Period alone.
-func TestListAllocationChangeDaysIsDistinctOrderedAndScoped(t *testing.T) {
+// The Budget in force is its latest value: the Monthly Budget row with the latest
+// updated_at, not the one with the greatest effective_on, with effective_on only
+// breaking a tie; of this Household's Period alone; and none before any row.
+func TestCurrentMonthlyBudgetIsTheLastWriteNotTheGreatestEffectiveOn(t *testing.T) {
 	f := newFixture(t)
 	mine, _ := f.member(t, "Mine", "a@example.com")
 	theirs, _ := f.member(t, "Theirs", "b@example.com")
-	food, rent := f.tdb.CreateCategory(t, mine, "Food", "daily"), f.tdb.CreateCategory(t, mine, "Rent", "commitment")
+	for _, h := range []pgtype.UUID{mine, theirs} {
+		for _, ym := range []string{"2026-10", "2026-11"} {
+			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
+		}
+	}
+	ins := func(h pgtype.UUID, ym, day, amount, writtenAt string) {
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, $2, $3::date, $4::numeric, $5::timestamptz)`,
+			h, ym, day, amount, writtenAt)
+	}
+	ins(mine, "2026-11", "2026-11-01", "6000000", "2026-11-01T09:00:00+07:00")
+	ins(mine, "2026-11", "2026-11-28", "9999999", "2026-11-05T09:00:00+07:00") // the greatest effective_on, written early
+	ins(mine, "2026-11", "2026-11-11", "7500000", "2026-11-11T09:00:00+07:00") // the last write
+	ins(mine, "2026-10", "2026-10-31", "1", "2026-10-31T09:00:00+07:00")       // another Period
+	ins(theirs, "2026-11", "2026-11-30", "2", "2026-11-30T09:00:00+07:00")     // another Household
+
+	got, err := f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-11"})
+	if err != nil {
+		t.Fatalf("CurrentMonthlyBudget: %v", err)
+	}
+	if got.StringFixed(0) != "7500000" {
+		t.Errorf("the Monthly Budget in force = %s, want 7500000: the last write, not the greatest effective_on", got)
+	}
+
+	// The same instant on two days: effective_on breaks the tie.
+	ins(mine, "2026-10", "2026-10-30", "3", "2026-10-31T09:00:00+07:00")
+	got, err = f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-10"})
+	if err != nil || got.StringFixed(0) != "1" {
+		t.Errorf("the tie = %s, %v, want 1: the greater effective_on", got, err)
+	}
+
+	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, mine)
+	if _, err := f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-12"}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("a Period with no Monthly Budget answered %v, want no rows", err)
+	}
+}
+
+// Likewise for each Category's allocation: its last write, "none" included
+// (a null latest row leaves the Category out), a deleted Category left out, and
+// this Household's Period alone.
+func TestCurrentAllocationsAreEachCategorysLastWrite(t *testing.T) {
+	f := newFixture(t)
+	mine, _ := f.member(t, "Mine", "a@example.com")
+	theirs, _ := f.member(t, "Theirs", "b@example.com")
+	food, rent, snacks := f.tdb.CreateCategory(t, mine, "Food", "daily"), f.tdb.CreateCategory(t, mine, "Rent", "commitment"), f.tdb.CreateCategory(t, mine, "Snacks", "daily")
+	gone := f.tdb.CreateCategory(t, mine, "Gone", "daily")
 	theirRent := f.tdb.CreateCategory(t, theirs, "Rent", "commitment")
 	for _, h := range []pgtype.UUID{mine, theirs} {
 		for _, ym := range []string{"2026-10", "2026-11"} {
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
 		}
 	}
-	ins := func(h pgtype.UUID, ym, day string, c pgtype.UUID) {
-		f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, $2, $3::date, $4, 1)`, h, ym, day, c)
+	ins := func(h pgtype.UUID, ym, day string, c pgtype.UUID, amount any, writtenAt string) {
+		f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, $2, $3::date, $4, $5::numeric, $6::timestamptz)`,
+			h, ym, day, c, amount, writtenAt)
 	}
-	ins(mine, "2026-11", "2026-11-12", rent)
-	ins(mine, "2026-11", "2026-11-12", food) // the same day: one change day
-	ins(mine, "2026-11", "2026-11-01", rent)
-	ins(mine, "2026-11", "2026-11-20", food)
-	ins(mine, "2026-10", "2026-10-05", rent) // another Period
-	ins(theirs, "2026-11", "2026-11-07", theirRent)
+	ins(mine, "2026-11", "2026-11-01", rent, "2000000", "2026-11-01T09:00:00+07:00")
+	ins(mine, "2026-11", "2026-11-12", rent, "2500000", "2026-11-12T09:00:00+07:00")
+	ins(mine, "2026-11", "2026-11-20", food, "900000", "2026-11-03T09:00:00+07:00") // dated late, written early
+	ins(mine, "2026-11", "2026-11-04", food, "1500000", "2026-11-04T09:00:00+07:00")
+	ins(mine, "2026-11", "2026-11-02", snacks, "100", "2026-11-02T09:00:00+07:00")
+	ins(mine, "2026-11", "2026-11-09", snacks, nil, "2026-11-09T09:00:00+07:00") // cleared: none
+	ins(mine, "2026-11", "2026-11-02", gone, "7", "2026-11-02T09:00:00+07:00")
+	ins(mine, "2026-10", "2026-10-05", rent, "1", "2026-10-05T09:00:00+07:00")        // another Period
+	ins(theirs, "2026-11", "2026-11-07", theirRent, "5", "2026-11-07T09:00:00+07:00") // another Household
+	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
 
-	days, err := f.tdb.Queries.ListAllocationChangeDays(context.Background(), db.ListAllocationChangeDaysParams{HouseholdID: mine, YearMonth: "2026-11"})
+	rows, err := f.tdb.Queries.CurrentAllocations(context.Background(), db.CurrentAllocationsParams{HouseholdID: mine, YearMonth: "2026-11"})
 	if err != nil {
-		t.Fatalf("ListAllocationChangeDays: %v", err)
+		t.Fatalf("CurrentAllocations: %v", err)
 	}
 	var got []string
-	for _, d := range days {
-		got = append(got, period.DateOf(d.Time).String())
+	for _, r := range rows {
+		got = append(got, r.Bucket+"="+r.Allocation.Decimal.StringFixed(0))
 	}
-	if want := "2026-11-01 2026-11-12 2026-11-20"; strings.Join(got, " ") != want {
-		t.Errorf("change days = %v, want %s", got, want)
+	// In the Category list's order: created Food, Rent, Snacks.
+	if want := "daily=1500000 commitment=2500000"; strings.Join(got, " ") != want {
+		t.Errorf("allocations in force = %v, want %s", got, want)
 	}
-	none, err := f.tdb.Queries.ListAllocationChangeDays(context.Background(), db.ListAllocationChangeDaysParams{HouseholdID: mine, YearMonth: "2026-12"})
+	none, err := f.tdb.Queries.CurrentAllocations(context.Background(), db.CurrentAllocationsParams{HouseholdID: mine, YearMonth: "2026-12"})
 	if err != nil || len(none) != 0 {
-		t.Errorf("an unmaterialised Period's change days = %v, %v, want none", none, err)
+		t.Errorf("an unmaterialised Period's allocations = %v, %v, want none", none, err)
 	}
 }
 

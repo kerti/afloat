@@ -8,15 +8,10 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	decimal "github.com/shopspring/decimal"
 )
 
 type Querier interface {
-	// The allocations in force on a day, for the Categories that are live, active or
-	// inactive, non-null only (a Category with none is absent). The day is the one
-	// budget.InForceDay works out, passed in: the as-of rule is written once, in Go.
-	// bucket rides along because the figures sum by it. The order follows the
-	// Category list's, so the wire is stable.
-	AllocationsAsOf(ctx context.Context, arg AllocationsAsOfParams) ([]AllocationsAsOfRow, error)
 	// Budgets (PRD S9, S12, S13). Tenant-scoped in SQL: every statement filters on
 	// the authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md §4). year_month is the Budget Period's label, derived by the
@@ -38,8 +33,8 @@ type Querier interface {
 	// commits, then finds it gone and gets no row, so only one of them can found.
 	ClaimOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)
 	ClearLoginAttempts(ctx context.Context, keys []string) error
-	// Carries every allocation's latest state from the source into the Period being
-	// materialised, dated the Period's first day: only the non-null ones (a Category
+	// Carries every allocation's latest state (the last write, as everywhere) from
+	// the source into the Period being materialised, dated the Period's first day: only the non-null ones (a Category
 	// whose latest row is "none" has nothing to carry), and only Categories that
 	// are not deleted, inactive ones included, so deactivating changes no figure
 	// (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
@@ -53,9 +48,10 @@ type Querier interface {
 	// CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
 	// the same first-day row, so the second writes nothing and fails nothing.
 	CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error)
-	// Carries the Monthly Budget's latest version from the source into the Period
+	// Carries the Monthly Budget's latest value from the source into the Period
 	// being materialised, dated the Period's first day (PRD S12). Nothing when the
-	// source holds none.
+	// source holds none. "Latest" is the last write (updated_at), never the greatest
+	// effective_on, as everywhere (CONTEXT.md §Mid-period Budget changes).
 	CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error)
 	// Where a Period being materialised copies from (PRD S12): the nearest EARLIER
 	// Period that holds a Monthly Budget or an allocation, else the nearest LATER
@@ -112,6 +108,19 @@ type Querier interface {
 	CreatePocket(ctx context.Context, arg CreatePocketParams) (Pocket, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	// The allocations in force, for the Categories that are live, active or
+	// inactive, non-null only (a Category with none is absent). The Budget in force
+	// is always its latest value (CONTEXT.md §Mid-period Budget changes): per
+	// Category, the last write (updated_at), with effective_on only breaking a tie.
+	// The older rows are the account of the edits and are read by nothing here.
+	// bucket rides along because the figures sum by it. The order follows the
+	// Category list's, so the wire is stable.
+	CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error)
+	// The Period's Monthly Budget in force: its latest value, the last write
+	// (updated_at), with effective_on only breaking a tie. No row means the Period
+	// has no Monthly Budget yet. The other rows are the account of the edits, kept,
+	// and read by no figure.
+	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error)
 	DeleteExpiredOnboardingHandshakes(ctx context.Context) error
 	DeleteExpiredSessions(ctx context.Context) error
 	DeleteSession(ctx context.Context, id string) error
@@ -233,14 +242,6 @@ type Querier interface {
 	// live Expense by captured_at whose Pocket is active and live. Derived on read;
 	// no row is no default. Served by (household_id, captured_at DESC) WHERE live.
 	LastUsedPocket(ctx context.Context, householdID pgtype.UUID) (pgtype.UUID, error)
-	// The days of the Period on which some allocation took effect: the primary
-	// key's prefix (household_id, year_month, effective_on), read as a distinct
-	// scan. The dashboard keeps those after the Period's first day and on or before
-	// Today, asks AllocationsAsOf once for each, and lets equal neighbouring pools
-	// merge, so a Daily Category's change (the pool is unchanged) is no kink. A
-	// deleted Category's days are listed too and are harmless for the same reason:
-	// AllocationsAsOf leaves its allocation out, so the pool does not move.
-	ListAllocationChangeDays(ctx context.Context, arg ListAllocationChangeDaysParams) ([]pgtype.Date, error)
 	// Categories (PRD S8). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md §4). A Category carries no allocation: that is the Budget's
@@ -290,12 +291,6 @@ type Querier interface {
 	// since the key depends on mutable settings and is not indexed. page_size is
 	// the page plus one, so the caller can tell a last page from a full one.
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]ListExpensesRow, error)
-	// Every version of the Period's Monthly Budget, oldest first. A Period holds at
-	// most one per day it was edited, so the list is short, and the as-of rule
-	// (budget.MonthlyBudgetAsOf) is one Go function over it rather than a second copy in SQL.
-	// One statement, so the version in force and the first version, which the rule
-	// needs, come from the same snapshot.
-	ListMonthlyBudgetVersions(ctx context.Context, arg ListMonthlyBudgetVersionsParams) ([]ListMonthlyBudgetVersionsRow, error)
 	// Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md §4).

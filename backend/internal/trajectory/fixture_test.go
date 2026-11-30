@@ -20,14 +20,8 @@ type fixture struct {
 		DriftingBelow      string `json:"drifting_below"`
 		TakingOnWaterBelow string `json:"taking_on_water_below"`
 	} `json:"parameters"`
-	Figures           []figureRow         `json:"figures"`
-	TargetLine        []targetLine        `json:"target_line"`
-	TargetLineChanges []targetLineChanges `json:"target_line_changes"`
-}
-
-type changeRow struct {
-	EffectiveDay int    `json:"effective_day"`
-	DailyPool    string `json:"daily_pool"`
+	Figures    []figureRow  `json:"figures"`
+	TargetLine []targetLine `json:"target_line"`
 }
 
 type figureRow struct {
@@ -40,12 +34,6 @@ type figureRow struct {
 		TodaySpend   string `json:"today_spend"`
 		FutureSpend  string `json:"future_spend"`
 		Mode         string `json:"mode"`
-
-		// A row whose Daily Pool changed in the Period: the pool the Period
-		// began with and the changes since. `daily_pool` is then the pool in
-		// force Today, which is what the dashboard passes as P.
-		BaseDailyPool string      `json:"base_daily_pool"`
-		Changes       []changeRow `json:"changes"`
 
 		// Per-row overrides of the fixture-wide parameters. Pointers so a row
 		// that doesn't mention a field falls back to the fixture default
@@ -72,26 +60,8 @@ type figureRow struct {
 type targetLine struct {
 	Name   string `json:"name"`
 	Inputs struct {
-		PeriodDays      int    `json:"period_days"`
-		DailyPoolBefore string `json:"daily_pool_before"`
-		DailyPoolAfter  string `json:"daily_pool_after"`
-		EffectiveDay    int    `json:"effective_day"`
-	} `json:"inputs"`
-	Expected struct {
-		Targets []struct {
-			Day    int    `json:"day"`
-			Target string `json:"target"`
-		} `json:"targets"`
-		BaselineAfter string `json:"baseline_after"`
-	} `json:"expected"`
-}
-
-type targetLineChanges struct {
-	Name   string `json:"name"`
-	Inputs struct {
-		PeriodDays    int         `json:"period_days"`
-		BaseDailyPool string      `json:"base_daily_pool"`
-		Changes       []changeRow `json:"changes"`
+		PeriodDays int    `json:"period_days"`
+		DailyPool  string `json:"daily_pool"`
 	} `json:"inputs"`
 	Expected struct {
 		Points []struct {
@@ -120,9 +90,6 @@ func loadFixture(t *testing.T) fixture {
 	}
 	if len(fx.TargetLine) == 0 {
 		t.Fatal("fixture `target_line` is empty: a fixture that asserts nothing looks like coverage")
-	}
-	if len(fx.TargetLineChanges) == 0 {
-		t.Fatal("fixture `target_line_changes` is empty: a fixture that asserts nothing looks like coverage")
 	}
 	if fx.Parameters.WarmUpDays == 0 {
 		t.Fatal("fixture `parameters.warm_up_days` is missing or zero")
@@ -158,37 +125,12 @@ func parametersFor(t *testing.T, fx fixture, row figureRow) trajectory.Parameter
 	return params
 }
 
-func poolChanges(t *testing.T, rows []changeRow) []trajectory.PoolChange {
-	t.Helper()
-	changes := make([]trajectory.PoolChange, 0, len(rows))
-	for _, c := range rows {
-		changes = append(changes, trajectory.PoolChange{EffectiveDay: c.EffectiveDay, DailyPool: mustDecimal(t, c.DailyPool)})
-	}
-	return changes
-}
-
-// lineFor builds a figures row's target line from its base pool and changes.
-// A row with no changes has no line: Calculate reads a flat one itself.
-func lineFor(t *testing.T, row figureRow) (trajectory.TargetLine, bool) {
-	t.Helper()
-	if len(row.Inputs.Changes) == 0 {
-		return trajectory.TargetLine{}, false
-	}
-	if row.Inputs.BaseDailyPool == "" {
-		t.Fatal("a row with `changes` needs its `base_daily_pool`")
-	}
-	line, err := trajectory.NewTargetLine(row.Inputs.PeriodDays, mustDecimal(t, row.Inputs.BaseDailyPool), poolChanges(t, row.Inputs.Changes))
-	if err != nil {
-		t.Fatalf("NewTargetLine: %v", err)
-	}
-	return line, true
-}
-
-// inputsFor builds Calculate's inputs the way the dashboard will: the Daily
-// Pool in force Today as P, and T(e) and B_now from the line when there is one.
+// inputsFor builds Calculate's inputs the way the dashboard does: the Daily
+// Pool in force, which is the Budget's latest value, and nothing about when it
+// changed.
 func inputsFor(t *testing.T, fx fixture, row figureRow) trajectory.Inputs {
 	t.Helper()
-	in := trajectory.Inputs{
+	return trajectory.Inputs{
 		DailyPool:    mustDecimal(t, row.Inputs.DailyPool),
 		PeriodDays:   row.Inputs.PeriodDays,
 		DaysElapsed:  row.Inputs.DaysElapsed,
@@ -198,41 +140,17 @@ func inputsFor(t *testing.T, fx fixture, row figureRow) trajectory.Inputs {
 		Mode:         trajectory.Mode(row.Inputs.Mode),
 		Parameters:   parametersFor(t, fx, row),
 	}
-	if line, ok := lineFor(t, row); ok {
-		in.TargetThroughElapsed, in.BaselineInForce = line.AtToday(row.Inputs.DaysElapsed)
-	}
-	return in
-}
-
-// poolInForceToday is the pool a row's own changes put in force Today (day
-// e+1): the last change that has started, else the base.
-func poolInForceToday(t *testing.T, row figureRow) decimal.Decimal {
-	t.Helper()
-	pool := mustDecimal(t, row.Inputs.BaseDailyPool)
-	for _, c := range row.Inputs.Changes {
-		if c.EffectiveDay <= row.Inputs.DaysElapsed+1 {
-			pool = mustDecimal(t, c.DailyPool)
-		}
-	}
-	return pool
 }
 
 // TestFiguresMatchTheSharedFixture drives every `figures` row in
 // contract/testdata/trajectory.json through Calculate and checks every
 // output field, at the exact 4dp string the fixture holds — StringFixed(4)
-// mirrors what the wire actually carries (BOOTSTRAP.md §4). A row with
-// `changes` goes through a TargetLine first, as the dashboard will.
+// mirrors what the wire actually carries (BOOTSTRAP.md §4).
 func TestFiguresMatchTheSharedFixture(t *testing.T) {
 	fx := loadFixture(t)
 
 	for _, row := range fx.Figures {
 		t.Run(row.Name, func(t *testing.T) {
-			if len(row.Inputs.Changes) > 0 {
-				if want := poolInForceToday(t, row); !want.Equal(mustDecimal(t, row.Inputs.DailyPool)) {
-					t.Fatalf("fixture row is inconsistent: daily_pool %s, but its changes put %s in force Today", row.Inputs.DailyPool, want)
-				}
-			}
-
 			got, err := trajectory.Calculate(inputsFor(t, fx, row))
 			if err != nil {
 				t.Fatalf("Calculate: %v", err)
@@ -292,105 +210,84 @@ func TestFiguresMatchTheSharedFixture(t *testing.T) {
 }
 
 // TestTrajectoryVarianceIsRTimesTheGapBetweenAllowanceAndBaseline is the
-// cross-check from #155 (R2): with nothing future-dated, every change in
-// force and the last segment unclamped, the target line ends on P, so
-// T(e) = P - r x B_now and V = r x (A_adaptive - B_now). It is computed here
-// in exact rationals from the inputs alone, never from Calculate's own A, so a
-// kink that drifted from the line's endpoint fails it.
+// cross-check from #155 (R2), which ruling A of #172 makes unconditional: the
+// line is straight and ends on P, so T(e) = P - r x B and V = r x (A_adaptive -
+// B) for every row with a Baseline and nothing future-dated. It is computed
+// here in exact rationals from the inputs alone, never from Calculate's own A,
+// so a line that drifted from its endpoint fails it.
 func TestTrajectoryVarianceIsRTimesTheGapBetweenAllowanceAndBaseline(t *testing.T) {
 	fx := loadFixture(t)
 
-	checked, kinked := 0, 0
+	checked := 0
 	for _, row := range fx.Figures {
 		if row.Expected.FullyCommitted || mustDecimal(t, row.Inputs.FutureSpend).Sign() != 0 {
 			continue
 		}
 		in := inputsFor(t, fx, row)
-		if line, hasLine := lineFor(t, row); hasLine {
-			inForce := true
-			for _, c := range row.Inputs.Changes {
-				inForce = inForce && c.EffectiveDay <= in.DaysElapsed+1
-			}
-			if !inForce || line.BaselineAfter().Sign() < 0 {
-				continue
-			}
-			kinked++
-		}
 
 		t.Run(row.Name, func(t *testing.T) {
 			got, err := trajectory.Calculate(in)
 			if err != nil {
 				t.Fatalf("Calculate: %v", err)
 			}
-			bNow := in.BaselineInForce
-			if bNow == nil {
-				bNow = new(big.Rat).Quo(in.DailyPool.Rat(), big.NewRat(int64(in.PeriodDays), 1))
-			}
+			baseline := new(big.Rat).Quo(in.DailyPool.Rat(), big.NewRat(int64(in.PeriodDays), 1))
 			r := big.NewRat(int64(in.PeriodDays-in.DaysElapsed), 1)
 			adaptive := new(big.Rat).Quo(new(big.Rat).Sub(in.DailyPool.Rat(), in.SettledSpend.Rat()), r)
-			want := new(big.Rat).Mul(r, new(big.Rat).Sub(adaptive, bNow))
+			want := new(big.Rat).Mul(r, new(big.Rat).Sub(adaptive, baseline))
 
 			// Calculate rounds V half-up at 4dp, so it lies within half a unit
 			// of the last place of the exact value.
 			diff := new(big.Rat).Sub(got.Pace.TrajectoryVariance.Rat(), want)
 			if diff.Abs(diff).Cmp(big.NewRat(1, 20000)) > 0 {
-				t.Errorf("V = %s, want r x (A - B_now) = %s", got.Pace.TrajectoryVariance.StringFixed(4), want.FloatString(8))
+				t.Errorf("V = %s, want r x (A - B) = %s", got.Pace.TrajectoryVariance.StringFixed(4), want.FloatString(8))
 			}
 		})
 		checked++
 	}
-	if checked < 10 {
+	if checked < 30 {
 		t.Fatalf("only %d rows qualified for the cross-check", checked)
-	}
-	if kinked < 15 {
-		t.Fatalf("only %d rows with a target line qualified for the cross-check: the fixture has lost its kinked rows", kinked)
 	}
 }
 
-// TestTargetLineMatchesTheSharedFixture drives every `target_line` row
-// through the list shape (the pool before, then one change), covering
-// CONTEXT.md's continuity example and its clamp rule. Those rows predate the
-// list and are unchanged: they prove the list agrees with the single change.
+// TestAPoolAtOrBelowZeroIsFullyCommittedAndOnlyThen holds the one rule that
+// ruling A leaves for "fully committed": no Baseline, no State, no variance
+// exactly when P <= 0. A change of the Budget is no longer a way to get there.
+func TestAPoolAtOrBelowZeroIsFullyCommittedAndOnlyThen(t *testing.T) {
+	fx := loadFixture(t)
+
+	committed := 0
+	for _, row := range fx.Figures {
+		t.Run(row.Name, func(t *testing.T) {
+			got, err := trajectory.Calculate(inputsFor(t, fx, row))
+			if err != nil {
+				t.Fatalf("Calculate: %v", err)
+			}
+			wantNone := mustDecimal(t, row.Inputs.DailyPool).Sign() <= 0
+			if wantNone != (got.Pace == nil) {
+				t.Errorf("pace is none = %v, want %v for a Daily Pool of %s", got.Pace == nil, wantNone, row.Inputs.DailyPool)
+			}
+		})
+		if mustDecimal(t, row.Inputs.DailyPool).Sign() <= 0 {
+			committed++
+		}
+	}
+	if committed < 3 {
+		t.Fatalf("only %d fixture rows have a pool at or below zero", committed)
+	}
+}
+
+// TestTargetLineMatchesTheSharedFixture drives every `target_line` row: the
+// cumulative target at the days it names (half-up at 4dp, T(0) = 0) and the
+// slope, floored and clamped at zero, on every one of them.
 func TestTargetLineMatchesTheSharedFixture(t *testing.T) {
 	fx := loadFixture(t)
 
 	for _, row := range fx.TargetLine {
 		t.Run(row.Name, func(t *testing.T) {
-			if len(row.Expected.Targets) == 0 {
-				t.Fatal("target_line row has no `expected.targets`: a fixture that asserts nothing looks like coverage")
-			}
-
-			line, err := trajectory.NewTargetLine(row.Inputs.PeriodDays, mustDecimal(t, row.Inputs.DailyPoolBefore), []trajectory.PoolChange{
-				{EffectiveDay: row.Inputs.EffectiveDay, DailyPool: mustDecimal(t, row.Inputs.DailyPoolAfter)},
-			})
-			if err != nil {
-				t.Fatalf("NewTargetLine: %v", err)
-			}
-
-			if s := line.BaselineAfter().StringFixed(4); s != row.Expected.BaselineAfter {
-				t.Errorf("baseline_after = %s, want %s", s, row.Expected.BaselineAfter)
-			}
-			for _, target := range row.Expected.Targets {
-				if s := line.At(target.Day).StringFixed(4); s != target.Target {
-					t.Errorf("At(%d) = %s, want %s", target.Day, s, target.Target)
-				}
-			}
-		})
-	}
-}
-
-// TestTargetLineChangesMatchTheSharedFixture drives the list shape natively:
-// several changes, a negative base, the clamp followed by a raise, same-day and
-// equal-neighbour merges. `baseline` is the slope in force that day, clamped.
-func TestTargetLineChangesMatchTheSharedFixture(t *testing.T) {
-	fx := loadFixture(t)
-
-	for _, row := range fx.TargetLineChanges {
-		t.Run(row.Name, func(t *testing.T) {
 			if len(row.Expected.Points) == 0 {
-				t.Fatal("target_line_changes row has no `expected.points`: a fixture that asserts nothing looks like coverage")
+				t.Fatal("target_line row has no `expected.points`: a fixture that asserts nothing looks like coverage")
 			}
-			line, err := trajectory.NewTargetLine(row.Inputs.PeriodDays, mustDecimal(t, row.Inputs.BaseDailyPool), poolChanges(t, row.Inputs.Changes))
+			line, err := trajectory.NewTargetLine(row.Inputs.PeriodDays, mustDecimal(t, row.Inputs.DailyPool))
 			if err != nil {
 				t.Fatalf("NewTargetLine: %v", err)
 			}
@@ -398,51 +295,55 @@ func TestTargetLineChangesMatchTheSharedFixture(t *testing.T) {
 				if s := line.At(p.Day).StringFixed(4); s != p.Target {
 					t.Errorf("At(%d) = %s, want %s", p.Day, s, p.Target)
 				}
-				if s := line.BaselineAt(p.Day).StringFixed(4); s != p.Baseline {
-					t.Errorf("BaselineAt(%d) = %s, want %s", p.Day, s, p.Baseline)
+				if s := line.Baseline().StringFixed(4); s != p.Baseline {
+					t.Errorf("Baseline() = %s, want %s (day %d)", s, p.Baseline, p.Day)
 				}
 			}
 		})
 	}
 }
 
-// TestEveryFixtureLineNeverFalls holds the clamp over every line the fixture
-// builds, at every day, not only the days a row asserts: a target that dips,
-// or a slope below zero, is the bug the clamp exists to prevent.
-func TestEveryFixtureLineNeverFalls(t *testing.T) {
+// TestEveryFixtureLineIsStraightAndNeverFalls holds, over every line the
+// fixture builds and at every day, not only the days a row asserts, that the
+// line is straight (one slope), starts at zero, never falls and ends on the
+// pool, or stays flat at zero when the pool is at or below it.
+func TestEveryFixtureLineIsStraightAndNeverFalls(t *testing.T) {
 	fx := loadFixture(t)
 
-	check := func(t *testing.T, line trajectory.TargetLine, days int) {
+	check := func(t *testing.T, pool string, days int) {
 		t.Helper()
-		prev := line.ThroughDay(0)
-		if prev.Sign() != 0 {
-			t.Errorf("T(0) = %s, want 0", prev.RatString())
+		line, err := trajectory.NewTargetLine(days, mustDecimal(t, pool))
+		if err != nil {
+			t.Fatalf("NewTargetLine: %v", err)
 		}
+		if line.ThroughDay(0).Sign() != 0 {
+			t.Errorf("T(0) = %s, want 0", line.ThroughDay(0).RatString())
+		}
+		if line.Slope().Sign() < 0 {
+			t.Errorf("slope %s is negative", line.Slope().RatString())
+		}
+		prev := line.ThroughDay(0)
 		for d := 1; d <= days; d++ {
 			cur := line.ThroughDay(d)
-			if cur.Cmp(prev) < 0 {
-				t.Errorf("T(%d) = %s fell below T(%d) = %s", d, cur.RatString(), d-1, prev.RatString())
-			}
-			if line.BaselineInForce(d).Sign() < 0 {
-				t.Errorf("slope on day %d is negative", d)
+			if step := new(big.Rat).Sub(cur, prev); step.Cmp(line.Slope()) != 0 {
+				t.Errorf("T(%d) - T(%d) = %s, want the one slope %s", d, d-1, step.RatString(), line.Slope().RatString())
 			}
 			prev = cur
 		}
+		want := mustDecimal(t, pool).Rat()
+		if want.Sign() < 0 {
+			want = new(big.Rat)
+		}
+		if prev.Cmp(want) != 0 {
+			t.Errorf("T(%d) = %s, want the pool %s", days, prev.RatString(), want.RatString())
+		}
 	}
 
-	for _, row := range fx.TargetLineChanges {
-		t.Run(row.Name, func(t *testing.T) {
-			line, err := trajectory.NewTargetLine(row.Inputs.PeriodDays, mustDecimal(t, row.Inputs.BaseDailyPool), poolChanges(t, row.Inputs.Changes))
-			if err != nil {
-				t.Fatalf("NewTargetLine: %v", err)
-			}
-			check(t, line, row.Inputs.PeriodDays)
-		})
+	for _, row := range fx.TargetLine {
+		t.Run(row.Name, func(t *testing.T) { check(t, row.Inputs.DailyPool, row.Inputs.PeriodDays) })
 	}
 	for _, row := range fx.Figures {
-		if line, ok := lineFor(t, row); ok {
-			t.Run(row.Name, func(t *testing.T) { check(t, line, row.Inputs.PeriodDays) })
-		}
+		t.Run(row.Name, func(t *testing.T) { check(t, row.Inputs.DailyPool, row.Inputs.PeriodDays) })
 	}
 }
 

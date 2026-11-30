@@ -217,11 +217,13 @@ type fixtureHousehold struct {
 	MonthlyBudgets []struct {
 		YearMonth     string `json:"year_month"`
 		EffectiveOn   string `json:"effective_on"`
+		UpdatedAt     string `json:"updated_at"`
 		MonthlyBudget string `json:"monthly_budget"`
 	} `json:"monthly_budgets"`
 	Allocations []struct {
 		YearMonth   string `json:"year_month"`
 		EffectiveOn string `json:"effective_on"`
+		UpdatedAt   string `json:"updated_at"`
 		Category    string `json:"category"`
 		Allocation  string `json:"allocation"`
 	} `json:"allocations"`
@@ -247,16 +249,9 @@ type fixtureExpected struct {
 		Today   string            `json:"today"`
 		Future  string            `json:"future"`
 	} `json:"spend"`
-	// Pool is the Daily Pool the target line is built from: absent while there
-	// is no Monthly Budget.
-	Pool *struct {
-		Today   string `json:"today"`
-		Base    string `json:"base"`
-		Changes []struct {
-			Day  int    `json:"day"`
-			Pool string `json:"pool"`
-		} `json:"changes"`
-	} `json:"pool"`
+	// Pool is the Daily Pool in force, the one the straight target line is built
+	// from: absent while there is no Monthly Budget.
+	Pool *string `json:"pool"`
 	// Pace is what the calculation reads against the line (State, Trajectory
 	// Variance, Buffer Days): pinned here; State and Variance are on the wire from
 	// PR 6 of #155 (Variance not on the Period's first day), Buffer Days with the
@@ -347,13 +342,19 @@ func (f fixture) seed(t *testing.T, file fixtureFile) []seeded {
 		}
 		for _, m := range h.MonthlyBudgets {
 			mark(m.YearMonth)
-			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget) VALUES ($1, $2, $3::date, $4::numeric)`,
-				householdID, m.YearMonth, m.EffectiveOn, m.MonthlyBudget)
+			if m.UpdatedAt == "" {
+				t.Fatalf("fixture Household %q: a monthly_budgets row has no updated_at: the Budget in force is the last write, so the file says when", h.Name)
+			}
+			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, effective_on, monthly_budget, updated_at) VALUES ($1, $2, $3::date, $4::numeric, $5::timestamptz)`,
+				householdID, m.YearMonth, m.EffectiveOn, m.MonthlyBudget, m.UpdatedAt)
 		}
 		for _, a := range h.Allocations {
 			mark(a.YearMonth)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation) VALUES ($1, $2, $3::date, $4, $5::numeric)`,
-				householdID, a.YearMonth, a.EffectiveOn, categories[a.Category], a.Allocation)
+			if a.UpdatedAt == "" {
+				t.Fatalf("fixture Household %q: an allocations row has no updated_at: the Budget in force is the last write, so the file says when", h.Name)
+			}
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, effective_on, category_id, allocation, updated_at) VALUES ($1, $2, $3::date, $4, $5::numeric, $6::timestamptz)`,
+				householdID, a.YearMonth, a.EffectiveOn, categories[a.Category], a.Allocation, a.UpdatedAt)
 		}
 		for _, e := range h.Expenses {
 			var category any

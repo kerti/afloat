@@ -12,45 +12,6 @@ import (
 	decimal "github.com/shopspring/decimal"
 )
 
-const listAllocationChangeDays = `-- name: ListAllocationChangeDays :many
-SELECT DISTINCT effective_on
-FROM allocations
-WHERE household_id = $1 AND year_month = $2
-ORDER BY effective_on
-`
-
-type ListAllocationChangeDaysParams struct {
-	HouseholdID pgtype.UUID
-	YearMonth   string
-}
-
-// The days of the Period on which some allocation took effect: the primary
-// key's prefix (household_id, year_month, effective_on), read as a distinct
-// scan. The dashboard keeps those after the Period's first day and on or before
-// Today, asks AllocationsAsOf once for each, and lets equal neighbouring pools
-// merge, so a Daily Category's change (the pool is unchanged) is no kink. A
-// deleted Category's days are listed too and are harmless for the same reason:
-// AllocationsAsOf leaves its allocation out, so the pool does not move.
-func (q *Queries) ListAllocationChangeDays(ctx context.Context, arg ListAllocationChangeDaysParams) ([]pgtype.Date, error) {
-	rows, err := q.db.Query(ctx, listAllocationChangeDays, arg.HouseholdID, arg.YearMonth)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.Date{}
-	for rows.Next() {
-		var effective_on pgtype.Date
-		if err := rows.Scan(&effective_on); err != nil {
-			return nil, err
-		}
-		items = append(items, effective_on)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const periodSpend = `-- name: PeriodSpend :many
 
 SELECT e.occurred_on,

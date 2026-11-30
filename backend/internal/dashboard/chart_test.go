@@ -18,9 +18,9 @@ import (
 // The chart's points on a line and a fold built by hand: no database, so every
 // expected number is the one worked out on paper below it.
 
-func lineOf(t *testing.T, days int, base string, changes ...trajectory.PoolChange) trajectory.TargetLine {
+func lineOf(t *testing.T, days int, pool string) trajectory.TargetLine {
 	t.Helper()
-	line, err := trajectory.NewTargetLine(days, decimal.RequireFromString(base), changes)
+	line, err := trajectory.NewTargetLine(days, decimal.RequireFromString(pool))
 	if err != nil {
 		t.Fatalf("NewTargetLine: %v", err)
 	}
@@ -156,33 +156,33 @@ func TestTheTargetIsTheExactLineRoundedHalfUpAtFourDecimals(t *testing.T) {
 	}
 }
 
-// 3.000.000 a Period is 100.000 a day; cut on day 11 to 1.500.000, the line has
-// reached 1.000.000 and runs (1.500.000 - 1.000.000) / 20 = 25.000 a day; cut
-// on day 21 to 500.000 it has reached 1.250.000, is already past the pool, and
-// stays flat there to the end: the slope never goes below zero.
-func TestTheTargetKinksAtAChangeAndHoldsFlatWhenACutFallsBelowIt(t *testing.T) {
-	line := lineOf(t, 30, "3000000",
-		trajectory.PoolChange{EffectiveDay: 11, DailyPool: decimal.RequireFromString("1500000")},
-		trajectory.PoolChange{EffectiveDay: 21, DailyPool: decimal.RequireFromString("500000")},
-	)
-	got := pointRows(chartOf(t, "2026-11-30", line, nil))
-	targets := map[int]string{
-		1: "100000.0000", 10: "1000000.0000", // the old slope, to the day before the change
-		11: "1025000.0000", 20: "1250000.0000", // the new one
-		21: "1250000.0000", 30: "1250000.0000", // flat: the cut is below what was reached
-	}
-	for day, want := range targets {
-		if g := strings.Fields(got[day-1])[1]; g != want {
-			t.Errorf("day %d target = %s, want %s", day, g, want)
+// The Budget in force is its latest value, so the line is one straight stretch:
+// 3.000.000 a Period is 100.000 a day from the first day to the last, and a Budget
+// that was cut to 500.000 on day 21 (or raised on day 11) is read as the pool it
+// is now: the whole line is 500.000 / 30 a day, with no kink at the change.
+func TestTheTargetIsOneStraightLineToTheLatestPool(t *testing.T) {
+	for _, tc := range []struct {
+		pool    string
+		targets map[int]string
+	}{
+		{"3000000", map[int]string{1: "100000.0000", 10: "1000000.0000", 11: "1100000.0000", 20: "2000000.0000", 21: "2100000.0000", 30: "3000000.0000"}},
+		{"500000", map[int]string{1: "16666.6667", 10: "166666.6667", 11: "183333.3333", 20: "333333.3333", 21: "350000.0000", 30: "500000.0000"}},
+	} {
+		line := lineOf(t, 30, tc.pool)
+		got := pointRows(chartOf(t, "2026-11-30", line, nil))
+		for day, want := range tc.targets {
+			if g := strings.Fields(got[day-1])[1]; g != want {
+				t.Errorf("pool %s: day %d target = %s, want %s", tc.pool, day, g, want)
+			}
 		}
-	}
-	prev := decimal.Zero
-	for _, p := range chartOf(t, "2026-11-30", line, nil) {
-		cur := decimal.RequireFromString(p.Target)
-		if cur.LessThan(prev) {
-			t.Fatalf("the target falls from %s to %s on %s", prev, cur, p.Date.Format("2006-01-02"))
+		prev := decimal.Zero
+		for _, p := range chartOf(t, "2026-11-30", line, nil) {
+			cur := decimal.RequireFromString(p.Target)
+			if cur.LessThan(prev) {
+				t.Fatalf("the target falls from %s to %s on %s", prev, cur, p.Date.Format("2006-01-02"))
+			}
+			prev = cur
 		}
-		prev = cur
 	}
 }
 

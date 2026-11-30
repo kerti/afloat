@@ -293,3 +293,40 @@ func TestLoadRejectsAPlaceholderThatIsNotARegexp(t *testing.T) {
 		t.Fatalf("want a body_json error, got %v", err)
 	}
 }
+
+func TestLookupPathFindsAKeyAtDepthAndTreatsNullAsPresent(t *testing.T) {
+	doc := map[string]any{"a": map[string]any{"b": "x", "n": nil}, "list": []any{1}}
+	for _, tc := range []struct {
+		path string
+		want any
+		ok   bool
+	}{
+		{"a.b", "x", true},
+		{"a.n", nil, true},
+		{"a.missing", nil, false},
+		{"a.b.c", nil, false},
+		{"list.0", nil, false},
+		{"missing", nil, false},
+	} {
+		got, ok := conformance.LookupPath(doc, tc.path)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("LookupPath(%q) = %v, %v; want %v, %v", tc.path, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestLoadRejectsABodyPathAssertionThatCouldNeverBeChecked(t *testing.T) {
+	for name, expect := range map[string]string{
+		"a placeholder that is not a regexp": `{status: 200, body_json_at: {a.b: "<re:[>"}}`,
+		"an empty path":                      `{status: 200, body_absent: [""]}`,
+		"a path with an empty key":           `{status: 200, body_absent: ["a..b"]}`,
+		"a raw body beside a path":           `{status: 200, body_raw: "x", body_absent: [a]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeCases(t, "- name: x\n  request: {method: GET, path: /health}\n  expect: "+expect+"\n")
+			if _, err := conformance.Load(dir); err == nil {
+				t.Fatal("Load accepted it, want a refusal")
+			}
+		})
+	}
+}

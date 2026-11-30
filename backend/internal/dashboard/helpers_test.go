@@ -259,7 +259,8 @@ type fixtureExpected struct {
 	} `json:"pool"`
 	// Pace is what the calculation reads against the line (State, Trajectory
 	// Variance, Buffer Days): pinned here; State and Variance are on the wire from
-	// PR 6 of #155 (Variance not on the Period's first day), Buffer Days never.
+	// PR 6 of #155 (Variance not on the Period's first day), Buffer Days with the
+	// Variance.
 	// Absent exactly where the Household is fully committed.
 	Pace *struct {
 		State              string `json:"state"`

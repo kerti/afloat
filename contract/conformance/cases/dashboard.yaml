@@ -1,0 +1,88 @@
+# GET /dashboard's trajectory, the pace in days (#155, Buffer Days overruling R7).
+#
+# `buffer_days` is present exactly when `trajectory_variance` is: Trajectory
+# Variance divided by the baseline in force Today, in days, a string at four
+# decimals. Today comes from the server's clock, which a black-box case cannot
+# pin, and the answer's chart has a point for each day of a Period whose length
+# Today decides, so these cases assert the parts of the answer that matter by
+# path (`body_json_at`, `body_absent`) and leave the exact figures to the
+# backend's own suite, whose clock is injected and which reads
+# contract/testdata/dashboard.json row by row.
+#
+# Today = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, as in
+# budget.yaml.
+
+- name: dashboard - a Period with days settled carries buffer_days beside trajectory_variance
+  issue: "155"
+  given:
+    # The Period starts the day before Today (or on the 28th, where that day's
+    # number is above 28, the highest a Period can start on), so at least one day
+    # has settled whatever the date, and the pace is there to read.
+    - sql: |
+        UPDATE households SET period_start_day = LEAST(28, extract(day FROM (((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 1))::int)
+        WHERE id = '0192f0a0-0000-7000-8000-000000000001'
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PATCH
+        path: /budget
+        headers:
+          Content-Type: application/json
+        body: '{"monthly_budget":"3000000"}'
+      status: 200
+  request:
+    method: GET
+    path: /dashboard
+  expect:
+    status: 200
+    headers:
+      Content-Type: application/json
+    cookies: {}
+    body_json_at:
+      trajectory.state: afloat
+      trajectory.trajectory_variance: "<re:-?[0-9]{1,16}\\.[0-9]{4}>"
+      # Nothing is spent, so the variance is the target line's whole elapsed
+      # length and the baseline in force is its slope: the quotient is the
+      # number of days settled, exactly, whatever the Period's length.
+      trajectory.buffer_days: "<re:[1-9][0-9]?\\.0000>"
+
+- name: dashboard - a fully committed Household has no pace, so neither trajectory_variance nor buffer_days
+  issue: "155"
+  given:
+    - sql: |
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z')
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    # Commitments above the Monthly Budget: the Daily Pool is negative, the
+    # baseline in force is zero, and there is no pace to read.
+    - request:
+        method: PATCH
+        path: /budget
+        headers:
+          Content-Type: application/json
+        body: '{"monthly_budget":"3000000","allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000001","allocation":"3500000"}]}'
+      status: 200
+  request:
+    method: GET
+    path: /dashboard
+  expect:
+    status: 200
+    cookies: {}
+    body_json_at:
+      trajectory.remaining_daily_pool: "-500000.0000"
+    body_absent:
+      - trajectory.state
+      - trajectory.baseline_daily_budget
+      - trajectory.trajectory_variance
+      - trajectory.buffer_days

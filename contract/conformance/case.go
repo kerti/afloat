@@ -139,6 +139,16 @@ type Expect struct {
 	BodyJSON any    `yaml:"body_json"`
 	BodyRaw  string `yaml:"body_raw"`
 
+	// BodyJSONAt and BodyAbsent assert part of a JSON answer, by dotted path
+	// through objects ("trajectory.buffer_days"), for an answer too clock-bound
+	// to state whole: GET /dashboard's chart has a point for each day of a
+	// Period whose length Today decides. Each value in BodyJSONAt is compared as
+	// in BodyJSON (so "<re:...>" works); each path in BodyAbsent must have no
+	// key at all, and a key holding null is present. They may sit beside
+	// BodyJSON and do not loosen it.
+	BodyJSONAt map[string]any `yaml:"body_json_at"`
+	BodyAbsent []string       `yaml:"body_absent"`
+
 	// BodyEmpty asserts a zero-length body, which is distinct from "no
 	// assertion" and is what every 204 in this contract requires.
 	BodyEmpty bool `yaml:"body_empty"`
@@ -280,6 +290,22 @@ func (c *Case) validate() error {
 	if err := validateBodyPlaceholders(c.Expect.BodyJSON); err != nil {
 		return fmt.Errorf("%s: expect.body_json: %w", c.Name, err)
 	}
+	if err := validateBodyPlaceholders(c.Expect.BodyJSONAt); err != nil {
+		return fmt.Errorf("%s: expect.body_json_at: %w", c.Name, err)
+	}
+	for path := range c.Expect.BodyJSONAt {
+		if strings.TrimSpace(path) == "" || strings.HasPrefix(path, ".") || strings.HasSuffix(path, ".") || strings.Contains(path, "..") {
+			return fmt.Errorf("%s: expect.body_json_at path %q is not a dotted path", c.Name, path)
+		}
+	}
+	for _, path := range c.Expect.BodyAbsent {
+		if strings.TrimSpace(path) == "" || strings.HasPrefix(path, ".") || strings.HasSuffix(path, ".") || strings.Contains(path, "..") {
+			return fmt.Errorf("%s: expect.body_absent path %q is not a dotted path", c.Name, path)
+		}
+	}
+	if (len(c.Expect.BodyJSONAt) > 0 || len(c.Expect.BodyAbsent) > 0) && (c.Expect.BodyRaw != "" || c.Expect.BodyEmpty) {
+		return fmt.Errorf("%s: expect.body_json_at and expect.body_absent assert a JSON body, so they cannot be combined with body_raw or body_empty", c.Name)
+	}
 	if c.Expect.BodyEmpty && (c.Expect.BodyJSON != nil || c.Expect.BodyRaw != "") {
 		return fmt.Errorf("%s: expect.body_empty cannot be combined with a body assertion", c.Name)
 	}
@@ -405,6 +431,22 @@ func MatchBody(want, have any) error {
 		return fmt.Errorf("want %v, got %v", want, have)
 	}
 	return nil
+}
+
+// LookupPath follows a dotted path through nested objects. It reports whether
+// every key on the way was there; a key holding null is there.
+func LookupPath(doc any, path string) (any, bool) {
+	cur := doc
+	for _, key := range strings.Split(path, ".") {
+		obj, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = obj[key]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
 }
 
 // validateBodyPlaceholders refuses an expectation holding a "<re:...>" whose

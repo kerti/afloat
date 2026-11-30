@@ -84,7 +84,10 @@
       "on": "Sesuai laju",
       "label": "Laju",
       "aheadBy": "{{amount}} di depan",
-      "behindBy": "{{amount}} di belakang"
+      "behindBy": "{{amount}} di belakang",
+      "daysLabel": "Laju dalam hari",
+      "aheadByDays": "{{days}} hari di depan",
+      "behindByDays": "{{days}} hari di belakang"
     },
     "chart": {
       "title": "Periode anggaran ini",

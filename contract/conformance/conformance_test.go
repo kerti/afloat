@@ -387,6 +387,36 @@ func assertExpected(t *testing.T, c conformance.Case, got response) {
 			t.Errorf("body: %v\nwant %v\n got %v", err, want, have)
 		}
 	}
+	assertBodyPaths(t, c, got)
+}
+
+// assertBodyPaths holds the parts of a JSON answer a case names by path: each
+// body_json_at value present and matching, each body_absent path without a key.
+func assertBodyPaths(t *testing.T, c conformance.Case, got response) {
+	t.Helper()
+	if len(c.Expect.BodyJSONAt) == 0 && len(c.Expect.BodyAbsent) == 0 {
+		return
+	}
+	var have any
+	if err := json.Unmarshal(got.body, &have); err != nil {
+		t.Errorf("body: not JSON (%v): %s", err, truncate(got.body))
+		return
+	}
+	for path, wantRaw := range c.Expect.BodyJSONAt {
+		at, ok := conformance.LookupPath(have, path)
+		if !ok {
+			t.Errorf("body.%s: missing, want %v", path, wantRaw)
+			continue
+		}
+		if err := conformance.MatchBody(normalise(t, wantRaw), at); err != nil {
+			t.Errorf("body.%s: %v", path, err)
+		}
+	}
+	for _, path := range c.Expect.BodyAbsent {
+		if at, ok := conformance.LookupPath(have, path); ok {
+			t.Errorf("body.%s: present (%v), want it absent", path, at)
+		}
+	}
 }
 
 // assertCookies holds every Set-Cookie to the case: each named cookie set

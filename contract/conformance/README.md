@@ -80,6 +80,8 @@ the decisions in this milestone.
                          #   A string "<re:REGEXP>" matches any string the whole of
                          #   which REGEXP matches (see below)
     # body_raw: "..."    # or: the bytes themselves are the assertion
+    # body_json_at: {a.b: "x"}   # or alongside: parts of the answer, by dotted path
+    # body_absent: [a.c]         #   (see below); each path must have no key
     # body_empty: true   # or: assert a zero-length body, as every 204 requires
     # same_as:           # or alongside: this answer must equal the server's
     #   method: GET      #   own answer to a second request (see below)
@@ -159,6 +161,17 @@ the *shape* of the dates (`"<re:[0-9]{4}-[0-9]{2}-01>"`) and checks the rows
 relative to Postgres's own clock. Exact-date assertions live in the backend's
 suite, which injects a clock. A pattern that does not compile is refused when
 the file loads.
+
+### `body_json_at` and `body_absent`: part of an answer, by path
+
+Where an answer is too clock-bound to state whole (`GET /dashboard`'s chart has a
+point for each day of a Period whose length Today decides), a case names the
+parts that matter by dotted path through objects. Each value under
+`body_json_at` is compared as `body_json` is, `<re:...>` included, and a path
+that is not there fails; each path under `body_absent` must have no key at all
+(a key holding `null` is present, so it fails). They assert only what they
+name, and may sit beside `body_json`. `cases/dashboard.yaml` uses them for
+`buffer_days` arriving and leaving with `trajectory_variance`.
 
 ### Persisted state
 

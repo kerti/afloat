@@ -165,7 +165,8 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
     Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard` of `FigureRow`s for the
     Baseline (adaptive mode only, and not while fully committed), the Remaining Daily Pool and the
-    **Pace** ("Rp420.000 behind", "On pace"; absent while the server sends no variance); then the
+    **Pace** ("Rp420.000 behind", "On pace"; absent while the server sends no variance) and, under
+    it, **Pace in days** ("2.3 days behind", one decimal; absent with the server's `buffer_days`); then the
     chart card (D5). Each face is a `role="group"` named "Today", "Figures" or "This Period", and
     all three stay in the accessibility tree. The faces share one grid cell and sit a width to the
     left or right of the one showing, so a swipe either way always has a face to bring; past the

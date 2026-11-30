@@ -106,9 +106,10 @@ const dashboardAnswerPR3 = `{"currency":"IDR","trajectory":{"baseline_daily_budg
 
 // The same Household's answer at PR 6: PR 3's plus the `state` and the
 // `trajectory_variance` (13 settled days of a 100.000 target, none spent, so
-// 1.300.000 under it). Buffer Days and every day count but days_remaining are
-// still not on it.
-const dashboardAnswerPR6 = `{"currency":"IDR","trajectory":{"baseline_daily_budget":"100000.0000","days_remaining":17,"left_to_spend_today":"176470.5882","remaining_daily_pool":"3000000.0000","state":"afloat","todays_allowance":"176470.5882","trajectory_variance":"1300000.0000"}}`
+// 1.300.000 under it), and, since the maintainer overruled #155 R7, the
+// `buffer_days` that goes with it: 1.300.000 over a baseline of 100.000 is 13
+// days, at four decimals. Every day count but days_remaining is still not on it.
+const dashboardAnswerPR6 = `{"currency":"IDR","trajectory":{"baseline_daily_budget":"100000.0000","buffer_days":"13.0000","days_remaining":17,"left_to_spend_today":"176470.5882","remaining_daily_pool":"3000000.0000","state":"afloat","todays_allowance":"176470.5882","trajectory_variance":"1300000.0000"}}`
 
 // The answer at PR 8: PR 6's plus `chart`, one point for each of the Period's 30
 // days. A target of 100.000 a day, read at the end of the day, so the first
@@ -316,9 +317,11 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 			if _, ok := value.(float64); !ok {
 				t.Errorf("days_remaining = %#v, want an integer", value)
 			}
-		case "left_to_spend_today", "todays_allowance", "remaining_daily_pool", "baseline_daily_budget", "trajectory_variance":
+		case "left_to_spend_today", "todays_allowance", "remaining_daily_pool", "baseline_daily_budget", "trajectory_variance", "buffer_days":
+			// Buffer Days is days and not money, spelled the same way: a string
+			// at four decimals, never a JSON number.
 			if s, ok := value.(string); !ok || !money.MatchString(s) {
-				t.Errorf("%s = %#v, want a money string with four decimals", key, value)
+				t.Errorf("%s = %#v, want a string with four decimals", key, value)
 			}
 		case "state":
 			if s, ok := value.(string); !ok || (s != "afloat" && s != "drifting" && s != "taking_on_water") {

@@ -484,7 +484,7 @@ function Faces({ faces }: { faces: { label: string; content: ReactNode }[] }) {
               aria-label={f.label}
               style={{ transform: `translateX(calc(${at * 100}% + ${drag ?? 0}px))` }}
               className={cn(
-                "col-start-1 row-start-1 flex flex-col justify-center px-4",
+                "col-start-1 row-start-1 flex flex-col justify-center px-4 pt-3",
                 slide && "transition-transform duration-300 ease-out",
               )}
             >

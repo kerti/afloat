@@ -40,7 +40,7 @@ AFLOAT_REQUIRE_CONFORMANCE=1 go test -v ./...
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AFLOAT_BASE_URL` | `http://localhost:5182/api` | Where the `default` profile's server is |
+| `AFLOAT_BASE_URL` | `http://localhost:16703/api` | Where the `default` profile's server is |
 | `AFLOAT_LOCAL_DISABLED_BASE_URL` | `http://localhost:5186/api` | The `local-disabled` profile's server |
 | `AFLOAT_FOUNDING_DISABLED_BASE_URL` | `http://localhost:5187/api` | The `founding-disabled` profile's server |
 | `AFLOAT_DATABASE_URL` | `postgres://afloat:afloat@localhost:5184/afloat` | The database, which the runner resets, seeds and reads |
@@ -189,7 +189,7 @@ server where login is off.
 
 | Profile | Differs from `default` | Port |
 |---|---|---|
-| `default` | — | `5182` |
+| `default` | — | `16703` |
 | `local-disabled` | `AUTH_LOCAL_ENABLED=false`, `AUTH_GOOGLE_ENABLED=true` (the backend refuses to boot with no provider), `AUTO_MIGRATE=false` | `5186` |
 | `founding-disabled` | `FOUNDING_DISABLED=true`, `AUTO_MIGRATE=false` | `5187` |
 

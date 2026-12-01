@@ -15,10 +15,11 @@ import (
 type Config struct {
 	DatabaseURL string `env:"DATABASE_URL,required"`
 
-	// 5182 per BOOTSTRAP.md §1: deliberately not 8080, which every other
+	// 16703 per BOOTSTRAP.md §1: the one port Afloat ships on, the same in
+	// development and in release; deliberately not 8080, which every other
 	// project on the machine already wants, and below 32767 so it is never in
 	// the ephemeral range.
-	Port int `env:"PORT" envDefault:"5182"`
+	Port int `env:"PORT" envDefault:"16703"`
 
 	// text for a terminal, json for anywhere logs are collected.
 	LogFormat string `env:"LOG_FORMAT" envDefault:"text"`

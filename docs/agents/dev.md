@@ -25,7 +25,7 @@ file grows as real targets land.
   (destroys local data). **It empties the `afloat` database**: every case truncates every table and applies
   `contract/conformance/fixtures/seed.sql`, so anything a local run left in it is gone afterwards.
 - **Frontend** (`frontend/`, React + Vite, BOOTSTRAP §3): `make frontend-install` (`npm ci`),
-  `make frontend-dev` (Vite on 5181, `/api` proxied to the backend on 5182), `make check-frontend`
+  `make frontend-dev` (Vite on 5181, `/api` proxied to the backend on 16703), `make check-frontend`
   (typecheck, ESLint, Prettier check, Vitest with coverage; part of `make check`), `make gen-ts`
   (regenerates `src/api/schema.gen.ts` from the contract; drift fails `make check`), and
   `make frontend-build`, which builds and copies `dist` into `backend/internal/web/dist` so the

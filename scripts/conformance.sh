@@ -17,7 +17,7 @@ DB_PORT=${AFLOAT_DB_PORT:-5184}
 DB_USER=${AFLOAT_DB_USER:-afloat}
 DB_PASSWORD=${AFLOAT_DB_PASSWORD:-afloat}
 
-SERVER_PORT=${AFLOAT_PORT:-5182}
+SERVER_PORT=${AFLOAT_PORT:-16703}
 # The local-disabled profile's server (BOOTSTRAP.md §1): the same build, booted
 # with AUTH_LOCAL_ENABLED=false, for the cases that declare
 # `profile: local-disabled`.

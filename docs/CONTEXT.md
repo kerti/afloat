@@ -284,7 +284,7 @@ JSON. Blank means not yet in the UI.
 | `allowance_mode` (as a user reads it: **Allowance**) | jatah harian | approved 26 Nov 2026 (#155 PR 4) |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |
 | Baseline Daily Budget (as a user reads it: **Baseline**) | jatah dasar | approved 26 Nov 2026 (#155 PR 4, in the Allowance hint); first a figure label on Home (#155 PR 5) |
-| Left to Spend Today | sisa untuk dibelanjakan hari ini | approved 27 Nov 2026 (#155 PR 5), provisional |
+| Left to Spend Today | sisa jatah hari ini | approved 1 Dec 2026 (replaces "sisa untuk dibelanjakan hari ini", 27 Nov, which overran the dial's disc); "jatah" as in the Allowance, since the figure is the allowance less today's spend |
 | Today's Allowance (as a figure label) | jatah harian hari ini | approved 27 Nov 2026 (#155 PR 5), provisional; "jatah harian" is the ruled word for the allowance; off the screen since 28 Nov 2026 (the dial reads it as the hero's "of" line, "dari") |
 | Days Remaining | sisa hari | approved 27 Nov 2026 (#155 PR 5), provisional; off the screen as a label since 28 Nov 2026: the dial's ring says "<n> days left", id-ID "sisa <n> hari" (approved 28 Nov 2026, provisional) |
 | Remaining Daily Pool | sisa dana harian | approved 27 Nov 2026 (#155 PR 5), provisional; "dana harian" is the Daily Pool's word |

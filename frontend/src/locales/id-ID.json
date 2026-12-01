@@ -65,7 +65,7 @@
     }
   },
   "dashboard": {
-    "leftToSpendToday": "Sisa untuk dibelanjakan hari ini",
+    "leftToSpendToday": "Sisa jatah hari ini",
     "heroOf": "dari {{amount}}",
     "dial": {
       "daysLeft_other": "sisa {{count}} hari",

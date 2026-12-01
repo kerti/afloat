@@ -49,6 +49,9 @@ const angleOf = (share: number) => -90 + 360 * share;
 // How long the sea takes to settle as Home opens, then it is still, so nothing
 // moves behind the figure while it is read.
 const SETTLE_MS = 3200;
+// How long the ring's arrow and gauge take to grow from zero as Home opens,
+// inside the sea's settling, eased out (ruled 1 Dec 2026).
+const GROW_MS = 1600;
 
 // A swell is two sines of different lengths; each layer's pair runs at its own
 // speeds, so the surface changes shape as it moves instead of sliding whole.
@@ -130,6 +133,25 @@ function stillWanted(): boolean {
   );
 }
 
+/** 0 to 1 over GROW_MS from mount, eased out, re-rendering each frame; 1 at
+ * once under reduced motion. */
+function useGrowth(): number {
+  const [p, setP] = useState(() => (stillWanted() ? 1 : 0));
+  useLayoutEffect(() => {
+    if (stillWanted()) return;
+    let frame = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(Math.max((now - start) / GROW_MS, 0), 1);
+      setP(1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return p;
+}
+
 /** The sea in the disc: a back swell, the front water and its crest. Drawn
  * settled; as it mounts it plays the settling once, frame by frame, unless
  * reduced motion is asked for. Drawing only. */
@@ -152,7 +174,7 @@ function Sea({ y, chop, waterline }: { y: number; chop: number; waterline: numbe
     let frame = 0;
     const start = performance.now();
     const tick = (now: number) => {
-      const p = Math.min((now - start) / SETTLE_MS, 1);
+      const p = Math.min(Math.max((now - start) / SETTLE_MS, 0), 1);
       draw(p);
       if (p < 1) frame = requestAnimationFrame(tick);
     };
@@ -252,6 +274,59 @@ function RingLabel({
   );
 }
 
+/** The ring's arcs, its today arrow and their labels. The arcs and the arrow
+ * grow from zero as the dial mounts (useGrowth), the Period gone by and the
+ * share spent sweeping out together; the labels stand where the ends will be
+ * from the first frame, so none hops sides or radius mid-sweep. */
+function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
+  const grown = useGrowth();
+  const finalElapsed = (ring.days - ring.daysRemaining) / ring.days;
+  const elapsed = finalElapsed * grown;
+  const spent = ring.spent === null ? null : ring.spent * grown;
+  // Where the spent arc ends, unwrapped (0 to 2), so the two labels can be
+  // told apart even when one has lapped the ring.
+  const spentEnd = ring.spent === null ? null : Math.min(Math.max(ring.spent, 0), 2);
+  const todayFirst = spentEnd === null || finalElapsed <= spentEnd;
+
+  return (
+    <>
+      <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
+      {spent !== null && (
+        <>
+          <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
+          <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
+        </>
+      )}
+      <polygon
+        points={[
+          at(TIME_R + 2, angleOf(elapsed)),
+          at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
+          at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
+        ].join(" ")}
+        fill="var(--marker)"
+      />
+      <RingLabel
+        id={`${uid}-today`}
+        deg={angleOf(finalElapsed)}
+        side={todayFirst ? "ccw" : "cw"}
+        colour="var(--marker)"
+      >
+        {ring.daysLeftLabel}
+      </RingLabel>
+      {spentEnd !== null && ring.spentLabel !== null && (
+        <RingLabel
+          id={`${uid}-spent`}
+          deg={angleOf(spentEnd)}
+          side={todayFirst ? "cw" : "ccw"}
+          colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
+        >
+          {ring.spentLabel}
+        </RingLabel>
+      )}
+    </>
+  );
+}
+
 /** Home's hero: one card holding a dial and the figures that support it. The
  * disc's top three quarters carry the label, the figure in the display role and
  * what it is out of; its bottom quarter is the sea, with a boat riding it that
@@ -289,13 +364,6 @@ export function HeroDial({
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const sea = state ? SEA[state] : undefined;
 
-  const elapsed = ring ? (ring.days - ring.daysRemaining) / ring.days : 0;
-  const spent = ring?.spent ?? null;
-  // Where the spent arc ends, unwrapped (0 to 2), so the two labels can be
-  // told apart even when one has lapped the ring.
-  const spentEnd = spent === null ? null : Math.min(Math.max(spent, 0), 2);
-  const todayFirst = spentEnd === null || elapsed <= spentEnd;
-
   const dial = (
     <div className="@container relative mx-auto aspect-square w-full max-w-[304px]">
       <svg viewBox="0 0 300 300" aria-hidden="true" className="absolute inset-0 overflow-visible">
@@ -317,43 +385,7 @@ export function HeroDial({
             );
           })}
         <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
-        {ring && (
-          <>
-            <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
-            {spent !== null && (
-              <>
-                <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
-                <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
-              </>
-            )}
-            <polygon
-              points={[
-                at(TIME_R + 2, angleOf(elapsed)),
-                at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
-                at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
-              ].join(" ")}
-              fill="var(--marker)"
-            />
-            <RingLabel
-              id={`${uid}-today`}
-              deg={angleOf(elapsed)}
-              side={todayFirst ? "ccw" : "cw"}
-              colour="var(--marker)"
-            >
-              {ring.daysLeftLabel}
-            </RingLabel>
-            {spentEnd !== null && ring.spentLabel !== null && (
-              <RingLabel
-                id={`${uid}-spent`}
-                deg={angleOf(spentEnd)}
-                side={todayFirst ? "cw" : "ccw"}
-                colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
-              >
-                {ring.spentLabel}
-              </RingLabel>
-            )}
-          </>
-        )}
+        {ring && <Ring ring={ring} uid={uid} />}
         <clipPath id={`${uid}-disc`}>
           <circle cx={C} cy={C} r={DISC} />
         </clipPath>

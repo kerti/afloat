@@ -196,7 +196,7 @@ describe("writes that move a figure invalidate the dashboard", () => {
       vars: { id: "c-food", body: { active: false } },
     },
     { name: "a deleted Category", use: useDeleteCategory as never, vars: "c-food" },
-    // A Pocket's name and Inactive flag are on Home's By Pocket rows (D7). The
+    // A Pocket's name and Inactive flag are on Home's Pockets rows (D7). The
     // Undos, which call the client directly, are in Pockets.dashboard.test.tsx.
     {
       name: "a new Pocket",

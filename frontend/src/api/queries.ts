@@ -206,7 +206,7 @@ export function usePockets() {
   return useQuery<PocketList, ApiError>({ queryKey: pocketsKey, queryFn: listPockets });
 }
 
-// A Pocket's name and Inactive flag are on the dashboard's By Pocket rows (D7),
+// A Pocket's name and Inactive flag are on the dashboard's Pockets rows (D7),
 // so every Pocket write also invalidates the dashboard: a rename or a
 // deactivation must not leave a stale row on Home (a create or a delete has no
 // row to move, and costs one refetch it never needs).

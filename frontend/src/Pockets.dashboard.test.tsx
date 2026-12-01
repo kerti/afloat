@@ -9,7 +9,7 @@ import enGB from "@/locales/en-GB.json";
 
 vi.mock("sonner", async () => (await import("@/test/sonnerMock")).sonnerMock());
 
-// Home's By Pocket rows carry a Pocket's name and its Inactive flag, so every
+// Home's Pockets rows carry a Pocket's name and its Inactive flag, so every
 // way a Pocket changes must mark the dashboard stale (#155 PR 7). The hooks'
 // own are in Dashboard.test.tsx; these are the Undos, which call the client
 // directly and so must invalidate for themselves, as the Category Undos do.

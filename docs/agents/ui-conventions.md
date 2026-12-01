@@ -160,14 +160,23 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     step. The sea and the boat settle as Home opens (about three seconds: the water arrives a little
     high and rough, bobs down and calms, the boat riding and rocking with it), then are still, so
     nothing moves behind the figure while it is read; under reduced motion they are drawn settled.
+    The ring grows with it: the today arrow and the Period gone by sweep from the top to Today, and
+    the spent gauge from zero to its share, in 1.6s eased out, toward their labels, which stand where the ends will be from the first frame (ruled
+    by the maintainer, 1 Dec 2026); under reduced motion they are drawn where they end.
     The drawing is hidden from assistive technology and the State's name is read instead. No sea and
     no boat when the server sends no State.
   - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
     Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard` of `FigureRow`s for the
-    Baseline (adaptive mode only, and not while fully committed), the Remaining Daily Pool and the
-    **Pace** ("Rp420.000 behind", "On pace"; absent while the server sends no variance) and, under
-    it, **Pace in days** ("2.3 days behind", one decimal; absent with the server's `buffer_days`); then the
-    chart card (D5). Each face is a `role="group"` named "Today", "Figures" or "This Period", and
+    **Allowance mode** first ("Adaptive" / "Fixed", the Settings field's own label and values, since the
+    mode decides the rows under it; ruled 1 Dec 2026), the Baseline (adaptive mode only, and not while
+    fully committed), the Remaining Daily Pool and the **Pace** ("Rp420.000 behind", "On pace") and,
+    under it, **Pace in days** ("2.3 days behind", one decimal); then the chart card (D5). **The rows
+    hold their place from day to day** (ruled by the maintainer, 1 Dec 2026, so nothing shifts between
+    a Period's first day and its second): on a Period's first day, when the server sends a Baseline but
+    no variance, both pace rows show with the `muted` words "Starts tomorrow" where the amount stands,
+    as "No allocation" does. This is a row's placeholder, not a fourth State (R13 is about the State).
+    While fully committed there is no pace on any day, so both pace rows are left out, as the Baseline
+    is. Each face is a `role="group"` named "Today", "Figures" or "This Period", and
     all three stay in the accessibility tree. The faces share one grid cell and sit a width to the
     left or right of the one showing, so a swipe either way always has a face to bring; past the
     last comes the first, and the face that changes sides moves off screen with no transition.
@@ -246,10 +255,12 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   `--attention`, and the fill stops at the track's end. Nothing against an allocation of zero or
   none; a negative share draws empty. `aria-hidden`: the figures beside it say it. (Balances'
   `DashboardScreen` breakdown bar; ruled by the maintainer on the phone preview, 28 Nov 2026.)
-- **Home's By Category and By Pocket rows (D7)** (confirmed by the maintainer on the phone preview,
-  27 Nov 2026, for #155 PR 7, R18.) Each section is a `Section` (a `SectionTitle` h2, "By Category"
-  and "By Pocket") holding a `ListCard` of `FigureRow`s, after the hero and Commitments, and the last
-  thing on Home for now. Where the Category has an allocation in force, the amount is the **share
+- **Home's Daily spending and Pockets rows (D7)** (confirmed by the maintainer on the phone preview,
+  27 Nov 2026, for #155 PR 7, R18.) Each section is a `Section` (a `SectionTitle` h2, "Daily spending"
+  and "Pockets", retitled from "By Category" and "By Pocket" on 1 Dec 2026) holding a `ListCard` of
+  `FigureRow`s. Home's order is the hero, **Daily spending, Commitments, Pockets**: daily spending
+  is what a Household looks for first (ruled by the maintainer, 1 Dec 2026, replacing Commitments
+  first). Where the Category has an allocation in force, the amount is the **share
   figure** "Rp40.000 / Rp1.500.000 (2%)", set `small` (the Hint size, 14px, still `tabular-nums`
   medium) so the longer line sits beside its name, over a `ShareBar` (ruled 28 Nov 2026, replacing
   the 27 Nov `detail` line "of Rp1.500.000"). The percent is whole and toward zero, so 100% shows
@@ -266,7 +277,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   27 Nov 2026). There is no meter, difference or other colour, and no live region. A section with no row shows the sentence "Nothing recorded
   yet this Period." (the Empty rule) and keeps its heading.
 - **Home's Commitments section (D6)** (confirmed by the maintainer on the phone preview, 27 Nov 2026,
-  for #155 PR 9, per R16.) A `Section` ("Commitments") between the hero and By Category, holding a
+  for #155 PR 9, per R16.) A `Section` ("Commitments") between Daily spending and Pockets, holding a
   `ListCard` of `FigureRow`s: a "Total" row first, then one row per Commitment in the order the server
   sent (the Category list's order, not by name). Every row, the Total's too, reads as D7's share
   figure, paid for spent: "Rp1.500.000 / Rp2.000.000 (75%)", `small`, over a `ShareBar` (ruled
@@ -403,6 +414,10 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
     **Tapping the tab already showing** scrolls to its top and refetches every query on screen,
     without navigating (Uruni). A tab's sub-path or filter (`/expenses/:id`, `?uncategorised=true`)
     is not the tab itself: that tap navigates as usual. (Ruled by the maintainer, 27 Nov 2026.)
+    **On Home that tap is also seen** (ruled by the maintainer, 1 Dec 2026, since a refetch that keeps
+    the figures shows nothing): the hero comes back to the dial and replays what Home opening plays,
+    the sea settling and the ring growing, as the sign the figures are being read again. The other
+    tabs stay silent; under reduced motion nothing moves.
   - The session check's Loading and ErrorState render in the auth card, before the Shell, so Sign
     out is never offered on a screen about to redirect to login.
 - **One column, set once in the Shell:** `max-w-xl` (576px), centred. Screens never set their own

@@ -224,7 +224,8 @@ Positive means under pace. Computed on **settled days only** — it does not mov
 keeps the live wallet figure and the trend signal from restating the same fact against each other,
 and stops the variance from lurching at every purchase. It is a money figure, and what the Household
 reads as the pace. Not sent on the wire while the Household is fully committed, nor on a Period's
-first day, when nothing has settled (`e = 0`, so `V = 0`) and there is no pace to say. **How it is said (PRD D3, #155 R8):** positive
+first day, when nothing has settled (`e = 0`, so `V = 0`) and there is no pace to say (Home keeps the pace
+rows there, reading "Starts tomorrow", so nothing shifts on day two; a row's placeholder, not a State). **How it is said (PRD D3, #155 R8):** positive
 is **ahead of pace** (less spent than the target) and negative is **behind pace** (more spent), the whole
 amount unsigned and unabbreviated ("Rp420.000 ahead of pace"); an amount that shows as zero in the
 currency's own decimals reads **"On pace"**, so the words follow the amount as displayed and not the raw
@@ -289,7 +290,7 @@ JSON. Blank means not yet in the UI.
 | `expected_monthly_income` (as a user reads it: **Expected monthly income**) | penghasilan bulanan yang diharapkan | Budget (#130 PR 5), provisional (R16) |
 | Recycle Bin | tempat sampah | Recycle Bin (#140 PR 5), provisional |
 | Restore | pulihkan | Recycle Bin (#140 PR 5), provisional |
-| `allowance_mode` (as a user reads it: **Allowance**) | jatah harian | approved 26 Nov 2026 (#155 PR 4) |
+| `allowance_mode` (as a user reads it: **Allowance mode**) | mode jatah | approved 1 Dec 2026 (replaces "Allowance" / "jatah harian", 26 Nov, #155 PR 4): the label now also names a row on Home's figures face, beside the amounts, where "jatah harian" read as the allowance itself |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |
 | Baseline Daily Budget (as a user reads it: **Baseline**) | jatah dasar | approved 26 Nov 2026 (#155 PR 4, in the Allowance hint); first a figure label on Home (#155 PR 5) |
 | Left to Spend Today | sisa jatah hari ini | approved 1 Dec 2026 (replaces "sisa untuk dibelanjakan hari ini", 27 Nov, which overran the dial's disc); "jatah" as in the Allowance, since the figure is the allowance less today's spend |
@@ -305,7 +306,8 @@ JSON. Blank means not yet in the UI.
 | Pace in days, and *<days> days ahead* / *<days> days behind* (the Figures face's row under Pace) | laju dalam hari, *<days> hari di depan* / *<days> hari di belakang* | proposed 29 Nov 2026 (Buffer Days on Home), awaiting the maintainer |
 | Pace, and *<amount> ahead* / *<amount> behind* (the Figures face's row) | laju, *<amount> di depan* / *<amount> di belakang* | proposed 29 Nov 2026 (the hero's faces), provisional; the short forms of the pace sentence's words |
 | Date (the chart table's column) | tanggal | approved 27 Nov 2026 (#155 PR 8), provisional |
-| By Category / By Pocket (the Home sections) | per kategori / per kantong | approved 27 Nov 2026 (#155 PR 7), provisional |
+| Daily spending / Pockets (the Home sections) | pengeluaran harian / kantong | approved 1 Dec 2026 (replaces "By Category" / "By Pocket", "per kategori" / "per kantong", 27 Nov, #155 PR 7); the section holds the daily bucket's Categories and Uncategorised, so it is named for the bucket |
+| *Starts tomorrow* (the pace rows on a Period's first day) | mulai besok | approved 1 Dec 2026 |
 | *of* (an allocation: "of Rp1.500.000") | dari | approved 27 Nov 2026 (#155 PR 7), provisional; off the screen since 28 Nov 2026 (the share figure "<spent> / <allocation> (<percent>)" replaced it); back on the screen as the hero's "of <Today's allowance>" (28 Nov 2026) |
 | *spent* (the dial's ring: "<percent> spent") | terpakai ("<percent> terpakai") | approved 28 Nov 2026 (the dial), provisional |
 | Uncategorised (a Home row) | tanpa kategori | in the UI since the Expenses list (#140); first on Home (#155 PR 7), provisional |

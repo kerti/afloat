@@ -277,7 +277,9 @@ describe("household settings", () => {
     );
     renderApp("/settings");
 
-    expect(await screen.findByRole("combobox", { name: "Allowance" })).toHaveTextContent(/^Fixed$/);
+    expect(await screen.findByRole("combobox", { name: "Allowance mode" })).toHaveTextContent(
+      /^Fixed$/,
+    );
     expect(
       screen.getByText(
         "Adaptive recalculates each day from what is left. Fixed always shows your baseline.",
@@ -291,14 +293,14 @@ describe("household settings", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    const select = await screen.findByRole("combobox", { name: "Allowance" });
+    const select = await screen.findByRole("combobox", { name: "Allowance mode" });
     expect(select).toHaveTextContent(/^Adaptive$/);
     await selectPick(user, select, "Fixed");
 
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
     expect(toastMock).toHaveBeenCalledWith("Saved.", expect.objectContaining({ duration: 4000 }));
     expect(state.patches).toEqual([{ allowance_mode: "fixed" }]);
-    expect(screen.getByRole("combobox", { name: "Allowance" })).toHaveTextContent(/^Fixed$/);
+    expect(screen.getByRole("combobox", { name: "Allowance mode" })).toHaveTextContent(/^Fixed$/);
   });
 
   it("shows a chosen allowance mode at once, before the write answers", async () => {
@@ -314,9 +316,13 @@ describe("household settings", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await selectPick(user, await screen.findByRole("combobox", { name: "Allowance" }), "Fixed");
+    await selectPick(
+      user,
+      await screen.findByRole("combobox", { name: "Allowance mode" }),
+      "Fixed",
+    );
 
-    expect(screen.getByRole("combobox", { name: "Allowance" })).toHaveTextContent(/^Fixed$/);
+    expect(screen.getByRole("combobox", { name: "Allowance mode" })).toHaveTextContent(/^Fixed$/);
     release();
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
   });
@@ -333,12 +339,18 @@ describe("household settings", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await selectPick(user, await screen.findByRole("combobox", { name: "Allowance" }), "Fixed");
+    await selectPick(
+      user,
+      await screen.findByRole("combobox", { name: "Allowance mode" }),
+      "Fixed",
+    );
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith("Check the allowance field.", expect.anything()),
     );
-    expect(screen.getByRole("combobox", { name: "Allowance" })).toHaveTextContent(/^Adaptive$/);
+    expect(screen.getByRole("combobox", { name: "Allowance mode" })).toHaveTextContent(
+      /^Adaptive$/,
+    );
     expect(toastMock).not.toHaveBeenCalled();
   });
 
@@ -347,11 +359,11 @@ describe("household settings", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    const select = await screen.findByRole("combobox", { name: "Jatah harian" });
+    const select = await screen.findByRole("combobox", { name: "Mode jatah" });
     expect(select).toHaveTextContent(/^Adaptif$/);
     expect(screen.getByText(/^Adaptif dihitung ulang setiap hari/)).toBeInTheDocument();
     await selectPick(user, select, "Tetap");
-    expect(screen.getByRole("combobox", { name: "Jatah harian" })).toHaveTextContent(/^Tetap$/);
+    expect(screen.getByRole("combobox", { name: "Mode jatah" })).toHaveTextContent(/^Tetap$/);
   });
 
   it("sends a signed-out visitor to sign in", async () => {

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigationType } from "react-router";
 import { AppVersion } from "@/components/AppVersion";
 import { LogoMark } from "@/components/LogoMark";
+import { announceRetap } from "@/lib/retap";
 import { routes } from "@/lib/routes";
 
 // The frame every signed-in screen renders inside (Uruni web/src/components/
@@ -47,6 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
     e.preventDefault();
     window.scrollTo(0, 0);
     void qc.refetchQueries({ type: "active" });
+    announceRetap(to);
   }
 
   return (

@@ -7,7 +7,7 @@
   "fields": {
     "reportingCurrency": "Reporting currency",
     "periodStartDay": "Budget Period starts on day",
-    "allowanceMode": "Allowance",
+    "allowanceMode": "Allowance mode",
     "email": "Email",
     "password": "Password",
     "userDisplayName": "Your name (optional)",
@@ -88,7 +88,8 @@
       "behindBy": "{{amount}} behind",
       "daysLabel": "Pace in days",
       "aheadByDays": "{{days}} days ahead",
-      "behindByDays": "{{days}} days behind"
+      "behindByDays": "{{days}} days behind",
+      "startsTomorrow": "Starts tomorrow"
     },
     "chart": {
       "title": "This Period",
@@ -104,8 +105,8 @@
       "empty": "Your Commitments will appear here.",
       "total": "Total"
     },
-    "byCategory": "By Category",
-    "byPocket": "By Pocket",
+    "dailySpending": "Daily spending",
+    "pockets": "Pockets",
     "share": "{{spent}} / {{allocation}} ({{percent}})",
     "shareNoPercent": "{{spent}} / {{allocation}}",
     "breakdownEmpty": "Nothing recorded yet this Period.",

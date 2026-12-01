@@ -299,9 +299,10 @@ The first screen answers the core question with no navigation.
   the one money formatter, half-up, no abbreviation and no sign character. **Ahead of pace means
   under-spent** (Trajectory Variance above zero, less spent than the target line) and **behind pace means
   over-spent** (below zero); an amount that shows as zero reads **"On pace"**, never "Rp0 behind pace",
-  so the words are chosen from the amount as shown and not from the raw sign (R8, 2026-11-27). Shown
-  only while the server sends the variance: not on a Period's first day, when nothing has settled, and
-  not while fully committed. The basis is money first; **the pace in days** (Buffer Days, the server's `buffer_days`) follows it as its own row, at one decimal, half away from zero, "On pace" when it shows as 0.0 (29 Nov 2026, overruling R7). Localised Indonesian wording
+  so the words are chosen from the amount as shown and not from the raw sign (R8, 2026-11-27). The
+  amount is shown only while the server sends the variance: not on a Period's first day, when nothing
+  has settled, where both pace rows keep their place and read "Starts tomorrow" (1 Dec 2026, so no row
+  shifts between day one and day two), and not while fully committed, where both rows are left out. The basis is money first; **the pace in days** (Buffer Days, the server's `buffer_days`) follows it as its own row, at one decimal, half away from zero, "On pace" when it shows as 0.0 (29 Nov 2026, overruling R7). Localised Indonesian wording
   was ruled at PR 6's phone preview (Q-10, answered; `CONTEXT.md`'s id-ID table). **Where:** a
   "Pace" row on the hero's Figures face ("Rp420.000 behind", "Rp420.000 ahead", "On pace"; 29 Nov
   2026), and the full sentence names the chart for a screen reader (D5).
@@ -329,8 +330,8 @@ The first screen answers the core question with no navigation.
   pace sentence and followed by a visually hidden table of the same points; line style and not colour
   tells the lines apart (D9, §9).
 - **D6. Commitments panel.** Planned versus paid, and what is still due, **per Budget Period**
-  (Q-20's interim answer, R16): a section of Home, **Commitments**, after the chart and before
-  By Category, of a totals row and then one row for each live Commitment Category (active or
+  (Q-20's interim answer, R16): a section of Home, **Commitments**, after Daily spending and before
+  Pockets (1 Dec 2026, replacing "after the chart and before By Category"), of a totals row and then one row for each live Commitment Category (active or
   inactive), in the Category list's order. A row has the allocation in force, what has been
   **paid** (the live Expenses of the Category dated in the Period and on or before Today, a
   future-dated one not paid until its day) and what is **still due**, their difference, signed and
@@ -341,11 +342,12 @@ The first screen answers the core question with no navigation.
   one Period (an annual tax) is read like any other, so the Period it is paid in shows the whole
   payment and the others show it unpaid: **accepted until the plan object (§12)**. With no live
   Commitment Category the section says what will appear.
-- **D7. Category and Pocket breakdowns.** Two sections of Home, **By Category** and **By Pocket**,
-  each a list of rows. By Category lists the **Daily Categories** (active or inactive) that have
+- **D7. Category and Pocket breakdowns.** Two sections of Home, **Daily spending** (first after the
+  hero) and **Pockets** (last), each a list of rows (retitled from "By Category" and "By Pocket",
+  1 Dec 2026). Daily spending lists the **Daily Categories** (active or inactive) that have
   spending or an allocation in force, and one row for the spending no Category classifies
   (an uncategorised Expense is Daily); a Commitment Category is not in it and appears in D6 alone,
-  so every Category is on Home once. By Pocket lists every Pocket with spending, over the Expenses
+  so every Category is on Home once. Pockets lists every Pocket with spending, over the Expenses
   of **both buckets** (a Pocket is where money went). A row shows what was **spent** and, where its
   Category has an allocation in force, **"<spent> / <allocation> (<percent>)"** and a **share bar**
   (ruled 28 Nov 2026): the percent whole and toward zero, so 100% shows only once the whole is
@@ -574,6 +576,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-12-01 | Home's Figures face and sections (the frontend and docs only; no contract, schema or backend change). **The Figures face keeps its rows from day to day:** an **Allowance mode** row first ("Adaptive" / "Fixed"; the Settings label becomes "Allowance mode" / "mode jatah", replacing "Allowance" / "jatah harian" there too), and on a Period's first day both pace rows show "Starts tomorrow" / "Mulai besok" instead of being absent (D3); fully committed still leaves them out. A row placeholder, not a fourth State, so R13 stands. **Home's sections** run Daily spending, Commitments, Pockets, retitled from By Category and By Pocket (D6, D7). **Tapping Home while on Home** brings the hero back to the dial and replays the sea's settle, and the ring's arrow and gauge grow from zero (1.6s) as Home opens and on that tap, the sign a refetch is under way; reduced motion moves nothing. All ruled by the maintainer on the dev server, 1 Dec 2026. |
 | 2026-12-01 | Past Periods on the dashboard, built (issue #172, ruling B, view: contract and backend; **no frontend**). **Contract:** `GET /dashboard` and `HEAD` take an optional `period` (`YYYY-MM`, the month in which the Period starts, so `2026-10` with a start day of 25 is 25 Oct to 24 Nov); `Dashboard` gains `period` and `periods` (always present: the Period the answer is about, and every Period that can be named, oldest first, from the first Period with a Monthly Budget to the current one, gaps included, each with `starts_on`, `ends_on`, `is_current` and `has_budget`) and `outcome` (a past Period with a Monthly Budget: `daily_pool` and `settled_spend`, and, while the pool is above zero, the baseline, variance, Buffer Days and State). A past Period has no `trajectory`; its chart, Categories, Pockets and Commitments are the current Period's for that Period, a Commitment listed only if it holds an allocation there. A malformed `period` is `VALIDATION {period, pattern}`; a future one, or one before the first Period with a Monthly Budget, `VALIDATION {period, invalid}`. **Rulings (#172, rulings 5 to 10, 12) as built:** a past Period is read with every day settled (`e = D`, `V = P - S`, no warm-up), the ring's "spent" keeps the live basis, `starts_on` and `ends_on` are always sent, "has a Budget" is a `monthly_budgets` row (an allocation without one is a gap). **Ruling 9, clarified on 1 Dec 2026:** the only read that writes is the current Period's first read (S13 and #130 R6 unchanged); a read naming a past Period or a gap writes nothing, `HEAD` included, and a refusal is decided before the current Period is ensured. `CONTEXT.md` gains §Past Periods and the terms **past Period** and **gap**; `contract/testdata/trajectory.json` gains `settled` rows and `dashboard.json` past-Period reads (each Household's `wire` carries `period` and `periods`); conformance gains `dashboard-periods.yaml` with a tenancy row. **Open:** the id-ID wording of "past Period" and of the selector (frontend slice), and the Period selector itself. |
 | 2026-11-30 | The Budget's edit history dropped (#172 follow-up ruling; backend, schema, fixtures, conformance, docs; **no wire change**, contract descriptions only). `monthly_budgets` keeps one row for each Period and `allocations` one row for each Period and Category, and an edit is a plain overwrite of that row (`INSERT ... ON CONFLICT ... DO UPDATE`, `updated_at` moved); `effective_on` is removed from both tables, every query, the code, the fixtures and the conformance cases. Under ruling A no figure read it: it keyed the history and broke the `updated_at` tie between a carried-forward copy and an edit made in the same transaction, which cannot arise with one row for each Period. The carry-forward copies the nearest earlier Period's rows as they stand, and the planned month-to-month and year-on-year comparison is unaffected (each Period keeps its own Budget). Consequence: a Category whose earlier-Period amount was later cleared no longer holds an amount there, so `CATEGORY_IN_USE` (R9) no longer counts it. `00001_baseline.sql` was edited in place (BOOTSTRAP §7.1), so a local database needs `make db-reset`. |
 | 2026-11-30 | The latest Budget wins, built (issue #172, ruling A; CONTEXT, backend, fixtures, conformance; **contract descriptions only, no wire or schema change**). The target line is one straight line `T(j) = j × B` from the Period's single Daily Pool, the latest write (`updated_at`, ties broken by the greater `effective_on`) of the Monthly Budget and of each allocation; the kink at an edit, the as-of reads and the clamp above zero are removed, and *fully committed* is only `P ≤ 0`. The carry-forward into an unread Period copies the same latest state. Budget and allocation rows stay as an account of the edits that nothing reads. `trajectory.json` and `dashboard.json` were recomputed independently in exact rationals; CONTEXT §Mid-period Budget changes carries the day-20 consequence (6.000.000 cut to 4.500.000 with 3.800.000 settled: 0.0 days afloat becomes −6.3 days taking on water). |

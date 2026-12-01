@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -151,23 +151,97 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
     expect(figureOf("Remaining Daily Pool")).toHaveTextContent("Rp3,000,000");
   });
 
-  it("has the pool alone in fixed mode, with no sum implied", async () => {
+  it("has no Baseline in fixed mode, with no sum implied", async () => {
     await home(signedIn(dashboardOf(), "fixed"));
     const pool = await screen.findByText("Remaining Daily Pool");
     expect(document.body.textContent).not.toMatch(/[×*]/);
-    expect(figureLabels(pool)).toEqual(["Remaining Daily Pool"]);
+    expect(figureLabels(pool)).toEqual([
+      "Allowance mode",
+      "Remaining Daily Pool",
+      "Pace",
+      "Pace in days",
+    ]);
   });
 
   it("is in order, the Baseline first in adaptive mode", async () => {
     await home(signedIn(dashboardOf()));
     const pool = await screen.findByText("Remaining Daily Pool");
-    expect(figureLabels(pool)).toEqual(["Baseline", "Remaining Daily Pool"]);
+    expect(figureLabels(pool)).toEqual([
+      "Allowance mode",
+      "Baseline",
+      "Remaining Daily Pool",
+      "Pace",
+      "Pace in days",
+    ]);
+  });
+
+  it("names the allowance mode first, Adaptive in adaptive mode", async () => {
+    await home(signedIn(dashboardOf()));
+    await screen.findByText("Remaining Daily Pool");
+    expect(figureOf("Allowance mode")).toHaveTextContent("Adaptive");
+  });
+
+  it("names Fixed when the Household's allowance is fixed", async () => {
+    await home(signedIn(dashboardOf(), "fixed"));
+    await screen.findByText("Remaining Daily Pool");
+    expect(figureOf("Allowance mode")).toHaveTextContent("Fixed");
+  });
+
+  it("holds both pace rows on a Period's first day, muted, saying when they fill", async () => {
+    await home(signedIn(dashboardOf({ state: "afloat" })));
+    await screen.findByText("Remaining Daily Pool");
+    for (const label of ["Pace", "Pace in days"]) {
+      expect(figureOf(label)).toHaveTextContent("Starts tomorrow");
+      expect(within(figureOf(label)).getByText("Starts tomorrow")).toHaveClass(
+        "text-muted-foreground",
+      );
+    }
+  });
+
+  it("leaves both pace rows out while fully committed, which has no pace on any day", async () => {
+    const full = dashboardOf({ todays_allowance: "100000.0000" });
+    delete full.trajectory!.baseline_daily_budget;
+    await home(signedIn(full));
+    const pool = await screen.findByText("Remaining Daily Pool");
+    expect(figureLabels(pool)).toEqual(["Allowance mode", "Remaining Daily Pool"]);
+    expect(screen.queryByText("Starts tomorrow")).not.toBeInTheDocument();
+  });
+
+  it("fills the pace rows once the server sends a variance, with no Starts tomorrow", async () => {
+    await home(
+      signedIn(
+        dashboardOf({
+          state: "afloat",
+          trajectory_variance: "-225000.0000",
+          buffer_days: "-2.3000",
+        }),
+      ),
+    );
+    await screen.findByText("Remaining Daily Pool");
+    expect(figureOf("Pace")).toHaveTextContent("Rp225,000 behind");
+    expect(figureOf("Pace in days")).toHaveTextContent("2.3 days behind");
+    expect(screen.queryByText("Starts tomorrow")).not.toBeInTheDocument();
+  });
+
+  it("says Mulai besok in the pace rows on a first day in Indonesian", async () => {
+    const state = signedIn(dashboardOf({ state: "afloat" }));
+    state.me = { ...state.me, locale: "id-ID" };
+    await home(state);
+    await screen.findByText("Sisa dana harian");
+    expect(figureOf("Laju")).toHaveTextContent("Mulai besok");
+    expect(figureOf("Laju dalam hari")).toHaveTextContent("Mulai besok");
+    expect(figureOf("Mode jatah")).toHaveTextContent("Adaptif");
   });
 
   it("has the pace last, when the server sent one", async () => {
     await home(signedIn(dashboardOf({ state: "afloat", trajectory_variance: "-420000.0000" })));
     const pool = await screen.findByText("Remaining Daily Pool");
-    expect(figureLabels(pool)).toEqual(["Baseline", "Remaining Daily Pool", "Pace"]);
+    expect(figureLabels(pool)).toEqual([
+      "Allowance mode",
+      "Baseline",
+      "Remaining Daily Pool",
+      "Pace",
+    ]);
     expect(figureOf("Pace")).toHaveTextContent("Rp420,000 behind");
   });
 
@@ -183,6 +257,7 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
     );
     const pool = await screen.findByText("Remaining Daily Pool");
     expect(figureLabels(pool)).toEqual([
+      "Allowance mode",
       "Baseline",
       "Remaining Daily Pool",
       "Pace",
@@ -221,6 +296,21 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
     expect(within(face).getByText("Remaining Daily Pool")).toBeInTheDocument();
   });
 
+  it("comes back to the dial when Home is tapped again, whichever face was showing", async () => {
+    const user = userEvent.setup();
+    await home(signedIn(dashboardOf()));
+    const region = await hero();
+    const dot = (face: string) => region.getByRole("button", { name: face });
+    await user.click(dot(enGB.dashboard.faces.figures));
+    expect(dot(enGB.dashboard.faces.figures)).toHaveAttribute("aria-current");
+    const tabs = within(screen.getByRole("navigation", { name: enGB.shell.mainNav }));
+    await user.click(tabs.getByRole("link", { name: enGB.shell.tabs.home }));
+    const again = await hero();
+    expect(again.getByRole("button", { name: enGB.dashboard.faces.dial })).toHaveAttribute(
+      "aria-current",
+    );
+  });
+
   it("shows a negative pool as it is", async () => {
     await home(signedIn(dashboardOf({ remaining_daily_pool: "-1500.0000" })));
     await screen.findByText("Remaining Daily Pool");
@@ -256,6 +346,33 @@ describe("the dial's ring", () => {
     expect(region.getAllByText("49% spent").length).toBeGreaterThan(0);
     // once for the eye, curved on the ring, and once for a screen reader
     expect(region.getByText("17 days left, 49% spent")).toHaveClass("sr-only");
+  });
+
+  it("grows the ring's arrow from the top to Today as the dial opens, unless motion is reduced", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => frames.push(cb));
+    const media = window.matchMedia.bind(window);
+    const motion = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        query.includes("reduced-motion") ? { ...media(query), matches: false } : media(query),
+      );
+    try {
+      await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17)));
+      const region = await hero();
+      const arrow = () =>
+        region.getByRole("group", { name: enGB.dashboard.faces.dial }).querySelector("polygon")!;
+      expect(arrow().getAttribute("points")).toMatch(/^150,18 /);
+      act(() => {
+        for (const cb of frames.splice(0)) cb(performance.now() + 60_000);
+      });
+      expect(arrow().getAttribute("points")).not.toMatch(/^150,18 /);
+    } finally {
+      raf.mockRestore();
+      motion.mockRestore();
+    }
   });
 
   it("says one day in the singular, and a share past the whole as it is", async () => {
@@ -431,7 +548,7 @@ describe("the State (D2): the name and nothing else", () => {
   it("reads Afloat on day one with no pace sentence, because nothing has settled", async () => {
     await home(signedIn(dashboardOf({ state: "afloat" })));
     expect(await screen.findByText("Afloat", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.queryByText(/pace/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ahead|behind|on pace/i)).not.toBeInTheDocument();
   });
 
   it("is the name in the sea, uncoloured by verdict, with no sentence and no live region", async () => {
@@ -510,7 +627,7 @@ describe("the pace (D3, R8), the figures face's last row", () => {
   it("is absent with the State alone when the server sent no variance", async () => {
     await home(signedIn(dashboardOf({ state: "drifting" })));
     expect(await screen.findByText("Drifting", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.queryByText(/pace/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ahead|behind|on pace/i)).not.toBeInTheDocument();
   });
 
   it("is absent when the variance is not a plain decimal, not a guess", async () => {
@@ -593,7 +710,7 @@ describe("what Home does not show yet", () => {
       /Afloat$/,
       /Drifting/,
       /Taking on water/,
-      /pace/i,
+      /ahead|behind|on pace/i,
       /overspent/i,
       /should/i,
     ]) {

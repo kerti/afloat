@@ -17,6 +17,7 @@ import { BodyText, EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
 import { compareMoney, formatAllowance, formatMoney, formatPercent, percentOf } from "@/lib/money";
 import { paceDaysOf, paceOf } from "@/lib/pace";
+import { useRetapCount } from "@/lib/retap";
 import { routes } from "@/lib/routes";
 
 // What silent founding hands Home through router state (R2): the name of the
@@ -35,12 +36,16 @@ function foundedPocket(state: unknown): string | null {
 // is `allowance_mode`, never a comparison of the amounts (R10). The hero's
 // faces are the dial (the State as its boat), the figures (the pace a row) and
 // the chart (D5: the server's points, with the pace sentence as its name), in
-// a loop (ruled 29 Nov 2026); then Commitments (R16,
-// per Budget Period), then By Category and By Pocket (R15); each is there
+// a loop (ruled 29 Nov 2026); then Daily spending (R15), Commitments (R16, per
+// Budget Period) and Pockets, daily spending first as what a Household looks
+// for first (ruled 1 Dec 2026); each is there
 // exactly when the server sent it. The Shell around it carries the app name.
 export function HomePage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
   const dashboard = useDashboard();
+  // Home tapped again replays the hero as Home opening plays it: the dial,
+  // its ring and the sea (ruled 1 Dec 2026), the sign a refetch is under way.
+  const replay = useRetapCount(routes.home);
   const location = useLocation();
   const navigate = useNavigate();
   // Taken from the history entry once, then the entry is cleared: leaving Home,
@@ -90,6 +95,7 @@ export function HomePage({ me }: { me: Me }) {
         </>
       ) : (
         <Figures
+          key={replay}
           currency={dashboard.data.currency}
           locale={i18n.language}
           mode={me.household.allowance_mode}
@@ -155,6 +161,13 @@ function Figures({
       ? t("dashboard.pace.on")
       : t(`dashboard.pace.${days.direction}ByDays`, { days: days.days })
     : undefined;
+  // A baseline with no variance is a Period's first day, nothing settled yet:
+  // the pace rows hold their place and say when they fill. Fully committed
+  // has no baseline and never a pace, so its rows stay away.
+  const firstDay =
+    trajectory.baseline_daily_budget !== undefined &&
+    trajectory.trajectory_variance === undefined &&
+    trajectory.buffer_days === undefined;
   const of =
     compareMoney(trajectory.todays_allowance, "0") === 1
       ? t("dashboard.heroOf", {
@@ -178,6 +191,9 @@ function Figures({
             label: t("dashboard.faces.figures"),
             content: (
               <ListCard>
+                <FigureRow label={t("fields.allowanceMode")}>
+                  {t(`settings.household.allowanceModes.${mode}`)}
+                </FigureRow>
                 {baseline !== undefined && (
                   <FigureRow label={t("dashboard.baseline")}>
                     {formatAllowance(baseline, currency, locale)}
@@ -191,6 +207,16 @@ function Figures({
                 )}
                 {daysFigure !== undefined && (
                   <FigureRow label={t("dashboard.pace.daysLabel")}>{daysFigure}</FigureRow>
+                )}
+                {firstDay && (
+                  <>
+                    <FigureRow label={t("dashboard.pace.label")} muted>
+                      {t("dashboard.pace.startsTomorrow")}
+                    </FigureRow>
+                    <FigureRow label={t("dashboard.pace.daysLabel")} muted>
+                      {t("dashboard.pace.startsTomorrow")}
+                    </FigureRow>
+                  </>
                 )}
               </ListCard>
             ),
@@ -212,6 +238,18 @@ function Figures({
             : []),
         ]}
       />
+      <Section id="daily-spending" title={t("dashboard.dailySpending")}>
+        <Rows empty={categories === undefined}>
+          {categories?.map((c) => (
+            <CategoryRow
+              key={c.category_id ?? "uncategorised"}
+              figure={c}
+              currency={currency}
+              locale={locale}
+            />
+          ))}
+        </Rows>
+      </Section>
       <Section id="commitments" title={t("dashboard.commitments.title")}>
         {commitments === undefined ? (
           <EmptyState>{t("dashboard.commitments.empty")}</EmptyState>
@@ -238,19 +276,7 @@ function Figures({
           </ListCard>
         )}
       </Section>
-      <Section id="by-category" title={t("dashboard.byCategory")}>
-        <Rows empty={categories === undefined}>
-          {categories?.map((c) => (
-            <CategoryRow
-              key={c.category_id ?? "uncategorised"}
-              figure={c}
-              currency={currency}
-              locale={locale}
-            />
-          ))}
-        </Rows>
-      </Section>
-      <Section id="by-pocket" title={t("dashboard.byPocket")}>
+      <Section id="pockets" title={t("dashboard.pockets")}>
         <Rows empty={pockets === undefined}>
           {pockets?.map((p) => (
             <PocketRow key={p.pocket_id} figure={p} currency={currency} locale={locale} />

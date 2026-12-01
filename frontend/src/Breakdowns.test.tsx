@@ -6,7 +6,7 @@ import { renderApp } from "@/test/render";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
 
-// Home's By Category and By Pocket (#155 PR 7, D7): the server's two lists,
+// Home's Daily spending and Pockets (#155 PR 7, D7): the server's two lists,
 // shown in the order they came, as spent or, where there is an allocation,
 // "spent / allocation (pct)" over a share bar (ruled 28 Nov 2026).
 
@@ -60,7 +60,7 @@ async function home(dashboard: Dashboard, locale: "en-GB" | "id-ID" = "en-GB") {
   const view = renderApp("/");
   await screen.findByRole("heading", { name: locale === "id-ID" ? "Beranda" : "Home" });
   await screen.findByRole("region", {
-    name: locale === "id-ID" ? idID.dashboard.byCategory : enGB.dashboard.byCategory,
+    name: locale === "id-ID" ? idID.dashboard.dailySpending : enGB.dashboard.dailySpending,
   });
   return view;
 }
@@ -68,11 +68,11 @@ async function home(dashboard: Dashboard, locale: "en-GB" | "id-ID" = "en-GB") {
 const section = (name: string) => within(screen.getByRole("region", { name }));
 const rowsOf = (name: string) => section(name).queryAllByRole("listitem");
 
-describe("By Category", () => {
-  it("is a section titled By Category after the State, with one row per figure, in the order sent", async () => {
+describe("Daily spending", () => {
+  it("is a section titled Daily spending after the State, with one row per figure, in the order sent", async () => {
     await home(dashboardOf({ categories: [uncategorised, food, snacks] }));
-    expect(screen.getByRole("heading", { level: 2, name: "By Category" })).toBeInTheDocument();
-    const rows = rowsOf("By Category");
+    expect(screen.getByRole("heading", { level: 2, name: "Daily spending" })).toBeInTheDocument();
+    const rows = rowsOf("Daily spending");
     expect(rows).toHaveLength(3);
     expect(rows[0]).toHaveTextContent("Uncategorised");
     expect(rows[1]).toHaveTextContent("Food");
@@ -80,22 +80,22 @@ describe("By Category", () => {
     // After the supporting figures, the last thing on Home for now.
     const main = document.querySelector("main")!.textContent!;
     expect(main.indexOf("Remaining Daily Pool")).toBeGreaterThanOrEqual(0);
-    expect(main.indexOf("Remaining Daily Pool")).toBeLessThan(main.indexOf("By Category"));
-    expect(main.indexOf("By Category")).toBeLessThan(main.indexOf("By Pocket"));
+    expect(main.indexOf("Remaining Daily Pool")).toBeLessThan(main.indexOf("Daily spending"));
+    expect(main.indexOf("Daily spending")).toBeLessThan(main.indexOf("Pockets"));
   });
 
   it("keeps the server's order, whatever the figures are", async () => {
     await home(
       dashboardOf({ categories: [snacks, food] }), // the larger is second: not re-sorted here
     );
-    const rows = rowsOf("By Category");
+    const rows = rowsOf("Daily spending");
     expect(rows[0]).toHaveTextContent("Snacks");
     expect(rows[1]).toHaveTextContent("Food");
   });
 
   it("shows spent / allocation (percent) where there is an allocation, and spent alone where not", async () => {
     await home(dashboardOf({ categories: [food, snacks] }));
-    const [foodRow, snacksRow] = rowsOf("By Category");
+    const [foodRow, snacksRow] = rowsOf("Daily spending");
     const figure = within(foodRow!).getByText("Rp40,000 / Rp1,500,000 (2%)");
     expect(figure.className).toContain("tabular-nums");
     expect(figure).not.toHaveTextContent("Food");
@@ -115,14 +115,14 @@ describe("By Category", () => {
         pockets: [wallet],
       }),
     );
-    const [foodRow, snacksRow, uncatRow, zeroRow] = rowsOf("By Category");
+    const [foodRow, snacksRow, uncatRow, zeroRow] = rowsOf("Daily spending");
     expect(parseFloat(within(foodRow!).getByTestId("share-bar-fill").style.width)).toBeCloseTo(
       (40000 / 1500000 / 1.25) * 100,
     );
     for (const row of [snacksRow, uncatRow, zeroRow]) {
       expect(within(row!).queryByTestId("share-bar")).not.toBeInTheDocument();
     }
-    expect(section("By Pocket").queryByTestId("share-bar")).not.toBeInTheDocument();
+    expect(section("Pockets").queryByTestId("share-bar")).not.toBeInTheDocument();
   });
 
   it("shows an allocation of zero as an allocation, and a refund net as negative", async () => {
@@ -131,7 +131,7 @@ describe("By Category", () => {
         categories: [{ ...food, spent: "-5000.0000", allocation: "0.0000" }],
       }),
     );
-    const [row] = rowsOf("By Category");
+    const [row] = rowsOf("Daily spending");
     expect(within(row!).getByText("-Rp5,000 / Rp0")).toBeInTheDocument();
   });
 
@@ -141,13 +141,13 @@ describe("By Category", () => {
         categories: [{ ...food, spent: "9999999.5000", allocation: "1500000.4999" }],
       }),
     );
-    const [row] = rowsOf("By Category");
+    const [row] = rowsOf("Daily spending");
     expect(within(row!).getByText("Rp10,000,000 / Rp1,500,000 (666%)")).toBeInTheDocument();
   });
 
   it("wears an inactive Category as a muted title and the Inactive badge, as every list row does", async () => {
     await home(dashboardOf({ categories: [food, snacks] }));
-    const [foodRow, snacksRow] = rowsOf("By Category");
+    const [foodRow, snacksRow] = rowsOf("Daily spending");
     const title = within(snacksRow!).getByText("Snacks");
     expect(title.className).toContain("text-muted-foreground");
     expect(within(snacksRow!).getByText("Inactive")).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe("By Category", () => {
 
   it("shows spending with no Category as Uncategorised, in the muted title of an Expense row, never as a link", async () => {
     await home(dashboardOf({ categories: [uncategorised] }));
-    const [row] = rowsOf("By Category");
+    const [row] = rowsOf("Daily spending");
     expect(row).toHaveTextContent("Uncategorised");
     expect(row).toHaveTextContent("Rp45,000");
     expect(within(row!).getByText("Uncategorised").className).toContain("text-muted-foreground");
@@ -169,18 +169,18 @@ describe("By Category", () => {
   it("says what will appear when the server sent no row", async () => {
     await home(dashboardOf({ pockets: [wallet] }));
     expect(
-      section("By Category").getByText("Nothing recorded yet this Period."),
+      section("Daily spending").getByText("Nothing recorded yet this Period."),
     ).toBeInTheDocument();
-    expect(rowsOf("By Category")).toHaveLength(0);
-    expect(rowsOf("By Pocket")).toHaveLength(1);
+    expect(rowsOf("Daily spending")).toHaveLength(0);
+    expect(rowsOf("Pockets")).toHaveLength(1);
   });
 });
 
-describe("By Pocket", () => {
-  it("is a section titled By Pocket with one row per figure, in the order sent", async () => {
+describe("Pockets", () => {
+  it("is a section titled Pockets with one row per figure, in the order sent", async () => {
     await home(dashboardOf({ pockets: [wallet, oldCard] }));
-    expect(screen.getByRole("heading", { level: 2, name: "By Pocket" })).toBeInTheDocument();
-    const rows = rowsOf("By Pocket");
+    expect(screen.getByRole("heading", { level: 2, name: "Pockets" })).toBeInTheDocument();
+    const rows = rowsOf("Pockets");
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Wallet");
     expect(rows[0]).toHaveTextContent("Rp3,107,000");
@@ -189,12 +189,12 @@ describe("By Pocket", () => {
 
   it("has no detail line: a Pocket has no allocation", async () => {
     await home(dashboardOf({ pockets: [wallet] }));
-    expect(section("By Pocket").queryByText(/\//)).not.toBeInTheDocument();
+    expect(section("Pockets").queryByText(/\//)).not.toBeInTheDocument();
   });
 
   it("wears an inactive Pocket as a muted title and the Inactive badge", async () => {
     await home(dashboardOf({ pockets: [wallet, oldCard] }));
-    const [walletRow, cardRow] = rowsOf("By Pocket");
+    const [walletRow, cardRow] = rowsOf("Pockets");
     expect(within(cardRow!).getByText("Old card").className).toContain("text-muted-foreground");
     expect(within(cardRow!).getByText("Inactive")).toBeInTheDocument();
     expect(within(walletRow!).queryByText("Inactive")).not.toBeInTheDocument();
@@ -202,7 +202,7 @@ describe("By Pocket", () => {
 
   it("says what will appear when the server sent no row", async () => {
     await home(dashboardOf({ categories: [food] }));
-    expect(section("By Pocket").getByText("Nothing recorded yet this Period.")).toBeInTheDocument();
+    expect(section("Pockets").getByText("Nothing recorded yet this Period.")).toBeInTheDocument();
   });
 });
 
@@ -210,8 +210,8 @@ describe("both sections", () => {
   it("say so, each in its own place, on a Period with no spending at all", async () => {
     await home(dashboardOf());
     expect(screen.getAllByText("Nothing recorded yet this Period.")).toHaveLength(2);
-    expect(screen.getByRole("heading", { name: "By Category" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "By Pocket" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Daily spending" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pockets" })).toBeInTheDocument();
   });
 
   it("are not on Home while there is no Monthly Budget: the server sent nothing, and Home asks for one", async () => {
@@ -223,8 +223,8 @@ describe("both sections", () => {
     server.use(...defaultHandlers(state));
     renderApp("/");
     await screen.findByText(enGB.dashboard.noBudget);
-    expect(screen.queryByText("By Category")).not.toBeInTheDocument();
-    expect(screen.queryByText("By Pocket")).not.toBeInTheDocument();
+    expect(screen.queryByText("Daily spending")).not.toBeInTheDocument();
+    expect(screen.queryByText("Pockets")).not.toBeInTheDocument();
   });
 
   it("derive nothing but the percent: no meter or difference, colour only past 100% of a bar, and no word of fault", async () => {
@@ -275,10 +275,10 @@ describe("in Indonesian", () => {
       dashboardOf({ categories: [food, uncategorised, snacks], pockets: [wallet, oldCard] }),
       "id-ID",
     );
-    expect(screen.getByRole("heading", { name: "Per kategori" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Per kantong" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pengeluaran harian" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Kantong" })).toBeInTheDocument();
     const rows = within(
-      screen.getByRole("region", { name: idID.dashboard.byCategory }),
+      screen.getByRole("region", { name: idID.dashboard.dailySpending }),
     ).getAllByRole("listitem");
     expect(within(rows[0]!).getByText("Rp40.000 / Rp1.500.000 (2%)")).toBeInTheDocument();
     expect(rows[1]).toHaveTextContent("Tanpa kategori");

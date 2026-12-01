@@ -85,7 +85,7 @@ describe("Commitments", () => {
     expect(rows[3]).toHaveTextContent("Tax");
   });
 
-  it("goes after the hero and before By Category, in the order a person asks the questions", async () => {
+  it("goes after Daily spending and before Pockets, daily spending being what a person looks for first", async () => {
     await home(
       dashboardOf({
         commitments: commitmentsOf([rent]),
@@ -97,7 +97,7 @@ describe("Commitments", () => {
       .getAllByRole("region")
       .map((r) => r.querySelector("h2")?.textContent)
       .filter((name) => name !== undefined);
-    expect(regions).toEqual(["Commitments", "By Category", "By Pocket"]);
+    expect(regions).toEqual(["Daily spending", "Commitments", "Pockets"]);
   });
 
   it("reads paid / set aside (percent), on one line beside the name", async () => {

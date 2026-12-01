@@ -7,7 +7,7 @@
   "fields": {
     "reportingCurrency": "Mata uang pelaporan",
     "periodStartDay": "Periode anggaran dimulai pada tanggal",
-    "allowanceMode": "Jatah harian",
+    "allowanceMode": "Mode jatah",
     "email": "Email",
     "password": "Kata sandi",
     "userDisplayName": "Nama Anda (opsional)",
@@ -87,7 +87,8 @@
       "behindBy": "{{amount}} di belakang",
       "daysLabel": "Laju dalam hari",
       "aheadByDays": "{{days}} hari di depan",
-      "behindByDays": "{{days}} hari di belakang"
+      "behindByDays": "{{days}} hari di belakang",
+      "startsTomorrow": "Mulai besok"
     },
     "chart": {
       "title": "Periode anggaran ini",
@@ -103,8 +104,8 @@
       "empty": "Komitmen Anda akan tampil di sini.",
       "total": "Total"
     },
-    "byCategory": "Per kategori",
-    "byPocket": "Per kantong",
+    "dailySpending": "Pengeluaran harian",
+    "pockets": "Kantong",
     "share": "{{spent}} / {{allocation}} ({{percent}})",
     "shareNoPercent": "{{spent}} / {{allocation}}",
     "breakdownEmpty": "Belum ada yang tercatat di periode anggaran ini.",

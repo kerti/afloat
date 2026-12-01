@@ -19,6 +19,13 @@ type Querier interface {
 	// Whether the Period has been materialised. A request that finds it writes
 	// nothing, so only the first request after a boundary pays for the copy.
 	BudgetExists(ctx context.Context, arg BudgetExistsParams) (bool, error)
+	// The Periods that hold a Monthly Budget, oldest first (#172, B-view): what
+	// makes a Period selectable and what marks a gap. "Has a Budget" is a
+	// monthly_budgets row and nothing else: the budgets marker exists for a
+	// Household's first read, which carries nothing, and an allocation without a
+	// Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
+	// like every statement here, so another Household's Periods are never listed.
+	BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) ([]string, error)
 	// Does any Expense, live or deleted, reference the Category? CATEGORY_IN_USE.
 	// Served by (household_id, category_id) WHERE category_id IS NOT NULL.
 	CategoryHasExpenses(ctx context.Context, arg CategoryHasExpensesParams) (bool, error)
@@ -364,7 +371,7 @@ type Querier interface {
 	OtherActivePocketExists(ctx context.Context, arg OtherActivePocketExistsParams) (bool, error)
 	// The dashboard's reads (#155). Tenant-scoped in SQL, as every statement is:
 	// household_id from the authenticated User, never anything the request
-	// supplied (BOOTSTRAP.md §4). Both run inside the dashboard's one snapshot.
+	// supplied (BOOTSTRAP.md §4). Every one runs inside the dashboard's one snapshot.
 	// The Period's spend, one statement (#155 T2.4): every live Expense whose
 	// occurred_on is in the window, grouped by Period Day, Category and Pocket, so
 	// Go can fold one result into every figure that reads Expenses and they cannot

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 import type { CommitmentFigure, Dashboard } from "@/api/client";
-import { alice, defaultHandlers, server, type State } from "@/test/server";
+import { alice, currentPeriod, defaultHandlers, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
@@ -44,6 +44,7 @@ const commitmentsOf = (items: CommitmentFigure[]): NonNullable<Dashboard["commit
 
 const dashboardOf = (over: Partial<Dashboard> = {}): Dashboard => ({
   currency: "IDR",
+  ...currentPeriod(),
   trajectory: {
     left_to_spend_today: "203448.2758",
     todays_allowance: "203448.2758",
@@ -211,7 +212,11 @@ describe("Commitments", () => {
   });
 
   it("is not on Home while there is no Monthly Budget: the server sent nothing, and Home asks for one", async () => {
-    const state: State = { signedIn: true, me: alice, dashboard: { currency: "IDR" } };
+    const state: State = {
+      signedIn: true,
+      me: alice,
+      dashboard: { currency: "IDR", ...currentPeriod(false) },
+    };
     server.use(...defaultHandlers(state));
     renderApp("/");
     await screen.findByText(enGB.dashboard.noBudget);

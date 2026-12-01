@@ -22,7 +22,7 @@ import {
   useUpdatePocket,
 } from "@/api/queries";
 import type { Dashboard } from "@/api/client";
-import { alice, defaultHandlers, server, type State } from "@/test/server";
+import { alice, currentPeriod, defaultHandlers, server, type State } from "@/test/server";
 
 // The dashboard's data layer (#155 R5): one read, never patched by hand, and
 // invalidated by every write that can move a figure. The screen is PR 5; these
@@ -30,6 +30,7 @@ import { alice, defaultHandlers, server, type State } from "@/test/server";
 
 const trajectory: Dashboard = {
   currency: "IDR",
+  ...currentPeriod(),
   trajectory: {
     left_to_spend_today: "176470.5882",
     todays_allowance: "176470.5882",
@@ -78,10 +79,10 @@ describe("useDashboard", () => {
     expect(result.current.dashboard.data).toEqual(trajectory);
   });
 
-  it("answers the currency alone while there is no Monthly Budget, with no trajectory", async () => {
+  it("answers the currency and the Period while there is no Monthly Budget, with no trajectory", async () => {
     const { result } = mount(() => null, signedIn());
     await waitFor(() => expect(result.current.dashboard.isSuccess).toBe(true));
-    expect(result.current.dashboard.data).toEqual({ currency: "IDR" });
+    expect(result.current.dashboard.data).toEqual({ currency: "IDR", ...currentPeriod(false) });
     expect(result.current.dashboard.data).not.toHaveProperty("trajectory");
   });
 
@@ -94,6 +95,7 @@ describe("useDashboard", () => {
     // state the test can stand in.
     const fresh: Dashboard = {
       currency: "IDR",
+      ...currentPeriod(),
       trajectory: { ...trajectory.trajectory!, left_to_spend_today: "90000.0000" },
     };
     let release!: () => void;

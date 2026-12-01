@@ -451,7 +451,8 @@ type ChangePasswordRequest struct {
 // (PRD D5), drawn from these points alone: the client derives no figure
 // and compares no date. Present once the Household has a Monthly Budget,
 // absent before, never `null`; every `Money` is in the answer's
-// `currency`.
+// `currency`. For a past Period it is that Period's whole line: every
+// point has an `actual` and none is `in_progress`.
 type Chart struct {
 	// Points One point for every day of the Budget Period, first to last, in
 	// date order: the Period's length is the array's. Never empty.
@@ -693,12 +694,13 @@ type CreatePocketRequest struct {
 	PocketDisplayName string             `json:"pocket_display_name"`
 }
 
-// Dashboard What the Household's Budget and Expenses add up to for the Budget Period
-// it is in now, every figure computed on the server (PRD N5a). The client
-// formats a figure with `currency` and derives none.
+// Dashboard What the Household's Budget and Expenses add up to for one Budget Period
+// (the one it is in now unless `GET /dashboard` named another), every
+// figure computed on the server (PRD N5a). The client formats a figure
+// with `currency` and derives none.
 //
-// `currency` is the one required property. Every other is optional,
-// omitted when it has nothing to say and never `null`.
+// `currency`, `period` and `periods` are required. Every other property is
+// optional, omitted when it has nothing to say and never `null`.
 type Dashboard struct {
 	// Categories The Daily Categories' share of the Period's spending (PRD D7): one
 	// row for each live Daily Category, active or inactive, that has
@@ -717,7 +719,8 @@ type Dashboard struct {
 	// (PRD D5), drawn from these points alone: the client derives no figure
 	// and compares no date. Present once the Household has a Monthly Budget,
 	// absent before, never `null`; every `Money` is in the answer's
-	// `currency`.
+	// `currency`. For a past Period it is that Period's whole line: every
+	// point has an `actual` and none is `in_progress`.
 	Chart *Chart `json:"chart,omitempty"`
 
 	// Commitments The Household's Commitments read per Budget Period (PRD D6, #155 R16):
@@ -741,6 +744,48 @@ type Dashboard struct {
 	// Example: IDR
 	Currency string `json:"currency"`
 
+	// Outcome How a **past Period** came out (CONTEXT.md §Past Periods), present only
+	// for a past Period that holds a Monthly Budget, in place of `trajectory`.
+	// A past Period has no Today: every one of its days is settled
+	// (`e = D`), so the Trajectory Variance is the Daily Pool less all that
+	// was spent, `V = P - S`, the State is read from it at once with no
+	// warm-up, and nothing is "left to spend". The figures are those of the
+	// Budget as it stands for that Period (the latest, CONTEXT.md
+	// §Mid-period Budget changes) over the Expenses dated in it. Every `Money`
+	// is in the answer's `currency`, exact at four decimals, and a negative
+	// one is information and is never clamped.
+	//
+	// - `daily_pool`: P, the Period's Daily Pool.
+	// - `settled_spend`: S, the daily bucket's spending over the whole
+	//   Period, the number the ring's "spent" is made of. Signed (a refund
+	//   subtracts). Both are sent so the ring and a later comparison between
+	//   Periods need no second read.
+	// - `baseline_daily_budget`, `trajectory_variance`, `buffer_days` and
+	//   `state`: as on `Trajectory`, and **all four omitted together while the
+	//   Daily Pool is at or below zero** (the Period was fully committed: no
+	//   baseline, so no pace to read). Unlike `Trajectory`, the variance and
+	//   Buffer Days are present on every Period, there being no first day with
+	//   nothing settled.
+	Outcome *PeriodOutcome `json:"outcome,omitempty"`
+
+	// Period One Budget Period as the dashboard names it (CONTEXT.md §Budget Period):
+	// its label and its window, both ends inclusive. The window is derived on
+	// the server from the Household's **current** `period_start_day`, so a
+	// change of that setting re-cuts every Period's dates, past ones included,
+	// and both dates are always sent. `year_month` is what `GET /dashboard`
+	// takes as `period`.
+	Period DashboardPeriod `json:"period"`
+
+	// Periods Every Budget Period that can be named as `GET /dashboard`'s
+	// `period`, **oldest first**, from the Household's first Period with a
+	// Monthly Budget to the current Period, gaps included (a Period with no
+	// Monthly Budget is in it, with `has_budget: false`). Always present and
+	// never empty: the current Period is the last entry. A Household with
+	// no Monthly Budget at all lists only the current Period. The list,
+	// and every window in it, is the server's: the client works out no
+	// Period.
+	Periods []DashboardPeriod `json:"periods"`
+
 	// Pockets Where the Period's spending went (PRD D7): one row for each Pocket,
 	// active or inactive, with spending counted, over the Expenses of
 	// both buckets (a Pocket is where money went, whatever it was for).
@@ -753,9 +798,10 @@ type Dashboard struct {
 	// §Trajectory), computed on the server from the Budget in force (the Monthly
 	// Budget's and the Commitments' allocations as they stand) and
 	// the Expenses dated in the Period. Present once the Household has a Monthly
-	// Budget, absent before, never `null`. Every `Money` is in the answer's
-	// `currency` and is exact at four decimals; a negative one is information
-	// and is never clamped.
+	// Budget, absent before, never `null`. **Only the current Period has one**:
+	// a past Period has no Today, and `outcome` is what it answers. Every
+	// `Money` is in the answer's `currency` and is exact at four decimals; a
+	// negative one is information and is never clamped.
 	//
 	// - `left_to_spend_today`: Today's Allowance less what is already spent
 	//   today (PRD D1). Negative once more is spent than the allowance.
@@ -797,6 +843,36 @@ type Dashboard struct {
 	// uncategorised Expense is Daily. Nothing here says what the Household
 	// should do, and no figure is better or worse than another.
 	Trajectory *Trajectory `json:"trajectory,omitempty"`
+}
+
+// DashboardPeriod One Budget Period as the dashboard names it (CONTEXT.md §Budget Period):
+// its label and its window, both ends inclusive. The window is derived on
+// the server from the Household's **current** `period_start_day`, so a
+// change of that setting re-cuts every Period's dates, past ones included,
+// and both dates are always sent. `year_month` is what `GET /dashboard`
+// takes as `period`.
+type DashboardPeriod struct {
+	// EndsOn Example: 2026-11-30
+	EndsOn openapi_types.Date `json:"ends_on"`
+
+	// HasBudget `true` when the Period holds a Monthly Budget. `false` is a gap
+	// (nothing was ever set for it, and no read brings it into being), or,
+	// for the current Period, a Household that has set none yet. An
+	// allocation without a Monthly Budget does not make a Budget.
+	HasBudget bool `json:"has_budget"`
+
+	// IsCurrent `true` for the Period that contains the caller's Today: the last
+	// entry of `periods`. Every other Period is a **past Period**.
+	IsCurrent bool `json:"is_current"`
+
+	// StartsOn Example: 2026-11-01
+	StartsOn openapi_types.Date `json:"starts_on"`
+
+	// YearMonth The `YYYY-MM` of the calendar month in which the Period starts.
+	//
+	//
+	// Example: 2026-11
+	YearMonth string `json:"year_month"`
 }
 
 // Error The one error envelope the API emits (PRD N7), identical in shape
@@ -1165,6 +1241,87 @@ type OnboardingOptions struct {
 // wire; no control sets it until a second member exists.
 type Ownership string
 
+// PeriodOutcome How a **past Period** came out (CONTEXT.md §Past Periods), present only
+// for a past Period that holds a Monthly Budget, in place of `trajectory`.
+// A past Period has no Today: every one of its days is settled
+// (`e = D`), so the Trajectory Variance is the Daily Pool less all that
+// was spent, `V = P - S`, the State is read from it at once with no
+// warm-up, and nothing is "left to spend". The figures are those of the
+// Budget as it stands for that Period (the latest, CONTEXT.md
+// §Mid-period Budget changes) over the Expenses dated in it. Every `Money`
+// is in the answer's `currency`, exact at four decimals, and a negative
+// one is information and is never clamped.
+//
+//   - `daily_pool`: P, the Period's Daily Pool.
+//   - `settled_spend`: S, the daily bucket's spending over the whole
+//     Period, the number the ring's "spent" is made of. Signed (a refund
+//     subtracts). Both are sent so the ring and a later comparison between
+//     Periods need no second read.
+//   - `baseline_daily_budget`, `trajectory_variance`, `buffer_days` and
+//     `state`: as on `Trajectory`, and **all four omitted together while the
+//     Daily Pool is at or below zero** (the Period was fully committed: no
+//     baseline, so no pace to read). Unlike `Trajectory`, the variance and
+//     Buffer Days are present on every Period, there being no first day with
+//     nothing settled.
+type PeriodOutcome struct {
+	// BaselineDailyBudget A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	BaselineDailyBudget *Money `json:"baseline_daily_budget,omitempty"`
+
+	// BufferDays Days, not money: `trajectory_variance` divided by the baseline's
+	// exact value, signed, at exactly four decimal places and rounded
+	// half-up (CONTEXT.md R2). A string for exactness, never a JSON number.
+	//
+	//
+	// Example: -1.5000
+	BufferDays *string `json:"buffer_days,omitempty"`
+
+	// DailyPool A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	DailyPool Money `json:"daily_pool"`
+
+	// SettledSpend A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	SettledSpend Money `json:"settled_spend"`
+
+	// State The reading of the trajectory (CONTEXT.md §State; PRD D2): `afloat`,
+	// `drifting` or `taking_on_water`. A reading and never a verdict: no
+	// figure and no person is scored by it.
+	State *TrajectoryState `json:"state,omitempty"`
+
+	// TrajectoryVariance A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	TrajectoryVariance *Money `json:"trajectory_variance,omitempty"`
+}
+
 // Pocket A practical container the Household spends from (PRD S10, CONTEXT.md):
 // a name, and no balance. A Pocket on the wire is never deleted, but it
 // may be inactive: kept for the history it labels, and not offered for
@@ -1228,9 +1385,10 @@ type SignedMoneyInput = string
 // §Trajectory), computed on the server from the Budget in force (the Monthly
 // Budget's and the Commitments' allocations as they stand) and
 // the Expenses dated in the Period. Present once the Household has a Monthly
-// Budget, absent before, never `null`. Every `Money` is in the answer's
-// `currency` and is exact at four decimals; a negative one is information
-// and is never clamped.
+// Budget, absent before, never `null`. **Only the current Period has one**:
+// a past Period has no Today, and `outcome` is what it answers. Every
+// `Money` is in the answer's `currency` and is exact at four decimals; a
+// negative one is information and is never clamped.
 //
 //   - `left_to_spend_today`: Today's Allowance less what is already spent
 //     today (PRD D1). Negative once more is spent than the allowance.
@@ -1545,6 +1703,21 @@ type TooManyRequests = Error
 // copy drift between the two.
 type Unauthorized = Error
 
+// GetDashboardParams defines parameters for GetDashboard.
+type GetDashboardParams struct {
+	// Period The Budget Period to read, as its label: the `YYYY-MM` of the
+	// calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+	// with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+	// Absent means the Period the caller is in now. Only a label that
+	// appears in the answer's `periods` can be named: one that is not
+	// shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+	// one in the future, or before the Household's first Period with a
+	// Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+	// (nothing is written). Naming the current Period is the same as
+	// leaving `period` out.
+	Period *string `form:"period,omitempty" json:"period,omitempty"`
+}
+
 // ListExpensesParams defines parameters for ListExpenses.
 type ListExpensesParams struct {
 	// Limit Page size, 1 to 100. Default 25.
@@ -1652,9 +1825,9 @@ type ServerInterface interface {
 	// RestoreCategory Restore a deleted Category.
 	// (POST /categories/{id}/restore)
 	RestoreCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
-	// GetDashboard The Household's dashboard for the current Budget Period.
+	// GetDashboard The Household's dashboard for one Budget Period, the current one unless another is named.
 	// (GET /dashboard)
-	GetDashboard(w http.ResponseWriter, r *http.Request)
+	GetDashboard(w http.ResponseWriter, r *http.Request, params GetDashboardParams)
 	// ListExpenses The caller's Household's live Expenses, newest first, or its Recycle Bin.
 	// (GET /expenses)
 	ListExpenses(w http.ResponseWriter, r *http.Request, params ListExpensesParams)
@@ -1790,9 +1963,9 @@ func (_ Unimplemented) RestoreCategory(w http.ResponseWriter, r *http.Request, i
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetDashboard The Household's dashboard for the current Budget Period.
+// GetDashboard The Household's dashboard for one Budget Period, the current one unless another is named.
 // (GET /dashboard)
-func (_ Unimplemented) GetDashboard(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) GetDashboard(w http.ResponseWriter, r *http.Request, params GetDashboardParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2128,8 +2301,27 @@ func (siw *ServerInterfaceWrapper) RestoreCategory(w http.ResponseWriter, r *htt
 // GetDashboard operation middleware
 func (siw *ServerInterfaceWrapper) GetDashboard(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetDashboardParams
+
+	// ------------- Optional query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetDashboard(w, r)
+		siw.Handler.GetDashboard(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3715,6 +3907,7 @@ func (response RestoreCategory500JSONResponse) VisitRestoreCategoryResponse(w ht
 }
 
 type GetDashboardRequestObject struct {
+	Params GetDashboardParams
 }
 
 type GetDashboardResponseObject interface {
@@ -3731,6 +3924,20 @@ func (response GetDashboard200JSONResponse) VisitGetDashboardResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDashboard400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetDashboard400JSONResponse) VisitGetDashboardResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -5058,7 +5265,7 @@ type StrictServerInterface interface {
 	// RestoreCategory Restore a deleted Category.
 	// (POST /categories/{id}/restore)
 	RestoreCategory(ctx context.Context, request RestoreCategoryRequestObject) (RestoreCategoryResponseObject, error)
-	// GetDashboard The Household's dashboard for the current Budget Period.
+	// GetDashboard The Household's dashboard for one Budget Period, the current one unless another is named.
 	// (GET /dashboard)
 	GetDashboard(ctx context.Context, request GetDashboardRequestObject) (GetDashboardResponseObject, error)
 	// ListExpenses The caller's Household's live Expenses, newest first, or its Recycle Bin.
@@ -5521,8 +5728,10 @@ func (sh *strictHandler) RestoreCategory(w http.ResponseWriter, r *http.Request,
 }
 
 // GetDashboard operation middleware
-func (sh *strictHandler) GetDashboard(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) GetDashboard(w http.ResponseWriter, r *http.Request, params GetDashboardParams) {
 	var request GetDashboardRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.GetDashboard(ctx, request.(GetDashboardRequestObject))

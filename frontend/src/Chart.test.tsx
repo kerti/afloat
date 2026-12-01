@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import type { ChartPoint, Dashboard } from "@/api/client";
-import { alice, defaultHandlers, server, type State } from "@/test/server";
+import { alice, currentPeriod, defaultHandlers, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
@@ -36,6 +36,7 @@ const dashboardOf = (
   variance: string | null = "420000.0000",
 ): Dashboard => ({
   currency: "IDR",
+  ...currentPeriod(),
   trajectory: {
     left_to_spend_today: "203448.2758",
     todays_allowance: "203448.2758",
@@ -128,7 +129,7 @@ describe("the chart card", () => {
   });
 
   it("is absent while there is no Monthly Budget", async () => {
-    await home(signedIn({ currency: "IDR" }));
+    await home(signedIn({ currency: "IDR", ...currentPeriod(false) }));
     await screen.findByText(enGB.dashboard.noBudget);
     expect(screen.queryByRole("img", { name: /./ })).not.toBeInTheDocument();
   });

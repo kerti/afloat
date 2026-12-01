@@ -492,7 +492,15 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   `day_starts_at`, `allowance_mode`) come from that same read. Every figure is keyed by that one
   Position, so a concurrent settings change yields an answer as of a moment earlier, never a mix; a setting
   the snapshot reads never enters the Period Day arithmetic. A
-  failure of either step is `500` and the next read retries. The Expenses are read by **one statement**
+  failure of either step is `500` and the next read retries. **The only read that writes is the current
+  Period's first read** (#172 ruling 9, clarified 1 Dec 2026): `GET /dashboard?period=` naming a **past
+  Period**, a gap included, never calls `EnsurePeriod`, so no GET or HEAD of one writes, and a label that
+  cannot be named (in the future, or before the Household's first Period with a Monthly Budget) is `VALIDATION
+  {period, invalid}`, decided before anything is ensured. A past Period is read by the same assembly with a
+  Position whose Today is the day after its last, so every day has settled; its windows, and the list of
+  selectable Periods, come from the one `period.Window` for the Household's current `period_start_day`
+  and the `monthly_budgets` rows (one statement, `household_id` in SQL). Nothing here is derived by the
+  client. The Expenses are read by **one statement**
   (`PeriodSpend`: live, `occurred_on` inside the Period's window, grouped by day, Category and Pocket), and
   Go folds that one result into every figure that reads them, so the figures cannot disagree about one
   Expense; `captured_at` is never read. **A property joins the wire in the PR that renders it** (#155 R5): the

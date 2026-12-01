@@ -66,6 +66,12 @@ Today**. On the last day of a Period, Days Remaining is 1, never 0.
 **Days Elapsed**: The count of Period Days strictly before Today, i.e. **settled** days. On day one
 of a Period, Days Elapsed is 0.
 
+**Current Period** and **past Period**: The current Period is the Budget Period that contains Today. A
+**past Period** is one whose last day is before Today. Neither is "closed", "finished" or a "month": a past
+Period's Budget and Expenses stay editable (#172), and it has no state of its own beyond what its figures
+read. A Period with no Monthly Budget is a **gap**. Past Periods can be read on Home (`GET /dashboard?period=`,
+CONTEXT §Past Periods); a future Period cannot be named (Q-18).
+
 ### Money and buckets
 
 **Monthly Budget**: The Household's total intended spend for a Budget Period. **Authoritative** — it
@@ -80,9 +86,11 @@ _Avoid_: Budget (as a noun for a category — the scratch drafts' term "Budget/c
 **Budget**: The Household's plan for one Budget Period: its Monthly Budget and its Category
 allocations. There is one per Period, stored as one Monthly Budget row and one row per allocation, and
 **an edit overwrites it**: an edit anywhere in the Period redraws every figure of the whole Period, the days
-before the edit included (see Mid-period Budget changes), and the Period keeps no account of its edits. A
-Period's Budget comes into being on the first read of that Period, carrying forward the nearest earlier
-Period's Budget as it stands, if one had a Budget. A Period's window (derived from
+before the edit included (see Mid-period Budget changes), and the Period keeps no account of its edits. The
+**current** Period's Budget comes into being on the first read of that Period, carrying forward the nearest
+earlier Period's Budget as it stands, if one had a Budget. **The only read that writes is the current
+Period's first read** (#172 ruling 9, as clarified on 1 Dec 2026): a read that names a past Period, a gap
+included, never brings it into being, so a Period nobody set a Budget for stays a gap. A Period's window (derived from
 `period_start_day`) and the rows stored for it are separate things: changing `period_start_day`
 re-cuts the window and moves which label Today falls in, and rewrites no row.
 
@@ -394,7 +402,7 @@ Buffer Days < −3                      → taking_on_water
 
 Buffer Days here is `V ÷ B`, and State is decided from `V` against `threshold × B`. A Household that
 changed its Budget mid-Period is read against the Budget it has now, over the whole Period. While fully
-committed there is no State.
+committed there is no State. A past Period is read the same way with no warm-up (§Past Periods).
 
 With no future-dated Expense, `Buffer Days < 0` is exactly equivalent to *"projected end-of-period
 spend, at the average pace so far, exceeds the Daily Pool"* — the two candidate signals are the same
@@ -479,6 +487,51 @@ Period is not planned.
 line (the baseline is zero, `P ≤ 0`), the second about money (`P' − S_settled ≤ 0`). In the first there is no
 State, baseline or variance and nothing says the plan is used up; in the second the allowance reads zero or
 negative and the State is computed as usual.
+
+### Past Periods
+
+A **past Period** (§Time) is read with **every day settled** (#172 rulings 6 and 7): `e = D`, there is no Today
+inside it, so `S_today = S_future = 0` and `r = 0`, and nothing is "left to spend". The Daily Pool `P` is the
+Period's own Budget as it stands (§Mid-period Budget changes), and `S` is the daily bucket's spend over all `D`
+days (a Commitment's Expense in no part of it, an uncategorised one in it, a refund subtracting), from
+`occurred_on` alone.
+
+```
+B = max(P / D, 0)       floored at 4dp (R1)
+T(D) = P                the straight line ends on the pool (P > 0)
+V = T(D) − S = P − S    half-up at 4dp (R2), from the exact values
+Buffer Days = V ÷ B     half-up at 4dp (R2)
+State                   as §State thresholds, on the exact V against threshold × B, with NO warm-up
+```
+
+The warm-up pins a State while a trend is too short to read; a Period that is over has no such excuse. While
+`P ≤ 0` there is no baseline, State, variance or Buffer Days, as for the current Period (fully committed),
+and the pool and the spend are still stated. The pace is the Period's whole outcome, never a verdict: no
+figure of a past Period scores or ranks it, and none is compared with another Period's.
+
+Worked, D = 30 and `P` = 6.000.000, so `B` = 200.000: `S` = 6.200.000 reads `V` = −200.000, **−1.0 days, afloat**
+(`V ≥ −B`, the boundary is afloat); one unit more (6.200.000,0001) reads **drifting**; 6.600.000 is `V = −3B`,
+still **drifting**; one unit more is **taking on water**. A 4.500.000 spend reads +1.500.000, **7.5 days, afloat**.
+`contract/testdata/trajectory.json`'s `settled` rows pin these, and the dashboard fixture pins whole Periods.
+
+Everything else on a past Period's screen is the current Period's, for that Period:
+
+- **The ring's "spent" keeps the live basis** (ruling 7): the daily bucket's spend over the Daily Pool, for the
+  Period on screen. `outcome.settled_spend` and `outcome.daily_pool` are those two figures.
+- **The chart** is the whole Period: the target `T(j) = j × P / D` and the cumulative actual, which has a value
+  on every day (no point is "in progress").
+- **Categories and Pockets** list that Period's Expenses against that Period's allocations.
+- **Commitments** list only the Commitment Categories that hold an allocation **in that Period** (ruling 12): a
+  Commitment made later, or never allocated in it, is no Commitment of it, and an Expense dated in it is
+  still in the Pockets. Its `paid` is every live Expense in the Period, there being no Today to stop at.
+- **A gap** (no Monthly Budget; an allocation without one does not make a Budget) reads as **no Budget**, as the
+  current Period does before one is set: no figures, only the Period's window. It is listed and selectable
+  from the Household's first Period with a Monthly Budget to the current Period, so a Household that skipped a
+  Period can see it did.
+- **Nothing is written by reading one** (§Budget): the only read that writes is the current Period's first read.
+- **A change of `period_start_day` re-cuts** every past Period's window and so which Expenses fall in it
+  (ruling 10); an early Expense can be left outside every Period that holds a Budget. The Period's label is
+  its `YYYY-MM` of the month in which it starts, so with a start day of 25, `2026-10` runs 25 Oct to 24 Nov.
 
 ### Recalculation
 
@@ -604,6 +657,9 @@ the day it is read.
   **allocation** for a Category's planned amount.
 - **"Month"** is ambiguous once `period_start_day ≠ 1`. Resolved: **Budget Period** is the modelled
   window; "month" is avoided in code and UI copy.
+- **"Closed"**, **"month"**, **"history"** for a Period that is over are not words of the vocabulary: it is a
+  **past Period** (#172 ruling 5), still editable, labelled by the server's own date range. "Month" stays out
+  for the reason above; "closed" implies a finality and an enforcement Afloat does not have (PRD §10).
 - **"Latest"** (the Budget's latest value) is no longer a word of the vocabulary: a Period has one Monthly
   Budget row and one row for each allocation, and an edit overwrites it, so there is no history to take
   the latest of (#172 follow-up ruling; before it, the last write, never the greatest `effective_on`).

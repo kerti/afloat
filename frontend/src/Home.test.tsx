@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { dashboardKey } from "@/api/queries";
 import type { Dashboard } from "@/api/client";
-import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
+import { alice, currentPeriod, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
@@ -24,6 +24,7 @@ const trajectory: Trajectory = {
 
 const dashboardOf = (over: Partial<Trajectory> = {}): Dashboard => ({
   currency: "IDR",
+  ...currentPeriod(),
   trajectory: { ...trajectory, ...over },
 });
 
@@ -521,6 +522,7 @@ describe("the pace (D3, R8), the figures face's last row", () => {
   it("follows the Household's currency", async () => {
     const state = signedIn({
       currency: "USD",
+      ...currentPeriod(),
       trajectory: { ...trajectory, state: "afloat", trajectory_variance: "12.3450" },
     });
     await home(state);

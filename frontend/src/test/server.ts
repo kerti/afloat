@@ -95,7 +95,7 @@ export type State = {
   // answers an empty one), and every PATCH /budget body, in order.
   budget?: Budget;
   budgetPatches?: UpdateBudgetBody[];
-  // What GET /dashboard answers (absent: the currency alone, a Household with no
+  // What GET /dashboard answers (absent: the currency and the Period, a Household with no
   // Monthly Budget), and how many reads the app made: a write that can move a
   // figure must refetch it.
   dashboard?: Dashboard;
@@ -150,6 +150,19 @@ function withFigures(b: Budget, categories: Category[]): Budget {
     }),
   };
 }
+
+// The Period fields every GET /dashboard carries: the current Period, alone in
+// the list. Tests that need past Periods build their own.
+export const currentPeriod = (hasBudget = true): Pick<Dashboard, "period" | "periods"> => {
+  const period = {
+    year_month: "2026-11",
+    starts_on: "2026-11-01",
+    ends_on: "2026-11-30",
+    is_current: true,
+    has_budget: hasBudget,
+  };
+  return { period, periods: [period] };
+};
 
 export const envelope = (code: ErrorBody["code"], args?: ErrorBody["args"]): ErrorBody =>
   args ? { code, args } : { code };
@@ -651,7 +664,10 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       state.dashboardReads = (state.dashboardReads ?? 0) + 1;
       return HttpResponse.json(
-        state.dashboard ?? { currency: state.me.household.reporting_currency },
+        state.dashboard ?? {
+          currency: state.me.household.reporting_currency,
+          ...currentPeriod(false),
+        },
       );
     }),
     http.get("/api/budget", () => {

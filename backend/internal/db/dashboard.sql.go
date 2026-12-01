@@ -12,6 +12,39 @@ import (
 	decimal "github.com/shopspring/decimal"
 )
 
+const budgetedPeriods = `-- name: BudgetedPeriods :many
+SELECT m.year_month
+FROM monthly_budgets m
+WHERE m.household_id = $1
+ORDER BY m.year_month
+`
+
+// The Periods that hold a Monthly Budget, oldest first (#172, B-view): what
+// makes a Period selectable and what marks a gap. "Has a Budget" is a
+// monthly_budgets row and nothing else: the budgets marker exists for a
+// Household's first read, which carries nothing, and an allocation without a
+// Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
+// like every statement here, so another Household's Periods are never listed.
+func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, budgetedPeriods, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var year_month string
+		if err := rows.Scan(&year_month); err != nil {
+			return nil, err
+		}
+		items = append(items, year_month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const periodSpend = `-- name: PeriodSpend :many
 
 SELECT e.occurred_on,
@@ -55,7 +88,7 @@ type PeriodSpendRow struct {
 
 // The dashboard's reads (#155). Tenant-scoped in SQL, as every statement is:
 // household_id from the authenticated User, never anything the request
-// supplied (BOOTSTRAP.md §4). Both run inside the dashboard's one snapshot.
+// supplied (BOOTSTRAP.md §4). Every one runs inside the dashboard's one snapshot.
 // The Period's spend, one statement (#155 T2.4): every live Expense whose
 // occurred_on is in the window, grouped by Period Day, Category and Pocket, so
 // Go can fold one result into every figure that reads Expenses and they cannot

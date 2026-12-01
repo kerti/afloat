@@ -41,54 +41,27 @@ func TestTheFixtureRowsAreAnsweredAsPinned(t *testing.T) {
 						want.Period.YearMonth, want.Period.StartsOn, want.Period.EndsOn)
 				}
 
-				spend, err := dashboard.LoadSpend(h.ctx, f.tdb.Queries, h.householdID, at)
-				if err != nil {
-					t.Fatalf("LoadSpend: %v", err)
-				}
-				gotByDay := map[string]string{}
-				for day, amount := range spend.ByDay {
-					gotByDay[day.String()] = amount.StringFixed(4)
-				}
-				if !maps.Equal(gotByDay, want.Spend.ByDay) {
-					t.Errorf("daily spend by day = %v\nwant %v", gotByDay, want.Spend.ByDay)
-				}
-				if got := spend.Settled.StringFixed(4); got != want.Spend.Settled {
-					t.Errorf("S_settled = %s, want %s", got, want.Spend.Settled)
-				}
-				if got := spend.Today.StringFixed(4); got != want.Spend.Today {
-					t.Errorf("S_today = %s, want %s", got, want.Spend.Today)
-				}
-				if got := spend.Future.StringFixed(4); got != want.Spend.Future {
-					t.Errorf("S_future = %s, want %s", got, want.Spend.Future)
+				past := row.QueryPeriod != "" && row.QueryPeriod != want.Period.YearMonth
+				if !past {
+					checkCurrentPeriod(t, f, h, row, at)
 				}
 
-				// The Period is brought into being first, as a request does: a
-				// Period nobody has read carries the previous one's Budget forward
-				// when it is first read.
-				at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, mustUser(t, h))
-				if err != nil {
-					t.Fatalf("LocateHousehold: %v", err)
+				// The wire, as it is at this stage. A request that names a past
+				// Period writes nothing: every row the Period's coming into being
+				// writes is the same before and after.
+				var query api.GetDashboardParams
+				if row.QueryPeriod != "" {
+					query.Period = &row.QueryPeriod
 				}
-				if err := budget.EnsurePeriod(h.ctx, f.tdb.Queries, f.tdb.Pool, h.householdID, at.Period); err != nil {
-					t.Fatalf("EnsurePeriod: %v", err)
-				}
-				assembly, ok, err := dashboard.Assemble(h.ctx, f.tdb.Queries, h.householdID, at, trajectory.Mode(household.AllowanceMode))
-				if err != nil {
-					t.Fatalf("Assemble: %v", err)
-				}
-				if wantTrajectory := want.Wire["trajectory"] != nil; ok != wantTrajectory {
-					t.Fatalf("the Household has a trajectory = %v, want %v", ok, wantTrajectory)
-				}
-				if ok {
-					checkPool(t, assembly, want)
-					checkPace(t, assembly, want)
-					checkAgainstGetBudget(t, f, h, assembly)
-				}
-
-				// The wire, as it is at this stage.
-				resp, err := f.handlers.GetDashboard(h.ctx, api.GetDashboardRequestObject{})
+				rowsBefore := f.periodRows(t, h.householdID)
+				resp, err := f.handlers.GetDashboard(h.ctx, api.GetDashboardRequestObject{Params: query})
 				if err != nil {
 					t.Fatalf("GetDashboard: %v", err)
+				}
+				if past {
+					if after := f.periodRows(t, h.householdID); after != rowsBefore {
+						t.Errorf("a request for the past Period %s wrote:\nbefore %s\nafter  %s", row.QueryPeriod, rowsBefore, after)
+					}
 				}
 				rec := httptest.NewRecorder()
 				if err := resp.VisitGetDashboardResponse(rec); err != nil || rec.Code != 200 {
@@ -106,6 +79,55 @@ func TestTheFixtureRowsAreAnsweredAsPinned(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// checkCurrentPeriod pins what the Position's own Period is made of: the spend
+// folded, the Daily Pool, the pace, and the pool against GET /budget's. It
+// brings the Period into being first, as a request for it does: a Period nobody
+// has read carries the previous one's Budget forward when it is first read.
+func checkCurrentPeriod(t *testing.T, f fixture, h seeded, row fixtureRead, at budget.Position) {
+	t.Helper()
+	want := row.Expected
+	spend, err := dashboard.LoadSpend(h.ctx, f.tdb.Queries, h.householdID, at)
+	if err != nil {
+		t.Fatalf("LoadSpend: %v", err)
+	}
+	gotByDay := map[string]string{}
+	for day, amount := range spend.ByDay {
+		gotByDay[day.String()] = amount.StringFixed(4)
+	}
+	if !maps.Equal(gotByDay, want.Spend.ByDay) {
+		t.Errorf("daily spend by day = %v\nwant %v", gotByDay, want.Spend.ByDay)
+	}
+	if got := spend.Settled.StringFixed(4); got != want.Spend.Settled {
+		t.Errorf("S_settled = %s, want %s", got, want.Spend.Settled)
+	}
+	if got := spend.Today.StringFixed(4); got != want.Spend.Today {
+		t.Errorf("S_today = %s, want %s", got, want.Spend.Today)
+	}
+	if got := spend.Future.StringFixed(4); got != want.Spend.Future {
+		t.Errorf("S_future = %s, want %s", got, want.Spend.Future)
+	}
+
+	at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, mustUser(t, h))
+	if err != nil {
+		t.Fatalf("LocateHousehold: %v", err)
+	}
+	if err := budget.EnsurePeriod(h.ctx, f.tdb.Queries, f.tdb.Pool, h.householdID, at.Period); err != nil {
+		t.Fatalf("EnsurePeriod: %v", err)
+	}
+	assembly, ok, err := dashboard.Assemble(h.ctx, f.tdb.Queries, h.householdID, at, trajectory.Mode(household.AllowanceMode))
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	if wantTrajectory := want.Wire["trajectory"] != nil; ok != wantTrajectory {
+		t.Fatalf("the Household has a trajectory = %v, want %v", ok, wantTrajectory)
+	}
+	if ok {
+		checkPool(t, assembly, want)
+		checkPace(t, assembly, want)
+		checkAgainstGetBudget(t, f, h, assembly)
 	}
 }
 

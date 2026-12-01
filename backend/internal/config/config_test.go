@@ -38,10 +38,10 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	// 5182 is BOOTSTRAP.md §1's allocation. If this ever silently becomes 8080
+	// 16703 is BOOTSTRAP.md §1's allocation. If this ever silently becomes 8080
 	// the whole point of that section is lost.
-	if cfg.Port != 5182 {
-		t.Errorf("Port = %d, want 5182", cfg.Port)
+	if cfg.Port != 16703 {
+		t.Errorf("Port = %d, want 16703", cfg.Port)
 	}
 	if !cfg.AuthLocalEnabled {
 		t.Error("AuthLocalEnabled = false, want true: local is the only MVP provider")

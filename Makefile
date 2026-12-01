@@ -45,7 +45,7 @@ help:
 	@echo ""
 	@echo "Frontend:"
 	@echo "  frontend-install        npm ci in frontend/"
-	@echo "  frontend-dev            Vite dev server on 5181, /api proxied to the backend on 5182"
+	@echo "  frontend-dev            Vite dev server on 5181, /api proxied to the backend on 16703"
 	@echo "  frontend-build          build frontend/ and copy it into the Go binary's embed dir"
 
 # ---- first run -------------------------------------------------------------

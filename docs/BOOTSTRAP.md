@@ -34,12 +34,12 @@ Settled first because it gates every identifier in the project.
 Go module is `.../backend` because the repository path is Go's convention. Hyphen where a separator
 is needed; never in a Postgres identifier, where it would have to be double-quoted at every use site.
 
-### Local ports
+### Ports
 
 | Service | Port |
 |---|---|
 | Frontend (Vite dev server) | `5181` |
-| Backend | `5182` |
+| Backend (the app: API and SPA from one binary), in development and in release | `16703` |
 | Postgres | `5184` |
 | Postgres, throwaway test container | `5185` |
 | Backend, conformance `local-disabled` server | `5186` |
@@ -55,8 +55,11 @@ Chosen against three constraints, which matter more than the specific numbers:
    — where an outbound connection can transiently hold the port, so a bind fails at random and does
    not reproduce. Afloat's Postgres was briefly on `55432`: exactly this bug, waiting.
 
-Contiguous because one fact is easier to hold than several, and `5181` sits above Vite's `5173` so
-it still reads as the frontend.
+The backend's `16703` is the one port Afloat ships on: the Go binary serves the API and the SPA
+together (§8), so the same number is the development server, the preview and the release, and a
+tunnel or reverse proxy in front of any of them points at one fact (ruled 1 Dec 2026, from `5182`).
+The rest are development-only and contiguous, because one fact is easier to hold than several, and
+`5181` sits above Vite's `5173` so it still reads as the frontend.
 
 **This is Afloat's own allocation and claims nothing about any other project.** No registry, no
 reserved block, no assumption that a neighbouring repository has heard of this table. Afloat and
@@ -1224,7 +1227,7 @@ logging) but outside the API-only group, so a static file never pays for a sessi
   `/api`), never answers a navigation to `/api/*`, and waits for the user to accept an update
   (`registerType: 'prompt'`).
 
-In development, Vite serves the frontend on 5181 and proxies `/api` to the backend on 5182.
+In development, Vite serves the frontend on 5181 and proxies `/api` to the backend on 16703.
 
 ### Appearance: applying it before first paint (#124)
 
@@ -1319,7 +1322,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | Variable | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. |
-| `PORT` | `5182` | §1. |
+| `PORT` | `16703` | §1. |
 | `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `LOG_LEVEL` | `info` | |
 | `AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. |

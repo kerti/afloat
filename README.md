@@ -46,7 +46,7 @@ leaves an existing database on the old schema. See `BOOTSTRAP.md` §7.1.
 
 Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), Docker.
 
-Local ports — frontend `5181`, backend `5182`, Postgres `5184`. Deliberately none of the usual
+Ports — backend `16703` (the app, in development and in release), frontend dev server `5181`, Postgres `5184`. Deliberately none of the usual
 defaults (`BOOTSTRAP.md` §1).
 
 ## Docs

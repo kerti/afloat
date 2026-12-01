@@ -16,7 +16,7 @@ subcommand.
   struct is parsed once in `main`, and a server with no `DATABASE_URL` never reaches `ListenAndServe`.
 - Defaults live in struct tags beside the field, so the default and its documentation cannot drift.
 
-Afloat's ports come from `BOOTSTRAP.md` §1 — the Go backend defaults to `5182`, and the default is
+Afloat's ports come from `BOOTSTRAP.md` §1 — the Go backend defaults to `16703`, and the default is
 written in the tag rather than assumed.
 
 ## Logging: `log/slog`, structured, no dependency

@@ -34,6 +34,13 @@ const MONTHS: Record<string, readonly string[]> = {
   ],
 };
 
+// Abbreviated only where a row has no room for the long form (the Period
+// selector, ruled 2 Dec 2026).
+const MONTHS_SHORT: Record<string, readonly string[]> = {
+  "en-GB": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+  "id-ID": ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"],
+};
+
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parts(iso: string): { year: string; month: number; day: number } | null {
@@ -49,10 +56,11 @@ function parts(iso: string): { year: string; month: number; day: number } | null
 }
 
 /** "3 September 2026". Anything that is not a real `YYYY-MM-DD` comes back as given. */
-export function formatDate(iso: string, locale: string, withYear = true): string {
+export function formatDate(iso: string, locale: string, withYear = true, short = false): string {
   const p = parts(iso);
   if (!p) return iso;
-  const months = MONTHS[locale] ?? MONTHS["en-GB"]!;
+  const table = short ? MONTHS_SHORT : MONTHS;
+  const months = table[locale] ?? table["en-GB"]!;
   return `${p.day} ${months[p.month - 1]}${withYear ? ` ${p.year}` : ""}`;
 }
 
@@ -61,11 +69,15 @@ export function formatDateRange(
   start: string,
   end: string,
   locale: string,
+  short = false,
 ): { start: string; end: string } {
   const a = parts(start);
   const b = parts(end);
   const sameYear = a !== null && b !== null && a.year === b.year;
-  return { start: formatDate(start, locale, !sameYear), end: formatDate(end, locale) };
+  return {
+    start: formatDate(start, locale, !sameYear, short),
+    end: formatDate(end, locale, true, short),
+  };
 }
 
 const WEEKDAYS: Record<string, readonly string[]> = {

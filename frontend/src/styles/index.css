@@ -50,6 +50,18 @@
     0 -4px 16px var(--glass-shadow);
 }
 
+/* A free-standing glass panel (the Period selector, ruled 2 Dec 2026): the
+   header's glass with its rim all round, since no edge sits against the page. */
+@utility panel-glass {
+  background-color: color-mix(in srgb, var(--card) 75%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px var(--glass-rim),
+    inset 0 10px 14px -10px var(--glass-glow),
+    0 4px 16px var(--glass-shadow);
+}
+
 /* Capture's raised square: a soft highlight and two-layer lift, so it reads
    above the bar's own shadow (Uruni web/src/index.css fab-glass). */
 @utility fab-glass {

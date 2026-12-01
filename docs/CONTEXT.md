@@ -309,6 +309,11 @@ JSON. Blank means not yet in the UI.
 | Daily spending / Pockets (the Home sections) | pengeluaran harian / kantong | approved 1 Dec 2026 (replaces "By Category" / "By Pocket", "per kategori" / "per kantong", 27 Nov, #155 PR 7); the section holds the daily bucket's Categories and Uncategorised, so it is named for the bucket |
 | *Starts tomorrow* (the pace rows on a Period's first day) | mulai besok | approved 1 Dec 2026 |
 | *of* (an allocation: "of Rp1.500.000") | dari | approved 27 Nov 2026 (#155 PR 7), provisional; off the screen since 28 Nov 2026 (the share figure "<spent> / <allocation> (<percent>)" replaced it); back on the screen as the hero's "of <Today's allowance>" (28 Nov 2026) |
+| Past Period (a Budget Period before the current one; the gap's sentence reads "No Budget was set for this past Period.") | periode anggaran lalu ("Tidak ada anggaran yang diatur untuk periode anggaran lalu ini.") | approved 2 Dec 2026 (#172 B-view frontend); "lalu" over "lampau", which reads as long ago |
+| Previous Period / Next Period (the selector's arrows, naming the Period they lead to) | periode anggaran sebelumnya / periode anggaran berikutnya | approved 2 Dec 2026 (#172 B-view frontend); as the calendar's "bulan sebelumnya" / "bulan berikutnya" |
+| Budget Period (the selector's name, read by a screen reader) | periode anggaran | the Period's ruled word (above); capitalised only because it starts the label |
+| Spent (a past Period's dial and its Figures row) | terpakai | approved 2 Dec 2026 (#172 B-view frontend); the word the ring already uses ("<percent> terpakai") |
+| Outcome (a past Period's dial face, read by its dot) | hasil | approved 2 Dec 2026 (#172 B-view frontend) |
 | *spent* (the dial's ring: "<percent> spent") | terpakai ("<percent> terpakai") | approved 28 Nov 2026 (the dial), provisional |
 | Uncategorised (a Home row) | tanpa kategori | in the UI since the Expenses list (#140); first on Home (#155 PR 7), provisional |
 | Commitments (the Home section) | komitmen | "komitmen" is the Commitment (bucket)'s word; approved 27 Nov 2026 (#155 PR 9), provisional |

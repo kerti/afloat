@@ -219,6 +219,30 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   `components/ui/chart.tsx` and `components/charts/*Impl.tsx`, recharts 3, behind a lazy boundary; the
   card surface is Uruni's `cardClasses.ts` card. Uruni has no chart library.)
 
+- **The Period selector** (`components/PeriodSelector.tsx`; ruled 2 Dec 2026, #172 B-view frontend).
+  One row directly above the hero card, in the page flow and outside the card so it holds still
+  while another Period loads, fails or is a gap: a **liquid-glass pill** (`panel-glass`, the header's
+  glass with its rim all round) holding a round ghost `Button` "‹" at one end, the themed Radix
+  `Select` (borderless, transparent) naming the Period on screen, and a round ghost `Button` "›" at
+  the other. It reaches only the Periods the server listed
+  (`periods`: oldest first, the current Period last, gaps included); "‹" is disabled on the first and
+  "›" on the current one, and it is not there when only one is listed. A Period is named by the
+  server's dates through `budget.window` with the month **abbreviated** ("1 Nov to 30 Nov 2026", the
+  shared year said once; the one exception to the long-style date rule, so a Period fits one line,
+  in the panel and its list), never by its `YYYY-MM` label (that is the URL's, `?period=`) and never
+  as a "month" or "closed". The arrows are 44px and
+  named for the Period they lead to ("Previous Period: 1 October to 31 October 2026"; the plain
+  direction when disabled), the picker is named "Budget Period". Choosing the current Period removes
+  the parameter. Nothing here is an edit: a past Period is read-only until editing is built. No
+  Uruni or Balances precedent for a period selector as a whole was found; the arrows are the
+  calendar header's month arrows (`DateField`, ruled 25 Nov 2026, #140 PR 3b) and the picker is
+  the short-list `Select` (§ Forms, Pickers). An arrow that reaches the end of the list hands
+  keyboard focus to the other arrow, and a link to a past Period holds the selector's row while
+  it loads. The past Period's own hero, the **outcome**, is `HeroDial` with no Today: "Spent", the
+  settled spend with "of <Daily Pool>", the ring whole with no marker and no "days left", the
+  State's boat as it ended, and a face named "Outcome"; a **gap** is an `EmptyState` ("No Budget was set for this past
+  Period.") with no link, since nothing on a past Period writes.
+
 **Lists**
 
 - `ListCard`, `ListRow` (`components/List.tsx`): the bordered divided list, and its 44px tappable
@@ -727,7 +751,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 - A date range says a shared year once: "1 November to 30 November 2026", id-ID "sampai"; across a
   year end both years show. (Confirmed by the maintainer, 23 Nov 2026, for #130.)
 - Dates are formatted by one module (`lib/dates.ts`), long style, the month never abbreviated
-  ("3 September 2026").
+  ("3 September 2026"), except in the Period selector (ruled 2 Dec 2026).
 - **Never `new Date("YYYY-MM-DD")`** (it parses as UTC and shifts the day), and **never the device
   clock for a business date**: Today and the Period Day come from the server (`CLAUDE.md` rule 5). A
   test enforces it. (Uruni.)

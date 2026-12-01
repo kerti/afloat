@@ -6,6 +6,7 @@ import { QueryClientProvider, focusManager, type QueryClient } from "@tanstack/r
 import { createQueryClient } from "@/api/queryClient";
 import {
   dashboardKey,
+  dashboardPeriodKey,
   useCreateCategory,
   useCreateExpense,
   useCreatePocket,
@@ -60,7 +61,7 @@ const signedIn = (extra: Partial<State> = {}): State => ({
   ...extra,
 });
 
-function mount<T>(use: () => T, state: State) {
+function mount<T>(use: () => T, state: State, period: string | null = null) {
   server.use(...defaultHandlers(state));
   const client: QueryClient = createQueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -68,7 +69,9 @@ function mount<T>(use: () => T, state: State) {
   );
   // Spread, so the result is read whole and every change of it re-renders (a
   // query's result re-renders only for the properties something has read).
-  const view = renderHook(() => ({ dashboard: { ...useDashboard() }, write: use() }), { wrapper });
+  const view = renderHook(() => ({ dashboard: { ...useDashboard(period) }, write: use() }), {
+    wrapper,
+  });
   return { ...view, client };
 }
 
@@ -144,7 +147,87 @@ describe("useDashboard", () => {
       await clearSession(client);
     });
 
-    expect(client.getQueryData(dashboardKey)).toBeUndefined();
+    expect(client.getQueryCache().findAll({ queryKey: dashboardKey })).toEqual([]);
+  });
+});
+
+// A past Period is its own query under the same prefix (#172): the request names
+// it, and a write that invalidates the dashboard reaches it as it reaches the
+// current Period's.
+describe("a past Period's dashboard", () => {
+  const past: Dashboard = {
+    currency: "IDR",
+    period: {
+      year_month: "2026-10",
+      starts_on: "2026-10-01",
+      ends_on: "2026-10-31",
+      is_current: false,
+      has_budget: true,
+    },
+    periods: [
+      {
+        year_month: "2026-10",
+        starts_on: "2026-10-01",
+        ends_on: "2026-10-31",
+        is_current: false,
+        has_budget: true,
+      },
+      { ...currentPeriod().period },
+    ],
+    outcome: { daily_pool: "3000000.0000", settled_spend: "2500000.0000" },
+  };
+  const state = (): State =>
+    signedIn({
+      dashboard: { ...trajectory, periods: past.periods },
+      pastDashboards: { "2026-10": past },
+    });
+
+  it("asks for the Period it is given, and leaves `period` out for the current one", async () => {
+    const current = state();
+    const a = mount(() => null, current);
+    await waitFor(() => expect(a.result.current.dashboard.isSuccess).toBe(true));
+    expect(current.dashboardRequests).toEqual([null]);
+
+    const named = state();
+    const b = mount(() => null, named, "2026-10");
+    await waitFor(() => expect(b.result.current.dashboard.isSuccess).toBe(true));
+    expect(named.dashboardRequests).toEqual(["2026-10"]);
+    expect(b.result.current.dashboard.data).toEqual(past);
+  });
+
+  it("is a query of its own under the dashboard's prefix", async () => {
+    const { result, client } = mount(() => null, state(), "2026-10");
+    await waitFor(() => expect(result.current.dashboard.isSuccess).toBe(true));
+    expect(client.getQueryData(dashboardPeriodKey("2026-10"))).toEqual(past);
+    expect(client.getQueryData(dashboardPeriodKey(null))).toBeUndefined();
+    expect(dashboardPeriodKey("2026-10").slice(0, dashboardKey.length)).toEqual([...dashboardKey]);
+  });
+
+  it("is refetched by a write that moves a figure, like the current Period's", async () => {
+    const s = state();
+    const { result } = mount(useUpdateBudget, s, "2026-10");
+    await waitFor(() => expect(result.current.dashboard.isSuccess).toBe(true));
+    expect(s.dashboardReads).toBe(1);
+
+    await act(async () => {
+      await result.current.write.mutateAsync({ monthly_budget: "9000000.0000" });
+    });
+
+    await waitFor(() => expect(s.dashboardReads).toBe(2));
+    expect(s.dashboardRequests).toEqual(["2026-10", "2026-10"]);
+  });
+
+  it("is marked stale with every other Period's by the dashboard's prefix", async () => {
+    const { result, client } = mount(() => null, state(), "2026-10");
+    await waitFor(() => expect(result.current.dashboard.isSuccess).toBe(true));
+    client.setQueryData(dashboardPeriodKey(null), trajectory);
+
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: dashboardKey, refetchType: "none" });
+    });
+
+    expect(client.getQueryState(dashboardPeriodKey("2026-10"))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(dashboardPeriodKey(null))?.isInvalidated).toBe(true);
   });
 });
 

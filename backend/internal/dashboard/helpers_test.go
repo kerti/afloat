@@ -227,9 +227,14 @@ type fixtureHousehold struct {
 }
 
 type fixtureRead struct {
-	Name     string          `json:"name"`
-	Now      string          `json:"now"`
-	Expected fixtureExpected `json:"expected"`
+	Name string `json:"name"`
+	Now  string `json:"now"`
+	// QueryPeriod is the `period` the request names; absent means the current
+	// Period. A row that names another Period is a past one: only its `wire` is
+	// pinned (Today, Spend, Pool and Pace describe the Position's own Period),
+	// and the request must write nothing.
+	QueryPeriod string          `json:"query_period"`
+	Expected    fixtureExpected `json:"expected"`
 }
 
 type fixtureExpected struct {

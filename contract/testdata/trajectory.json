@@ -38,7 +38,14 @@
     "Every expected value here was computed independently in exact rational arithmetic (Python's",
     "fractions.Fraction, a separate implementation of the line and the State) and cross-checked against Python's",
     "decimal module with ROUND_FLOOR / ROUND_HALF_UP, not derived from the backend's implementation. The rows that",
-    "are not about a changed Budget were re-derived the same way and agree with the file as it was before ruling A."
+    "are not about a changed Budget were re-derived the same way and agree with the file as it was before ruling A.",
+    "`settled` rows are a past Period's outcome (issue #172, ruling 6; CONTEXT.md §Past Periods): every day has settled,",
+    "so e = D, T(e) = P, V = P - S, with no warm-up, no today_spend and no future_spend. `inputs` are the daily_pool, the",
+    "period_days and `settled_spend` (S, the daily bucket's spend over the whole Period, signed). The figures are the",
+    "`figures` rows' own: baseline_daily_budget floored at 4dp (R1); trajectory_variance and buffer_days half-up from",
+    "the exact values (R2); State read from the exact V against threshold x B. `fully_committed: true` is P <= 0:",
+    "no baseline, State, variance or Buffer Days, as in `figures`. Every row's `note` says what it pins.",
+    "The `settled` expected values were computed independently in exact rationals (Fraction), not from the backend."
   ],
   "parameters": {
     "warm_up_days": 3,
@@ -1387,6 +1394,212 @@
             "baseline": "0.0000"
           }
         ]
+      }
+    }
+  ],
+  "settled": [
+    {
+      "name": "on_the_target_exactly",
+      "note": "A Period spent exactly to its Daily Pool: V = 0.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "6000000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "0.0000",
+        "buffer_days": "0.0000",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "under_spent",
+      "note": "Less than the pool: ahead of pace, seven and a half days.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "4500000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "1500000.0000",
+        "buffer_days": "7.5000",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "at_the_drifting_edge_is_afloat",
+      "note": "V = -B exactly: V >= -B is afloat.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "6200000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "-200000.0000",
+        "buffer_days": "-1.0000",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "one_unit_past_the_drifting_edge",
+      "note": "V is one unit of the last place below -B: drifting.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "6200000.0001"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "-200000.0001",
+        "buffer_days": "-1.0000",
+        "state": "drifting"
+      }
+    },
+    {
+      "name": "at_the_taking_on_water_edge_is_drifting",
+      "note": "V = -3B exactly: V >= -3B is drifting.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "6600000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "-600000.0000",
+        "buffer_days": "-3.0000",
+        "state": "drifting"
+      }
+    },
+    {
+      "name": "one_unit_past_the_taking_on_water_edge",
+      "note": "One unit below -3B: taking on water.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "6600000.0001"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "-600000.0001",
+        "buffer_days": "-3.0000",
+        "state": "taking_on_water"
+      }
+    },
+    {
+      "name": "a_refund_nets_below_zero",
+      "note": "Net spend below zero (a refund larger than the spending): V exceeds the pool.",
+      "inputs": {
+        "daily_pool": "6000000.0000",
+        "period_days": 30,
+        "settled_spend": "-50000.5000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "6050000.5000",
+        "buffer_days": "30.2500",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "a_pool_that_does_not_divide",
+      "note": "B = 1000000/31 is not terminating: baseline floored, V and Buffer Days from the exact values.",
+      "inputs": {
+        "daily_pool": "1000000.0000",
+        "period_days": 31,
+        "settled_spend": "1031000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "32258.0645",
+        "trajectory_variance": "-31000.0000",
+        "buffer_days": "-0.9610",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "a_28_day_period",
+      "note": "A 28-day Period: B = 200000 exactly.",
+      "inputs": {
+        "daily_pool": "5600000.0000",
+        "period_days": 28,
+        "settled_spend": "5000000.0000"
+      },
+      "expected": {
+        "baseline_daily_budget": "200000.0000",
+        "trajectory_variance": "600000.0000",
+        "buffer_days": "3.0000",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "buffer_days_tie_rounds_up",
+      "note": "V = 0.0001, V/B = 0.00005 exactly: half-up reads 0.0001.",
+      "inputs": {
+        "daily_pool": "60.0000",
+        "period_days": 30,
+        "settled_spend": "59.9999"
+      },
+      "expected": {
+        "baseline_daily_budget": "2.0000",
+        "trajectory_variance": "0.0001",
+        "buffer_days": "0.0001",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "buffer_days_tie_rounds_away_from_zero",
+      "note": "V = -0.0001, V/B = -0.00005 exactly: half away from zero reads -0.0001.",
+      "inputs": {
+        "daily_pool": "60.0000",
+        "period_days": 30,
+        "settled_spend": "60.0001"
+      },
+      "expected": {
+        "baseline_daily_budget": "2.0000",
+        "trajectory_variance": "-0.0001",
+        "buffer_days": "-0.0001",
+        "state": "afloat"
+      }
+    },
+    {
+      "name": "a_pool_whose_baseline_floors_to_zero",
+      "note": "B = 0.0001/30 floors to 0.0000 but is positive, so a State is read: V = -0.0001 is below -3B.",
+      "inputs": {
+        "daily_pool": "0.0001",
+        "period_days": 30,
+        "settled_spend": "0.0002"
+      },
+      "expected": {
+        "baseline_daily_budget": "0.0000",
+        "trajectory_variance": "-0.0001",
+        "buffer_days": "-30.0000",
+        "state": "taking_on_water"
+      }
+    },
+    {
+      "name": "fully_committed_pool_of_exactly_zero",
+      "note": "P = 0: no baseline, no State, no variance; the spend is still reported.",
+      "inputs": {
+        "daily_pool": "0.0000",
+        "period_days": 30,
+        "settled_spend": "100000.0000"
+      },
+      "expected": {
+        "fully_committed": true
+      }
+    },
+    {
+      "name": "fully_committed_negative_pool",
+      "note": "P < 0: fully committed.",
+      "inputs": {
+        "daily_pool": "-500000.0000",
+        "period_days": 30,
+        "settled_spend": "0.0000"
+      },
+      "expected": {
+        "fully_committed": true
       }
     }
   ]

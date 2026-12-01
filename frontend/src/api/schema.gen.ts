@@ -799,23 +799,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Household's dashboard for the current Budget Period.
+         * The Household's dashboard for one Budget Period, the current one unless another is named.
          * @description The one read behind Home: every figure the dashboard shows, computed on
          *     the server and answered together, so the screen cannot say two things
-         *     about one Expense. There are no parameters. The Budget Period is the one
-         *     that contains the caller's Today, worked out on the server from the
-         *     User's `time_zone` and the Household's `day_starts_at` as for
-         *     `GET /budget` (BOOTSTRAP.md §4): the client never names a date, and no
-         *     other Period can be named.
+         *     about one Expense. The Budget Period is, by default, the one that
+         *     contains the caller's Today, worked out on the server from the User's
+         *     `time_zone` and the Household's `day_starts_at` as for `GET /budget`
+         *     (BOOTSTRAP.md §4): the client never names a date. It may instead name
+         *     an earlier Period by its label, `period` (below), and the answer is read
+         *     for that **past Period**. The Periods that can be named are listed in the
+         *     answer's `periods`, so the client works none of them out.
          *
-         *     Like `GET /budget`, **this operation may write once per Period**, and
-         *     `HEAD` does too: Home is the first read of every Period, and a read that
-         *     did not bring the Period into being would tell a Household that carried
-         *     a Budget forward that it has none (PRD S13). The Period is brought into
-         *     being, and that is committed, before anything is read. A request that
-         *     finds the Period already there writes nothing, and what is returned
-         *     never differs from what a read that did not write would have returned.
-         *     Nothing else is written: no Expense, no Budget, no record of the read.
+         *     **The only read that writes is the current Period's first read.** Like
+         *     `GET /budget`, a request for the current Period (`period` absent, or
+         *     naming it) **may write once per Period**, and `HEAD` does too: Home is
+         *     the first read of every Period, and a read that did not bring the Period
+         *     into being would tell a Household that carried a Budget forward that it
+         *     has none (PRD S13). The Period is brought into being, and that is
+         *     committed, before anything is read. A request that finds the Period
+         *     already there writes nothing, and what is returned never differs from
+         *     what a read that did not write would have returned. **A request that
+         *     names any other Period writes nothing, on `GET` and on `HEAD`**: a past
+         *     Period that holds no Budget (a gap) is answered as having none, and no
+         *     read brings it into being (#172 ruling 9). Nothing else is written: no
+         *     Expense, no Budget, no record of the read.
          *
          *     What the answer holds is read afterwards from one snapshot, so a
          *     concurrent change is in it whole or not at all. A failure of that read,
@@ -823,29 +830,41 @@ export interface paths {
          *
          *     `currency` is the Household's `reporting_currency`, read in that
          *     snapshot. It states the currency of every `Money` this answer carries,
-         *     which has no `currency` of its own (PRD N3). Every other property is
-         *     optional and omitted when empty, never `null`.
+         *     which has no `currency` of its own (PRD N3). `currency`, `period` and
+         *     `periods` are always present; every other property is optional and
+         *     omitted when empty, never `null`.
+         *
+         *     `period` is the Period the answer is about, with its window: both dates
+         *     are always sent (a change of the Household's `period_start_day` re-cuts
+         *     every Period's window, past ones included, CONTEXT.md §Budget Period).
+         *     `periods` is every Period that can be named, oldest first.
          *
          *     `trajectory` is the figures the Daily Pool makes of the Period's
-         *     spending so far (PRD D1, D4, D8). It is omitted while the Household has
-         *     no Monthly Budget, and then the answer is `currency` alone.
+         *     spending so far (PRD D1, D4, D8). It is omitted while the Period has no
+         *     Monthly Budget, **and for a past Period, which has no Today**; `outcome`
+         *     is what a past Period answers in its place. When the Period has no
+         *     Monthly Budget the answer is `currency`, `period` and `periods` alone.
          *
-         *     `categories` and `pockets` are where the Period's money went so far
-         *     (PRD D7): the same Expenses, read once, so the two lists reconcile.
-         *     Both are omitted with `trajectory` while there is no Monthly Budget and,
-         *     beyond that, whenever they have no row.
+         *     `categories` and `pockets` are where the Period's money went (so far,
+         *     for the current Period; PRD D7): the same Expenses, read once, so the two
+         *     lists reconcile. Both are omitted with `trajectory` while there is no
+         *     Monthly Budget and, beyond that, whenever they have no row. For a past
+         *     Period they are that Period's spending against that Period's
+         *     allocations.
          *
          *     `commitments` is the Household's Commitments for the Period (PRD D6):
          *     what each Commitment Category is set at, what has been paid against it
-         *     and what is still due, apart from every daily figure. It is omitted with
-         *     `trajectory` while there is no Monthly Budget and while the Household
-         *     has no live Commitment Category.
+         *     and what is still due, apart from every daily figure. It is omitted
+         *     while there is no Monthly Budget and while the Household has no live
+         *     Commitment Category. For a past Period it lists only the Commitments
+         *     that hold an allocation in that Period (#172 ruling 12).
          *
          *     `chart` is the cumulative target line against the cumulative actual line
          *     for the whole Period (PRD D5), one point per Period Day, computed from
-         *     the same target line and the same Expenses as `trajectory`, so the chart
-         *     and the pace never disagree. It is omitted with `trajectory` while there
-         *     is no Monthly Budget.
+         *     the same target line and the same Expenses as `trajectory` (or
+         *     `outcome`), so the chart and the pace never disagree. It is omitted while
+         *     there is no Monthly Budget. For a past Period every point has an
+         *     `actual` and none is `in_progress`.
          */
         get: operations["getDashboard"];
         put?: never;
@@ -1736,12 +1755,13 @@ export interface components {
             unallocated?: components["schemas"]["Money"];
         };
         /**
-         * @description What the Household's Budget and Expenses add up to for the Budget Period
-         *     it is in now, every figure computed on the server (PRD N5a). The client
-         *     formats a figure with `currency` and derives none.
+         * @description What the Household's Budget and Expenses add up to for one Budget Period
+         *     (the one it is in now unless `GET /dashboard` named another), every
+         *     figure computed on the server (PRD N5a). The client formats a figure
+         *     with `currency` and derives none.
          *
-         *     `currency` is the one required property. Every other is optional,
-         *     omitted when it has nothing to say and never `null`.
+         *     `currency`, `period` and `periods` are required. Every other property is
+         *     optional, omitted when it has nothing to say and never `null`.
          */
         Dashboard: {
             /**
@@ -1751,6 +1771,19 @@ export interface components {
              * @example IDR
              */
             currency: string;
+            period: components["schemas"]["DashboardPeriod"];
+            /**
+             * @description Every Budget Period that can be named as `GET /dashboard`'s
+             *     `period`, **oldest first**, from the Household's first Period with a
+             *     Monthly Budget to the current Period, gaps included (a Period with no
+             *     Monthly Budget is in it, with `has_budget: false`). Always present and
+             *     never empty: the current Period is the last entry. A Household with
+             *     no Monthly Budget at all lists only the current Period. The list,
+             *     and every window in it, is the server's: the client works out no
+             *     Period.
+             */
+            periods: components["schemas"]["DashboardPeriod"][];
+            outcome?: components["schemas"]["PeriodOutcome"];
             trajectory?: components["schemas"]["Trajectory"];
             /**
              * @description The Daily Categories' share of the Period's spending (PRD D7): one
@@ -1777,6 +1810,81 @@ export interface components {
             pockets?: components["schemas"]["PocketFigure"][];
             commitments?: components["schemas"]["Commitments"];
             chart?: components["schemas"]["Chart"];
+        };
+        /**
+         * @description One Budget Period as the dashboard names it (CONTEXT.md §Budget Period):
+         *     its label and its window, both ends inclusive. The window is derived on
+         *     the server from the Household's **current** `period_start_day`, so a
+         *     change of that setting re-cuts every Period's dates, past ones included,
+         *     and both dates are always sent. `year_month` is what `GET /dashboard`
+         *     takes as `period`.
+         */
+        DashboardPeriod: {
+            /**
+             * @description The `YYYY-MM` of the calendar month in which the Period starts.
+             * @example 2026-11
+             */
+            year_month: string;
+            /**
+             * Format: date
+             * @example 2026-11-01
+             */
+            starts_on: string;
+            /**
+             * Format: date
+             * @example 2026-11-30
+             */
+            ends_on: string;
+            /**
+             * @description `true` for the Period that contains the caller's Today: the last
+             *     entry of `periods`. Every other Period is a **past Period**.
+             */
+            is_current: boolean;
+            /**
+             * @description `true` when the Period holds a Monthly Budget. `false` is a gap
+             *     (nothing was ever set for it, and no read brings it into being), or,
+             *     for the current Period, a Household that has set none yet. An
+             *     allocation without a Monthly Budget does not make a Budget.
+             */
+            has_budget: boolean;
+        };
+        /**
+         * @description How a **past Period** came out (CONTEXT.md §Past Periods), present only
+         *     for a past Period that holds a Monthly Budget, in place of `trajectory`.
+         *     A past Period has no Today: every one of its days is settled
+         *     (`e = D`), so the Trajectory Variance is the Daily Pool less all that
+         *     was spent, `V = P - S`, the State is read from it at once with no
+         *     warm-up, and nothing is "left to spend". The figures are those of the
+         *     Budget as it stands for that Period (the latest, CONTEXT.md
+         *     §Mid-period Budget changes) over the Expenses dated in it. Every `Money`
+         *     is in the answer's `currency`, exact at four decimals, and a negative
+         *     one is information and is never clamped.
+         *
+         *     - `daily_pool`: P, the Period's Daily Pool.
+         *     - `settled_spend`: S, the daily bucket's spending over the whole
+         *       Period, the number the ring's "spent" is made of. Signed (a refund
+         *       subtracts). Both are sent so the ring and a later comparison between
+         *       Periods need no second read.
+         *     - `baseline_daily_budget`, `trajectory_variance`, `buffer_days` and
+         *       `state`: as on `Trajectory`, and **all four omitted together while the
+         *       Daily Pool is at or below zero** (the Period was fully committed: no
+         *       baseline, so no pace to read). Unlike `Trajectory`, the variance and
+         *       Buffer Days are present on every Period, there being no first day with
+         *       nothing settled.
+         */
+        PeriodOutcome: {
+            daily_pool: components["schemas"]["Money"];
+            settled_spend: components["schemas"]["Money"];
+            baseline_daily_budget?: components["schemas"]["Money"];
+            trajectory_variance?: components["schemas"]["Money"];
+            /**
+             * @description Days, not money: `trajectory_variance` divided by the baseline's
+             *     exact value, signed, at exactly four decimal places and rounded
+             *     half-up (CONTEXT.md R2). A string for exactness, never a JSON number.
+             * @example -1.5000
+             */
+            buffer_days?: string;
+            state?: components["schemas"]["TrajectoryState"];
         };
         /**
          * @description The Household's Commitments read per Budget Period (PRD D6, #155 R16):
@@ -1831,7 +1939,8 @@ export interface components {
          *     (PRD D5), drawn from these points alone: the client derives no figure
          *     and compares no date. Present once the Household has a Monthly Budget,
          *     absent before, never `null`; every `Money` is in the answer's
-         *     `currency`.
+         *     `currency`. For a past Period it is that Period's whole line: every
+         *     point has an `actual` and none is `in_progress`.
          */
         Chart: {
             /**
@@ -1931,9 +2040,10 @@ export interface components {
          *     §Trajectory), computed on the server from the Budget in force (the Monthly
          *     Budget's and the Commitments' allocations as they stand) and
          *     the Expenses dated in the Period. Present once the Household has a Monthly
-         *     Budget, absent before, never `null`. Every `Money` is in the answer's
-         *     `currency` and is exact at four decimals; a negative one is information
-         *     and is never clamped.
+         *     Budget, absent before, never `null`. **Only the current Period has one**:
+         *     a past Period has no Today, and `outcome` is what it answers. Every
+         *     `Money` is in the answer's `currency` and is exact at four decimals; a
+         *     negative one is information and is never clamped.
          *
          *     - `left_to_spend_today`: Today's Allowance less what is already spent
          *       today (PRD D1). Negative once more is spent than the allowance.
@@ -2913,7 +3023,21 @@ export interface operations {
     };
     getDashboard: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The Budget Period to read, as its label: the `YYYY-MM` of the
+                 *     calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+                 *     with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+                 *     Absent means the Period the caller is in now. Only a label that
+                 *     appears in the answer's `periods` can be named: one that is not
+                 *     shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+                 *     one in the future, or before the Household's first Period with a
+                 *     Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+                 *     (nothing is written). Naming the current Period is the same as
+                 *     leaving `period` out.
+                 */
+                period?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2929,6 +3053,7 @@ export interface operations {
                     "application/json": components["schemas"]["Dashboard"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalError"];
         };

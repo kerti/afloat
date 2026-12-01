@@ -99,6 +99,17 @@ func (f dashboardFixture) markers(t *testing.T) string {
 // properties, never edited into another shape.
 const dashboardAnswerPR1 = `{"currency":"IDR"}`
 
+// #172 (B-view) makes `period` and `periods` part of every answer: the Period
+// the answer is about and every Period that can be named. For the Household of
+// these tests, read on 14 Nov 2026 with no Monthly Budget, that is the current
+// Period alone, a gap; with one from the Period's first day, the same entry says
+// it has a Budget. Both are additions to PR 1's answer: `currency` is unchanged.
+const (
+	dashboardAnswerWithNoBudget = `{"currency":"IDR","period":{"ends_on":"2026-11-30","has_budget":false,"is_current":true,"starts_on":"2026-11-01","year_month":"2026-11"},"periods":[{"ends_on":"2026-11-30","has_budget":false,"is_current":true,"starts_on":"2026-11-01","year_month":"2026-11"}]}`
+	dashboardPeriodsWithABudget = `[{"ends_on":"2026-11-30","has_budget":true,"is_current":true,"starts_on":"2026-11-01","year_month":"2026-11"}]`
+	dashboardPeriodWithABudget  = `{"ends_on":"2026-11-30","has_budget":true,"is_current":true,"starts_on":"2026-11-01","year_month":"2026-11"}`
+)
+
 // The answer at PR 3 of #155 for a Household with a Monthly Budget of 3.000.000
 // from the Period's first day and no spending, read on 14 Nov 2026: PR 1's
 // answer plus the `trajectory`. Every money is four decimals.
@@ -122,7 +133,7 @@ const dashboardAnswerPR8Chart = `{"points":[{"actual":"0.0000","date":"2026-11-0
 // allocated Category is PR 6's answer byte for byte plus the one list.
 const dashboardAnswerPR7Categories = `[{"active":true,"allocation":"500000.0000","category_display_name":"Food","category_id":"%s","spent":"0.0000"}]`
 
-func TestGetDashboardThroughTheRouterAnswersTheCurrencyAndNothingElse(t *testing.T) {
+func TestGetDashboardThroughTheRouterAnswersTheCurrencyAndThePeriodsAndNothingElse(t *testing.T) {
 	f := newDashboardFixture(t)
 
 	rec := f.do(http.MethodGet)
@@ -133,8 +144,8 @@ func TestGetDashboardThroughTheRouterAnswersTheCurrencyAndNothingElse(t *testing
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	if got := strings.TrimSpace(rec.Body.String()); got != dashboardAnswerPR1 {
-		t.Errorf("body = %s, want %s", got, dashboardAnswerPR1)
+	if got := strings.TrimSpace(rec.Body.String()); got != dashboardAnswerWithNoBudget {
+		t.Errorf("body = %s, want %s", got, dashboardAnswerWithNoBudget)
 	}
 }
 
@@ -194,7 +205,7 @@ func TestConcurrentFirstGetsAndHeadsThroughTheRouterLeaveOnePeriod(t *testing.T)
 	wg.Wait()
 
 	for i := range n {
-		want := dashboardAnswerPR1
+		want := dashboardAnswerWithNoBudget
 		if i%2 == 1 {
 			want = ""
 		}
@@ -277,8 +288,11 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 	if string(newer["chart"]) != dashboardAnswerPR8Chart {
 		t.Errorf("chart = %s\nwant %s", newer["chart"], dashboardAnswerPR8Chart)
 	}
-	if len(newer) != len(wholePR6)+1 {
-		t.Errorf("the answer has %d properties, want PR 6's %d and `chart`", len(newer), len(wholePR6))
+	if string(newer["period"]) != dashboardPeriodWithABudget || string(newer["periods"]) != dashboardPeriodsWithABudget {
+		t.Errorf("period = %s, periods = %s, want the current Period alone, with a Budget", newer["period"], newer["periods"])
+	}
+	if len(newer) != len(wholePR6)+3 {
+		t.Errorf("the answer has %d properties, want PR 6's %d, `chart`, `period` and `periods`", len(newer), len(wholePR6))
 	}
 
 	var older map[string]json.RawMessage
@@ -481,8 +495,8 @@ func TestTheAnswerWithABreakdownIsPR6sAnswerPlusItsOwnProperties(t *testing.T) {
 	if _, ok := newer["pockets"]; ok {
 		t.Errorf("pockets = %s, want it omitted: no Pocket has spend", newer["pockets"])
 	}
-	if len(newer) != len(older)+2 {
-		t.Errorf("the answer has %d properties, want PR 6's %d, `categories` and `chart`", len(newer), len(older))
+	if len(newer) != len(older)+4 {
+		t.Errorf("the answer has %d properties, want PR 6's %d, `categories`, `chart`, `period` and `periods`", len(newer), len(older))
 	}
 }
 
@@ -613,5 +627,105 @@ func TestCommitmentsAreSpelledAsTheContractSaysAndKeepASignedStillDue(t *testing
 	}
 	if strings.Contains(rec.Body.String(), "null") {
 		t.Errorf("the answer carries a null: %s", rec.Body.String())
+	}
+}
+
+// withPeriod names a Period in the query, the way a client does.
+func withPeriod(value string) func(*http.Request) {
+	return func(r *http.Request) { r.URL.RawQuery = "period=" + value }
+}
+
+// A `period` that is not shaped YYYY-MM is VALIDATION {period, pattern} before
+// the handler runs, and, as for every other parameter, only to a caller who has
+// a session: without one it is 401, and neither writes a row.
+func TestAMalformedPeriodIsVALIDATIONPatternToASessionAndUnauthorizedToNoOne(t *testing.T) {
+	f := newDashboardFixture(t)
+	for name, value := range map[string]string{
+		"a month 13":        "2026-13",
+		"a month 00":        "2026-00",
+		"not a date":        "abc",
+		"a one-digit month": "2026-1",
+		"a full date":       "2026-11-14",
+		"a trailing space":  "2026-11%20",
+		"empty":             "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := f.do(http.MethodGet, withPeriod(value))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Code string         `json:"code"`
+				Args map[string]any `json:"args"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Code != "VALIDATION" || body.Args["field"] != "period" || body.Args["rule"] != "pattern" {
+				t.Errorf("body = %s, want VALIDATION {field: period, rule: pattern}", rec.Body.String())
+			}
+
+			anon := f.do(http.MethodGet, withPeriod(value), func(r *http.Request) { r.Header.Del("Cookie") })
+			if anon.Code != http.StatusUnauthorized {
+				t.Errorf("without a cookie = %d, want 401: a caller with no session learns nothing about the parameter", anon.Code)
+			}
+		})
+	}
+	if got := f.markers(t); got != "" {
+		t.Errorf("budgets = %q, want none: a refused request writes nothing, not even the current Period", got)
+	}
+}
+
+// Naming a past Period, a gap or a refused one writes no row, GET or HEAD,
+// and does not make the current Period either: the only read that writes is the
+// current Period's first read (#172 ruling 9). The first request that does not
+// name one makes it, and only it.
+func TestNamingAnotherPeriodNeverWritesThroughTheRouterGetOrHead(t *testing.T) {
+	f := newDashboardFixture(t)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 3000000), ($1, '2026-10', 3000000)`)
+	rows := func() string {
+		var s string
+		if err := f.tdb.Pool.QueryRow(context.Background(),
+			`SELECT (SELECT count(*) FROM budgets)::text || '/' || (SELECT count(*) FROM monthly_budgets)::text || '/' || (SELECT count(*) FROM allocations)::text`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := rows()
+
+	for _, tc := range []struct {
+		period string
+		status int
+	}{
+		{"2026-10", http.StatusOK},         // a past Period with a Budget
+		{"2026-09", http.StatusOK},         // a gap
+		{"2026-08", http.StatusOK},         // the first Period
+		{"2026-07", http.StatusBadRequest}, // before it
+		{"2026-12", http.StatusBadRequest}, // the future
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := f.do(method, withPeriod(tc.period))
+			if rec.Code != tc.status {
+				t.Errorf("%s ?period=%s = %d, want %d (body %s)", method, tc.period, rec.Code, tc.status, rec.Body.String())
+			}
+			if method == http.MethodHead && rec.Body.Len() != 0 {
+				t.Errorf("HEAD ?period=%s body = %q, want empty", tc.period, rec.Body.String())
+			}
+		}
+	}
+
+	if got := rows(); got != before {
+		t.Errorf("budgets/monthly_budgets/allocations = %s, want %s: a named Period was brought into being or written", got, before)
+	}
+	if got := f.markers(t); got != "2026-08,2026-10" {
+		t.Errorf("budgets = %q, want the two that were there", got)
+	}
+
+	if rec := f.do(http.MethodHead); rec.Code != http.StatusOK {
+		t.Fatalf("HEAD of the current Period = %d, want 200", rec.Code)
+	}
+	if got := f.markers(t); got != "2026-08,2026-10,2026-11" {
+		t.Errorf("budgets = %q after the current Period's first read, want 2026-11 and no gap made", got)
 	}
 }

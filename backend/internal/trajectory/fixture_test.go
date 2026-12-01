@@ -22,6 +22,25 @@ type fixture struct {
 	} `json:"parameters"`
 	Figures    []figureRow  `json:"figures"`
 	TargetLine []targetLine `json:"target_line"`
+	Settled    []settledRow `json:"settled"`
+}
+
+// settledRow is a past Period's outcome (#172 ruling 6): no Today, no days
+// elapsed and no today's or future spend, every day having settled.
+type settledRow struct {
+	Name   string `json:"name"`
+	Inputs struct {
+		DailyPool    string `json:"daily_pool"`
+		PeriodDays   int    `json:"period_days"`
+		SettledSpend string `json:"settled_spend"`
+	} `json:"inputs"`
+	Expected struct {
+		FullyCommitted      bool   `json:"fully_committed"`
+		BaselineDailyBudget string `json:"baseline_daily_budget"`
+		TrajectoryVariance  string `json:"trajectory_variance"`
+		BufferDays          string `json:"buffer_days"`
+		State               string `json:"state"`
+	} `json:"expected"`
 }
 
 type figureRow struct {
@@ -90,6 +109,9 @@ func loadFixture(t *testing.T) fixture {
 	}
 	if len(fx.TargetLine) == 0 {
 		t.Fatal("fixture `target_line` is empty: a fixture that asserts nothing looks like coverage")
+	}
+	if len(fx.Settled) == 0 {
+		t.Fatal("fixture `settled` is empty: a fixture that asserts nothing looks like coverage")
 	}
 	if fx.Parameters.WarmUpDays == 0 {
 		t.Fatal("fixture `parameters.warm_up_days` is missing or zero")
@@ -363,5 +385,115 @@ func TestDefaultParametersMatchTheFixture(t *testing.T) {
 	}
 	if want := mustDecimal(t, fx.Parameters.TakingOnWaterBelow); !got.TakingOnWaterBelow.Equal(want) {
 		t.Errorf("TakingOnWaterBelow = %s, fixture taking_on_water_below = %s", got.TakingOnWaterBelow, want)
+	}
+}
+
+// TestSettledMatchesTheSharedFixture drives every `settled` row through
+// Settled: a past Period read with every day settled (e = D, V = P - S, no
+// warm-up), at the exact 4dp strings the fixture holds.
+func TestSettledMatchesTheSharedFixture(t *testing.T) {
+	fx := loadFixture(t)
+
+	for _, row := range fx.Settled {
+		t.Run(row.Name, func(t *testing.T) {
+			pace, err := trajectory.Settled(trajectory.SettledInputs{
+				DailyPool:    mustDecimal(t, row.Inputs.DailyPool),
+				PeriodDays:   row.Inputs.PeriodDays,
+				SettledSpend: mustDecimal(t, row.Inputs.SettledSpend),
+				Parameters:   parametersFor(t, fx, figureRow{}),
+			})
+			if err != nil {
+				t.Fatalf("Settled: %v", err)
+			}
+			if row.Expected.FullyCommitted {
+				if pace != nil {
+					t.Fatalf("pace = %+v, want none: a pool at or below zero is fully committed", *pace)
+				}
+				if row.Expected.State != "" || row.Expected.BaselineDailyBudget != "" || row.Expected.TrajectoryVariance != "" || row.Expected.BufferDays != "" {
+					t.Fatal("a fully_committed row must not carry baseline, variance, buffer or state")
+				}
+				return
+			}
+			if pace == nil {
+				t.Fatal("pace = none, want one (the pool is above zero)")
+			}
+			if row.Expected.State == "" || row.Expected.BaselineDailyBudget == "" {
+				t.Fatal("a row with a pace must carry baseline_daily_budget and state: a fixture that asserts nothing looks like coverage")
+			}
+			if s := pace.BaselineDailyBudget.StringFixed(4); s != row.Expected.BaselineDailyBudget {
+				t.Errorf("baseline_daily_budget = %s, want %s", s, row.Expected.BaselineDailyBudget)
+			}
+			if s := pace.TrajectoryVariance.StringFixed(4); s != row.Expected.TrajectoryVariance {
+				t.Errorf("trajectory_variance = %s, want %s", s, row.Expected.TrajectoryVariance)
+			}
+			if s := pace.BufferDays.StringFixed(4); s != row.Expected.BufferDays {
+				t.Errorf("buffer_days = %s, want %s", s, row.Expected.BufferDays)
+			}
+			if string(pace.State) != row.Expected.State {
+				t.Errorf("state = %s, want %s", pace.State, row.Expected.State)
+			}
+		})
+	}
+}
+
+// A Period that is over has had its days: the warm-up never pins a settled
+// State, whatever the parameter says, and an Afloat reading is the exact V
+// against -B and nothing else.
+func TestSettledHasNoWarmUp(t *testing.T) {
+	params := trajectory.DefaultParameters()
+	params.WarmUpDays = 1000
+	pace, err := trajectory.Settled(trajectory.SettledInputs{
+		DailyPool:    mustDecimal(t, "6000000"),
+		PeriodDays:   30,
+		SettledSpend: mustDecimal(t, "6600000.0001"),
+		Parameters:   params,
+	})
+	if err != nil {
+		t.Fatalf("Settled: %v", err)
+	}
+	if pace == nil || pace.State != trajectory.StateTakingOnWater {
+		t.Fatalf("pace = %+v, want taking_on_water: a warm-up of 1000 days must not pin a past Period afloat", pace)
+	}
+}
+
+// V = P - S for every row with a baseline, from the inputs alone in exact
+// rationals and never from Settled's own output, so a line that drifted from
+// its endpoint fails it. The Variance is half-up, so within half a unit of the
+// exact value, and Buffer Days is V over the exact baseline.
+func TestSettledVarianceIsThePoolLessTheSpend(t *testing.T) {
+	fx := loadFixture(t)
+
+	checked := 0
+	for _, row := range fx.Settled {
+		if row.Expected.FullyCommitted {
+			continue
+		}
+		p, s := mustDecimal(t, row.Inputs.DailyPool).Rat(), mustDecimal(t, row.Inputs.SettledSpend).Rat()
+		wantV := new(big.Rat).Sub(p, s)
+		gotV := mustDecimal(t, row.Expected.TrajectoryVariance).Rat()
+		if diff := new(big.Rat).Sub(gotV, wantV); diff.Abs(diff).Cmp(big.NewRat(1, 20000)) > 0 {
+			t.Errorf("%s: V = %s, want P - S = %s", row.Name, row.Expected.TrajectoryVariance, wantV.FloatString(8))
+		}
+		baseline := new(big.Rat).Quo(p, big.NewRat(int64(row.Inputs.PeriodDays), 1))
+		wantBuffer := new(big.Rat).Quo(wantV, baseline)
+		gotBuffer := mustDecimal(t, row.Expected.BufferDays).Rat()
+		if diff := new(big.Rat).Sub(gotBuffer, wantBuffer); diff.Abs(diff).Cmp(big.NewRat(1, 20000)) > 0 {
+			t.Errorf("%s: buffer_days = %s, want V/B = %s", row.Name, row.Expected.BufferDays, wantBuffer.FloatString(8))
+		}
+		checked++
+	}
+	if checked < 10 {
+		t.Fatalf("only %d settled rows qualified for the cross-check", checked)
+	}
+}
+
+func TestSettledRefusesAPeriodWithNoDays(t *testing.T) {
+	_, err := trajectory.Settled(trajectory.SettledInputs{
+		DailyPool:  mustDecimal(t, "1000"),
+		PeriodDays: 0,
+		Parameters: trajectory.DefaultParameters(),
+	})
+	if err == nil {
+		t.Fatal("Settled accepted a Period of zero days")
 	}
 }

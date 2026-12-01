@@ -187,6 +187,46 @@ func Calculate(in Inputs) (Figures, error) {
 	return figures, nil
 }
 
+// SettledInputs are what a past Period is read from: every day of it has
+// settled, so there is no Today, no S_today and no S_future (CONTEXT.md §Past
+// Periods). SettledSpend is the daily bucket's spend over the whole Period.
+type SettledInputs struct {
+	DailyPool    decimal.Decimal // P: the Daily Pool in force, the Period's one Budget
+	PeriodDays   int             // D: Total Period Days
+	SettledSpend decimal.Decimal // S: the daily bucket's spend over all D days
+	Parameters   Parameters
+}
+
+// Settled reads a past Period's outcome against its target line: e = D, so
+// T(e) = P and V = P - S, with no warm-up (a Period that is over has had its
+// days). The baseline, the Variance, Buffer Days and the State are the ones
+// Calculate gives, rounded the same ways (R1, R2) and decided against the same
+// thresholds; the State comes from the exact V and B, never a rounded figure.
+//
+// It answers nil exactly when the Daily Pool is at or below zero, the
+// fully-committed Period: no baseline, so no pace to read. Calculate cannot be
+// asked this: it needs r = D - e >= 1, which a past Period does not have.
+func Settled(in SettledInputs) (*Pace, error) {
+	line, err := NewTargetLine(in.PeriodDays, in.DailyPool)
+	if err != nil {
+		return nil, err
+	}
+	baseline := line.Slope()
+	if baseline.Sign() == 0 {
+		return nil, nil
+	}
+	v := new(big.Rat).Sub(line.ThroughDay(in.PeriodDays), in.SettledSpend.Rat())
+	buffer := new(big.Rat).Quo(v, baseline)
+	params := in.Parameters
+	params.WarmUpDays = 0
+	return &Pace{
+		BaselineDailyBudget: floorAt4dp(baseline),
+		TrajectoryVariance:  halfUpAt4dp(v),
+		BufferDays:          halfUpAt4dp(buffer),
+		State:               decideState(in.PeriodDays, params, v, baseline),
+	}, nil
+}
+
 // decideState never divides: it compares V against threshold x B directly, on
 // the exact (unrounded) V and B, per ruling R2.
 func decideState(daysElapsed int, params Parameters, v, b *big.Rat) State {

@@ -7,6 +7,8 @@ export type UpdateHouseholdRequest = components["schemas"]["UpdateHouseholdReque
 export type UpdateMeRequest = components["schemas"]["UpdateMeRequest"];
 export type ChangePasswordRequest = components["schemas"]["ChangePasswordRequest"];
 export type ChangeEmailRequest = components["schemas"]["ChangeEmailRequest"];
+export type User = components["schemas"]["User"];
+export type UserList = components["schemas"]["UserList"];
 export type Pocket = components["schemas"]["Pocket"];
 export type PocketList = components["schemas"]["PocketList"];
 export type CreatePocketRequest = components["schemas"]["CreatePocketRequest"];
@@ -197,6 +199,11 @@ export async function changePassword(body: ChangePasswordRequest): Promise<void>
 
 export async function logout(): Promise<void> {
   await request("/auth/logout", { method: "POST" });
+}
+
+// The Household's Users, oldest first: an id and a name each, never an address.
+export async function listUsers(): Promise<UserList> {
+  return (await request("/users")).json() as Promise<UserList>;
 }
 
 export async function listPockets(): Promise<PocketList> {

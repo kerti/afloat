@@ -1,5 +1,5 @@
-// Package household owns the Household's settings (PRD S3): today, the one
-// write, PATCH /household. Handlers live with their domain (docs/adr/go/0001).
+// Package household owns the Household's settings (PRD S3), PATCH /household,
+// and the read of who is in it (PRD S2), GET /users. Handlers live with their domain (docs/adr/go/0001).
 //
 // The dependency runs one way: this package imports auth, for the User in the
 // request context and for the Household's wire projection, and auth never
@@ -13,6 +13,7 @@ import (
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -37,6 +38,38 @@ type Deps struct {
 
 func New(d Deps) *Handlers {
 	return &Handlers{q: d.Querier, tx: d.Beginner}
+}
+
+// ListUsers answers the caller's Household's live Users, oldest first (PRD S2).
+// The Household is the authenticated User's, taken from the context and never
+// from the request, and the SELECT filters on it in SQL. A User is an id and a
+// name: the query does not read the address, so none can reach the wire.
+func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.ListUsersResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		// Unreachable through the router: httpserver's sessionRequired answers
+		// 401 for this operation first. Kept so a router change that lost the
+		// check degrades to the contract's 401, not a SELECT with a zero
+		// household_id.
+		return api.ListUsers401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	rows, err := h.q.ListUsersByHousehold(ctx, user.HouseholdID)
+	if err != nil {
+		slog.Error("list users", "err", err)
+		return api.ListUsers500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}, nil
+	}
+	items := make([]api.User, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, api.User{
+			Id:              openapi_types.UUID(row.ID.Bytes),
+			UserDisplayName: row.UserDisplayName,
+		})
+	}
+	return api.ListUsers200JSONResponse{Items: items}, nil
 }
 
 // UpdateHousehold changes the caller's own Household. Merge semantics, one

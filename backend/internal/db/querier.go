@@ -317,6 +317,13 @@ type Querier interface {
 	// which a prepared statement's generic plan, with the flag as a parameter, cannot
 	// promise. Keep the two bodies in step.
 	ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]ListUncategorisedExpensesRow, error)
+	// The Household's live Users, oldest first (GET /users). The Household is the
+	// authenticated User's, never the request's; users_household_id_idx serves the
+	// filter. created_at then id: independent of the database's collation, and a
+	// rename never reorders the list. Never selects email: the list's wire shape
+	// has none (D14 of #199), and the row type would otherwise carry one to the
+	// handler for nothing.
+	ListUsersByHousehold(ctx context.Context, householdID pgtype.UUID) ([]ListUsersByHouseholdRow, error)
 	// The first statement of a delete, in the delete's own transaction: it takes the
 	// Category's row lock (FOR UPDATE, which conflicts with the FOR SHARE every
 	// allocation write and every Expense create holds, and with the key-share an

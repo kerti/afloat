@@ -27,6 +27,7 @@ import {
   listExpenses,
   listCategories,
   listPockets,
+  listUsers,
   localLogin,
   localRegister,
   logout,
@@ -58,6 +59,7 @@ import {
   type UpdateCategoryRequest,
   type UpdateHouseholdRequest,
   type UpdateMeRequest,
+  type UserList,
   type UpdatePocketRequest,
 } from "./client";
 import { clearSession, meKey } from "./queryClient";
@@ -209,6 +211,14 @@ export function useLogout() {
     mutationFn: logout,
     onSuccess: () => clearSession(qc),
   });
+}
+
+export const usersKey = ["users"] as const;
+
+// The Household's Users (GET /users). Nothing renders it yet: the Members
+// section and the Ownership control (#199) will.
+export function useUsers() {
+  return useQuery<UserList, ApiError>({ queryKey: usersKey, queryFn: listUsers });
 }
 
 export const pocketsKey = ["pockets"] as const;

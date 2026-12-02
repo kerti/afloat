@@ -308,6 +308,35 @@ export interface paths {
         patch: operations["updateHousehold"];
         trace?: never;
     };
+    "/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's Household's Users.
+         * @description Every User of the caller's Household that is not deleted, oldest first
+         *     (`created_at`, then `id`), so a list always holds at least the caller.
+         *     All of them have the same access (PRD S2: no roles), so nothing here
+         *     says more than who they are. Never paginated: a Household holds a
+         *     handful. The Household is the caller's own, from the session; nothing in
+         *     the request names one.
+         *
+         *     A User is `id` and `user_display_name` and nothing else. In particular
+         *     there is no `email`: an address is the sign-in handle (PRD S4), and no
+         *     screen that lists the Household's Users needs it.
+         */
+        get: operations["listUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pockets": {
         parameters: {
             query?: never;
@@ -1373,6 +1402,27 @@ export interface components {
              * @example 2026-11-25
              */
             today: string;
+        };
+        /**
+         * @description A member of the caller's Household, as another member sees them: who
+         *     they are and nothing more. Not `Me`, which is the caller's own settings.
+         *     There is deliberately no `email` (an address is the sign-in handle, PRD
+         *     S4) and no locale, time zone or appearance, which are the User's own.
+         */
+        User: {
+            /**
+             * Format: uuid
+             * @description UUIDv7.
+             */
+            id: string;
+            user_display_name: string;
+        };
+        /**
+         * @description The Household's live Users, oldest first. An object rather than a bare
+         *     array so it can grow without breaking a client.
+         */
+        UserList: {
+            items: components["schemas"]["User"][];
         };
         /**
          * @description A Household's settings (PRD S3): the whole set, read-only fields
@@ -2671,6 +2721,28 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Household's Users, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalError"];
         };
     };

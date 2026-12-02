@@ -9,6 +9,7 @@ type UpdateHouseholdBody = components["schemas"]["UpdateHouseholdRequest"];
 type UpdateMeBody = components["schemas"]["UpdateMeRequest"];
 type ChangeEmailBody = components["schemas"]["ChangeEmailRequest"];
 type ChangePasswordBody = components["schemas"]["ChangePasswordRequest"];
+type User = components["schemas"]["User"];
 type Pocket = components["schemas"]["Pocket"];
 type CreatePocketBody = components["schemas"]["CreatePocketRequest"];
 type UpdatePocketBody = components["schemas"]["UpdatePocketRequest"];
@@ -41,6 +42,9 @@ export type State = {
   mePatches?: UpdateMeBody[];
   emailChanges?: ChangeEmailBody[];
   passwordChanges?: ChangePasswordBody[];
+  // The fake server's Users, oldest first (GET /users). Absent: the caller
+  // alone, as `me` stands. Set it to two for a Household with another member.
+  users?: User[];
   // The fake server's Pockets in creation order, and every POST /pockets body
   // it was sent, for a test to assert on.
   pockets?: Pocket[];
@@ -330,6 +334,12 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       }
       state.password = body.new_password;
       return new HttpResponse(null, { status: 204 });
+    }),
+    http.get("/api/users", () => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      return HttpResponse.json({
+        items: state.users ?? [{ id: state.me.id, user_display_name: state.me.user_display_name }],
+      });
     }),
     http.get("/api/pockets", () => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });

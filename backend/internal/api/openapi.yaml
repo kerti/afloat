@@ -21,7 +21,8 @@ info:
 
     Health check, authentication, the founding gate (BOOTSTRAP.md §5.1), the
     Household's settings (PRD S3), the User's own (PRD S4: profile, email and
-    password), the Household's Pockets (PRD S10: list, create, rename,
+    password), the Household's Users (PRD S2: the list), the Household's
+    Pockets (PRD S10: list, create, rename,
     deactivate, delete and restore), the Household's Categories (PRD S8: list,
     create with the allocation a new Category starts with, rename, deactivate
     and reactivate), the Budget of a Budget Period, the current one unless a
@@ -460,6 +461,34 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /users:
+    get:
+      tags: [household]
+      operationId: listUsers
+      summary: The caller's Household's Users.
+      description: |
+        Every User of the caller's Household that is not deleted, oldest first
+        (`created_at`, then `id`), so a list always holds at least the caller.
+        All of them have the same access (PRD S2: no roles), so nothing here
+        says more than who they are. Never paginated: a Household holds a
+        handful. The Household is the caller's own, from the session; nothing in
+        the request names one.
+
+        A User is `id` and `user_display_name` and nothing else. In particular
+        there is no `email`: an address is the sign-in handle (PRD S4), and no
+        screen that lists the Household's Users needs it.
+      responses:
+        '200':
+          description: The Household's Users, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1992,6 +2021,38 @@ components:
             reads it, for a date picker's highlight and a day's heading. It is
             as old as the response, so a client that keeps it refetches on focus.
           example: '2026-11-25'
+      additionalProperties: false
+
+    User:
+      type: object
+      description: |
+        A member of the caller's Household, as another member sees them: who
+        they are and nothing more. Not `Me`, which is the caller's own settings.
+        There is deliberately no `email` (an address is the sign-in handle, PRD
+        S4) and no locale, time zone or appearance, which are the User's own.
+      required: [id, user_display_name]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7.
+        user_display_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+      additionalProperties: false
+
+    UserList:
+      type: object
+      description: |
+        The Household's live Users, oldest first. An object rather than a bare
+        array so it can grow without breaking a client.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
       additionalProperties: false
 
     Household:

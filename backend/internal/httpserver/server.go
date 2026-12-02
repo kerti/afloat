@@ -108,6 +108,10 @@ func (s *Server) UpdateHousehold(ctx context.Context, r api.UpdateHouseholdReque
 	return s.household.UpdateHousehold(ctx, r)
 }
 
+func (s *Server) ListUsers(ctx context.Context, r api.ListUsersRequestObject) (api.ListUsersResponseObject, error) {
+	return s.household.ListUsers(ctx, r)
+}
+
 func (s *Server) ListPockets(ctx context.Context, r api.ListPocketsRequestObject) (api.ListPocketsResponseObject, error) {
 	return s.pocket.ListPockets(ctx, r)
 }

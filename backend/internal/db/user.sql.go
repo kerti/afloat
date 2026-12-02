@@ -11,6 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listUsersByHousehold = `-- name: ListUsersByHousehold :many
+SELECT id, user_display_name
+FROM users
+WHERE household_id = $1 AND deleted_at IS NULL
+ORDER BY created_at, id
+`
+
+type ListUsersByHouseholdRow struct {
+	ID              pgtype.UUID
+	UserDisplayName string
+}
+
+// The Household's live Users, oldest first (GET /users). The Household is the
+// authenticated User's, never the request's; users_household_id_idx serves the
+// filter. created_at then id: independent of the database's collation, and a
+// rename never reorders the list. Never selects email: the list's wire shape
+// has none (D14 of #199), and the row type would otherwise carry one to the
+// handler for nothing.
+func (q *Queries) ListUsersByHousehold(ctx context.Context, householdID pgtype.UUID) ([]ListUsersByHouseholdRow, error) {
+	rows, err := q.db.Query(ctx, listUsersByHousehold, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersByHouseholdRow{}
+	for rows.Next() {
+		var i ListUsersByHouseholdRow
+		if err := rows.Scan(&i.ID, &i.UserDisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateUser = `-- name: UpdateUser :one
 
 UPDATE users SET

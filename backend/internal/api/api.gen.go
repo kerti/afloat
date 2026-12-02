@@ -1638,6 +1638,22 @@ type UpdatePocketRequest struct {
 	PocketDisplayName *string `json:"pocket_display_name,omitempty"`
 }
 
+// User A member of the caller's Household, as another member sees them: who
+// they are and nothing more. Not `Me`, which is the caller's own settings.
+// There is deliberately no `email` (an address is the sign-in handle, PRD
+// S4) and no locale, time zone or appearance, which are the User's own.
+type User struct {
+	// Id UUIDv7.
+	Id              openapi_types.UUID `json:"id"`
+	UserDisplayName string             `json:"user_display_name"`
+}
+
+// UserList The Household's live Users, oldest first. An object rather than a bare
+// array so it can grow without breaking a client.
+type UserList struct {
+	Items []User `json:"items"`
+}
+
 // CategoryId defines model for CategoryId.
 type CategoryId = openapi_types.UUID
 
@@ -1909,6 +1925,9 @@ type ServerInterface interface {
 	// RestorePocket Restore a deleted Pocket.
 	// (POST /pockets/{id}/restore)
 	RestorePocket(w http.ResponseWriter, r *http.Request, id PocketId)
+	// ListUsers The caller's Household's Users.
+	// (GET /users)
+	ListUsers(w http.ResponseWriter, r *http.Request)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -2098,6 +2117,12 @@ func (_ Unimplemented) UpdatePocket(w http.ResponseWriter, r *http.Request, id P
 // RestorePocket Restore a deleted Pocket.
 // (POST /pockets/{id}/restore)
 func (_ Unimplemented) RestorePocket(w http.ResponseWriter, r *http.Request, id PocketId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListUsers The caller's Household's Users.
+// (GET /users)
+func (_ Unimplemented) ListUsers(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2779,6 +2804,20 @@ func (siw *ServerInterfaceWrapper) RestorePocket(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListUsers operation middleware
+func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUsers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -2921,6 +2960,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/household", wrapper.UpdateHousehold)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/users", wrapper.ListUsers)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/pockets", wrapper.ListPockets)
@@ -5308,6 +5350,55 @@ func (response RestorePocket500JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
+type ListUsersRequestObject struct {
+}
+
+type ListUsersResponseObject interface {
+	VisitListUsersResponse(w http.ResponseWriter) error
+}
+
+type ListUsers200JSONResponse UserList
+
+func (response ListUsers200JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUsers401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListUsers401JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUsers500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListUsers500JSONResponse) VisitListUsersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ChangeLocalEmail Change the signed-in User's sign-in address.
@@ -5403,6 +5494,9 @@ type StrictServerInterface interface {
 	// RestorePocket Restore a deleted Pocket.
 	// (POST /pockets/{id}/restore)
 	RestorePocket(ctx context.Context, request RestorePocketRequestObject) (RestorePocketResponseObject, error)
+	// ListUsers The caller's Household's Users.
+	// (GET /users)
+	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -6307,6 +6401,30 @@ func (sh *strictHandler) RestorePocket(w http.ResponseWriter, r *http.Request, i
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RestorePocketResponseObject); ok {
 		if err := validResponse.VisitRestorePocketResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUsers operation middleware
+func (sh *strictHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	var request ListUsersRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListUsers(ctx, request.(ListUsersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUsers")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUsersResponseObject); ok {
+		if err := validResponse.VisitListUsersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

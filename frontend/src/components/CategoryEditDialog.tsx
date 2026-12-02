@@ -61,6 +61,7 @@ function isGone(err: ApiError): boolean {
 // the dialog stays open with the error, and a retry sends the allocation alone.
 export function CategoryEditDialog({
   category,
+  period,
   stored,
   currency,
   close,
@@ -68,6 +69,10 @@ export function CategoryEditDialog({
   onDelete,
 }: {
   category: Category;
+  // A past Period's `YYYY-MM` label, or null for the current Period. A past
+  // Period's dialog is its allocation alone: the name and the record-level acts
+  // are the Category's, not the Period's.
+  period: string | null;
   // The Category's allocation in the current Period, a wire amount, or undefined
   // when it has none.
   stored: string | undefined;
@@ -80,7 +85,8 @@ export function CategoryEditDialog({
 }) {
   const { t } = useTranslation();
   const updateCategory = useUpdateCategory();
-  const updateBudget = useUpdateBudget();
+  const updateBudget = useUpdateBudget(period);
+  const past = period !== null;
   const qc = useQueryClient();
   const commitment = category.bucket === "commitment";
   // Initialised from the record, never reset in an effect.
@@ -96,11 +102,11 @@ export function CategoryEditDialog({
   const [err, setErr] = useState<ApiError | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const nameChanged = name.trim() !== category.category_display_name;
+  const nameChanged = !past && name.trim() !== category.category_display_name;
   const allocationChanged = canonicalMoney(allocation) !== canonicalMoney(shownStored);
   const unchanged = !nameChanged && !allocationChanged;
   const local: Record<FieldKey, string | null> = {
-    name: name.trim() === "" ? t("categories.nameRequired") : null,
+    name: !past && name.trim() === "" ? t("categories.nameRequired") : null,
     allocation: commitment && allocation === "" ? t("categories.allocationRequired") : null,
   };
   const serverField = serverFieldOf(err);
@@ -191,34 +197,40 @@ export function CategoryEditDialog({
       <DialogContent closeLabel={t("dialog.close")}>
         <Form onSubmit={(e) => void onSubmit(e)}>
           <DialogHeader>
-            <DialogTitle>{t("categories.editHeading")}</DialogTitle>
+            <DialogTitle>
+              {past ? category.category_display_name : t("categories.editHeading")}
+            </DialogTitle>
           </DialogHeader>
-          <Field>
-            <Label htmlFor="category-display-name">{t("fields.categoryDisplayName")}</Label>
-            <Input
-              id="category-display-name"
-              value={name}
-              disabled={pending}
-              onChange={(e) => {
-                setName(clampName(e.target.value));
-                edit("name");
-              }}
-              onBlur={() => leave("name")}
-              aria-invalid={nameMessage ? true : undefined}
-              aria-describedby={nameMessage ? "category-name-error" : undefined}
-            />
-            {nameMessage && <FieldError id="category-name-error">{nameMessage}</FieldError>}
-          </Field>
-          <Field>
-            <Label htmlFor="category-bucket">{t("fields.categoryBucket")}</Label>
-            <Select value={category.bucket} disabled>
-              <SelectTrigger id="category-bucket" />
-              <SelectContent>
-                <SelectItem value="daily">{t("categories.kindDaily")}</SelectItem>
-                <SelectItem value="commitment">{t("categories.kindCommitment")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
+          {!past && (
+            <Field>
+              <Label htmlFor="category-display-name">{t("fields.categoryDisplayName")}</Label>
+              <Input
+                id="category-display-name"
+                value={name}
+                disabled={pending}
+                onChange={(e) => {
+                  setName(clampName(e.target.value));
+                  edit("name");
+                }}
+                onBlur={() => leave("name")}
+                aria-invalid={nameMessage ? true : undefined}
+                aria-describedby={nameMessage ? "category-name-error" : undefined}
+              />
+              {nameMessage && <FieldError id="category-name-error">{nameMessage}</FieldError>}
+            </Field>
+          )}
+          {!past && (
+            <Field>
+              <Label htmlFor="category-bucket">{t("fields.categoryBucket")}</Label>
+              <Select value={category.bucket} disabled>
+                <SelectTrigger id="category-bucket" />
+                <SelectContent>
+                  <SelectItem value="daily">{t("categories.kindDaily")}</SelectItem>
+                  <SelectItem value="commitment">{t("categories.kindCommitment")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field>
             <Label htmlFor="category-allocation">{t("fields.allocation")}</Label>
             <MoneyInput
@@ -247,23 +259,25 @@ export function CategoryEditDialog({
             )}
           </Field>
           {formMessage && <FieldError>{formMessage}</FieldError>}
-          <DetailActions
-            actions={[
-              {
-                key: "toggle",
-                label: t(category.active ? "categories.deactivate" : "categories.reactivate"),
-                disabled: pending,
-                onClick: () => onToggle(category),
-              },
-              {
-                key: "delete",
-                label: t("categories.delete"),
-                tone: "destructive",
-                disabled: pending,
-                onClick: () => void onDeleteClick(),
-              },
-            ]}
-          />
+          {!past && (
+            <DetailActions
+              actions={[
+                {
+                  key: "toggle",
+                  label: t(category.active ? "categories.deactivate" : "categories.reactivate"),
+                  disabled: pending,
+                  onClick: () => onToggle(category),
+                },
+                {
+                  key: "delete",
+                  label: t("categories.delete"),
+                  tone: "destructive",
+                  disabled: pending,
+                  onClick: () => void onDeleteClick(),
+                },
+              ]}
+            />
+          )}
           <DialogFooter>
             <Button type="submit" disabled={pending || unchanged}>
               {pending ? t("categories.saving") : t("categories.save")}

@@ -16,7 +16,7 @@ function periodLabel(p: DashboardPeriod, t: TFunction, locale: string, short = f
   return t("budget.window", formatDateRange(p.starts_on, p.ends_on, locale, short));
 }
 
-/** Which Budget Period Home shows: ‹ the previous Period, a themed picker
+/** Which Budget Period Home or the Budget screen shows: ‹ the previous Period, a themed picker
  * naming the one on screen, and the next Period ›. It reaches only the entries
  * the server listed, oldest first and the current Period last, so the first
  * disables ‹ and the current one disables ›. Nothing here works out a Period or

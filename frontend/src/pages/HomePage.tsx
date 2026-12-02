@@ -23,6 +23,7 @@ import { PeriodSelector } from "@/components/PeriodSelector";
 import { ErrorState, Loading } from "@/components/states";
 import { BodyText, EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
+import { ButtonLink } from "@/components/ButtonLink";
 import { compareMoney, formatAllowance, formatMoney, formatPercent, percentOf } from "@/lib/money";
 import { paceDaysOf, paceOf } from "@/lib/pace";
 import { useRetapCount } from "@/lib/retap";
@@ -63,7 +64,7 @@ function withPeriod(prev: URLSearchParams, next: string | null): URLSearchParams
 // `periods`: nothing here works out a Period, and the label in the URL is only
 // ever passed back. A past Period has no Today, so its hero is the final
 // outcome (`outcome`), with the same chart and breakdowns; a gap says there
-// was no Budget. Nothing on it writes.
+// was no Budget. Each links to that Period's Budget, where it is edited (#172).
 export function HomePage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -156,6 +157,7 @@ export function HomePage({ me }: { me: Me }) {
           currency={dashboard.data.currency}
           locale={i18n.language}
           outcome={dashboard.data.outcome}
+          period={dashboard.data.period.year_month}
           chart={dashboard.data.chart}
           commitments={dashboard.data.commitments}
           categories={dashboard.data.categories}
@@ -168,7 +170,12 @@ export function HomePage({ me }: { me: Me }) {
             <TextLink to={routes.budget}>{t("dashboard.noBudgetLink")}</TextLink>
           </>
         ) : (
-          <EmptyState>{t("dashboard.period.noBudget")}</EmptyState>
+          <>
+            <EmptyState>{t("dashboard.period.noBudget")}</EmptyState>
+            <ButtonLink to={routes.budgetPeriod(dashboard.data.period.year_month)}>
+              {t("dashboard.period.setBudget")}
+            </ButtonLink>
+          </>
         )
       ) : (
         <Figures
@@ -343,11 +350,12 @@ function Figures({
 // spend". Absent exactly when the server sends none: a Period that was fully
 // committed has no Baseline, pace or State, and only the two figures it
 // always states. Everything else, the chart included, is the current Period's
-// Figures, for that Period. Nothing on it writes.
+// Figures, for that Period.
 function Outcome({
   currency,
   locale,
   outcome,
+  period,
   chart,
   commitments,
   categories,
@@ -356,6 +364,8 @@ function Outcome({
   currency: string;
   locale: string;
   outcome: NonNullable<Dashboard["outcome"]>;
+  // The Period's `YYYY-MM` label, for the link to its Budget.
+  period: string;
   chart: Dashboard["chart"];
   commitments: Dashboard["commitments"];
   categories: Dashboard["categories"];
@@ -420,6 +430,7 @@ function Outcome({
             : []),
         ]}
       />
+      <ButtonLink to={routes.budgetPeriod(period)}>{t("dashboard.period.editBudget")}</ButtonLink>
       <Breakdowns
         currency={currency}
         locale={locale}

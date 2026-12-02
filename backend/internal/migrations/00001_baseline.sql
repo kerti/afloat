@@ -1,6 +1,6 @@
 -- Baseline: identity and authentication (BOOTSTRAP.md §11 step 3), plus the
--- domain tables as their slices land in step 9, edited in place until the
--- freeze (BOOTSTRAP.md §7.1).
+-- domain tables as their slices land in step 9, edited in place until
+-- v1.0 (BOOTSTRAP.md §7.1).
 -- Households, Users, credentials, sessions, onboarding handshakes, invitations,
 -- login backoff, Pockets, Categories, Budgets, Expenses. A dev database already
 -- at version 1 does not gain a table or a constraint added here, so run

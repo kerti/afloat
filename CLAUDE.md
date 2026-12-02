@@ -115,8 +115,7 @@ model tier and effort in its frontmatter. **The frontmatter is the mechanism; th
   sign-off surface.
 - **One writer per path.** Parallel code work uses `isolation: worktree`; migrations and generated
   files are single-writer.
-- **Agent context is public-repo context.** No agent reads `.env`, server logs or the dev database (a
-  real household's spending) without a reason in the brief.
+- **Agent context is public-repo context.** No agent reads `.env`, server logs or the dev database without a reason in the brief.
 - **Blocking yes, polling no.** Agents run `make check` / `go test` / `vitest` and wait. Never a
   foreground server, a `--watch` mode, or a CI query. `make conformance` and `make test-migrations`
   only when the brief asks (`conformance` empties the local database).

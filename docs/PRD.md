@@ -81,7 +81,8 @@ Each would push the product toward the enforcement posture §3 of `VISION.md` re
 ### In
 
 - Household, Users, Ownership on Expenses. Local email+password auth with a server-side session.
-  Invitations by one-time link shown in the UI.
+  Invitations by one-time link shown in the UI, and the Household's Users listed in Settings (Members),
+  so the person who invited can see the link was used.
 - Budget Period with configurable `period_start_day`.
 - Monthly Budget; Categories with `daily` / `commitment` buckets and optional allocations; Pockets.
 - Expense capture, edit, soft-delete, restore.
@@ -121,10 +122,13 @@ must not be foreclosed.
 ### 5.1 Identity and onboarding
 
 - **S1.** A new identity resolves, once, to either founding a Household or joining one by
-  invitation, at an **onboarding gate** it reaches only through a short-lived handshake (S2b). The
-  binding is irreversible; a User belongs to exactly one Household. Mirrors Balances. Until
-  invitations land the gate offers founding only. **Founding creates the Household with its first
-  Pocket** (S10), active and named at the commit, so a Household never exists without one.
+  invitation. **Founding** happens at the **onboarding gate**, which a registered credential reaches
+  only through a short-lived handshake (S2b), and the gate offers founding only. **Joining** does
+  not use the gate: an invitation is opened on its own page and accepted in one step, which creates
+  the User inside the invitation's Household (S2b). So an invited account never passes the gate. The
+  binding is irreversible; a User belongs to exactly one Household. Mirrors Balances (its onboarding
+  gate for founding, its local invite accept for joining). **Founding creates the Household with its
+  first Pocket** (S10), active and named at the commit, so a Household never exists without one.
 - **S2.** All Users in a Household have equal, full read/write access. No roles, no permission tiers.
 - **S3.** Household settings: `household_display_name`, `reporting_currency` (default IDR; an ISO 4217
   code), `period_start_day` (default 1; 1 to 28, the highest day every month has, so every Period
@@ -152,18 +156,26 @@ must not be foreclosed.
   cookie. **Users carry no credential column** — credentials live in their own table, so an
   OAuth-only user is representable and Google OAuth later is an additive filter chain rather than a
   migration of the user model.
-- **S2b.** **Registration is open, and founding is gated.** Anyone who reaches the instance can
-  register while local auth is on, but registering creates no account: it parks the credential in a
-  15-minute onboarding handshake, and the User, the Household, the credential and the Household's
-  first Pocket are created together, in one transaction, only when the SPA commits the choice (silently
-  since #140 R2). An operator sets `FOUNDING_DISABLED=true` to stop any
-  further Household being founded (`BOOTSTRAP.md` §12). Operators found their own Household *before*
-  exposing the instance and then set it: until they do, the first person through the gate founds one.
-  Passwords are at least 10 code points and not in a common-password list, at registration and at a
-  later change (S4, which also requires the current password); a registered address is
-  answered `EMAIL_TAKEN` (registration enumerates, login does not). Invitations are a one-time link
-  generated and shown in the UI and will add a join choice to the same gate; password reset is a CLI
-  command on the instance. Both are replaced by email later. Mechanics in `BOOTSTRAP.md` §5.1.1.
+- **S2b.** **Registration exists to found a Household, and founding is gated.** While founding is
+  open, anyone who reaches the instance can register while local auth is on, but registering creates
+  no account: it parks the credential in a 15-minute onboarding handshake, and the User, the
+  Household, the credential and the Household's first Pocket are created together, in one
+  transaction, only when the SPA commits the choice (silently since #140 R2). An operator sets
+  `FOUNDING_DISABLED=true` to stop any further Household being founded and, with it, registration: a
+  registration is then refused `403 FOUNDING_DISABLED`, and the only way to a new account is an
+  invitation. Operators found their own Household *before* exposing the instance and then set it:
+  until they do, the first person through the gate founds one, and so does an invited person who
+  registers instead of opening their link. Passwords are at least 10 code points and not in a
+  common-password list, at registration, at joining and at a later change (S4, which also requires
+  the current password); a registered address is answered `EMAIL_TAKEN` (registration enumerates,
+  login does not). **An invitation** is a one-time link, generated and shown in the UI by any User
+  for an address that User types, valid 72 hours. Opening it shows which Household it leads to; one
+  request then takes the person's name and a password and, in one transaction, consumes the
+  invitation, creates the User bound to the invited address with its credential, and signs the
+  person in. That account is created outside the gate and without a handshake: possession of the
+  single-use link is the proof of the address, as in Balances. Password reset is a CLI command on
+  the instance. Both the link and the CLI are replaced by email later. Mechanics in `BOOTSTRAP.md`
+  §5.1.1 and §5.1.2.
 
 > **Q-02 resolved (2026-09-13).** Rationale and cookie attributes in `BOOTSTRAP.md` §5.
 
@@ -260,7 +272,9 @@ The ten-second target (G2) is the constraint every decision here answers to.
   writer's own `time_zone` and the Household's `day_starts_at`; the client derives no Period Day, and
   reads `today` from `GET /me` only to highlight a date picker); Pocket = the Pocket of the Household's
   most recent live Expense whose Pocket is active, derived on read and offered as `default_pocket_id`
-  on `GET /pockets` (Q-21, #140 R3); Category = empty. Ownership = Joint.
+  on `GET /pockets` (Q-21, #140 R3); Category = empty. Ownership = Joint. The Ownership control
+  appears once the Household has a second User (or when an Expense is already SoleOwner) and nowhere
+  else: not the list, the Recycle Bin or Home.
 - **E4.** An uncategorised Expense is valid, counts toward the daily bucket, and is surfaced in a
   "needs a category" list for later. Capture first, organise later.
 - **E5.** Every field is editable after the fact, with no exception path and no confirmation friction.
@@ -529,7 +543,8 @@ capture is the launch surface (reversed 2026-11-24: the dashboard is) · **Q-12*
 Raised and answered in the Expenses grilling on 2026-11-24 (issue #140), so never open here: **Q-21**
 the default Pocket is the last used, by `captured_at` (R3) · **Q-22** every Expense has a Pocket, and a
 Household always keeps an active one (R1) · **Q-23** the Recycle Bin never empties (R11) · **Q-24**
-Ownership is stored and on the wire, with no control (R6) · **Q-25** every spend figure is bounded by
+Ownership is stored and on the wire (R6); its control ships with invitations, shown once the Household
+has a second User (superseded 2 Dec 2026) · **Q-25** every spend figure is bounded by
 the current Budget Period (R13).
 
 Answered in the dashboard rulings on 2026-11-26 (issue #155), each recorded in `CONTEXT.md` and in
@@ -584,6 +599,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | Invitations and the Ownership control, decided ahead of building (issue #199, slice 01 (#200); **docs only**: no contract, schema, fixture, migration or code change, the way the 2026-11-30 row did for #172). **S1, S2b and E3 are reworded ahead of the code that makes them true**, and §4 and CONTEXT with them, so S1 and S2b describe a join the backend does not have yet and behaviour is unchanged until the later slices of #199 land. Rulings from the maintainer, as they bear on the docs: **Q1**, an invited person joins by a **one-step accept** (the lookup reads, one `POST` consumes the Invitation, creates the User and its credential in one transaction, then signs the person in) and never passes the onboarding gate, so **S1 is reworded**: the gate offers founding only, for good. The model is Balances' local invite accept (its ADR-0039), not its Google gate (its ADR-0038), which exists because a Google identity arrives with no intent; Afloat's invitee has just read the Household's name on the page they register on, so there is nothing to ask. No handshake, no gate branch, no new column. **D7**, `FOUNDING_DISABLED` refuses registration as well as founding (`403 FOUNDING_DISABLED`), so an Invitation is then the only way to a new account (S2b, `BOOTSTRAP.md` §12), a departure from Balances. **D10**, the Ownership control ships with invitations, shown once the Household has a second User or when an Expense is already SoleOwner (E3), so **Q-24's "no control" is superseded** in §11 (R6 stands: Ownership is stored and on the wire). **D17**, the User a join creates and an Invitation get server-minted UUIDv7s, so the one exception to client-generated ids widens from founding to online authentication flows (`BOOTSTRAP.md` §4). **Q5**, **`BOOTSTRAP.md` §7.1 is reversed**: migrations are edited in place **until v1.0**, replacing the earlier ruling that froze `00001` sooner. The Invitation rules have one home, the new `BOOTSTRAP.md` §5.1.2. `CONTEXT.md` gains **Invitation**, makes Member the UI word for a User, and adds four id-ID terms (anggota, undangan, kepemilikan, bersama). |
 | 2026-12-02 | A past Period's Budget can be edited, built (issue #172, ruling B, edit: **contract and backend**; the only frontend change is the regenerated API types (`schema.gen.ts`); no schema change). **Contract:** `GET /budget` and `PATCH /budget` (and `HEAD`) take the same optional `period` (`YYYY-MM`) as `GET /dashboard`, with its two refusals: a malformed label is `VALIDATION {period, pattern}`, and a future one, or one before the first Period with a Monthly Budget, `VALIDATION {period, invalid}`, decided before anything is written. `GET /budget` gains the `400`. The answers are the existing `Budget`, of the Period named: **a `PATCH` of a past Period answers that Period's Budget, not the current one's.** **Rulings (#172, 9 and 11) as built:** a read naming a past Period or a gap writes nothing, `HEAD` included, and a gap answers as a current Period with no Budget does; a `PATCH` is an ordinary write made now (`updated_at`; a row has no date of its own), overwrites that Period's own Monthly Budget row and allocation rows, and **nothing cascades** (no other Period, the current one included, is touched; a Period nobody has read yet carries what is then the nearest earlier Period's rows when it is first read, as always). **A gap is brought into being by the write**, in the one transaction: its marker, a carry-forward from the nearest earlier Period (`CopySource`, unchanged), then the request's changes; `{}` brings it into being too, as it does the current Period. **A gap is a Period with no `monthly_budgets` row, a marker-only Period included** (one a `period_start_day` re-cut left with a marker and nothing else): `Materialise` now copies whenever the Period holds no Monthly Budget, whether it just inserted the marker or found it, where it used to copy only for the marker it inserted. The copy cannot overwrite: the Monthly Budget copy is `ON CONFLICT DO NOTHING` and the allocations copy skips every Category the Period already has a row for (a "none" too), so a marker-only Period that already holds allocations keeps them and gains the source's Monthly Budget and the rest. This reaches the current Period's writes too (`PATCH`, a Category's first allocation, a restore); **a read of the current Period still looks at the marker alone** (`EnsurePeriod`), so it opens no write transaction for a Household that carried nothing and a marker-only current Period reads as having no Budget until something writes to it. **The write re-checks the label inside its transaction**: `Named` runs first outside it as the cheap refusal, then the transaction takes the Household's row `FOR SHARE` (a settings change conflicts and waits) and works Today's Period and the label out again, so a `period_start_day` change committed in between either refuses the label (`VALIDATION {period, invalid}`, nothing written) or writes it at its new window. The Period is checked before the Categories, and a refused body leaves a gap a gap. What can be named is the dashboard's `periods` rule, in one place (`budget.FirstPeriod`, `budget.Named`). `BudgetedPeriods` moves from `dashboard.sql` to `budget.sql`. CONTEXT, BOOTSTRAP, S8, S13, D10 and Q-18 updated; conformance gains `budget-periods.yaml` with a tenancy row. **Open:** the screen (B, edit, frontend). |
 | 2026-12-02 | Past Periods on Home, built (issue #172, ruling B, view: **the frontend and docs only**; no contract, schema or backend change). Home gains a **Period selector** above the hero (arrows and a themed picker over the server's `periods`, the first disabling previous and the current one next, absent while only one Period is listed), and the Period on screen lives in the URL as `?period=YYYY-MM`, absent meaning the current Period (selecting the current Period, or naming it by hand, removes the parameter; each other choice is a history entry, so back and forward work). `GET /dashboard` is sent with `period` only while the parameter is present; a label the server refuses (`VALIDATION {period, pattern|invalid}`) falls back to the current Period in place, with no alert. The dashboard's query key gains the Period (`["dashboard", period ?? "current"]`), so every write's prefix invalidation reaches every Period read. **A past Period with a Budget** reads as its `outcome`: the hero is "Spent" (the settled spend, with "of" the Daily Pool, the ring whole with no marker or "days left", the State's boat as it ended), the Figures face carries the Daily Pool, the spend, the Baseline and the pace, and the chart, Daily spending, Commitments and Pockets are that Period's as sent; no allowance, no "left to spend today". A fully committed past Period shows the two figures it always states. **A gap** reads "No Budget was set for this past Period." with no link, and nothing on a past Period writes. Periods are named by the server's `starts_on` and `ends_on` only; the client derives no Period and no date, and says "past Period", never "closed" or "month". The maintainer ruled at the phone preview: the selector is one liquid-glass pill with the arrows inside either end and the month abbreviated ("1 Nov to 30 Nov 2026", the one exception to the long-style date rule); the id-ID wording is approved (CONTEXT id-ID terms). **Open:** editing a past Period (B, edit). |
 | 2026-12-01 | Home's Figures face and sections (the frontend and docs only; no contract, schema or backend change). **The Figures face keeps its rows from day to day:** an **Allowance mode** row first ("Adaptive" / "Fixed"; the Settings label becomes "Allowance mode" / "mode jatah", replacing "Allowance" / "jatah harian" there too), and on a Period's first day both pace rows show "Starts tomorrow" / "Mulai besok" instead of being absent (D3); fully committed still leaves them out. A row placeholder, not a fourth State, so R13 stands. **Home's sections** run Daily spending, Commitments, Pockets, retitled from By Category and By Pocket (D6, D7). **Tapping Home while on Home** brings the hero back to the dial and replays the sea's settle, and the ring's arrow and gauge grow from zero (1.6s) as Home opens and on that tap, the sign a refetch is under way; reduced motion moves nothing. All ruled by the maintainer on the dev server, 1 Dec 2026. |

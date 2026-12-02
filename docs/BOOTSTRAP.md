@@ -90,6 +90,7 @@ afloat/
 │       ├── category/               # Categories: list, create (with the allocation one starts with), rename, deactivate or reactivate (#130)
 │       ├── expense/                # Expenses: create, get, edit, delete, restore and the live and Recycle Bin keyset-paged lists (#140)
 │       ├── dashboard/              # the dashboard read: the figures the Budget and the Expenses add up to, one snapshot (#155)
+│       ├── invitation/             # Invitations: create, list, revoke (the inviter's side); the accept and the lookup live in auth/ beside registration — §5.1.2 (#199)
 │       ├── migrations/             # CANONICAL goose migrations, hand-written, //go:embed — §7
 │       └── auth/common_passwords.txt  # the password denylist — §5.1
 ├── frontend/                       # React app
@@ -131,12 +132,14 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
 
 ## 4. Cross-cutting data conventions
 
-- **Primary keys:** UUIDv7, **client-generated**. Column type `uuid`. *One exception: founding.*
-  The Household, the User **and the Household's first Pocket** that `POST /onboarding/choice` creates
-  (#140, R2) get **server-generated** UUIDv7s (minted in Go). Founding is an online authentication flow, not an offline-capable write: there is
-  no queue to replay, and the handshake's single-use claim is what makes a double submit safe
-  (§5.1.1). The rule above stands for every domain `POST`.
-  *A clarification, not a second exception (#130, R14):* the rule is about **rows a client creates**.
+- **Primary keys:** UUIDv7, **client-generated**. Column type `uuid`. *The exceptions are online
+  authentication flows.* The Household, the User **and the Household's first Pocket** that
+  `POST /onboarding/choice` creates (#140, R2), the User that `POST /auth/local/join` creates, and an
+  Invitation (`POST /invitations`) get **server-generated** UUIDv7s (minted in Go). None is an
+  offline-capable write: there is no queue to replay; an Invitation's secret is shown once, so replaying a
+  client id means nothing; and the single-use claim (the handshake's, the Invitation's) is what makes a
+  double submit safe (§5.1.1, §5.1.2). The rule above stands for every domain `POST`.
+  *A clarification, not another exception (#130, R14):* the rule is about **rows a client creates**.
   A row that **only the server creates, and no request ever addresses by id** (the Budget tables:
   `budgets`, `monthly_budgets` and `allocations`, which materialise on the first read of a Budget
   Period) has a **composite natural key** (`household_id`, `year_month`, and for `allocations` its
@@ -552,7 +555,7 @@ migration of the user model — and it is the shape Balances arrived at anyway (
 user row with no credential).
 
 **No email in MVP.** Invitations are a one-time link generated and displayed in the UI, delivered by
-whatever means the founder likes. Password reset is a CLI command on the instance.
+the inviting User. Password reset is a CLI command on the instance.
 
 ### 5.1 Session and credential mechanics
 
@@ -796,17 +799,16 @@ created only when the person commits at the gate (`POST /onboarding/choice`). Th
 `onboarding_handshakes` table: `id` (the opaque token, minted like a session id and **hashed at rest**
 the same way, so a leaked row is not a presentable cookie), `email`, `user_display_name`, `locale`,
 `password_hash` (nullable, for the day a Google identity opens one), `created_at`, `expires_at`. TTL
-**15 minutes**, fixed, not a §12 variable. There is no `household_id`: nothing exists yet to point at,
-and a later join choice adds columns rather than reshaping these. It is instance-local auth state, so
-it hard-deletes like `sessions` (§4); liveness is `expires_at > now()` in SQL on the database's clock
-(above), never the application's, and registration sweeps expired rows on the way in. The handshake
-cookie is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `COOKIE_SECURE`,
+**15 minutes**, fixed, not a §12 variable. There is no `household_id`: nothing exists yet to point at.
+It is instance-local auth state, so it hard-deletes like `sessions` (§4); liveness is `expires_at > now()`
+in SQL on the database's clock (above), never the application's, and registration sweeps expired rows on
+the way in. The handshake cookie is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `COOKIE_SECURE`,
 expiring with the handshake. No session is issued until the commit.
 
-**The gate offers "found" only, for now.** `GET /onboarding/options` answers `{email, user_display_name,
-founding_open}`; no invitations field yet, and adding one later is additive. `POST /onboarding/choice`
-takes `{found: true, household_display_name, pocket_display_name}` and nothing else
-(`additionalProperties: false`): a later join choice adds properties, not a different shape. The commit creates
+**The gate offers "found" only, for good.** `GET /onboarding/options` answers `{email, user_display_name,
+founding_open}`. `POST /onboarding/choice` takes `{found: true, household_display_name,
+pocket_display_name}` and nothing else (`additionalProperties: false`). An invited person never reaches the
+gate (§5.1.2). The commit creates
 the Household, the User, the credential **and one active Pocket** in the one transaction (#140, R2: a
 Household always has a Pocket), the Pocket's name under a Pocket's own rule (`auth.CheckPocketDisplayName`,
 the function the Pocket handlers call), checked after the Household's and before the handshake is claimed. Anything that is not a found choice is `400 VALIDATION`.
@@ -839,8 +841,8 @@ BOM) is `VALIDATION` with `rule: required`, blank to the eye though not to `Trim
 characters are never stripped from an otherwise visible name, and a bidi control inside one is
 accepted (Balances parity).
 
-**Server-generated ids at founding — an exception to §4.** See §4: the Household's, the User's and the
-first Pocket's UUIDv7s are minted in Go.
+**Server-generated ids at founding and joining — an exception to §4.** See §4: the Household's, the User's
+and the first Pocket's UUIDv7s, and the UUIDv7 of the User a join creates (§5.1.2), are minted in Go.
 
 **Password policy: Balances' exactly.** At least 10 code points (counted as runes), not in the embedded
 common-password list (§5.1, compared case-insensitively). A failure is `400 WEAK_PASSWORD` with
@@ -891,7 +893,9 @@ address's registration, and what is limited is hashing work, which the address d
 counts every request that reaches the hash (a registration is an attempt whether or not it ends in an
 account), with the same curve (`LOGIN_FIRST_BACKOFF`, doubling, `LOGIN_MAX_BACKOFF`), and nothing clears
 it: a person who registered several accounts from one address waits up to the cap between them.
-Requests refused before the hash (policy, `EMAIL_TAKEN`, validation) record nothing.
+Requests refused before the hash (policy, `EMAIL_TAKEN`, validation) record nothing. With
+`FOUNDING_DISABLED` set, registration answers `403` before the limiter (§5.1.2, §12): nothing is hashed and
+nothing is recorded.
 
 **Known limitations of that limiter** (ruled to document rather than change; follow-up #110):
 
@@ -903,7 +907,7 @@ Requests refused before the hash (policy, `EMAIL_TAKEN`, validation) record noth
   every registration is followed by a `LOGIN_MAX_BACKOFF` (5m by default) window: any two within
   five minutes are a `429`.
 - **So one party registering every five minutes keeps registration closed to everyone else on that
-  key, the instance's own founder included.** That is the cost of having a limiter at all on an
+  key, the instance's own operator included.** That is the cost of having a limiter at all on an
   unauthenticated, hashing endpoint; it denies registration, never sign-in (login's keys are
   separate), and `FOUNDING_DISABLED` makes it moot once the operator has founded their Household.
 
@@ -917,6 +921,116 @@ unregistered path (`HEAD` included, whose `Content-Length` once differed on a li
 `headAsGet` stripping the unregistered path gets had to be applied to the gate too). The onboarding
 routes are not gated: the gate is shared with providers still to come, and with no registration it has
 no handshake to honour and answers `401` to everyone.
+
+### 5.1.2 Invitations and joining
+
+Decided by the maintainer on 2 Dec 2026 (issue #199), ahead of the code, against Balances' one-step local
+invite accept (its `backend/internal/auth/local_invite.go` and ADR-0039). This is the one home for the
+Invitation rules; the other sections point here. The departures, and the reason for each, are below.
+
+**Who.** Any User may invite, list and revoke, for their own Household (PRD S2: no founder, no roles). An
+Invitation is made by a User to an address that User types.
+
+**The token.** 256 bits from `crypto/rand`, base64url, stored only as its SHA-256 (`token_hash`, hashed at
+rest the way a session id is, §5.1), never listed and never logged. It is shown once, in the `201` of
+`POST /invitations`, and the link carries it as a URL **fragment** (`/join#<token>`). A fragment is never
+sent to a server, so the request logger, Caddy and a `Referer` never see it; the `/join` page reads it and
+sends it in a `POST` body to the lookup and to the join.
+
+**Expiry.** 72 hours, fixed, not a §12 variable. `expires_at = now() + interval '72 hours'` is computed in
+SQL, and every liveness test is `expires_at > now()` in SQL, on the database's clock and never the
+application's (§5.1).
+
+**Single use.** The join claims the Invitation with a conditional consume (`UPDATE invitations SET
+accepted_at = now() WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING ...`). A
+second join on one token matches zero rows and writes nothing. Accepted rows are kept.
+
+**Binding.** `invited_email`, stored trimmed and lower-cased, **is the new account's email**, read-only on
+`/join`: the join request carries no address and no `household_id`. Possession of the link is the proof of
+the address, as in Balances, because no email exists in MVP (§5). A forwarded link therefore joins whoever
+holds it, as that address; the mailbox becomes the proof when email lands (PRD §4.1). An address a live User
+already holds is `409 EMAIL_TAKEN` and there is no mismatch code. A User belongs to one Household for good
+(PRD S1): an Invitation never moves an existing User.
+
+**Lookup.** `POST /invitations/lookup` is public (`security: []`), provider-neutral (an invitee who arrives
+by Google will need it too) and so **not** behind the disabled-local gate (§5.1.1: the gate covers what
+needs the local credential), and read-only: it consumes nothing. It is a `POST` so the token rides a body,
+never a URL. It returns the Household's name, the inviter's `user_display_name` and the address, to the
+holder of the token only. An unknown, expired, used or revoked token is one
+`409 INVITATION_NO_LONGER_VALID`, byte for byte. No limiter: the token is 256 bits and nothing here costs
+Argon2.
+
+**The join.** `POST /auth/local/join` is behind the disabled-local gate with the other `/auth/local/*`
+routes, because it creates a local credential. The body is the token, the person's `user_display_name`
+(**required**, and judged exactly as registration's: `auth.CheckUserDisplayName`, the same `VALIDATION`
+field and rule, no default and no local-part fallback), a password and an optional locale. The checks run in
+this order, each reached only if every earlier one passed:
+
+1. The contract's body shape (`INVALID_JSON_BODY`, `VALIDATION`).
+2. A **cheap token check**: the SHA-256 of the token and one indexed read of a live Invitation. None is
+   `409 INVITATION_NO_LONGER_VALID`, with nothing hashed and nothing recorded. The read is advisory; step 8
+   decides.
+3. The password policy (`400 WEAK_PASSWORD`, §5.1.1), before any hashing.
+4. The name rule.
+5. The throttle, read on registration's own key (`register-ip:<addr>`, §5.1.1): `429`. It is read **before**
+   the `EMAIL_TAKEN` lookup, so a throttled address learns nothing.
+6. The `EMAIL_TAKEN` lookup on the Invitation's address, not hashed.
+7. The Argon2 permit, the throttle read again under it, the hash, and the attempt recorded before the permit
+   passes on: registration's discipline. **Argon2 runs only after the token check**, and the join shares
+   registration's per-IP limiter because it reaches the same hash.
+8. **One transaction**, on a context detached from the request's cancellation and bounded by the handler
+   timeout, as the gate's commit is: the conditional consume above (zero rows rolls back,
+   `409 INVITATION_NO_LONGER_VALID`: a concurrent join, a revoke or the clock won); the User inserted with
+   a server-minted id into the Household **the consumed row names**, under the row's address; the credential
+   inserted. A failure anywhere in it, including a unique violation on `users_email_idx` (`409 EMAIL_TAKEN`),
+   rolls the consume back, so the Invitation is still pending.
+9. After the commit, the session is issued through the ordinary session path: `204` with the session
+   cookie. A failure to issue it is a `500` with the account created, and the person signs in with the
+   password they chose, as at the gate.
+
+No handshake is opened and no Household or Pocket is created: the account exists outside the gate.
+
+**Why the gate is not used.** Balances' Google gate (its ADR-0038) exists because a Google identity arrives
+with no intent: nobody has said whether they are founding or joining, so the gate asks. Afloat's invited
+person has just read the Household's name on the page they register on, so there is nothing left to ask.
+Balances' local accept (its ADR-0039) is the model: one request, one transaction. PRD S1 is reworded to say
+so, and the gate offers founding only, for good (§5.1.1).
+
+**`FOUNDING_DISABLED`.** With it set, `POST /auth/local/register` is refused `403 FOUNDING_DISABLED` (§12),
+so an Invitation is the only way to a new account. The lookup and the join are unaffected. An operator
+founds their Household, sets the flag, **then invites**.
+
+**Create, list and revoke.** `POST /invitations` first refuses an address a live User holds
+(`409 EMAIL_TAKEN`; a soft-deleted User's address is free), then, in one transaction, sweeps this
+Household's expired unaccepted rows, deletes its pending row for the same address (**replace on create**:
+the old link dies) and inserts. `GET /invitations` lists what is pending: unaccepted, unexpired, and not an
+address that now holds a live User; never a token or its hash. `DELETE /invitations/{id}` revokes. An
+Invitation is instance-local auth state, so §4's exemption applies: it **really deletes**, and a revoke
+cannot be undone (Delete, in Afloat, otherwise means soft delete with Undo). A second revoke is `404
+NOT_FOUND`, the same bytes for an unknown, another Household's and an accepted id.
+
+**Tenancy.** Every invitation query filters `household_id` in SQL (§4), with one named exception: the two
+token lookups (the cheap check and the consume) take no Household id and return one, because the token is
+all the caller has. The join's Household comes only from that row, never from the request.
+
+**Ids and replay.** The Invitation's id and the id of the User a join creates are server-minted UUIDv7s
+(§4). `POST /invitations` is **not replay-safe**: each call mints a new token and replaces the pending
+Invitation for that address, so a lost `201` is recovered by inviting again. There is no client id to
+replay, and the secret is shown once.
+
+**Known limits** (ruled to document rather than change):
+
+- Any User can add a permanent member, and no route removes one: deactivating a member is #198. There is no
+  leave and no removal here.
+- There is no password reset CLI yet (#118). It is not a prerequisite, and neither blocks: #99 (a
+  `Content-Security-Policy` and `Referrer-Policy` for the served frontend) and #110 (its limits apply to
+  the join as to registration).
+- Creating an Invitation asks for no current-password re-entry (ruled).
+- `POST /invitations` and the join answer `EMAIL_TAKEN`: an enumeration at database speed, as change-email
+  already allows (§5.1.1).
+- `GET /invitations` is unpaginated, bounded by the sweep and by who can mint.
+- One person may hold two addresses, so two accounts.
+- An invitee who registers at `/register` while founding is open founds their own Household (PRD S2b).
 
 ### 5.2 Wire shape
 
@@ -1185,22 +1299,11 @@ embeds them). Each file carries `-- +goose Up` and `-- +goose Down` together, as
   says nothing about files git does not yet track. Both were real bugs here.
 - The binary self-migrates on boot, mirroring Balances.
 
-### 7.1 Migrations are editable in place until the first non-resettable database
+### 7.1 Migrations are edited in place until v1.0
 
-Until then, a schema change **edits `00001_baseline.sql` in place**; it does not add `00002`.
-Pre-release, a tidy baseline is worth more than an accurate archaeology of how it got that way, and
-nothing downstream has a history to preserve yet.
-
-**The trigger is a database you cannot drop — not a version number.** Balances reached for `v1.0.0`
-first and then corrected it (its ADR-0033, amended 2026-07-02): immutability begins at the first
-deployment to something non-resettable, *whatever* version that happens to carry, and squashing stays
-permitted for migrations that only ever ran in resettable environments. The number was only ever a
-proxy for the thing that matters.
-
-For Afloat the binding case is not a tag at all. `demo.` and `preview.` stay resettable as long as
-they actually reset. **The Household that starts using Afloat for real is the non-resettable one**,
-and that will happen months before anything is tagged. From that day, `00001` is frozen and every
-change is a new file, whatever the version string says.
+Until v1.0, a schema change **edits `00001_baseline.sql` in place**; it does not add `00002`.
+Pre-release, a tidy baseline is worth more than an accurate archaeology of how it got that way. From
+v1.0 on, every schema change is a new file.
 
 **While the freedom lasts, an in-place edit is only half a step — the other half is dropping the
 database.** goose does not fail at all on an edited migration: it tracks version numbers and nothing
@@ -1340,7 +1443,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | `SHUTDOWN_TIMEOUT` | `10s` | |
 | `AUTH_LOCAL_ENABLED` | `true` | |
 | `AUTH_GOOGLE_ENABLED` | `false` | Planned, not built (PRD §4.1). |
-| `FOUNDING_DISABLED` | `false` | Refuses to found a new Household: the commit at the onboarding gate answers `403 FOUNDING_DISABLED`, and `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding, not sign-in. **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, then set this to `true`. An operator who skips that step has handed their instance to whoever finds it first. Balances' code behaves the same way (its self-hosting notes say further accounts become invite-only once a Household exists; the code has no such rule). Registration's per-IP backoff keys on the connection's address, so behind a reverse proxy every visitor shares one key, and it never decays: one party registering every five minutes can keep registration closed to everyone, you included, until you set this (§5.1.1, #110). §5.1. |
+| `FOUNDING_DISABLED` | `false` | Refuses to found a new Household, and with it registration: `POST /auth/local/register` answers `403 FOUNDING_DISABLED` first (nothing hashed, nothing recorded), and the commit at the onboarding gate keeps its own `403 FOUNDING_DISABLED` for a handshake opened before the flag was set. `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding and registration, not sign-in, and **joining by an Invitation is unaffected**: once it is set the only way to a new account is an Invitation (§5.1.2). **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, set this to `true`, **then invite**. An operator who skips that step has handed their instance to whoever finds it first. Balances does not refuse registration once founding is closed; this is a departure. Registration's per-IP backoff keys on the connection's address, so behind a reverse proxy every visitor shares one key, and it never decays: one party registering every five minutes can keep registration closed to everyone, you included, until you set this (§5.1.1, #110). §5.1. |
 | `SESSION_TTL` | `720h` | The sliding window (§5.1). |
 | `SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
 | `LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |

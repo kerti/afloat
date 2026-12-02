@@ -10,7 +10,11 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   and never rounded (`MoneyInput`'s `pattern`); an Expense's amount is a `SignedMoneyInput` (a leading
   `-` is a refund) and zero is `VALIDATION {amount, nonzero}`. The Household's plan (income, the Monthly Budget,
   allocations) has no `currency` column: it is in `reporting_currency`.
-- **Ids:** UUIDv7, client-generated, column type `uuid`. A row only the server creates and no request
+- **Ids:** UUIDv7, client-generated, column type `uuid`. The exceptions are online auth flows, where
+  there is no queue to replay: the Household, User and first Pocket that `POST /onboarding/choice`
+  creates, the User that `POST /auth/local/join` creates, and an Invitation (`POST /invitations`, whose
+  secret is shown once) get server-generated UUIDv7s, and the single-use claim (the handshake's, the
+  Invitation's) makes a double submit safe. A row only the server creates and no request
   addresses by id (the Budget tables, allocations included) has a composite natural key and no `id`. Create is idempotent:
   `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING *` + read-back, 200 on replay (the row as stored;
   the rest of the body is not compared), 201 on first write. The contract's `pattern` enforces the
@@ -83,8 +87,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   nothing. `contract/testdata/trajectory.json` is the fixture the backend's unit tests read — a
   formula change updates the fixture and the tests together.
 - **Migrations, pre-release:** a schema change **edits `00001_baseline.sql` in place** — it does not
-  add `00002`. That freedom ends at the first database nobody can drop (your own Household's, long
-  before any tag), not at a version number. Always reset the database after an in-place edit
+  add `00002`. That freedom lasts until v1.0. Always reset the database after an in-place edit
   (`make db-reset`): goose has no checksum, skips the file, and silently leaves the database on the
   old schema — observed, and asserted by `make test-migrations`. `BOOTSTRAP.md` §7.1.
 - **Migrations:** `backend/internal/migrations/#####_name.sql` is canonical and hand-written, goose

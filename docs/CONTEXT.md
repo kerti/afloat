@@ -30,8 +30,17 @@ Account.
 **User**: An individual member of a Household. Belongs to exactly one Household; all Users have full
 read/write access to all of its data. Carries `user_display_name`, `email`, `locale` (default `en-GB`),
 `time_zone` (default `Asia/Jakarta`) and `appearance` (default `system`). `email` is the sign-in handle,
-never the identity. `time_zone` is an input to Today and is never derived by the client. _Avoid_: Account (reserved for the auth identity in prose only),
-Member (acceptable informally, not a modelled term).
+never the identity. `time_zone` is an input to Today and is never derived by the client. In the UI a User
+is a **Member** (id-ID *anggota*) and Settings' Members section lists them; in prose and code the term is
+User. _Avoid_: Account (reserved for the auth identity in prose only).
+
+**Invitation**: A one-time offer, made by a User to an email address that User types, to join the
+Household. Delivered as a link shown once in the UI; it works once and lives 72 hours. Opening it shows the
+Household, and one step takes the person's name and a password and creates the User under that address: the
+address is the new account's email, and possession of the link is the proof of it (no email exists in MVP).
+The inviter **invites**, the person **joins**; a pending Invitation can be **revoked**, which ends it at
+once and cannot be undone (Delete, in Afloat, means soft delete with Undo). _Avoid_: Invite as a noun,
+Request, Token (an implementation word), Accept (the column is `accepted_at`; prose and UI say join).
 
 **Appearance**: A User's choice of light or dark: `system` (follow the device, the default), `light` or
 `dark`. Stored per User on the server, so it follows the person across devices, and applied by the client
@@ -41,7 +50,8 @@ and "theme" name in the frontend. Appearance chooses which values of that palett
 
 **Ownership** (Expense attribute): **SoleOwner** — attributed to a specific User for breakdown
 purposes; **Joint** — attributed to the Household as a whole. Ownership expresses the Household's
-*intent* for attribution, never who physically paid. Default **Joint**.
+*intent* for attribution, never who physically paid. **Joint** is the default, and the control that sets it
+appears once the Household has a second User.
 
 ### Time
 
@@ -175,6 +185,11 @@ soft-deleted row, gone from the UI, that gives up its name and is refused while 
 references it; it can be restored (the Undo of a delete) unless another Pocket has taken the name. Neither act edits, moves or removes an Expense, or changes a figure. _Avoid_: Archive,
 Close, Disable (each leaves it unclear whether history survives).
 
+**Delete**: In Afloat, always a soft delete: the row is marked deleted, leaves every list and figure,
+and can be brought back (Undo, or the Recycle Bin for an Expense). Nothing has a hard delete
+(`BOOTSTRAP.md` §4). Revoking an Invitation is not a Delete: it ends the Invitation for good.
+_Avoid_: Remove, Erase.
+
 **Recycle Bin**: Where a deleted Expense goes. Deleting an Expense is a soft delete: it leaves every
 list and figure, and can be restored from the Recycle Bin at any time. The Recycle Bin never empties;
 nothing in it is ever erased. It holds Expenses only. A deleted Expense still counts as using its
@@ -274,7 +289,10 @@ JSON. Blank means not yet in the UI.
 | Term | id-ID | Since |
 |---|---|---|
 | Household | rumah tangga | founding (#109), Household settings (#117) |
-| User | | |
+| User (in the UI: Member) | anggota | approved 2 Dec 2026 (invitations) |
+| Invitation | undangan | approved 2 Dec 2026 (invitations) |
+| Ownership | kepemilikan | approved 2 Dec 2026 (invitations) |
+| Joint (Ownership) | bersama | approved 2 Dec 2026 (invitations) |
 | Pocket | kantong | approved 22 Nov 2026 (#121) |
 | Deactivate / Inactive | nonaktifkan / nonaktif | Pockets PR 2 (#125) |
 | Delete | hapus | Pockets PR 3 (#121) |

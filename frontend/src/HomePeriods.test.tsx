@@ -336,11 +336,13 @@ describe("a past Period with a Budget", () => {
     expect(screen.getByText("Cash")).toBeInTheDocument();
   });
 
-  it("has no way to write: no link to Budget, no edit, no add", async () => {
+  it("has one way to write: the link to that Period's Budget, and no edit or add here", async () => {
     await home(signedIn(), "/?period=2026-10");
     await outcomeHero();
     const main = within(document.querySelector("main")!);
-    expect(main.queryByRole("link")).not.toBeInTheDocument();
+    expect(main.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
+      "/budget?period=2026-10",
+    ]);
     expect(main.queryByRole("button", { name: /edit|add|set|save/i })).not.toBeInTheDocument();
   });
 
@@ -365,7 +367,7 @@ describe("a past Period with a Budget", () => {
 });
 
 describe("a gap", () => {
-  it("reads as no Budget for that Period, with no way to write", async () => {
+  it("reads as no Budget for that Period, with one link to set it", async () => {
     const state = signedIn();
     await home(state, "/?period=2026-09");
     expect(await screen.findByText(enGB.dashboard.period.noBudget)).toBeInTheDocument();
@@ -374,7 +376,11 @@ describe("a gap", () => {
     expect(
       screen.queryByRole("link", { name: enGB.dashboard.noBudgetLink }),
     ).not.toBeInTheDocument();
-    expect(within(document.querySelector("main")!).queryByRole("link")).not.toBeInTheDocument();
+    expect(
+      within(document.querySelector("main")!)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["/budget?period=2026-09"]);
     expect(
       screen.queryByRole("region", { name: enGB.dashboard.outcome.spent }),
     ).not.toBeInTheDocument();

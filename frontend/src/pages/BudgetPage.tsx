@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   restoreCategory,
   updateCategory,
-  type ApiError,
+  ApiError,
   type Category,
+  type DashboardPeriod,
   type Me,
 } from "@/api/client";
 import {
@@ -14,6 +16,7 @@ import {
   dashboardKey,
   useBudget,
   useCategories,
+  useDashboard,
   useDeleteCategory,
   useUpdateHousehold,
   useUpdateBudget,
@@ -28,6 +31,7 @@ import { Section } from "@/components/Form";
 import { Badge } from "@/components/Badge";
 import { ListCard, ListRow } from "@/components/List";
 import { MoneySetting } from "@/components/MoneySetting";
+import { PeriodSelector } from "@/components/PeriodSelector";
 import { ErrorState, Loading } from "@/components/states";
 import { EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { Button } from "@/components/ui/button";
@@ -45,9 +49,50 @@ import { uuidv7 } from "@/lib/uuid";
 // inactive Category on screen (#130 R9). Tested on the digits, never parsed.
 const EDIT_PREFIX = "category:";
 const nonZero = (amount: string) => /[1-9]/.test(amount);
+
+// A past Period (#172) is named in the URL, `?period=YYYY-MM`, as on Home, and
+// absent means the current Period. Which Periods exist is the dashboard's
+// `periods`; nothing here works one out.
+const periodParam = "period";
+
+function withPeriod(prev: URLSearchParams, next: string | null): URLSearchParams {
+  const params = new URLSearchParams(prev);
+  if (next === null) params.delete(periodParam);
+  else params.set(periodParam, next);
+  return params;
+}
+
 export function BudgetPage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
-  const budget = useBudget();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const period = searchParams.get(periodParam);
+  const budget = useBudget(period);
+  // The current Period's dashboard is where the server lists the Periods. Kept
+  // while another Period loads or fails, so the selector holds still.
+  const dashboard = useDashboard();
+  const [periods, setPeriods] = useState<DashboardPeriod[] | null>(null);
+  if (dashboard.data && dashboard.data.periods !== periods) setPeriods(dashboard.data.periods);
+  // A label the server refuses, or one that names the current Period, drops
+  // the parameter in place: absent is current.
+  const refused =
+    period !== null &&
+    budget.error instanceof ApiError &&
+    budget.error.code === "VALIDATION" &&
+    budget.error.args.field === periodParam;
+  const stray =
+    refused || (period !== null && periods?.find((p) => p.year_month === period)?.is_current);
+  useEffect(() => {
+    if (stray) setSearchParams((prev) => withPeriod(prev, null), { replace: true });
+  }, [stray, setSearchParams]);
+  // A past Period edits its own parts only: the Monthly Budget and the
+  // allocations. The Household's income and the Category list are today's.
+  const past = period !== null && !stray;
+  const selected = period ?? periods?.find((p) => p.is_current)?.year_month;
+  const showSelector =
+    periods !== null &&
+    periods.length > 1 &&
+    selected !== undefined &&
+    periods.some((p) => p.year_month === selected);
   const categories = useCategories();
   const newParam = useDialogParam("new");
   const editParam = useDialogParam("edit");
@@ -59,7 +104,11 @@ export function BudgetPage({ me }: { me: Me }) {
   // One id per create attempt, kept here so closing and reopening the dialog
   // after a failure still resends it.
   const [attemptId, setAttemptId] = useState(uuidv7);
-  const update = useUpdateBudget();
+  const update = useUpdateBudget(past ? period : null);
+  // A failed or pending save belongs to the Period it was made on: switching
+  // Periods drops it, or the next Period's field would show it.
+  const resetUpdate = update.reset;
+  useEffect(() => resetUpdate(), [period, resetUpdate]);
   const updateIncome = useUpdateHousehold();
   const income = me.household.expected_monthly_income;
   const currency = me.household.reporting_currency;
@@ -70,8 +119,8 @@ export function BudgetPage({ me }: { me: Me }) {
   // the others wait behind "Show inactive Categories (N)", N counting only
   // those still hidden.
   const held = (c: Category) => c.active || nonZero(allocationOf.get(c.id) ?? "0");
-  const hiddenCount = categories.data?.items.filter((c) => !held(c)).length ?? 0;
-  const listed = categories.data?.items.filter((c) => held(c) || showInactive);
+  const hiddenCount = past ? 0 : (categories.data?.items.filter((c) => !held(c)).length ?? 0);
+  const listed = categories.data?.items.filter((c) => held(c) || (showInactive && !past));
   const editing =
     categories.data && data && editParam.value?.startsWith(EDIT_PREFIX)
       ? categories.data.items.find((c) => c.id === editParam.value!.slice(EDIT_PREFIX.length))
@@ -151,19 +200,38 @@ export function BudgetPage({ me }: { me: Me }) {
   return (
     <>
       <PageTitle>{t("budget.title")}</PageTitle>
-      {budget.error ? (
+      {/* A link to a past Period holds the selector's row while the first answer
+          loads, so the figures do not drop when the selector arrives. */}
+      {periods === null && period !== null && <div aria-hidden="true" className="h-11" />}
+      {showSelector && (
+        <PeriodSelector
+          periods={periods}
+          selected={selected}
+          onSelect={(target) => {
+            if (target.year_month === selected) return;
+            setSearchParams((prev) =>
+              withPeriod(prev, target.is_current ? null : target.year_month),
+            );
+          }}
+        />
+      )}
+      {budget.error && !refused ? (
         <ErrorState error={budget.error} onRetry={() => void budget.refetch()} />
       ) : !data ? (
         <Loading />
       ) : (
         <>
-          <MutedText>
-            {t(
-              "budget.window",
-              formatDateRange(data.period.starts_on, data.period.ends_on, i18n.language),
-            )}
-          </MutedText>
-          <Section>
+          {/* The selector names the Period on screen; the window line only
+              stands in when there is no selector. */}
+          {!showSelector && (
+            <MutedText>
+              {t(
+                "budget.window",
+                formatDateRange(data.period.starts_on, data.period.ends_on, i18n.language),
+              )}
+            </MutedText>
+          )}
+          <Section key={period ?? "current"}>
             <MoneySetting
               id="monthly-budget"
               label={t("fields.monthlyBudget")}
@@ -172,28 +240,30 @@ export function BudgetPage({ me }: { me: Me }) {
               save={(next) =>
                 update
                   .mutateAsync({ monthly_budget: next! })
-                  .then(() => crossedMessage(next!, income))
+                  .then(() => (past ? undefined : crossedMessage(next!, income)))
               }
               pending={update.isPending}
               error={update.error}
               clearError={update.reset}
             />
-            <MoneySetting
-              id="expected-monthly-income"
-              label={t("fields.expectedMonthlyIncome")}
-              hint={t("budget.incomeHint")}
-              currency={currency}
-              stored={income}
-              clearable
-              save={(next) =>
-                updateIncome
-                  .mutateAsync({ expected_monthly_income: next })
-                  .then(() => crossedMessage(data.monthly_budget, next ?? undefined))
-              }
-              pending={updateIncome.isPending}
-              error={updateIncome.error}
-              clearError={updateIncome.reset}
-            />
+            {!past && (
+              <MoneySetting
+                id="expected-monthly-income"
+                label={t("fields.expectedMonthlyIncome")}
+                hint={t("budget.incomeHint")}
+                currency={currency}
+                stored={income}
+                clearable
+                save={(next) =>
+                  updateIncome
+                    .mutateAsync({ expected_monthly_income: next })
+                    .then(() => crossedMessage(data.monthly_budget, next ?? undefined))
+                }
+                pending={updateIncome.isPending}
+                error={updateIncome.error}
+                clearError={updateIncome.reset}
+              />
+            )}
           </Section>
           {data.daily_pool === undefined || data.unallocated === undefined ? (
             <EmptyState>{t("budget.empty")}</EmptyState>
@@ -260,15 +330,18 @@ export function BudgetPage({ me }: { me: Me }) {
               {t("categories.showInactive", { count: hiddenCount })}
             </CheckboxRow>
           )}
-          <Button className="w-full" onClick={() => newParam.open("category")}>
-            {t("categories.addHeading")}
-          </Button>
+          {!past && (
+            <Button className="w-full" onClick={() => newParam.open("category")}>
+              {t("categories.addHeading")}
+            </Button>
+          )}
         </>
       )}
       {editing && (
         <CategoryEditDialog
-          key={editing.id}
+          key={`${editing.id}:${period ?? "current"}`}
           category={editing}
+          period={past ? period : null}
           stored={allocationOf.get(editing.id)}
           currency={currency}
           close={editParam.close}
@@ -276,7 +349,7 @@ export function BudgetPage({ me }: { me: Me }) {
           onDelete={onDelete}
         />
       )}
-      {newParam.value === "category" && (
+      {newParam.value === "category" && !past && (
         <CategoryCreateDialog
           currency={currency}
           attemptId={attemptId}

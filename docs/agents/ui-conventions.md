@@ -68,6 +68,9 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   baseline-aligned, the link on the right, for a screen's one secondary destination (the Recycle
   Bin on `/expenses`). An arrangement of two catalogue elements, not a new one. (Confirmed by the
   maintainer, 26 Nov 2026, #140 PR 5.)
+- `ButtonLink` (`components/ButtonLink.tsx`): a full-width outline `Button` that navigates, so it
+  is a link: a past Period's way to its Budget on Home. (Ruled by the maintainer, 2 Dec 2026,
+  #172 B-edit.)
 
 **Layout and forms**
 
@@ -233,7 +236,7 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   as a "month" or "closed". The arrows are 44px and
   named for the Period they lead to ("Previous Period: 1 October to 31 October 2026"; the plain
   direction when disabled), the picker is named "Budget Period". Choosing the current Period removes
-  the parameter. Nothing here is an edit: a past Period is read-only until editing is built. No
+  the parameter. The selector itself edits nothing. No
   Uruni or Balances precedent for a period selector as a whole was found; the arrows are the
   calendar header's month arrows (`DateField`, ruled 25 Nov 2026, #140 PR 3b) and the picker is
   the short-list `Select` (§ Forms, Pickers). An arrow that reaches the end of the list hands
@@ -241,7 +244,27 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   it loads. The past Period's own hero, the **outcome**, is `HeroDial` with no Today: "Spent", the
   settled spend with "of <Daily Pool>", the ring whole with no marker and no "days left", the
   State's boat as it ended, and a face named "Outcome"; a **gap** is an `EmptyState` ("No Budget was set for this past
-  Period.") with no link, since nothing on a past Period writes.
+  Period.").
+- **Editing a past Period's Budget** (ruled by the maintainer, 2 Dec 2026, #172 B-edit frontend).
+  **Two ways in.** The Budget screen carries the same `PeriodSelector` as Home, directly below the
+  page title: `?period=YYYY-MM` in the URL, absent is the current Period, choosing the current Period
+  removes the param, and a param the server refuses (`VALIDATION {period}`) or that names the current
+  Period is dropped in place. Its Periods are the server's `periods` from the dashboard, never worked
+  out on the client, and it is not there when only one is listed. While the selector is there it
+  names the Period, so the screen's window line ("1 November to 30 November 2026") is not; with no
+  selector the window line stays. Home's past Period carries a **full-width outline button** "Edit this
+  Period's Budget" (`ButtonLink`, `components/ButtonLink.tsx`: a link wearing the outline `Button`, since it navigates)
+  directly under the outcome hero, and its gap `EmptyState` the same button "Set a Budget for this
+  Period", both to `/budget?period=<label>`.
+  **A past Period's Budget screen shows the Period's parts only**: the Monthly Budget (a
+  `MoneySetting`, so a gap's is the existing "Set your Monthly Budget" empty state and saving it
+  materialises the Period), the figures, the over-allocated note and each Category's allocation per
+  Bucket, with the inactive-Category rule (R9) applied to that Period's allocations. The expected
+  monthly income, "Add a Category" and "Show inactive Categories" are the current Period's and are not
+  there. **Its Category dialog is titled with the Category's name and holds the allocation field alone** (no name, Kind or Deactivate and
+  Delete: those are the Category's, not the Period's) and sends `PATCH /budget?period=`. **No marker,
+  warning or "edited" note**: the selector alone says which Period is on screen, and the copy never
+  says "closed" or "month" (ruling 5). The current Period's screen is unchanged.
 
 **Lists**
 

@@ -241,17 +241,23 @@ export async function restorePocket(id: string): Promise<Pocket> {
   ).json() as Promise<Pocket>;
 }
 
-// The current Budget Period's Budget. The first read of a Period may write it
-// (the server carries the last Period forward); the figures are computed there,
-// and the client derives none.
-export async function getBudget(): Promise<Budget> {
-  return (await request("/budget")).json() as Promise<Budget>;
+// The current Budget Period's Budget, or the past Period's named by `period` (its
+// `YYYY-MM` label from the dashboard's `periods`, passed on as given). The first
+// read of the current Period may write it (the server carries the last Period
+// forward); a past Period is never written by a read. The figures are computed
+// there, and the client derives none.
+export async function getBudget(period?: string): Promise<Budget> {
+  return (await request(`/budget${periodQuery(period)}`)).json() as Promise<Budget>;
 }
 
-// Merge update: only the fields sent change. The answer is the whole Budget.
-export async function updateBudget(body: UpdateBudgetRequest): Promise<Budget> {
+const periodQuery = (period?: string) =>
+  period === undefined ? "" : `?${new URLSearchParams({ period })}`;
+
+// Merge update: only the fields sent change. The answer is the whole Budget. With
+// `period` it writes that past Period's Budget instead of the current one's.
+export async function updateBudget(body: UpdateBudgetRequest, period?: string): Promise<Budget> {
   return (
-    await request("/budget", {
+    await request(`/budget${periodQuery(period)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -268,8 +274,7 @@ export async function updateBudget(body: UpdateBudgetRequest): Promise<Budget> {
 // the current Period may write it (the server carries the last Period forward);
 // naming any other Period writes nothing.
 export async function getDashboard(period?: string): Promise<Dashboard> {
-  const query = period === undefined ? "" : `?${new URLSearchParams({ period })}`;
-  return (await request(`/dashboard${query}`)).json() as Promise<Dashboard>;
+  return (await request(`/dashboard${periodQuery(period)}`)).json() as Promise<Dashboard>;
 }
 
 export async function listCategories(): Promise<CategoryList> {

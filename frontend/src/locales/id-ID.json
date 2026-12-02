@@ -122,7 +122,9 @@
       "previousTo": "Periode anggaran sebelumnya: {{label}}",
       "next": "Periode anggaran berikutnya",
       "nextTo": "Periode anggaran berikutnya: {{label}}",
-      "noBudget": "Tidak ada anggaran yang diatur untuk periode anggaran lalu ini."
+      "noBudget": "Tidak ada anggaran yang diatur untuk periode anggaran lalu ini.",
+      "editBudget": "Ubah anggaran periode anggaran ini",
+      "setBudget": "Atur anggaran untuk periode anggaran ini"
     },
     "outcome": {
       "spent": "Terpakai"

@@ -264,17 +264,26 @@ export function useDeletePocket() {
 
 export const budgetKey = ["budget"] as const;
 
-export function useBudget() {
-  return useQuery<Budget, ApiError>({ queryKey: budgetKey, queryFn: getBudget });
+// One query for each Period on screen, all under budgetKey, so every write's
+// invalidation of budgetKey reaches them all.
+export const budgetPeriodKey = (period: string | null) =>
+  [...budgetKey, period ?? "current"] as const;
+
+// `period` is a past Period's `YYYY-MM` label, null for the current Period.
+export function useBudget(period: string | null = null) {
+  return useQuery<Budget, ApiError>({
+    queryKey: budgetPeriodKey(period),
+    queryFn: () => getBudget(period ?? undefined),
+  });
 }
 
 // The answer is the whole Budget, but the query is the one read path:
 // invalidate, never patch the cache. The promise is returned so the write
 // settles after the figures have been refetched.
-export function useUpdateBudget() {
+export function useUpdateBudget(period: string | null = null) {
   const qc = useQueryClient();
   return useMutation<Budget, ApiError, UpdateBudgetRequest>({
-    mutationFn: updateBudget,
+    mutationFn: (body) => updateBudget(body, period ?? undefined),
     onSuccess: () =>
       Promise.all([qc.invalidateQueries({ queryKey: budgetKey }), invalidateDashboard(qc)]),
   });

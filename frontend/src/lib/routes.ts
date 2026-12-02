@@ -9,6 +9,8 @@ export const routes = {
   onboarding: "/onboarding",
   settings: "/settings",
   budget: "/budget",
+  // The Budget of a past Period, named by the `YYYY-MM` label the server listed.
+  budgetPeriod: (label: string) => `/budget?${new URLSearchParams({ period: label })}`,
   expenses: "/expenses",
   capture: "/capture",
   uncategorisedExpenses: "/expenses?uncategorised=true",

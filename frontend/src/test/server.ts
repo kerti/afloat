@@ -95,6 +95,14 @@ export type State = {
   // answers an empty one), and every PATCH /budget body, in order.
   budget?: Budget;
   budgetPatches?: UpdateBudgetBody[];
+  // What GET and PATCH /budget?period= answer for a past Period, by its
+  // `year_month`: a label in `dashboard.periods` with no entry is a gap (its
+  // window, no Monthly Budget, no allocations); one outside that list is
+  // refused as the server does. The `period` of each GET and PATCH /budget, in
+  // order: null when it was left out.
+  pastBudgets?: Record<string, Budget>;
+  budgetRequests?: (string | null)[];
+  budgetPatchPeriods?: (string | null)[];
   // What GET /dashboard answers (absent: the currency and the Period, a Household with no
   // Monthly Budget), and how many reads the app made: a write that can move a
   // figure must refetch it.
@@ -177,6 +185,32 @@ export const envelope = (code: ErrorBody["code"], args?: ErrorBody["args"]): Err
 
 // Default: signed out, local login enabled, alice/correct-horse signs in, and
 // anyone else may register and found a Household (alice's address is taken).
+// The Budget a `?period=` names: undefined for the current Period (or none), the
+// Period's Budget (a gap when none was seeded), or the server's refusal.
+function pastBudgetOf(state: State, period: string | null): Budget | Response | undefined {
+  if (period === null) return undefined;
+  if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(period)) {
+    return HttpResponse.json(envelope("VALIDATION", { field: "period", rule: "pattern" }), {
+      status: 400,
+    });
+  }
+  const listed = (state.dashboard ?? { ...currentPeriod(false) }).periods;
+  const named = listed.find((p) => p.year_month === period);
+  if (!named) {
+    return HttpResponse.json(envelope("VALIDATION", { field: "period", rule: "invalid" }), {
+      status: 400,
+    });
+  }
+  if (named.is_current) return undefined;
+  return (
+    state.pastBudgets?.[period] ?? {
+      period: { year_month: named.year_month, starts_on: named.starts_on, ends_on: named.ends_on },
+      allocations: [],
+      commitments_budget: "0.0000",
+    }
+  );
+}
+
 export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
   return [
     http.get("/api/auth/methods", () =>
@@ -698,14 +732,47 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         },
       );
     }),
-    http.get("/api/budget", () => {
+    http.get("/api/budget", ({ request }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      const period = new URL(request.url).searchParams.get("period");
+      (state.budgetRequests ??= []).push(period);
+      const past = pastBudgetOf(state, period);
+      if (past instanceof Response) return past;
+      if (past) return HttpResponse.json(past);
       return HttpResponse.json((state.budget ??= emptyBudget));
     }),
     http.patch("/api/budget", async ({ request }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const body = (await request.json()) as UpdateBudgetBody;
       (state.budgetPatches ??= []).push(body);
+      const period = new URL(request.url).searchParams.get("period");
+      (state.budgetPatchPeriods ??= []).push(period);
+      const past = pastBudgetOf(state, period);
+      if (past instanceof Response) return past;
+      if (past) {
+        const [int = "0", frac = ""] = (body.monthly_budget ?? "").split(".");
+        const amount = `${int}.${frac.padEnd(4, "0")}`;
+        const written: Budget = {
+          ...past,
+          ...(body.monthly_budget !== undefined && {
+            monthly_budget: amount,
+            daily_pool: amount,
+            unallocated: amount,
+          }),
+          allocations: [
+            ...past.allocations.filter(
+              (x) => !body.allocations?.some((a) => a.category_id === x.category_id),
+            ),
+            ...(body.allocations ?? []).flatMap((a) =>
+              a.allocation === null
+                ? []
+                : [{ category_id: a.category_id, allocation: a.allocation }],
+            ),
+          ],
+        };
+        (state.pastBudgets ??= {})[period!] = written;
+        return HttpResponse.json(written);
+      }
       if (state.budgetPatchFails) {
         const code = state.budgetPatchFails;
         state.budgetPatchFails = undefined;

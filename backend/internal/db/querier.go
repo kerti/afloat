@@ -19,12 +19,13 @@ type Querier interface {
 	// Whether the Period has been materialised. A request that finds it writes
 	// nothing, so only the first request after a boundary pays for the copy.
 	BudgetExists(ctx context.Context, arg BudgetExistsParams) (bool, error)
-	// The Periods that hold a Monthly Budget, oldest first (#172, B-view): what
-	// makes a Period selectable and what marks a gap. "Has a Budget" is a
+	// The Periods that hold a Monthly Budget, oldest first (#172): what makes a
+	// Period selectable, on Home and in the Budget (the first of them is the
+	// earliest Period that can be named), and what marks a gap. "Has a Budget" is a
 	// monthly_budgets row and nothing else: the budgets marker exists for a
 	// Household's first read, which carries nothing, and an allocation without a
 	// Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
-	// like every statement here, so another Household's Periods are never listed.
+	// like every statement in this file, so another Household's Periods are never listed.
 	BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) ([]string, error)
 	// Does any Expense, live or deleted, reference the Category? CATEGORY_IN_USE.
 	// Served by (household_id, category_id) WHERE category_id IS NOT NULL.
@@ -56,7 +57,9 @@ type Querier interface {
 	// the same row, so the second writes nothing and fails nothing.
 	CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error)
 	// Carries the Monthly Budget from the source into the Period being materialised,
-	// as it stands (PRD S12). Nothing when the source holds none.
+	// as it stands (PRD S12). Nothing when the source holds none, and nothing when
+	// the Period already holds a Monthly Budget (ON CONFLICT: a copy never
+	// overwrites, and two requests that meet on a gap leave one row).
 	CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error)
 	// Where a Period being materialised copies from (PRD S12): the nearest EARLIER
 	// Period that holds a Monthly Budget or an allocation, else the nearest LATER
@@ -65,7 +68,7 @@ type Querier interface {
 	// which is the Household's first Period. A marker alone is
 	// not a source, and a Period whose allocations were all cleared still is (each
 	// is "none"). The target is never its own source: the comparisons
-	// are strict, and the marker was just created in this transaction.
+	// are strict and the WHERE excludes it, whether or not this request created its marker.
 	//
 	// With a category_id the question is the same for ONE Category (a restore carrying
 	// a Category the Period's copy skipped while it was deleted, #130 C8): the nearest
@@ -224,12 +227,17 @@ type Querier interface {
 	// what the index considers a duplicate. Soft-deleted Users are invisible here.
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
+	// Whether the Period holds a Monthly Budget: what makes it a gap when it does
+	// not, and so whether Materialise copies into a Period whose marker exists.
+	HasMonthlyBudget(ctx context.Context, arg HasMonthlyBudgetParams) (bool, error)
 	// Does the Household hold any Expense, live or deleted? CURRENCY_LOCKED.
 	// Served by the leading household_id of any of the table's indexes.
 	HouseholdHasExpenses(ctx context.Context, householdID pgtype.UUID) (bool, error)
 	// The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
 	// INSERT: a row back means THIS request is the materialiser and copies; no row
-	// means another request is or was, and this one reads what it committed. Two
+	// means another request is or was (or the Period was a gap with only its
+	// marker), and this one copies only if the Period still holds no Monthly Budget
+	// (Materialise), over nothing it holds. Two
 	// concurrent first reads queue on the primary key's index entry, the second
 	// resumes only once the first has committed or rolled back, and a rollback
 	// makes the second the materialiser. The marker and its copy are one

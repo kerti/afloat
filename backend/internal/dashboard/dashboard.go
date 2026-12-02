@@ -219,10 +219,7 @@ func listPeriods(req query, budgeted []string) ([]api.DashboardPeriod, error) {
 	for _, label := range budgeted {
 		has[label] = true
 	}
-	first := current.YearMonth
-	if len(budgeted) > 0 && budgeted[0] < first {
-		first = budgeted[0]
-	}
+	first := budget.FirstPeriod(budgeted, current.YearMonth)
 	month, err := time.Parse("2006-01", first)
 	if err != nil {
 		return nil, fmt.Errorf("a stored Period is labelled %q: %w", first, err)

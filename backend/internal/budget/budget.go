@@ -1,7 +1,7 @@
-// Package budget owns the Household's Budget for the Budget Period it is in
-// (PRD S9, S12, S13): reading it, changing its Monthly Budget and its
-// Categories' allocations, and bringing a Period into being on its first read. Handlers live with their domain
-// (docs/adr/go/0001).
+// Package budget owns the Household's Budget for a Budget Period, the one it is
+// in or a past one it names (PRD S9, S12, S13, issue #172): reading it, changing
+// its Monthly Budget and its Categories' allocations, and bringing a Period into
+// being on its first read. Handlers live with their domain (docs/adr/go/0001).
 //
 // The dependency runs one way: this package imports auth, for the User in the
 // request context, and period, for the arithmetic; neither imports this one.
@@ -59,13 +59,17 @@ func New(d Deps) *Handlers {
 	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
-// GetBudget answers the Budget of the Period the caller is in now. The first
-// request to find the Period missing brings it into being (PRD S13), in one
-// transaction with what it carries forward; every later one only reads. The
-// answer is always read from one snapshot (readSnapshot). The
-// Household is the authenticated User's, taken from the context and never from
-// the request, and every statement filters on it in SQL.
-func (h *Handlers) GetBudget(ctx context.Context, _ api.GetBudgetRequestObject) (api.GetBudgetResponseObject, error) {
+// GetBudget answers the Budget of one Period: the one the caller is in now, or a
+// past one named by `period` (#172, ruling 11). The first request for the
+// current Period to find it missing brings it into being (PRD S13), in one
+// transaction with what it carries forward; every later one only reads. **A
+// request naming any other Period never writes** (ruling 9): a past Period that
+// holds no Budget, a gap, is answered as a current Period with none is, and a
+// label that cannot be named is refused first. The answer is always read from
+// one snapshot (readSnapshot). The Household is the authenticated User's, taken
+// from the context and never from the request, and every statement filters on it
+// in SQL.
+func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestObject) (api.GetBudgetResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
 		// Unreachable through the router: httpserver's sessionRequired answers
@@ -77,15 +81,27 @@ func (h *Handlers) GetBudget(ctx context.Context, _ api.GetBudgetRequestObject) 
 		}, nil
 	}
 
-	where, err := h.where(ctx, user)
+	at, household, err := LocateHousehold(ctx, h.q, h.now, user)
 	if err != nil {
 		slog.Error("get budget: resolve the period", "err", err)
 		return getInternalError(), nil
 	}
-
-	if err := EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, where.Period); err != nil {
-		slog.Error("get budget: ensure the period", "err", err)
+	// Refused before anything is written, the current Period's bringing into
+	// being included.
+	where, err := Named(ctx, h.q, user.HouseholdID, at, int(household.PeriodStartDay), request.Params.Period)
+	switch {
+	case errors.Is(err, ErrInvalidPeriod):
+		return getInvalidPeriod(), nil
+	case err != nil:
+		slog.Error("get budget: name the period", "err", err)
 		return getInternalError(), nil
+	}
+
+	if where.Period.YearMonth == at.Period.YearMonth {
+		if err := EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, where.Period); err != nil {
+			slog.Error("get budget: ensure the period", "err", err)
+			return getInternalError(), nil
+		}
 	}
 	out, err := h.readSnapshot(ctx, user.HouseholdID, where)
 	if err != nil {
@@ -113,12 +129,17 @@ func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, at
 	return read(ctx, db.New(tx), householdID, at)
 }
 
-// UpdateBudget changes the current Period's Monthly Budget and allocations.
-// Merge semantics (BOOTSTRAP.md §4): a field left out is not touched and `{}` is
-// a no-op that still answers the Budget, and still materialises a Period nobody
-// had read. Allocations change the current Period only (#130 R1, R2): earlier
-// Periods are never touched, and the following ones carry it forward as it
-// stands when first read.
+// UpdateBudget changes one Period's Monthly Budget and allocations: the current
+// one, or a past one named by `period` (#172, ruling 11). Merge semantics
+// (BOOTSTRAP.md §4): a field left out is not touched and `{}` is a no-op that
+// still answers the Budget, and still materialises the Period it names if nobody
+// had read it. A past edit is an ordinary write, made now: it overwrites that
+// Period's own rows and **nothing cascades**, so every other Period keeps what it
+// held and the ones after carry it forward as it stands when first read. A gap
+// (a Period between the first with a Monthly Budget and the current one that
+// holds none) is brought into being by the write, in the same transaction, by
+// the carry-forward's own rule (Materialise); one before the first Period, or in
+// the future, is refused before anything is written (ErrInvalidPeriod).
 //
 // A change overwrites the Period's one row (no account of the edits is kept), so
 // it redraws every figure of its Period, the days before it included. One upsert
@@ -162,6 +183,20 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		monthly = &d
 	}
 
+	at, household, err := LocateHousehold(ctx, h.q, h.now, user)
+	if err != nil {
+		slog.Error("update budget: resolve the period", "err", err)
+		return updateInternalError(), nil
+	}
+	where, err := Named(ctx, h.q, user.HouseholdID, at, int(household.PeriodStartDay), request.Params.Period)
+	switch {
+	case errors.Is(err, ErrInvalidPeriod):
+		return updateValidation("period", "invalid"), nil
+	case err != nil:
+		slog.Error("update budget: name the period", "err", err)
+		return updateInternalError(), nil
+	}
+
 	changes, refusal, err := h.checkAllocations(ctx, user, body.Allocations)
 	if err != nil {
 		slog.Error("update budget: check the allocations", "err", err)
@@ -171,13 +206,25 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		return refusal, nil
 	}
 
-	where, err := h.where(ctx, user)
-	if err != nil {
-		slog.Error("update budget: resolve the period", "err", err)
-		return updateInternalError(), nil
-	}
-
 	err = h.inTx(ctx, func(q *db.Queries) error {
+		// Named, above, ran outside this transaction, so a period_start_day
+		// change that committed since can have moved Today's Period and every
+		// window. Take the Household's row FOR SHARE (a settings change updates
+		// it, which conflicts, and waits for this commit), then work Today and the
+		// label out again from what is now committed: a label that is no longer
+		// nameable is refused with nothing written, one whose window moved is
+		// written at its new window, and no change can land after the check.
+		if _, err := q.LockHouseholdShared(ctx, user.HouseholdID); err != nil {
+			return fmt.Errorf("lock household: %w", err)
+		}
+		at, household, err := LocateHousehold(ctx, q, h.now, user)
+		if err != nil {
+			return err
+		}
+		where, err = Named(ctx, q, user.HouseholdID, at, int(household.PeriodStartDay), request.Params.Period)
+		if err != nil {
+			return err
+		}
 		if err := Materialise(ctx, q, user.HouseholdID, where.Period); err != nil {
 			return err
 		}
@@ -198,6 +245,9 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		return nil
 	})
 	switch {
+	case errors.Is(err, ErrInvalidPeriod):
+		// Nameable when it was checked, and not by the time it was written.
+		return updateValidation("period", "invalid"), nil
 	case errors.Is(err, ErrCategoryNotLive):
 		// A Category that was live when it was checked is not now (deleted in
 		// between), and the transaction has rolled back. The same answer as
@@ -296,11 +346,6 @@ type Position struct {
 	Period period.Period
 }
 
-// where is Locate on the handlers' own querier and clock.
-func (h *Handlers) where(ctx context.Context, user db.User) (Position, error) {
-	return Locate(ctx, h.q, h.now, user)
-}
-
 // Locate works out Today from the User's own time zone and the Household's
 // day_starts_at, and the Period it falls in from the Household's current
 // period_start_day. The only place a request's date is derived (BOOTSTRAP.md
@@ -385,28 +430,52 @@ func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgt
 	return nil
 }
 
-// Materialise brings a Budget Period into being (PRD S12, S13), idempotently
-// and safely under concurrency: the marker insert is ON CONFLICT DO NOTHING, and
-// only the request that actually inserted it copies. A request that loses the
-// race waits on the winner's uncommitted marker, then finds it and does
-// nothing, and reads the winner's committed copy. It must run in the same
-// transaction as everything that depends on the marker, so no request ever
-// sees a marker without its copy.
+// Materialise brings a Budget Period into being (PRD S12, S13) and gives a gap
+// its Budget, idempotently and safely under concurrency. A Period needs the copy
+// when it holds **no Monthly Budget row**, which is the definition of a gap
+// everywhere else (BudgetedPeriods, the dashboard's `has_budget`, FirstPeriod):
+// a Period that is brand new, and one that has only its marker (a first read
+// that carried nothing, or one a period_start_day re-cut made a gap) alike. A
+// Period that holds a Monthly Budget is left exactly as it is.
+//
+// The marker insert is ON CONFLICT DO NOTHING; whether this request inserted it
+// or found it, it then looks for the Monthly Budget row. A request that loses a
+// race waits on the winner's uncommitted marker, then finds the winner's
+// committed rows and copies nothing; when the winner's source held no Monthly
+// Budget (only allocations), the loser repeats a copy that cannot overwrite
+// anything: the Monthly Budget copy is ON CONFLICT DO NOTHING and the
+// allocations copy skips every Category the Period already has a row for, a
+// "none" included. It must run in the same transaction as everything that
+// depends on the marker, so no request ever sees a marker without its copy.
 //
 // What is carried forward, and from where, is CopySource's: the one place that
-// chooses a source, for the Monthly Budget and the allocations alike.
+// chooses a source, for the Monthly Budget and the allocations alike. A Period
+// that has allocations of its own and no Monthly Budget keeps them and gains the
+// source's Monthly Budget and the allocations it lacks.
+//
+// The current Period's first read does not come here for a Period that has its
+// marker (EnsurePeriod looks at the marker alone, so a read never opens a write
+// transaction for a Household that carried nothing); a write to that Period does.
 func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period) error {
 	_, err := q.InsertBudget(ctx, db.InsertBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	switch {
+	case err == nil:
+	case errors.Is(err, pgx.ErrNoRows):
+		// The marker was already there: only a gap still needs the copy.
+		has, err := q.HasMonthlyBudget(ctx, db.HasMonthlyBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth})
+		if err != nil {
+			return fmt.Errorf("look up the monthly budget: %w", err)
+		}
+		if has {
+			return nil
+		}
+	default:
 		return fmt.Errorf("insert budget: %w", err)
 	}
 	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The Household's first Period: nothing to carry, which is what its
-		// first read answers.
+		// Nothing earlier or later to carry (the Household's first Period),
+		// which is what its first read answers.
 		return nil
 	}
 	if err != nil {
@@ -548,6 +617,15 @@ func ptr[T any](v T) *T { return &v }
 func getInternalError() api.GetBudgetResponseObject {
 	return api.GetBudget500JSONResponse{
 		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}
+}
+
+func getInvalidPeriod() api.GetBudgetResponseObject {
+	return api.GetBudget400JSONResponse{
+		BadRequestJSONResponse: api.BadRequestJSONResponse{
+			Code: api.VALIDATION,
+			Args: &map[string]interface{}{"field": "period", "rule": "invalid"},
+		},
 	}
 }
 

@@ -38,6 +38,40 @@ func (q *Queries) BudgetExists(ctx context.Context, arg BudgetExistsParams) (boo
 	return exists, err
 }
 
+const budgetedPeriods = `-- name: BudgetedPeriods :many
+SELECT m.year_month
+FROM monthly_budgets m
+WHERE m.household_id = $1
+ORDER BY m.year_month
+`
+
+// The Periods that hold a Monthly Budget, oldest first (#172): what makes a
+// Period selectable, on Home and in the Budget (the first of them is the
+// earliest Period that can be named), and what marks a gap. "Has a Budget" is a
+// monthly_budgets row and nothing else: the budgets marker exists for a
+// Household's first read, which carries nothing, and an allocation without a
+// Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
+// like every statement in this file, so another Household's Periods are never listed.
+func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, budgetedPeriods, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var year_month string
+		if err := rows.Scan(&year_month); err != nil {
+			return nil, err
+		}
+		items = append(items, year_month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const copyAllocationsForward = `-- name: CopyAllocationsForward :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation)
 SELECT c.household_id, $1, c.id, a.allocation
@@ -91,6 +125,7 @@ INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
 SELECT m.household_id, $1, m.monthly_budget
 FROM monthly_budgets m
 WHERE m.household_id = $2 AND m.year_month = $3
+ON CONFLICT (household_id, year_month) DO NOTHING
 `
 
 type CopyMonthlyBudgetForwardParams struct {
@@ -100,7 +135,9 @@ type CopyMonthlyBudgetForwardParams struct {
 }
 
 // Carries the Monthly Budget from the source into the Period being materialised,
-// as it stands (PRD S12). Nothing when the source holds none.
+// as it stands (PRD S12). Nothing when the source holds none, and nothing when
+// the Period already holds a Monthly Budget (ON CONFLICT: a copy never
+// overwrites, and two requests that meet on a gap leave one row).
 func (q *Queries) CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error) {
 	result, err := q.db.Exec(ctx, copyMonthlyBudgetForward, arg.YearMonth, arg.HouseholdID, arg.Source)
 	if err != nil {
@@ -136,7 +173,7 @@ type CopySourceParams struct {
 // which is the Household's first Period. A marker alone is
 // not a source, and a Period whose allocations were all cleared still is (each
 // is "none"). The target is never its own source: the comparisons
-// are strict, and the marker was just created in this transaction.
+// are strict and the WHERE excludes it, whether or not this request created its marker.
 //
 // With a category_id the question is the same for ONE Category (a restore carrying
 // a Category the Period's copy skipped while it was deleted, #130 C8): the nearest
@@ -218,6 +255,27 @@ func (q *Queries) CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBu
 	return monthly_budget, err
 }
 
+const hasMonthlyBudget = `-- name: HasMonthlyBudget :one
+SELECT EXISTS (
+    SELECT 1 FROM monthly_budgets
+    WHERE household_id = $1 AND year_month = $2
+)
+`
+
+type HasMonthlyBudgetParams struct {
+	HouseholdID pgtype.UUID
+	YearMonth   string
+}
+
+// Whether the Period holds a Monthly Budget: what makes it a gap when it does
+// not, and so whether Materialise copies into a Period whose marker exists.
+func (q *Queries) HasMonthlyBudget(ctx context.Context, arg HasMonthlyBudgetParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasMonthlyBudget, arg.HouseholdID, arg.YearMonth)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertBudget = `-- name: InsertBudget :one
 INSERT INTO budgets (household_id, year_month)
 VALUES ($1, $2)
@@ -232,7 +290,9 @@ type InsertBudgetParams struct {
 
 // The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
 // INSERT: a row back means THIS request is the materialiser and copies; no row
-// means another request is or was, and this one reads what it committed. Two
+// means another request is or was (or the Period was a gap with only its
+// marker), and this one copies only if the Period still holds no Monthly Budget
+// (Materialise), over nothing it holds. Two
 // concurrent first reads queue on the primary key's index entry, the second
 // resumes only once the first has committed or rolled back, and a rollback
 // makes the second the materialiser. The marker and its copy are one

@@ -232,8 +232,8 @@ type Allocation struct {
 	CategoryId openapi_types.UUID `json:"category_id"`
 }
 
-// AllocationChange One Category's allocation in the current Budget Period, set to an
-// amount or to none. Both properties are required: `allocation` is
+// AllocationChange One Category's allocation in the Budget Period written (the current one
+// unless `period` names another), set to an amount or to none. Both properties are required: `allocation` is
 // nullable, and a key that is absent is a contract failure and not a
 // clear, so `null` is always something the caller wrote.
 type AllocationChange struct {
@@ -1515,7 +1515,7 @@ type TrajectoryState string
 // unchanged and none is required. `null` is not accepted for either
 // property (an allocation's own `null` is inside `allocations`).
 type UpdateBudgetRequest struct {
-	// Allocations Allocation changes for the current Budget Period; a Category not
+	// Allocations Allocation changes for the Budget Period written; a Category not
 	// listed is untouched, and `[]` is a no-op.
 	Allocations *[]AllocationChange `json:"allocations,omitempty"`
 
@@ -1703,6 +1703,36 @@ type TooManyRequests = Error
 // copy drift between the two.
 type Unauthorized = Error
 
+// GetBudgetParams defines parameters for GetBudget.
+type GetBudgetParams struct {
+	// Period The Budget Period to read, as its label: the `YYYY-MM` of the
+	// calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+	// with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+	// Absent means the Period the caller is in now. Only a label that
+	// appears in `GET /dashboard`'s `periods` can be named: one that is not
+	// shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+	// one in the future, or before the Household's first Period with a
+	// Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+	// (nothing is written). Naming the current Period is the same as
+	// leaving `period` out.
+	Period *string `form:"period,omitempty" json:"period,omitempty"`
+}
+
+// UpdateBudgetParams defines parameters for UpdateBudget.
+type UpdateBudgetParams struct {
+	// Period The Budget Period to write, as its label: the `YYYY-MM` of the
+	// calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+	// with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+	// Absent means the Period the caller is in now. Only a label that
+	// appears in `GET /dashboard`'s `periods` can be named: one that is not
+	// shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+	// one in the future, or before the Household's first Period with a
+	// Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+	// (nothing is written). Naming the current Period is the same as
+	// leaving `period` out.
+	Period *string `form:"period,omitempty" json:"period,omitempty"`
+}
+
 // GetDashboardParams defines parameters for GetDashboard.
 type GetDashboardParams struct {
 	// Period The Budget Period to read, as its label: the `YYYY-MM` of the
@@ -1804,12 +1834,12 @@ type ServerInterface interface {
 	// GetAuthMethods Which identity providers this instance has enabled.
 	// (GET /auth/methods)
 	GetAuthMethods(w http.ResponseWriter, r *http.Request)
-	// GetBudget The Household's Budget for the current Budget Period.
+	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
-	GetBudget(w http.ResponseWriter, r *http.Request)
-	// UpdateBudget Change the Household's Budget for the current Budget Period.
+	GetBudget(w http.ResponseWriter, r *http.Request, params GetBudgetParams)
+	// UpdateBudget Change the Household's Budget for one Budget Period, the current one unless another is named.
 	// (PATCH /budget)
-	UpdateBudget(w http.ResponseWriter, r *http.Request)
+	UpdateBudget(w http.ResponseWriter, r *http.Request, params UpdateBudgetParams)
 	// ListCategories The caller's Household's Categories.
 	// (GET /categories)
 	ListCategories(w http.ResponseWriter, r *http.Request)
@@ -1921,15 +1951,15 @@ func (_ Unimplemented) GetAuthMethods(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// GetBudget The Household's Budget for the current Budget Period.
+// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 // (GET /budget)
-func (_ Unimplemented) GetBudget(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) GetBudget(w http.ResponseWriter, r *http.Request, params GetBudgetParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateBudget Change the Household's Budget for the current Budget Period.
+// UpdateBudget Change the Household's Budget for one Budget Period, the current one unless another is named.
 // (PATCH /budget)
-func (_ Unimplemented) UpdateBudget(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) UpdateBudget(w http.ResponseWriter, r *http.Request, params UpdateBudgetParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2167,8 +2197,27 @@ func (siw *ServerInterfaceWrapper) GetAuthMethods(w http.ResponseWriter, r *http
 // GetBudget operation middleware
 func (siw *ServerInterfaceWrapper) GetBudget(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetBudgetParams
+
+	// ------------- Optional query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetBudget(w, r)
+		siw.Handler.GetBudget(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2181,8 +2230,27 @@ func (siw *ServerInterfaceWrapper) GetBudget(w http.ResponseWriter, r *http.Requ
 // UpdateBudget operation middleware
 func (siw *ServerInterfaceWrapper) UpdateBudget(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateBudgetParams
+
+	// ------------- Optional query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateBudget(w, r)
+		siw.Handler.UpdateBudget(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3382,6 +3450,7 @@ func (response GetAuthMethods200JSONResponse) VisitGetAuthMethodsResponse(w http
 }
 
 type GetBudgetRequestObject struct {
+	Params GetBudgetParams
 }
 
 type GetBudgetResponseObject interface {
@@ -3398,6 +3467,20 @@ func (response GetBudget200JSONResponse) VisitGetBudgetResponse(w http.ResponseW
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBudget400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetBudget400JSONResponse) VisitGetBudgetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -3431,7 +3514,8 @@ func (response GetBudget500JSONResponse) VisitGetBudgetResponse(w http.ResponseW
 }
 
 type UpdateBudgetRequestObject struct {
-	Body *UpdateBudgetJSONRequestBody
+	Params UpdateBudgetParams
+	Body   *UpdateBudgetJSONRequestBody
 }
 
 type UpdateBudgetResponseObject interface {
@@ -5244,10 +5328,10 @@ type StrictServerInterface interface {
 	// GetAuthMethods Which identity providers this instance has enabled.
 	// (GET /auth/methods)
 	GetAuthMethods(ctx context.Context, request GetAuthMethodsRequestObject) (GetAuthMethodsResponseObject, error)
-	// GetBudget The Household's Budget for the current Budget Period.
+	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
 	GetBudget(ctx context.Context, request GetBudgetRequestObject) (GetBudgetResponseObject, error)
-	// UpdateBudget Change the Household's Budget for the current Budget Period.
+	// UpdateBudget Change the Household's Budget for one Budget Period, the current one unless another is named.
 	// (PATCH /budget)
 	UpdateBudget(ctx context.Context, request UpdateBudgetRequestObject) (UpdateBudgetResponseObject, error)
 	// ListCategories The caller's Household's Categories.
@@ -5533,8 +5617,10 @@ func (sh *strictHandler) GetAuthMethods(w http.ResponseWriter, r *http.Request) 
 }
 
 // GetBudget operation middleware
-func (sh *strictHandler) GetBudget(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) GetBudget(w http.ResponseWriter, r *http.Request, params GetBudgetParams) {
 	var request GetBudgetRequestObject
+
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.GetBudget(ctx, request.(GetBudgetRequestObject))
@@ -5557,8 +5643,10 @@ func (sh *strictHandler) GetBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdateBudget operation middleware
-func (sh *strictHandler) UpdateBudget(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) UpdateBudget(w http.ResponseWriter, r *http.Request, params UpdateBudgetParams) {
 	var request UpdateBudgetRequestObject
+
+	request.Params = params
 
 	var body UpdateBudgetJSONRequestBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {

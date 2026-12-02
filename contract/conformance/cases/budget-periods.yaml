@@ -1,0 +1,718 @@
+# GET and PATCH /budget?period=YYYY-MM: a past Period's Budget (#172, B-edit).
+#
+# `period` names a Budget Period by the `YYYY-MM` of the calendar month in which
+# it starts. Today comes from the server's clock, which a black-box case cannot
+# pin, so every Period named here is in 2020, safely past whenever this runs; the
+# exact-date and `periods`-list assertions live in the backend's own suite, whose
+# clock is injected. These cases hold what the wire promises whatever Today is:
+# a read of a past Period or a gap writes nothing (HEAD included, ruling 9), a
+# write overwrites that Period's own rows and no other's (ruling 11: no cascade),
+# a gap is brought into being by the write and copies its nearest earlier Period,
+# and a label that cannot be named is refused with nothing written.
+#
+# The seed is two Households. Alice's has a Monthly Budget in 2020-01 and 2020-03
+# (6.000.000 each) and a Commitment allocation of 2.000.000 in both, so 2020-02 is
+# a gap in her list and she can name nothing before 2020-01. The other Household
+# has a Budget in 2019-06 (1.000.000) and 2020-02 (9.000.000): neither is hers to
+# name or to copy from, and neither may change. The tables hold four Monthly
+# Budgets and two allocations, so a request that wrote anything shows in the row
+# counts, and the current Period is never made by naming another (a Period holds
+# a `budgets` marker only once something made it).
+
+- name: "budget period - a past Period answers its own Budget, and a read writes nothing"
+  issue: "172"
+  given: &seeded
+    - sql: |
+        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00Z');
+        INSERT INTO budgets (household_id, year_month) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01'), ('0192f0a0-0000-7000-8000-000000000001', '2020-03'), ('0192f0a0-0000-7000-8000-000000000002', '2019-06'), ('0192f0a0-0000-7000-8000-000000000002', '2020-02');
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', 6000000), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', 6000000), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', 1000000), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', 2000000);
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: "/budget?period=2020-01"
+  expect:
+    status: 200
+    headers:
+      Content-Type: application/json
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-01", starts_on: "2020-01-01", ends_on: "2020-01-31"}
+      monthly_budget: "6000000.0000"
+      commitments_budget: "2000000.0000"
+      daily_pool: "4000000.0000"
+      unallocated: "4000000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a gap Period is answered as having no Budget and is not brought into being"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2020-02"
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-02", starts_on: "2020-02-01", ends_on: "2020-02-29"}
+      allocations: []
+      commitments_budget: "0.0000"
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - HEAD of a gap Period writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: HEAD
+    path: "/budget?period=2020-02"
+  expect:
+    status: 200
+    body_empty: true
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - HEAD of a past Period writes nothing, and neither makes the current Period"
+  issue: "172"
+  given: *seeded
+  request:
+    method: HEAD
+    path: "/budget?period=2020-01"
+  expect:
+    status: 200
+    body_empty: true
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a Period in the future is VALIDATION invalid on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2999-12"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a Period in the future is VALIDATION invalid on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2999-12"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a Period before the Household's first Budget is VALIDATION invalid on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2019-12"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a Period before the Household's first Budget is VALIDATION invalid on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2019-12"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - another Household's earlier Period is VALIDATION invalid on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2019-06"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - another Household's earlier Period is VALIDATION invalid on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2019-06"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a month 13 is VALIDATION pattern on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2020-13"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a month 13 is VALIDATION pattern on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-13"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - not a date is VALIDATION pattern on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=abc"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - not a date is VALIDATION pattern on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=abc"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a one-digit month is VALIDATION pattern on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2020-1"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a one-digit month is VALIDATION pattern on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-1"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a full date is VALIDATION pattern on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period=2020-01-15"
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a full date is VALIDATION pattern on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-01-15"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - empty is VALIDATION pattern on GET, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: GET
+    path: "/budget?period="
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - empty is VALIDATION pattern on PATCH, and writes nothing"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period="
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - with no cookie a malformed period is unauthorized, not a validation answer"
+  issue: "172"
+  request:
+    method: GET
+    path: "/budget?period=abc"
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "budget period - with no cookie a PATCH of a named Period is unauthorized and writes nothing"
+  issue: "172"
+  request:
+    method: PATCH
+    path: "/budget?period=2020-01"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM budgets
+        rows: [{n: 0}]
+
+- name: "budget period - a past edit overwrites that Period's own row, and nothing cascades"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-01"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"7000000"}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-01", starts_on: "2020-01-01", ends_on: "2020-01-31"}
+      monthly_budget: "7000000.0000"
+      commitments_budget: "2000000.0000"
+      daily_pool: "5000000.0000"
+      unallocated: "5000000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
+        rows: [{year_month: "2020-01", amount: "7000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a past edit of allocations changes that Period's rows only"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-01"
+    headers:
+      Content-Type: application/json
+    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000001","allocation":"2500000"},{"category_id":"0192f0a0-0000-7000-8003-000000000002","allocation":"300000"}]}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-01", starts_on: "2020-01-01", ends_on: "2020-01-31"}
+      monthly_budget: "6000000.0000"
+      commitments_budget: "2500000.0000"
+      daily_pool: "3500000.0000"
+      unallocated: "3200000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2500000.0000"}, {category_id: "0192f0a0-0000-7000-8003-000000000002", allocation: "300000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 3}]
+      - sql: |
+          SELECT year_month, category_id::text AS category_id, allocation::text AS amount FROM allocations
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month, category_id
+        rows:
+          - {year_month: "2020-01", category_id: "0192f0a0-0000-7000-8003-000000000001", amount: "2500000.0000"}
+          - {year_month: "2020-01", category_id: "0192f0a0-0000-7000-8003-000000000002", amount: "300000.0000"}
+          - {year_month: "2020-03", category_id: "0192f0a0-0000-7000-8003-000000000001", amount: "2000000.0000"}
+
+- name: "budget period - a past edit of a gap brings it into being from the nearest earlier Period, and changes only it"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-02"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"5000000"}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-02", starts_on: "2020-02-01", ends_on: "2020-02-29"}
+      monthly_budget: "5000000.0000"
+      commitments_budget: "2000000.0000"
+      daily_pool: "3000000.0000"
+      unallocated: "3000000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
+        rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "5000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - an empty PATCH of a gap copies Alice's own earlier Period, never another Household's"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-02"
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-02", starts_on: "2020-02-01", ends_on: "2020-02-29"}
+      monthly_budget: "6000000.0000"
+      commitments_budget: "2000000.0000"
+      daily_pool: "4000000.0000"
+      unallocated: "4000000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
+        rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "6000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+- name: "budget period - a refused body on a gap leaves it a gap"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-02"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"5000000","allocations":[{"category_id":"0192f0a0-0000-7000-8003-0000000000ff","allocation":"1"}]}'
+  expect:
+    status: 400
+    cookies: {}
+    body_json: {"code": "VALIDATION", "args": {"field": "category_id", "rule": "invalid"}}
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - a past edit never reaches another Household's same label"
+  issue: "172"
+  given: *seeded
+  request:
+    method: PATCH
+    path: "/budget?period=2020-02"
+    headers:
+      Content-Type: application/json
+    body: '{"monthly_budget":"1"}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json_at:
+      monthly_budget: "1.0000"
+      period.year_month: "2020-02"
+    rows:
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
+
+# A Period that holds only its marker (what a period_start_day re-cut can leave) is
+# a gap like any other: 2020-02 here has Alice's marker and no Monthly Budget. A
+# read still says it has none and writes nothing; a write copies the nearest
+# earlier Period first (2020-01), never the other Household's 2020-02.
+
+- name: "budget period - a marker-only Period reads as having no Budget, and a read writes nothing"
+  issue: "172"
+  given: &seeded-marker
+    - sql: |
+        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00Z');
+        INSERT INTO budgets (household_id, year_month) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01'), ('0192f0a0-0000-7000-8000-000000000001', '2020-03'), ('0192f0a0-0000-7000-8000-000000000002', '2019-06'), ('0192f0a0-0000-7000-8000-000000000002', '2020-02');
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', 6000000), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', 6000000), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', 1000000), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', 9000000);
+        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', 2000000),
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', 2000000);
+    - sql: |
+        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', '2020-02');
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: "/budget?period=2020-02"
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-02", starts_on: "2020-02-01", ends_on: "2020-02-29"}
+      allocations: []
+      commitments_budget: "0.0000"
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 5, monthly_budgets: 4, allocations: 2}]
+
+- name: "budget period - an empty PATCH of a marker-only Period copies the nearest earlier Period into it"
+  issue: "172"
+  given: *seeded-marker
+  request:
+    method: PATCH
+    path: "/budget?period=2020-02"
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 200
+    cookies: {}
+    body_json:
+      period: {year_month: "2020-02", starts_on: "2020-02-01", ends_on: "2020-02-29"}
+      monthly_budget: "6000000.0000"
+      commitments_budget: "2000000.0000"
+      daily_pool: "4000000.0000"
+      unallocated: "4000000.0000"
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
+    rows:
+      - sql: |
+          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
+                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
+                 (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
+        rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "6000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
+      - sql: |
+          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
+        rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]

@@ -70,7 +70,7 @@ of a Period, Days Elapsed is 0.
 **past Period** is one whose last day is before Today. Neither is "closed", "finished" or a "month": a past
 Period's Budget and Expenses stay editable (#172), and it has no state of its own beyond what its figures
 read. A Period with no Monthly Budget is a **gap**. Past Periods can be read on Home (`GET /dashboard?period=`,
-CONTEXT §Past Periods); a future Period cannot be named (Q-18).
+CONTEXT §Past Periods) and their Budget read and edited (`GET` and `PATCH /budget?period=`); a future Period cannot be named (Q-18).
 
 ### Money and buckets
 
@@ -90,7 +90,11 @@ before the edit included (see Mid-period Budget changes), and the Period keeps n
 **current** Period's Budget comes into being on the first read of that Period, carrying forward the nearest
 earlier Period's Budget as it stands, if one had a Budget. **The only read that writes is the current
 Period's first read** (#172 ruling 9, as clarified on 1 Dec 2026): a read that names a past Period, a gap
-included, never brings it into being, so a Period nobody set a Budget for stays a gap. A Period's window (derived from
+included, never brings it into being, so a Period nobody set a Budget for stays a gap. **A write to a past Period
+is an ordinary write** (#172 ruling 11): it overwrites that Period's own rows and changes no other Period, and
+one to a gap (a Period with no Monthly Budget row, one that holds only its marker included) brings the gap into
+being, carrying the nearest earlier Period's Budget forward before the change lands on it, over nothing the Period
+already holds; one before the Household's first Period with a Monthly Budget is refused. A Period's window (derived from
 `period_start_day`) and the rows stored for it are separate things: changing `period_start_day`
 re-cuts the window and moves which label Today falls in, and rewrites no row.
 
@@ -496,6 +500,12 @@ State, baseline or variance and nothing says the plan is used up; in the second 
 negative and the State is computed as usual.
 
 ### Past Periods
+
+A past Period's Budget can be **edited** (#172 ruling 11) as the current Period's can, and an edit there is an
+ordinary write made now: it overwrites that Period's one row for each field and **nothing cascades**. The Periods
+after it, the current one included, keep the rows they hold, so a Period that was read before the edit does not
+move, and one that nobody has read yet carries whatever the nearest earlier Period holds when it is first read
+(§Budget). A gap can be edited too, and the write brings it into being first.
 
 A **past Period** (§Time) is read with **every day settled** (#172 rulings 6 and 7): `e = D`, there is no Today
 inside it, so `S_today = S_future = 0` and `r = 0`, and nothing is "left to spend". The Daily Pool `P` is the

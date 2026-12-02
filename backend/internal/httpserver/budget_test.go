@@ -306,3 +306,136 @@ func TestBudgetServesOnlyGetHeadAndPatch(t *testing.T) {
 		t.Errorf("a refused method wrote: %q", got)
 	}
 }
+
+// ---- ?period= (#172, B-edit) -------------------------------------------------
+
+func (f budgetFixture) seedAugustAndOctober(t *testing.T) {
+	t.Helper()
+	for _, sql := range []string{
+		`INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`,
+		`INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 4000000), ($1, '2026-10', 6000000)`,
+	} {
+		if _, err := f.tdb.Pool.Exec(context.Background(), sql, f.householdID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A `period` that is not shaped YYYY-MM is VALIDATION {period, pattern} on GET,
+// HEAD and PATCH, only to a caller with a session, and writes nothing, not even
+// the current Period's first read.
+func TestBudgetAMalformedPeriodIsVALIDATIONPatternToASessionAndUnauthorizedToNoOne(t *testing.T) {
+	f := newBudgetFixture(t)
+	for name, value := range map[string]string{
+		"a month 13":        "2026-13",
+		"a month 00":        "2026-00",
+		"not a date":        "abc",
+		"a one-digit month": "2026-1",
+		"a full date":       "2026-11-14",
+		"a trailing space":  "2026-11%20",
+		"empty":             "",
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPatch} {
+			t.Run(name+" "+method, func(t *testing.T) {
+				body := ""
+				if method == http.MethodPatch {
+					body = `{"monthly_budget":"1"}`
+				}
+				rec := f.doAt(method, "/api/budget?period="+value, body)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
+				}
+				if method != http.MethodHead {
+					if got := rec.Body.String(); !strings.Contains(got, `"code":"VALIDATION"`) || !strings.Contains(got, `"field":"period"`) || !strings.Contains(got, `"rule":"pattern"`) {
+						t.Errorf("body = %s, want VALIDATION {field: period, rule: pattern}", got)
+					}
+				}
+				anon := f.doAt(method, "/api/budget?period="+value, body, func(r *http.Request) { r.Header.Del("Cookie") })
+				if anon.Code != http.StatusUnauthorized {
+					t.Errorf("without a cookie = %d, want 401", anon.Code)
+				}
+			})
+		}
+	}
+	if got := f.written(t); got != "|" {
+		t.Errorf("a refused request wrote: %q", got)
+	}
+}
+
+// Naming a past Period, a gap or a refused one on GET or HEAD writes no row and
+// does not make the current Period; the first request that does not name one
+// makes it. A PATCH of a label that cannot be named is 400 {period, invalid} and
+// writes nothing either.
+func TestBudgetNamingAnotherPeriodNeverWritesOnGetOrHead(t *testing.T) {
+	f := newBudgetFixture(t)
+	f.seedAugustAndOctober(t)
+	before := f.written(t)
+
+	for _, tc := range []struct {
+		period string
+		status int
+	}{
+		{"2026-10", http.StatusOK},         // a past Period with a Budget
+		{"2026-09", http.StatusOK},         // a gap
+		{"2026-08", http.StatusOK},         // the first Period
+		{"2026-07", http.StatusBadRequest}, // before it
+		{"2026-12", http.StatusBadRequest}, // the future
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead} {
+			rec := f.doAt(method, "/api/budget?period="+tc.period, "")
+			if rec.Code != tc.status {
+				t.Errorf("%s ?period=%s = %d, want %d (body %s)", method, tc.period, rec.Code, tc.status, rec.Body.String())
+			}
+			if method == http.MethodHead && rec.Body.Len() != 0 {
+				t.Errorf("HEAD ?period=%s body = %q, want empty", tc.period, rec.Body.String())
+			}
+		}
+		if tc.status == http.StatusBadRequest {
+			rec := f.doAt(http.MethodPatch, "/api/budget?period="+tc.period, `{"monthly_budget":"1"}`)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"period"`) || !strings.Contains(rec.Body.String(), `"rule":"invalid"`) {
+				t.Errorf("PATCH ?period=%s = %d %s, want 400 VALIDATION {period, invalid}", tc.period, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if got := f.written(t); got != before {
+		t.Errorf("rows changed by reads and refusals:\n%s\n%s", before, got)
+	}
+
+	if rec := f.do(http.MethodHead, ""); rec.Code != http.StatusOK {
+		t.Fatalf("HEAD of the current Period = %d", rec.Code)
+	}
+	if got := f.written(t); !strings.Contains(got, `"year_month": "2026-11"`) || strings.Contains(got, `"year_month": "2026-09"`) {
+		t.Errorf("the current Period's first read made 2026-11 and no gap: %q", got)
+	}
+}
+
+func TestBudgetAPastEditThroughTheRouterAnswersThatPeriodsBudgetAndLeavesTheRest(t *testing.T) {
+	f := newBudgetFixture(t)
+	f.seedAugustAndOctober(t)
+	if rec := f.do(http.MethodGet, ""); rec.Code != http.StatusOK { // 2026-11, carried from October
+		t.Fatalf("GET = %d", rec.Code)
+	}
+
+	rec := f.doAt(http.MethodPatch, "/api/budget?period=2026-10", `{"monthly_budget":"7000000"}`)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	want := `{"allocations":[],"commitments_budget":"0.0000","daily_pool":"7000000.0000","monthly_budget":"7000000.0000",` +
+		`"period":{"ends_on":"2026-10-31","starts_on":"2026-10-01","year_month":"2026-10"},"unallocated":"7000000.0000"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+	if got := strings.TrimSpace(f.doAt(http.MethodGet, "/api/budget?period=2026-10", "").Body.String()); got != want {
+		t.Errorf("GET after PATCH = %s, want %s", got, want)
+	}
+	if got := f.do(http.MethodGet, "").Body.String(); !strings.Contains(got, `"monthly_budget":"6000000.0000"`) {
+		t.Errorf("the current Period = %s, want its own 6000000.0000", got)
+	}
+
+	// A gap is brought into being by the write and carries August's.
+	gap := f.doAt(http.MethodPatch, "/api/budget?period=2026-09", `{}`)
+	if gap.Code != http.StatusOK || !strings.Contains(gap.Body.String(), `"monthly_budget":"4000000.0000"`) {
+		t.Errorf("PATCH {} of a gap = %d %s, want August's 4000000.0000", gap.Code, gap.Body.String())
+	}
+}

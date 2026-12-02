@@ -712,19 +712,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The Household's Budget for the current Budget Period.
-         * @description The Budget Period is the one that contains the caller's Today, worked
-         *     out on the server from the User's `time_zone` and the Household's
-         *     `day_starts_at` (BOOTSTRAP.md §4): there is no id and no way to name
-         *     another Period. A Period that has not been read yet comes into being
+         * The Household's Budget for one Budget Period, the current one unless another is named.
+         * @description The Budget Period is, by default, the one that contains the caller's
+         *     Today, worked out on the server from the User's `time_zone` and the
+         *     Household's `day_starts_at` (BOOTSTRAP.md §4): the client never names a
+         *     date. It may instead name a **past Period** by its label, `period`
+         *     (below); the Periods that can be named are the `periods` of `GET
+         *     /dashboard`, so the client works none of them out.
+         *
+         *     **The only read that writes is the current Period's first read** (#172
+         *     ruling 9). A current Period that has not been read yet comes into being
          *     by this first read (PRD S13, Q-09) and carries the Monthly Budget and
          *     the allocations forward, as they stood last, from the nearest earlier
-         *     Period that holds either (else the nearest later one), dated its first
-         *     day, so **this operation may write once per Period**, and `HEAD` does
-         *     too. A request
-         *     that finds the Period already there writes nothing, and what is
-         *     returned never differs from what a read that did not write would have
-         *     returned.
+         *     Period that holds either (else the nearest later one), so **a request
+         *     for the current Period (`period` absent, or naming it) may write once
+         *     per Period**, and `HEAD` does too. A request that finds the Period
+         *     already there writes nothing, and what is returned never differs from
+         *     what a read that did not write would have returned. **A request that
+         *     names any other Period writes nothing, on `GET` and on `HEAD`**: a past
+         *     Period that holds no Budget (a gap) is answered as a current Period
+         *     with no Budget is, and no read brings it into being. It is written by a
+         *     `PATCH` (below), never by a read.
          *
          *     The Budget in force is the Period's one row (CONTEXT.md §Mid-period
          *     Budget changes): the Monthly Budget, and each Category's allocation, as
@@ -738,7 +746,8 @@ export interface paths {
          *     Pool, a Daily Category's only Unallocated. Every figure is computed
          *     here, never stored, and the client derives none (PRD N5a). The answer
          *     is read from one snapshot, so a concurrent change is in it whole or
-         *     not at all.
+         *     not at all. `period` of the answer is the Period it is about, with its
+         *     window.
          */
         get: operations["getBudget"];
         put?: never;
@@ -747,25 +756,38 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change the Household's Budget for the current Budget Period.
+         * Change the Household's Budget for one Budget Period, the current one unless another is named.
          * @description Merge semantics, the update convention (BOOTSTRAP.md §4): a property
          *     left out is unchanged, an unknown property is `INVALID_JSON_BODY`, and
-         *     `{}` is a valid no-op. The answer is the whole Budget. Last write wins,
-         *     per field.
+         *     `{}` is a valid no-op. The answer is the whole Budget, **of the Period
+         *     that was written** (the same `Budget` as `GET /budget` answers for it).
+         *     Last write wins, per field.
          *
          *     A change overwrites the Period's one row, and no account of the edits is
          *     kept (CONTEXT.md §Mid-period Budget changes), so a change applies to
-         *     the whole Period, the days before it included. Like `GET /budget`, this materialises the current Period if it is the
-         *     first request to find it missing, even for `{}`.
+         *     the whole Period, the days before it included. Like `GET /budget`, this materialises the Period it names if
+         *     it is the first request to find it missing, even for `{}`.
+         *
+         *     `period` (below) names a **past Period** to edit (#172 ruling 11). A past
+         *     edit is an ordinary write, made now: it overwrites that Period's own row,
+         *     and **nothing cascades**: no other Period, the current one and the ones
+         *     after the edited one included, is changed. A **gap** (a Period between
+         *     the Household's first Period with a Monthly Budget and the current one
+         *     that holds none) is brought into being by the write, carrying forward
+         *     the nearest earlier Period's Monthly Budget and allocations as they
+         *     stand (PRD S12), and the request's changes are applied to that copy,
+         *     all in the one transaction. A Period before the Household's first
+         *     Period with a Monthly Budget is refused: it cannot be named.
          *
          *     `monthly_budget` is a `MoneyInput`; more than four decimals is refused,
          *     never rounded. A Monthly Budget cannot be cleared: `null` is
          *     `INVALID_JSON_BODY`.
          *
-         *     `allocations` changes what Categories are planned at, **in the current
-         *     Budget Period only**: earlier Periods keep what they held, and nothing
-         *     here applies "from now on" to the Periods that follow (a Period carries
-         *     it forward as it stands when it is first read). Each item is a
+         *     `allocations` changes what Categories are planned at, **in the Period
+         *     written only** (the current one unless `period` names another): every
+         *     other Period keeps what it held, and nothing here applies "from now on"
+         *     to the Periods that follow (a Period carries it forward as it stands
+         *     when it is first read). Each item is a
          *     `category_id` and an `allocation`, a `MoneyInput` or `null`; a Category
          *     not listed is untouched. `"0"` is an allocation (it is how a retired
          *     Commitment is freed). `null` means none, and is allowed only for a
@@ -2114,8 +2136,8 @@ export interface components {
          */
         TrajectoryState: "afloat" | "drifting" | "taking_on_water";
         /**
-         * @description One Category's allocation in the current Budget Period, set to an
-         *     amount or to none. Both properties are required: `allocation` is
+         * @description One Category's allocation in the Budget Period written (the current one
+         *     unless `period` names another), set to an amount or to none. Both properties are required: `allocation` is
          *     nullable, and a key that is absent is a contract failure and not a
          *     clear, so `null` is always something the caller wrote.
          */
@@ -2132,7 +2154,7 @@ export interface components {
         UpdateBudgetRequest: {
             monthly_budget?: components["schemas"]["MoneyInput"];
             /**
-             * @description Allocation changes for the current Budget Period; a Category not
+             * @description Allocation changes for the Budget Period written; a Category not
              *     listed is untouched, and `[]` is a no-op.
              */
             allocations?: components["schemas"]["AllocationChange"][];
@@ -2974,7 +2996,21 @@ export interface operations {
     };
     getBudget: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The Budget Period to read, as its label: the `YYYY-MM` of the
+                 *     calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+                 *     with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+                 *     Absent means the Period the caller is in now. Only a label that
+                 *     appears in `GET /dashboard`'s `periods` can be named: one that is not
+                 *     shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+                 *     one in the future, or before the Household's first Period with a
+                 *     Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+                 *     (nothing is written). Naming the current Period is the same as
+                 *     leaving `period` out.
+                 */
+                period?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -2990,13 +3026,28 @@ export interface operations {
                     "application/json": components["schemas"]["Budget"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalError"];
         };
     };
     updateBudget: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description The Budget Period to write, as its label: the `YYYY-MM` of the
+                 *     calendar month **in which it starts** (CONTEXT.md §Budget Period), so
+                 *     with a `period_start_day` of 25, `2026-11` is 25 Nov to 24 Dec 2026.
+                 *     Absent means the Period the caller is in now. Only a label that
+                 *     appears in `GET /dashboard`'s `periods` can be named: one that is not
+                 *     shaped `YYYY-MM` is `VALIDATION {field: period, rule: pattern}`, and
+                 *     one in the future, or before the Household's first Period with a
+                 *     Monthly Budget, is `VALIDATION {field: period, rule: invalid}`
+                 *     (nothing is written). Naming the current Period is the same as
+                 *     leaving `period` out.
+                 */
+                period?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

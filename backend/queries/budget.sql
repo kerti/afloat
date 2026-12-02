@@ -13,7 +13,9 @@ SELECT EXISTS (
 
 -- The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
 -- INSERT: a row back means THIS request is the materialiser and copies; no row
--- means another request is or was, and this one reads what it committed. Two
+-- means another request is or was (or the Period was a gap with only its
+-- marker), and this one copies only if the Period still holds no Monthly Budget
+-- (Materialise), over nothing it holds. Two
 -- concurrent first reads queue on the primary key's index entry, the second
 -- resumes only once the first has committed or rolled back, and a rollback
 -- makes the second the materialiser. The marker and its copy are one
@@ -32,7 +34,7 @@ RETURNING year_month;
 -- which is the Household's first Period. A marker alone is
 -- not a source, and a Period whose allocations were all cleared still is (each
 -- is "none"). The target is never its own source: the comparisons
--- are strict, and the marker was just created in this transaction.
+-- are strict and the WHERE excludes it, whether or not this request created its marker.
 --
 -- With a category_id the question is the same for ONE Category (a restore carrying
 -- a Category the Period's copy skipped while it was deleted, #130 C8): the nearest
@@ -58,12 +60,15 @@ WHERE b.household_id = sqlc.arg(household_id) AND b.year_month <> sqlc.arg(year_
 HAVING count(*) > 0;
 
 -- Carries the Monthly Budget from the source into the Period being materialised,
--- as it stands (PRD S12). Nothing when the source holds none.
+-- as it stands (PRD S12). Nothing when the source holds none, and nothing when
+-- the Period already holds a Monthly Budget (ON CONFLICT: a copy never
+-- overwrites, and two requests that meet on a gap leave one row).
 -- name: CopyMonthlyBudgetForward :execrows
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
 SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget
 FROM monthly_budgets m
-WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source);
+WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source)
+ON CONFLICT (household_id, year_month) DO NOTHING;
 
 -- Carries every allocation from the source into the Period being materialised,
 -- as it stands: only the non-null ones (a Category whose allocation is "none" has
@@ -123,6 +128,14 @@ SELECT monthly_budget
 FROM monthly_budgets
 WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month);
 
+-- Whether the Period holds a Monthly Budget: what makes it a gap when it does
+-- not, and so whether Materialise copies into a Period whose marker exists.
+-- name: HasMonthlyBudget :one
+SELECT EXISTS (
+    SELECT 1 FROM monthly_budgets
+    WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
+);
+
 -- One statement per field, keyed by the Period, so two writers of different
 -- fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
 -- name: UpsertMonthlyBudget :exec
@@ -130,3 +143,16 @@ INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
 VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget))
 ON CONFLICT (household_id, year_month)
 DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = now();
+
+-- The Periods that hold a Monthly Budget, oldest first (#172): what makes a
+-- Period selectable, on Home and in the Budget (the first of them is the
+-- earliest Period that can be named), and what marks a gap. "Has a Budget" is a
+-- monthly_budgets row and nothing else: the budgets marker exists for a
+-- Household's first read, which carries nothing, and an allocation without a
+-- Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
+-- like every statement in this file, so another Household's Periods are never listed.
+-- name: BudgetedPeriods :many
+SELECT m.year_month
+FROM monthly_budgets m
+WHERE m.household_id = sqlc.arg(household_id)
+ORDER BY m.year_month;

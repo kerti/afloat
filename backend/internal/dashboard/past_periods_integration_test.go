@@ -4,10 +4,12 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/budget"
 )
 
 // A past Period (#172, B-view): `GET /dashboard?period=YYYY-MM`. The answer's
@@ -284,4 +286,70 @@ func TestAPastPeriodAndItsLastDayAgreeOnWhatTheyShare(t *testing.T) {
 	if past.Outcome.SettledSpend != "150000.0000" {
 		t.Errorf("settled_spend = %s, want 150000.0000", past.Outcome.SettledSpend)
 	}
+}
+
+// What the dashboard offers and what GET and PATCH /budget accept are one rule
+// (#172, ruling 11): every label of `periods` can be named to the Budget, and the
+// label before the first and the one after the current are refused by both. A
+// Household with no Monthly Budget, and one whose first Budget a re-cut put after
+// Today's label, are the two lists that are only the current Period.
+func TestTheBudgetAcceptsExactlyTheLabelsThePeriodsListOffers(t *testing.T) {
+	f := newFixture(t)
+	householdID, ctx := f.member(t, "Home", "a@example.com")
+	budgets := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
+	named := func(label string) bool {
+		got, err := budgets.GetBudget(ctx, api.GetBudgetRequestObject{Params: api.GetBudgetParams{Period: &label}})
+		if err != nil {
+			t.Fatalf("GetBudget(%s): %v", label, err)
+		}
+		_, ok := got.(api.GetBudget200JSONResponse)
+		return ok
+	}
+
+	check := func(name string) {
+		t.Helper()
+		offered := labels(f.get(ctx, t).Periods)
+		first, last := offered[0], offered[len(offered)-1]
+		for _, label := range offered {
+			if !named(label) {
+				t.Errorf("%s: %s is in periods %v and the Budget refused it", name, label, offered)
+			}
+		}
+		for _, label := range []string{previousMonth(t, first), nextMonth(t, last)} {
+			if named(label) {
+				t.Errorf("%s: %s is not in periods %v and the Budget accepted it", name, label, offered)
+			}
+		}
+	}
+
+	check("no Budget")
+
+	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 1), ($1, '2026-10', 1)`, householdID)
+	check("a gap between two Budgets")
+
+	// Only a Budget later than Today's label (14 Nov is 2026-11, as a re-cut of
+	// period_start_day can leave it): the list starts at the current Period.
+	f.exec(t, `DELETE FROM monthly_budgets WHERE household_id = $1`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-12', 1)`, householdID)
+	check("a first Budget after Today's label")
+}
+
+func previousMonth(t *testing.T, label string) string {
+	t.Helper()
+	at, err := time.Parse("2006-01", label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.AddDate(0, -1, 0).Format("2006-01")
+}
+
+func nextMonth(t *testing.T, label string) string {
+	t.Helper()
+	at, err := time.Parse("2006-01", label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.AddDate(0, 1, 0).Format("2006-01")
 }

@@ -499,7 +499,15 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
   Period's first read** (#172 ruling 9, clarified 1 Dec 2026): `GET /dashboard?period=` naming a **past
   Period**, a gap included, never calls `EnsurePeriod`, so no GET or HEAD of one writes, and a label that
   cannot be named (in the future, or before the Household's first Period with a Monthly Budget) is `VALIDATION
-  {period, invalid}`, decided before anything is ensured. A past Period is read by the same assembly with a
+  {period, invalid}`, decided before anything is ensured. **`GET` and `PATCH /budget` take the same `period`**
+  (#172 ruling 11), resolved by one function (`budget.Named`, over `budget.FirstPeriod`, which the dashboard's
+  `periods` list also uses, so what can be named and what is offered are one rule): a `GET` of a past Period
+  or a gap reads one snapshot and writes nothing; a `PATCH` of one is the usual write transaction on that
+  Period (it takes the Household's row `FOR SHARE` and re-derives Today's Period and the label from what is
+  committed, so a `period_start_day` change between the early check and the write is refused or re-windowed,
+  never written past; `Materialise` of a gap, which copies whenever the Period holds no `monthly_budgets` row,
+  a marker-only Period included and never over a row it holds; then the upserts of its Monthly Budget and allocations, which overwrite that
+  Period's rows and no other's), answered by the snapshot read of the Period written. A past Period is read by the same assembly with a
   Position whose Today is the day after its last, so every day has settled; its windows, and the list of
   selectable Periods, come from the one `period.Window` for the Household's current `period_start_day`
   and the `monthly_budgets` rows (one statement, `household_id` in SQL). Nothing here is derived by the

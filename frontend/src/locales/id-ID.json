@@ -113,7 +113,19 @@
     "noBudgetLink": "Buka Anggaran",
     "faces": {
       "dial": "Hari ini",
-      "figures": "Angka"
+      "figures": "Angka",
+      "outcome": "Hasil"
+    },
+    "period": {
+      "label": "Periode anggaran",
+      "previous": "Periode anggaran sebelumnya",
+      "previousTo": "Periode anggaran sebelumnya: {{label}}",
+      "next": "Periode anggaran berikutnya",
+      "nextTo": "Periode anggaran berikutnya: {{label}}",
+      "noBudget": "Tidak ada anggaran yang diatur untuk periode anggaran lalu ini."
+    },
+    "outcome": {
+      "spent": "Terpakai"
     }
   },
   "pwa": {

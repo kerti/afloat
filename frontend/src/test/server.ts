@@ -100,6 +100,14 @@ export type State = {
   // figure must refetch it.
   dashboard?: Dashboard;
   dashboardReads?: number;
+  // What GET /dashboard?period= answers for a past Period, by its `year_month`.
+  // A label in `dashboard.periods` with no entry here is answered as a gap
+  // (the Period and the list alone); one outside that list is refused as the
+  // server does (`VALIDATION {period, pattern|invalid}`), and the current
+  // Period is the same as no `period`.
+  pastDashboards?: Record<string, Dashboard>;
+  // The `period` of each GET /dashboard, in order: null when it was left out.
+  dashboardRequests?: (string | null)[];
   // The one password the fake server accepts as "current". Defaults to the
   // login fixture's.
   password?: string;
@@ -660,13 +668,33 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       state.deletedAllocations = state.deletedAllocations?.filter((a) => a.category_id !== gone.id);
       return HttpResponse.json(gone);
     }),
-    http.get("/api/dashboard", () => {
+    http.get("/api/dashboard", ({ request }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       state.dashboardReads = (state.dashboardReads ?? 0) + 1;
+      const period = new URL(request.url).searchParams.get("period");
+      (state.dashboardRequests ??= []).push(period);
+      const current: Dashboard = state.dashboard ?? {
+        currency: state.me.household.reporting_currency,
+        ...currentPeriod(false),
+      };
+      if (period === null) return HttpResponse.json(current);
+      if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(period)) {
+        return HttpResponse.json(envelope("VALIDATION", { field: "period", rule: "pattern" }), {
+          status: 400,
+        });
+      }
+      const named = current.periods.find((p) => p.year_month === period);
+      if (!named) {
+        return HttpResponse.json(envelope("VALIDATION", { field: "period", rule: "invalid" }), {
+          status: 400,
+        });
+      }
+      if (named.is_current) return HttpResponse.json(current);
       return HttpResponse.json(
-        state.dashboard ?? {
-          currency: state.me.household.reporting_currency,
-          ...currentPeriod(false),
+        state.pastDashboards?.[period] ?? {
+          currency: current.currency,
+          period: named,
+          periods: current.periods,
         },
       );
     }),

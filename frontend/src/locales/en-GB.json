@@ -114,7 +114,19 @@
     "noBudgetLink": "Go to Budget",
     "faces": {
       "dial": "Today",
-      "figures": "Figures"
+      "figures": "Figures",
+      "outcome": "Outcome"
+    },
+    "period": {
+      "label": "Budget Period",
+      "previous": "Previous Period",
+      "previousTo": "Previous Period: {{label}}",
+      "next": "Next Period",
+      "nextTo": "Next Period: {{label}}",
+      "noBudget": "No Budget was set for this past Period."
+    },
+    "outcome": {
+      "spent": "Spent"
     }
   },
   "pwa": {

@@ -28,6 +28,8 @@ export type PocketFigure = components["schemas"]["PocketFigure"];
 export type Commitments = components["schemas"]["Commitments"];
 export type CommitmentFigure = components["schemas"]["CommitmentFigure"];
 export type Trajectory = components["schemas"]["Trajectory"];
+export type DashboardPeriod = components["schemas"]["DashboardPeriod"];
+export type PeriodOutcome = components["schemas"]["PeriodOutcome"];
 export type Chart = components["schemas"]["Chart"];
 export type ChartPoint = components["schemas"]["ChartPoint"];
 export type AuthMethods = components["schemas"]["AuthMethods"];
@@ -257,12 +259,17 @@ export async function updateBudget(body: UpdateBudgetRequest): Promise<Budget> {
   ).json() as Promise<Budget>;
 }
 
-// The Household's figures for the Budget Period it is in, as one answer. Every
-// figure is computed there, and the client derives none; `trajectory` is absent
-// while there is no Monthly Budget. Like the Budget's, the first read of a
-// Period may write it (the server carries the last Period forward).
-export async function getDashboard(): Promise<Dashboard> {
-  return (await request("/dashboard")).json() as Promise<Dashboard>;
+// The Household's figures for the Budget Period it is in, as one answer, or for
+// the past Period named by `period` (its `YYYY-MM` label from `periods`, passed
+// on as given: the server decides what can be named, and answers `VALIDATION
+// {period}` otherwise). Every figure is computed there, and the client derives
+// none; `trajectory` is absent while there is no Monthly Budget, and for a past
+// Period, which answers `outcome` instead. Like the Budget's, the first read of
+// the current Period may write it (the server carries the last Period forward);
+// naming any other Period writes nothing.
+export async function getDashboard(period?: string): Promise<Dashboard> {
+  const query = period === undefined ? "" : `?${new URLSearchParams({ period })}`;
+  return (await request(`/dashboard${query}`)).json() as Promise<Dashboard>;
 }
 
 export async function listCategories(): Promise<CategoryList> {

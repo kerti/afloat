@@ -1,8 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router";
-import type { CategoryFigure, Dashboard, Me, PocketFigure } from "@/api/client";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
+import {
+  ApiError,
+  type CategoryFigure,
+  type Dashboard,
+  type DashboardPeriod,
+  type Me,
+  type PocketFigure,
+} from "@/api/client";
 import { useDashboard } from "@/api/queries";
 import { ChartCard } from "@/components/ChartCard";
 import { Badge } from "@/components/Badge";
@@ -12,6 +19,7 @@ import { Section } from "@/components/Form";
 import { HeroDial, type DialRing } from "@/components/HeroDial";
 import { ListCard } from "@/components/List";
 import { NoticeCard } from "@/components/NoticeCard";
+import { PeriodSelector } from "@/components/PeriodSelector";
 import { ErrorState, Loading } from "@/components/states";
 import { BodyText, EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
@@ -29,6 +37,15 @@ function foundedPocket(state: unknown): string | null {
   return s?.founded === true && typeof s.pocket === "string" ? s.pocket : null;
 }
 
+const periodParam = "period";
+
+function withPeriod(prev: URLSearchParams, next: string | null): URLSearchParams {
+  const params = new URLSearchParams(prev);
+  if (next === null) params.delete(periodParam);
+  else params.set(periodParam, next);
+  return params;
+}
+
 // Home answers one question: how much is left to spend today. Every figure is
 // the server's, shown and never derived (PRD N5a); the allowance figures are
 // cut toward minus infinity at the currency's minor unit and the rest are
@@ -40,9 +57,36 @@ function foundedPocket(state: unknown): string | null {
 // Budget Period) and Pockets, daily spending first as what a Household looks
 // for first (ruled 1 Dec 2026); each is there
 // exactly when the server sent it. The Shell around it carries the app name.
+//
+// A past Period (#172) is named in the URL, `?period=YYYY-MM`, and absent means
+// the current Period. Which Periods exist, and their dates, are the server's
+// `periods`: nothing here works out a Period, and the label in the URL is only
+// ever passed back. A past Period has no Today, so its hero is the final
+// outcome (`outcome`), with the same chart and breakdowns; a gap says there
+// was no Budget. Nothing on it writes.
 export function HomePage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
-  const dashboard = useDashboard();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const period = searchParams.get(periodParam);
+  const dashboard = useDashboard(period);
+  // The Periods of the last answer, kept while another Period loads or fails
+  // to, so the selector stays where it is and the way back is never lost
+  // (adjusting state while rendering, as React documents it).
+  const [periods, setPeriods] = useState<DashboardPeriod[] | null>(null);
+  if (dashboard.data && dashboard.data.periods !== periods) setPeriods(dashboard.data.periods);
+  // A label the server refuses (malformed, in the future, before the first
+  // Period) falls back to the current Period, in place, so back never returns
+  // to it. So does a label that names the current Period: absent is current.
+  const refused =
+    period !== null &&
+    dashboard.error instanceof ApiError &&
+    dashboard.error.code === "VALIDATION" &&
+    dashboard.error.args.field === periodParam;
+  const stray = refused || (period !== null && dashboard.data?.period.is_current === true);
+  useEffect(() => {
+    if (stray) setSearchParams((prev) => withPeriod(prev, null), { replace: true });
+  }, [stray, setSearchParams]);
+  const selected = period ?? periods?.find((p) => p.is_current)?.year_month;
   // Home tapped again replays the hero as Home opening plays it: the dial,
   // its ring and the sea (ruled 1 Dec 2026), the sign a refetch is under way.
   const replay = useRetapCount(routes.home);
@@ -80,22 +124,55 @@ export function HomePage({ me }: { me: Me }) {
           <TextLink to={routes.settings}>{t("home.founded.settings")}</TextLink>
         </NoticeCard>
       )}
+      {/* A link to a past Period holds the selector's row while the first answer
+          loads, so the hero does not drop when the selector arrives. */}
+      {periods === null && period !== null && <div aria-hidden="true" className="h-11" />}
+      {periods !== null &&
+        periods.length > 1 &&
+        selected !== undefined &&
+        periods.some((p) => p.year_month === selected) && (
+          <PeriodSelector
+            periods={periods}
+            selected={selected}
+            onSelect={(target) => {
+              if (target.year_month === selected) return;
+              setSearchParams((prev) =>
+                withPeriod(prev, target.is_current ? null : target.year_month),
+              );
+            }}
+          />
+        )}
       {/* A failed refresh keeps the figures already shown; the error is for a
           Home with none yet (ruled 27 Nov 2026). */}
       {!dashboard.data ? (
-        dashboard.error ? (
+        dashboard.error && !refused ? (
           <ErrorState error={dashboard.error} onRetry={() => void dashboard.refetch()} />
         ) : (
           <Loading />
         )
+      ) : dashboard.data.outcome ? (
+        <Outcome
+          key={`${replay}-${dashboard.data.period.year_month}`}
+          currency={dashboard.data.currency}
+          locale={i18n.language}
+          outcome={dashboard.data.outcome}
+          chart={dashboard.data.chart}
+          commitments={dashboard.data.commitments}
+          categories={dashboard.data.categories}
+          pockets={dashboard.data.pockets}
+        />
       ) : !dashboard.data.trajectory ? (
-        <>
-          <EmptyState>{t("dashboard.noBudget")}</EmptyState>
-          <TextLink to={routes.budget}>{t("dashboard.noBudgetLink")}</TextLink>
-        </>
+        dashboard.data.period.is_current ? (
+          <>
+            <EmptyState>{t("dashboard.noBudget")}</EmptyState>
+            <TextLink to={routes.budget}>{t("dashboard.noBudgetLink")}</TextLink>
+          </>
+        ) : (
+          <EmptyState>{t("dashboard.period.noBudget")}</EmptyState>
+        )
       ) : (
         <Figures
-          key={replay}
+          key={`${replay}-${dashboard.data.period.year_month}`}
           currency={dashboard.data.currency}
           locale={i18n.language}
           mode={me.household.allowance_mode}
@@ -108,6 +185,41 @@ export function HomePage({ me }: { me: Me }) {
       )}
     </>
   );
+}
+
+// The pace as words, from the server's Trajectory Variance and Buffer Days (a
+// Trajectory's or a past Period's outcome's), each present only while the server
+// has a pace to read (fully committed has none; day one has a State and no
+// variance), so absence is never decided here. The sentence names the chart;
+// the figure and the days are the Figures face's rows (ruled 29 Nov 2026,
+// overruling #155 R7, for the days).
+function paceWords(
+  figures: { trajectory_variance?: string; buffer_days?: string },
+  currency: string,
+  locale: string,
+  t: TFunction,
+) {
+  const pace =
+    figures.trajectory_variance !== undefined
+      ? paceOf(figures.trajectory_variance, currency, locale)
+      : null;
+  const paceSentence = pace
+    ? pace.direction === "on"
+      ? t("dashboard.pace.on")
+      : t(`dashboard.pace.${pace.direction}`, { amount: pace.amount })
+    : undefined;
+  const paceFigure = pace
+    ? pace.direction === "on"
+      ? t("dashboard.pace.on")
+      : t(`dashboard.pace.${pace.direction}By`, { amount: pace.amount })
+    : undefined;
+  const days = figures.buffer_days !== undefined ? paceDaysOf(figures.buffer_days, locale) : null;
+  const daysFigure = days
+    ? days.direction === "on"
+      ? t("dashboard.pace.on")
+      : t(`dashboard.pace.${days.direction}ByDays`, { days: days.days })
+    : undefined;
+  return { paceSentence, paceFigure, daysFigure };
 }
 
 function Figures({
@@ -130,37 +242,13 @@ function Figures({
   pockets: Dashboard["pockets"];
 }) {
   const { t } = useTranslation();
-  // Present only while the server has a pace to read (fully committed has none;
-  // day one has a State and no variance), so absence is never decided here.
-  const pace =
-    trajectory.trajectory_variance !== undefined
-      ? paceOf(trajectory.trajectory_variance, currency, locale)
-      : null;
-  const paceSentence = pace
-    ? pace.direction === "on"
-      ? t("dashboard.pace.on")
-      : t(`dashboard.pace.${pace.direction}`, { amount: pace.amount })
-    : undefined;
+  const { paceSentence, paceFigure, daysFigure } = paceWords(trajectory, currency, locale, t);
   // Today's Allowance is what the hero is out of, so it sits under it, unless
   // it is zero or less: "of" nothing, or of a debt, says nothing. The Baseline
   // (adaptive only, and none while fully committed), the Remaining Daily Pool
   // and the pace are the hero's second face, the chart its third; Days
   // remaining is the ring's (ruled 29 Nov 2026). Fixed mode has no Baseline.
   const baseline = mode === "adaptive" ? trajectory.baseline_daily_budget : undefined;
-  const paceFigure = pace
-    ? pace.direction === "on"
-      ? t("dashboard.pace.on")
-      : t(`dashboard.pace.${pace.direction}By`, { amount: pace.amount })
-    : undefined;
-  // The same pace in days, the server's Buffer Days, under it (ruled 29 Nov
-  // 2026, overruling #155 R7); absent exactly when the server sends none.
-  const days =
-    trajectory.buffer_days !== undefined ? paceDaysOf(trajectory.buffer_days, locale) : null;
-  const daysFigure = days
-    ? days.direction === "on"
-      ? t("dashboard.pace.on")
-      : t(`dashboard.pace.${days.direction}ByDays`, { days: days.days })
-    : undefined;
   // A baseline with no variance is a Period's first day, nothing settled yet:
   // the pace rows hold their place and say when they fill. Fully committed
   // has no baseline and never a pace, so its rows stay away.
@@ -238,6 +326,130 @@ function Figures({
             : []),
         ]}
       />
+      <Breakdowns
+        currency={currency}
+        locale={locale}
+        commitments={commitments}
+        categories={categories}
+        pockets={pockets}
+      />
+    </>
+  );
+}
+
+// A past Period's hero (#172 rulings 6 and 7): how it came out. The dial reads
+// what was spent of the Daily Pool, over the whole Period, and its State as it
+// ended; there is no Today, so no allowance, no days left and no "left to
+// spend". Absent exactly when the server sends none: a Period that was fully
+// committed has no Baseline, pace or State, and only the two figures it
+// always states. Everything else, the chart included, is the current Period's
+// Figures, for that Period. Nothing on it writes.
+function Outcome({
+  currency,
+  locale,
+  outcome,
+  chart,
+  commitments,
+  categories,
+  pockets,
+}: {
+  currency: string;
+  locale: string;
+  outcome: NonNullable<Dashboard["outcome"]>;
+  chart: Dashboard["chart"];
+  commitments: Dashboard["commitments"];
+  categories: Dashboard["categories"];
+  pockets: Dashboard["pockets"];
+}) {
+  const { t } = useTranslation();
+  const { paceSentence, paceFigure, daysFigure } = paceWords(outcome, currency, locale, t);
+  const poolOpen = compareMoney(outcome.daily_pool, "0") === 1;
+  return (
+    <>
+      <HeroDial
+        label={t("dashboard.outcome.spent")}
+        figure={formatMoney(outcome.settled_spend, currency, locale)}
+        of={
+          poolOpen
+            ? t("dashboard.heroOf", { amount: formatMoney(outcome.daily_pool, currency, locale) })
+            : undefined
+        }
+        state={outcome.state}
+        stateLabel={outcome.state === undefined ? undefined : t(`dashboard.state.${outcome.state}`)}
+        ring={chart && outcomeRing(chart.points.length, outcome, t, locale)}
+        dialLabel={t("dashboard.faces.outcome")}
+        faces={[
+          {
+            label: t("dashboard.faces.figures"),
+            content: (
+              <ListCard>
+                <FigureRow label={t("budget.dailyPool")}>
+                  {formatMoney(outcome.daily_pool, currency, locale)}
+                </FigureRow>
+                <FigureRow label={t("dashboard.outcome.spent")}>
+                  {formatMoney(outcome.settled_spend, currency, locale)}
+                </FigureRow>
+                {outcome.baseline_daily_budget !== undefined && (
+                  <FigureRow label={t("dashboard.baseline")}>
+                    {formatAllowance(outcome.baseline_daily_budget, currency, locale)}
+                  </FigureRow>
+                )}
+                {paceFigure !== undefined && (
+                  <FigureRow label={t("dashboard.pace.label")}>{paceFigure}</FigureRow>
+                )}
+                {daysFigure !== undefined && (
+                  <FigureRow label={t("dashboard.pace.daysLabel")}>{daysFigure}</FigureRow>
+                )}
+              </ListCard>
+            ),
+          },
+          ...(chart
+            ? [
+                {
+                  label: t("dashboard.chart.title"),
+                  content: (
+                    <ChartCard
+                      points={chart.points}
+                      currency={currency}
+                      locale={locale}
+                      paceSentence={paceSentence}
+                    />
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
+      <Breakdowns
+        currency={currency}
+        locale={locale}
+        commitments={commitments}
+        categories={categories}
+        pockets={pockets}
+      />
+    </>
+  );
+}
+
+// What the Period's spending went to: Daily spending, Commitments and Pockets,
+// each there exactly when the server sent it. A past Period's are that
+// Period's own (#172), read the same way.
+function Breakdowns({
+  currency,
+  locale,
+  commitments,
+  categories,
+  pockets,
+}: {
+  currency: string;
+  locale: string;
+  commitments: Dashboard["commitments"];
+  categories: Dashboard["categories"];
+  pockets: Dashboard["pockets"];
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
       <Section id="daily-spending" title={t("dashboard.dailySpending")}>
         <Rows empty={categories === undefined}>
           {categories?.map((c) => (
@@ -303,9 +515,30 @@ function ringOf(
   const percent = actual === undefined ? null : percentOf(actual, pool);
   return {
     days: points.length,
-    daysRemaining,
+    today: { daysRemaining, label: t("dashboard.dial.daysLeft", { count: daysRemaining }) },
     spent: percent === null ? null : Number(actual) / Number(pool),
-    daysLeftLabel: t("dashboard.dial.daysLeft", { count: daysRemaining }),
+    spentLabel:
+      percent === null
+        ? null
+        : t("dashboard.dial.spent", { percent: formatPercent(percent, locale) }),
+  };
+}
+
+// A past Period's ring: every day gone by and no marker, and the share of the
+// Daily Pool spent over the whole of it, from the server's two figures. As
+// ringOf, the percent is whole and toward zero and the arc's length is for
+// drawing only; there is no share of a pool at or below zero.
+function outcomeRing(
+  days: number,
+  outcome: NonNullable<Dashboard["outcome"]>,
+  t: TFunction,
+  locale: string,
+): DialRing {
+  const percent = percentOf(outcome.settled_spend, outcome.daily_pool);
+  return {
+    days,
+    today: null,
+    spent: percent === null ? null : Number(outcome.settled_spend) / Number(outcome.daily_pool),
     spentLabel:
       percent === null
         ? null

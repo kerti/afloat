@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { dashboardKey } from "@/api/queries";
+import { dashboardKey, dashboardPeriodKey } from "@/api/queries";
 import type { Dashboard } from "@/api/client";
 import { alice, currentPeriod, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
@@ -482,7 +482,9 @@ describe("loading, failure and refetch", () => {
     await act(async () => {
       await client.refetchQueries({ queryKey: dashboardKey });
     });
-    await waitFor(() => expect(client.getQueryState(dashboardKey)?.status).toBe("error"));
+    await waitFor(() =>
+      expect(client.getQueryState(dashboardPeriodKey(null))?.status).toBe("error"),
+    );
 
     expect((await hero()).getByText("Rp176,470")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

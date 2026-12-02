@@ -79,3 +79,36 @@ describe("HeroDial's faces", () => {
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 });
+
+// A past Period has no Today (#172): the whole ring is the Period gone by, and
+// there is no marker and no "days left" to say.
+describe("HeroDial's ring with no Today", () => {
+  const ring = {
+    days: 31,
+    today: null,
+    spent: 0.75,
+    spentLabel: "75% spent",
+  };
+
+  it("draws no today marker and says no days left, only what is spent", () => {
+    const { container } = render(
+      <HeroDial label="Spent" figure="Rp1" dialLabel="Outcome" ring={ring} />,
+    );
+    expect(container.querySelector("polygon")).toBeNull();
+    expect(container.querySelectorAll("textPath")).toHaveLength(1);
+    expect(screen.getAllByText("75% spent")).toHaveLength(2);
+  });
+
+  it("keeps the marker and both labels while there is a Today", () => {
+    const { container } = render(
+      <HeroDial
+        label="Left"
+        figure="Rp1"
+        dialLabel="Today"
+        ring={{ ...ring, today: { daysRemaining: 10, label: "10 days left" } }}
+      />,
+    );
+    expect(container.querySelector("polygon")).not.toBeNull();
+    expect(container.querySelectorAll("textPath")).toHaveLength(2);
+  });
+});

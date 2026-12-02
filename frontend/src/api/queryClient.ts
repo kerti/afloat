@@ -29,6 +29,13 @@ export async function clearSession(qc: QueryClient): Promise<void> {
 const sessionEnded = (err: unknown, meta?: Record<string, unknown>) =>
   !meta?.handshake && err instanceof ApiError && err.status === 401 && err.code === "UNAUTHORIZED";
 
+// A 400 is the request's own fault and asking again cannot change it; retrying
+// one only holds a screen on Loading for the default backoff (about 7 s), as a
+// refused `?period=` on Home did before its fallback (#172). Anything else gets
+// the default 3. A config's own `retry` (the tests' `false`) wins.
+export const retryUnlessRefused = (failures: number, err: unknown) =>
+  !(err instanceof ApiError && err.status === 400) && failures < 3;
+
 export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
   let hadUser = false;
   const end = () => {
@@ -41,6 +48,10 @@ export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
   };
   const client: QueryClient = new QueryClient({
     ...config,
+    defaultOptions: {
+      ...config.defaultOptions,
+      queries: { retry: retryUnlessRefused, ...config.defaultOptions?.queries },
+    },
     queryCache: new QueryCache({
       onError: (err, query) => {
         if (sessionEnded(err, query.meta)) end();

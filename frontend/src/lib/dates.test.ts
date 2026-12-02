@@ -19,6 +19,18 @@ describe("formatDate", () => {
     }
   });
 
+  it("abbreviates the month when asked, in both locales", () => {
+    expect(formatDate("2026-08-17", "en-GB", true, true)).toBe("17 Aug 2026");
+    expect(formatDate("2026-08-17", "id-ID", true, true)).toBe("17 Agu 2026");
+    expect(formatDate("2026-05-01", "id-ID", false, true)).toBe("1 Mei");
+    expect(formatDate("2026-10-31", "id-ID", true, true)).toBe("31 Okt 2026");
+    expect(formatDate("2026-12-25", "id-ID", true, true)).toBe("25 Des 2026");
+    expect(formatDateRange("2026-12-25", "2027-01-24", "en-GB", true)).toEqual({
+      start: "25 Dec 2026",
+      end: "24 Jan 2027",
+    });
+  });
+
   it("falls back to en-GB for a locale it does not know", () => {
     expect(formatDate("2026-09-03", "fr-FR")).toBe("3 September 2026");
   });

@@ -66,14 +66,25 @@ export { meKey };
 
 export const dashboardKey = ["dashboard"] as const;
 
+// One query for each Period on screen, all under dashboardKey, so every write's
+// prefix invalidation reaches the Period being read and the ones already seen
+// (R5). `null` is the current Period, which the request names by leaving the
+// parameter out.
+export const dashboardPeriodKey = (period: string | null) =>
+  [...dashboardKey, period ?? "current"] as const;
+
 // Home's figures, one read (#155). Never patched by hand: every write that can
 // move a figure invalidates dashboardKey (R5), and a refetch keeps the previous
 // answer in place, so returning from Capture never flashes a spinner. The
 // default staleTime of zero is what refetches it when the app regains focus
 // (`Me.today`'s rule): the day rolls over while the app is open, and nothing
-// else would tell a stale Home.
-export function useDashboard() {
-  return useQuery<Dashboard, ApiError>({ queryKey: dashboardKey, queryFn: getDashboard });
+// else would tell a stale Home. `period` is a past Period's label (#172), the
+// URL's `?period=`; null is the current Period.
+export function useDashboard(period: string | null = null) {
+  return useQuery<Dashboard, ApiError>({
+    queryKey: dashboardPeriodKey(period),
+    queryFn: () => getDashboard(period ?? undefined),
+  });
 }
 
 // The dashboard is made of the Budget, the Categories' allocations, the

@@ -7,13 +7,15 @@ export type DialState = "afloat" | "drifting" | "taking_on_water";
 /** The ring round the disc: the Budget Period as a bezel, one tick a day. The
  * thin outer arc is the Period gone by (the today marker at its end), the thick
  * inner arc is how much of the Daily Pool is spent, and the part past all of it
- * laps the ring again in --attention, as a ShareBar does past 100%. */
+ * laps the ring again in --attention, as a ShareBar does past 100%. A past
+ * Period has no Today: `today` is null, the Period gone by is the whole ring
+ * and there is no marker (#172). */
 export type DialRing = {
   days: number;
-  daysRemaining: number;
+  /** The days left and their label, together; null for a past Period. */
+  today: { daysRemaining: number; label: string } | null;
   /** spent ÷ pool, for drawing only; null when there is no pool to read against */
   spent: number | null;
-  daysLeftLabel: string;
   spentLabel: string | null;
 };
 
@@ -280,7 +282,7 @@ function RingLabel({
  * from the first frame, so none hops sides or radius mid-sweep. */
 function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
   const grown = useGrowth();
-  const finalElapsed = (ring.days - ring.daysRemaining) / ring.days;
+  const finalElapsed = ring.today === null ? 1 : (ring.days - ring.today.daysRemaining) / ring.days;
   const elapsed = finalElapsed * grown;
   const spent = ring.spent === null ? null : ring.spent * grown;
   // Where the spent arc ends, unwrapped (0 to 2), so the two labels can be
@@ -297,22 +299,26 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
           <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
         </>
       )}
-      <polygon
-        points={[
-          at(TIME_R + 2, angleOf(elapsed)),
-          at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
-          at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
-        ].join(" ")}
-        fill="var(--marker)"
-      />
-      <RingLabel
-        id={`${uid}-today`}
-        deg={angleOf(finalElapsed)}
-        side={todayFirst ? "ccw" : "cw"}
-        colour="var(--marker)"
-      >
-        {ring.daysLeftLabel}
-      </RingLabel>
+      {ring.today !== null && (
+        <>
+          <polygon
+            points={[
+              at(TIME_R + 2, angleOf(elapsed)),
+              at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
+              at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
+            ].join(" ")}
+            fill="var(--marker)"
+          />
+          <RingLabel
+            id={`${uid}-today`}
+            deg={angleOf(finalElapsed)}
+            side={todayFirst ? "ccw" : "cw"}
+            colour="var(--marker)"
+          >
+            {ring.today.label}
+          </RingLabel>
+        </>
+      )}
       {spentEnd !== null && ring.spentLabel !== null && (
         <RingLabel
           id={`${uid}-spent`}
@@ -417,9 +423,9 @@ export function HeroDial({
       {stateLabel !== undefined && <p className="sr-only">{stateLabel}</p>}
       {ring && (
         <p className="sr-only">
-          {ring.spentLabel === null
-            ? ring.daysLeftLabel
-            : `${ring.daysLeftLabel}, ${ring.spentLabel}`}
+          {[ring.today?.label ?? null, ring.spentLabel]
+            .filter((label) => label !== null)
+            .join(", ")}
         </p>
       )}
     </div>

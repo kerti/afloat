@@ -521,7 +521,7 @@
                  (SELECT count(*) FROM allocations)::int AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 3}]
       - sql: |
-          SELECT year_month, category_id, allocation::text AS amount FROM allocations
+          SELECT year_month, category_id::text AS category_id, allocation::text AS amount FROM allocations
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month, category_id
         rows:
           - {year_month: "2020-01", category_id: "0192f0a0-0000-7000-8003-000000000001", amount: "2500000.0000"}

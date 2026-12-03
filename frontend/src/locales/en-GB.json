@@ -24,6 +24,7 @@
     "category": "Category (optional)",
     "description": "Description (optional)",
     "date": "Date",
+    "ownership": "Ownership",
     "invitedEmail": "Their email address"
   },
   "fieldNames": {
@@ -46,6 +47,7 @@
     "allocation": "allocation",
     "category_id": "Category",
     "amount": "amount",
+    "owner_user_id": "owner",
     "pocket_id": "Pocket",
     "occurred_on": "date",
     "occurred_time": "time",
@@ -356,6 +358,8 @@
     "pocketRequired": "Choose a Pocket.",
     "pocketUnusable": "That Pocket is no longer in use. Choose another.",
     "categoryUnusable": "That Category is no longer in use. Choose another.",
+    "ownershipJoint": "Joint",
+    "ownerUnusable": "That person is no longer in your Household. Choose another.",
     "dateInvalid": "That isn't a real date. Choose another.",
     "noPocket": "Add a Pocket first. Every Expense is recorded in one.",
     "noPocketLink": "Go to Settings"

@@ -475,6 +475,10 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         HttpResponse.json(envelope("VALIDATION", { field, rule }), { status: 400 });
       // As the handler: the body's own rules first, then the references.
       if (/^-?0+(\.0+)?$/.test(body.amount)) return bad("amount", "nonzero");
+      // As the handler: Ownership and its owner are a pair.
+      if ((body.ownership === "sole_owner") !== (body.owner_user_id !== undefined)) {
+        return bad("owner_user_id", "invalid");
+      }
       if (body.description !== undefined && body.description.trim() === "") {
         return bad("description", "required");
       }
@@ -499,7 +503,8 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         pocket_id: body.pocket_id,
         ...(body.category_id !== undefined && { category_id: body.category_id }),
         ...(body.description !== undefined && { description: body.description.trim() }),
-        ownership: "joint",
+        ownership: body.ownership ?? "joint",
+        ...(body.owner_user_id !== undefined && { owner_user_id: body.owner_user_id }),
       };
       list.unshift(expense);
       return HttpResponse.json(expense, { status: 201 });
@@ -514,6 +519,13 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       if (at < 0) return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
       const bad = (field: string, rule: string) =>
         HttpResponse.json(envelope("VALIDATION", { field, rule }), { status: 400 });
+      if (
+        body.ownership === undefined
+          ? body.owner_user_id !== undefined
+          : (body.ownership === "sole_owner") !== (body.owner_user_id !== undefined)
+      ) {
+        return bad("owner_user_id", "invalid");
+      }
       if (body.amount !== undefined && /^-?0+(\.0+)?$/.test(body.amount)) {
         return bad("amount", "nonzero");
       }
@@ -521,13 +533,17 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         return bad("description", "required");
       }
       // Merge: a field left out is unchanged, a null clears the optional ones.
-      const { occurred_time, category_id, description, ...rest } = list[at]!;
+      const { occurred_time, category_id, description, owner_user_id, ...rest } = list[at]!;
+      // As the handler: a joint clears the owner, a sole_owner sets it.
+      const nextOwner =
+        body.ownership === "joint" ? undefined : (body.owner_user_id ?? owner_user_id);
       const next: Expense = {
         ...rest,
         ...(body.amount !== undefined && { amount: body.amount }),
         ...(body.pocket_id !== undefined && { pocket_id: body.pocket_id }),
         ...(body.occurred_on !== undefined && { occurred_on: body.occurred_on }),
         ...(body.ownership !== undefined && { ownership: body.ownership }),
+        ...(nextOwner !== undefined && { owner_user_id: nextOwner }),
         ...(("occurred_time" in body ? body.occurred_time : occurred_time) != null && {
           occurred_time: ("occurred_time" in body ? body.occurred_time : occurred_time)!,
         }),

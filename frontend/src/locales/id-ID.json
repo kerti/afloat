@@ -24,6 +24,7 @@
     "category": "Kategori (opsional)",
     "description": "Keterangan (opsional)",
     "date": "Tanggal",
+    "ownership": "Kepemilikan",
     "invitedEmail": "Alamat email mereka"
   },
   "fieldNames": {
@@ -46,6 +47,7 @@
     "allocation": "alokasi",
     "category_id": "kategori",
     "amount": "jumlah",
+    "owner_user_id": "pemilik",
     "pocket_id": "kantong",
     "occurred_on": "tanggal",
     "occurred_time": "waktu",
@@ -353,6 +355,8 @@
     "pocketRequired": "Pilih kantong.",
     "pocketUnusable": "Kantong itu sudah tidak dipakai. Pilih yang lain.",
     "categoryUnusable": "Kategori itu sudah tidak dipakai. Pilih yang lain.",
+    "ownershipJoint": "Bersama",
+    "ownerUnusable": "Orang itu sudah tidak ada di rumah tangga Anda. Pilih yang lain.",
     "dateInvalid": "Itu bukan tanggal yang valid. Pilih yang lain.",
     "noPocket": "Tambahkan kantong dulu. Setiap pengeluaran dicatat di salah satunya.",
     "noPocketLink": "Buka Pengaturan"

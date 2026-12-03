@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ApiError, CategoryList, Expense, Me, PocketList } from "@/api/client";
+import type { ApiError, CategoryList, Expense, Me, PocketList, UserList } from "@/api/client";
 import { errorMessage } from "@/api/errors";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { DateField } from "@/components/DateField";
@@ -14,12 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { clampName } from "@/lib/codePoints";
-import { NO_CATEGORY, type ExpenseValues } from "@/lib/expenseValues";
+import { JOINT, NO_CATEGORY, storedOwner, type ExpenseValues } from "@/lib/expenseValues";
 import { roundMoney } from "@/lib/money";
 import { useDayHeading } from "@/lib/useDayHeading";
 
 const DESCRIPTION_MAX = 200;
-type FieldKey = "amount" | "pocket" | "category" | "date" | "description";
+type FieldKey = "amount" | "pocket" | "category" | "owner" | "date" | "description";
 
 // The Capture form, shared by Capture (create) and the edit route (edit). The
 // client derives no date: an untouched date sends none and the server dates the
@@ -31,6 +31,7 @@ export function ExpenseForm({
   expense,
   pockets,
   categories,
+  users,
   pending,
   error,
   onClearError,
@@ -44,6 +45,9 @@ export function ExpenseForm({
   expense?: Expense;
   pockets: PocketList;
   categories: CategoryList;
+  /** The Household's Users, loaded beside the form: absent while loading or
+   * after a failure, and then only an already-owned Expense shows the control. */
+  users?: UserList;
   pending: boolean;
   error: ApiError | null;
   onClearError: () => void;
@@ -69,6 +73,7 @@ export function ExpenseForm({
   const [pocketChoice, setPocketChoice] = useState<string | null>(null);
   const [category, setCategory] = useState(initialCategory);
   const [description, setDescription] = useState(editing ? (expense.description ?? "") : "");
+  const [owner, setOwner] = useState(editing ? storedOwner(expense) : JOINT);
   const [date, setDate] = useState(editing ? expense.occurred_on : "");
   // Create never pre-fills the time (R5); edit shows the stored one.
   const [time, setTime] = useState(editing ? (expense.occurred_time ?? "") : "");
@@ -102,6 +107,26 @@ export function ExpenseForm({
   const categoryId =
     category === NO_CATEGORY || categoryOptions.some((c) => c.id === category) ? category : "";
 
+  // Shown once the Household has a second User, or when the Expense is already
+  // owned, so Capture is unchanged for a one-person Household.
+  const userItems = users?.items ?? [];
+  const showOwnership = userItems.length > 1 || (editing && expense.ownership === "sole_owner");
+  // A stored owner missing from the list selects nothing, and sends nothing.
+  const ownerListed = owner === JOINT || userItems.some((u) => u.id === owner);
+  const ownerValue = ownerListed ? owner : "";
+  // An untouched stored owner missing from the list sends nothing (it equals the
+  // stored value); any other owner not in the list is never resent: Joint.
+  const sentOwner = ownerListed || (editing && owner === storedOwner(expense)) ? owner : JOINT;
+
+  // A refused owner (VALIDATION owner_user_id) that the refetched list no longer
+  // holds goes back to Joint; the message stays up until the next Add, so the
+  // person is told before it saves.
+  const ownerRefused = error?.code === "VALIDATION" && error.args.field === "owner_user_id";
+  // Adjusted during render, which converges: once Joint, the owner is listed.
+  if (ownerRefused && users && !ownerListed && !(editing && owner === storedOwner(expense))) {
+    setOwner(editing ? storedOwner(expense) : JOINT);
+  }
+
   const inactive = (name: string, active: boolean) =>
     active ? name : t("expenses.inactiveOption", { name });
 
@@ -125,6 +150,9 @@ export function ExpenseForm({
     } else if (field === "category_id") {
       serverField = "category";
       serverText = t("capture.categoryUnusable");
+    } else if (field === "owner_user_id") {
+      serverField = "owner";
+      serverText = t("capture.ownerUnusable");
     } else if (field === "occurred_on") {
       serverField = "date";
       serverText = t("capture.dateInvalid");
@@ -138,9 +166,17 @@ export function ExpenseForm({
     serverMessage("amount") ?? (submitted || (edited && amountTouched) ? local.amount : null);
   const pocketMessage = serverMessage("pocket") ?? (submitted ? local.pocket : null);
   const categoryMessage = serverMessage("category");
+  const ownerMessage = serverMessage("owner");
   const dateMessage = serverMessage("date");
   const descriptionMessage = serverMessage("description");
-  const formMessage = error && serverField === null ? errorMessage(t, error) : null;
+  // The Ownership control may be gone by now (the list shrank to one User), so
+  // its message then stands in the form's footer.
+  const formMessage =
+    error && serverField === null
+      ? errorMessage(t, error)
+      : serverField === "owner" && !showOwnership
+        ? serverText
+        : null;
 
   const submitButton = (
     <Button type="submit" className={recordActions ? "min-w-0" : "w-full"} disabled={pending}>
@@ -166,6 +202,7 @@ export function ExpenseForm({
       description: description.trim(),
       date,
       time,
+      owner: sentOwner,
     });
   }
 
@@ -245,6 +282,36 @@ export function ExpenseForm({
         </Select>
         {categoryMessage && <FieldError id="expense-category-error">{categoryMessage}</FieldError>}
       </Field>
+      {showOwnership && (
+        <Field>
+          <Label htmlFor="expense-owner">{t("fields.ownership")}</Label>
+          <Select
+            value={ownerValue}
+            disabled={pending}
+            onValueChange={(v) => {
+              setOwner(v);
+              onClearError();
+            }}
+          >
+            <SelectTrigger
+              id="expense-owner"
+              aria-invalid={ownerMessage ? true : undefined}
+              aria-describedby={ownerMessage ? "expense-owner-error" : undefined}
+            />
+            <SelectContent>
+              <SelectItem value={JOINT}>{t("capture.ownershipJoint")}</SelectItem>
+              {userItems.map((u) => (
+                <SelectItem key={u.id} value={u.id}>
+                  {u.id === me.id
+                    ? `${u.user_display_name} ${t("members.you")}`
+                    : u.user_display_name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {ownerMessage && <FieldError id="expense-owner-error">{ownerMessage}</FieldError>}
+        </Field>
+      )}
       <Field>
         <Label htmlFor="expense-description">{t("fields.description")}</Label>
         <Input

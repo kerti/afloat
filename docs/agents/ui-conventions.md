@@ -661,6 +661,22 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   or an `ID_TAKEN`. (#121 R5.)
   **Exemption (§ Settings > Members):** an Invitation's create has no client id, because
   the server mints it and the create is not replay-safe, so a retry is a fresh create.
+- **The Ownership select** (confirmed by the maintainer on a scratch preview with two Users, 3 Dec 2026, #207). One Radix `Select`, full
+  width, labelled "Ownership" ("Kepemilikan"), on Capture and the edit route directly after Category.
+  Options: Joint ("Bersama") first, then each member by name, the caller marked "(you)" ("(Anda)") as
+  text, never a badge. It defaults to Joint on create and shows the stored value on edit. It is
+  **absent** unless `GET /users` lists more than one User or the Expense being edited is already
+  `sole_owner`, so a one-person Household's Capture is unchanged; it loads beside the form and never
+  blocks it. Its state starts from the stored Expense, never from the Users list. A stored owner
+  missing from the list leaves the select with no selected option, and the form sends nothing about
+  Ownership unless a person picks one. A refused owner (`VALIDATION {owner_user_id}`) shows under
+  the field, "That person is no longer in your Household", and the Users refetch. If the refused
+  owner is gone from the new list the select goes back, on Capture to Joint and on edit to the stored
+  owner, and the message stays up until the next Add or Save, so the person is told before it saves;
+  on edit that Save leaves Ownership untouched. When the list has
+  shrunk to one User and the control has gone, the message stands in the form's footer instead. An
+  owner not in the list is never resent. (One `Select` rather than Balances' two controls, a mode then an owner, for tap count;
+  placement and the "(you)" marker follow the Pocket and Category selects and Settings > Members.)
 - **Errors go where the user is looking.** A server code that belongs to a field shows under that
   field (one code→field map). Any other failure while a form is open shows inside the form, above the
   footer. With no form open (a failed Undo, deactivate from a toast) it is a toast. The wire's text is

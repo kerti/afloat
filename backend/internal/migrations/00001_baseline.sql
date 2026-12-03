@@ -413,7 +413,8 @@ CREATE TABLE expenses (
     pocket_id     uuid NOT NULL,
     category_id   uuid,
     description   text,
-    -- Stored and on the wire, with no UI until a second member exists (#140 R6).
+    -- Stored and on the wire; the app's control appears once the Household has
+    -- a second User (#140 R6, invitations).
     ownership     text NOT NULL DEFAULT 'joint',
     owner_user_id uuid,
     created_at    timestamptz NOT NULL DEFAULT now(),

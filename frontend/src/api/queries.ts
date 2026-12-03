@@ -264,7 +264,8 @@ export function useLogout() {
 
 export const usersKey = ["users"] as const;
 
-// The Household's Users (GET /users): the Members section lists them.
+// The Household's Users (GET /users): Settings > Members lists them, and the
+// Ownership select offers them. The signed-in shell warms it.
 export function useUsers() {
   return useQuery<UserList, ApiError>({ queryKey: usersKey, queryFn: listUsers });
 }

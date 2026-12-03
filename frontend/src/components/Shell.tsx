@@ -3,6 +3,7 @@ import { ChartPie, GearSix, House, Plus, Receipt, type Icon } from "@phosphor-ic
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigationType } from "react-router";
+import { useUsers } from "@/api/queries";
 import { AppVersion } from "@/components/AppVersion";
 import { LogoMark } from "@/components/LogoMark";
 import { announceRetap } from "@/lib/retap";
@@ -21,6 +22,8 @@ type Tab = { to: string; icon: Icon; label: string; end?: boolean; raised?: bool
 export function Shell({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  // Warmed so the Ownership control is there when Capture opens; no UI.
+  useUsers();
   const { pathname, search } = useLocation();
   const navigationType = useNavigationType();
   const tabs: Tab[] = [

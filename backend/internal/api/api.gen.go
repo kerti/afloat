@@ -687,8 +687,8 @@ type CreateExpenseRequest struct {
 	OwnerUserId  *openapi_types.UUID `json:"owner_user_id,omitempty"`
 
 	// Ownership Whose an Expense is (CONTEXT.md): `joint`, the Household's, or
-	// `sole_owner`, attributed to one User (`owner_user_id`). Stored and on the
-	// wire; no control sets it until a second member exists.
+	// `sole_owner`, attributed to one User (`owner_user_id`). The app's
+	// Ownership control appears once the Household has a second User.
 	Ownership *Ownership         `json:"ownership,omitempty"`
 	PocketId  openapi_types.UUID `json:"pocket_id"`
 }
@@ -1047,8 +1047,8 @@ type Expense struct {
 	OwnerUserId *openapi_types.UUID `json:"owner_user_id,omitempty"`
 
 	// Ownership Whose an Expense is (CONTEXT.md): `joint`, the Household's, or
-	// `sole_owner`, attributed to one User (`owner_user_id`). Stored and on the
-	// wire; no control sets it until a second member exists.
+	// `sole_owner`, attributed to one User (`owner_user_id`). The app's
+	// Ownership control appears once the Household has a second User.
 	Ownership Ownership          `json:"ownership"`
 	PocketId  openapi_types.UUID `json:"pocket_id"`
 }
@@ -1334,8 +1334,8 @@ type OnboardingOptions struct {
 }
 
 // Ownership Whose an Expense is (CONTEXT.md): `joint`, the Household's, or
-// `sole_owner`, attributed to one User (`owner_user_id`). Stored and on the
-// wire; no control sets it until a second member exists.
+// `sole_owner`, attributed to one User (`owner_user_id`). The app's
+// Ownership control appears once the Household has a second User.
 type Ownership string
 
 // PeriodOutcome How a **past Period** came out (CONTEXT.md §Past Periods), present only
@@ -1671,8 +1671,8 @@ type UpdateExpenseRequest struct {
 	OwnerUserId  *openapi_types.UUID       `json:"owner_user_id,omitempty"`
 
 	// Ownership Whose an Expense is (CONTEXT.md): `joint`, the Household's, or
-	// `sole_owner`, attributed to one User (`owner_user_id`). Stored and on the
-	// wire; no control sets it until a second member exists.
+	// `sole_owner`, attributed to one User (`owner_user_id`). The app's
+	// Ownership control appears once the Household has a second User.
 	Ownership *Ownership          `json:"ownership,omitempty"`
 	PocketId  *openapi_types.UUID `json:"pocket_id,omitempty"`
 }

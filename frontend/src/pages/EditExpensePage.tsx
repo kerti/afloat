@@ -12,6 +12,8 @@ import {
   useExpense,
   usePockets,
   useUpdateExpense,
+  useUsers,
+  usersKey,
 } from "@/api/queries";
 import { errorMessage } from "@/api/errors";
 import { BackLink } from "@/components/BackLink";
@@ -37,6 +39,7 @@ export function EditExpensePage({ me }: { me: Me }) {
   const expense = useExpense(id);
   const pockets = usePockets();
   const categories = useCategories();
+  const users = useUsers();
   const update = useUpdateExpense();
   const remove = useDeleteExpense();
   const [deleteErr, setDeleteErr] = useState<ApiError | null>(null);
@@ -130,6 +133,13 @@ export function EditExpensePage({ me }: { me: Me }) {
           toastError(errorMessage(t, e));
           void qc.invalidateQueries({ queryKey: expensesKey });
           if (mounted.current) void navigate(routes.expenses, { replace: true });
+        } else if (
+          e instanceof ApiError &&
+          e.code === "VALIDATION" &&
+          e.args.field === "owner_user_id"
+        ) {
+          // A User no longer in the Household: the list is stale.
+          void qc.invalidateQueries({ queryKey: usersKey });
         }
       });
   }
@@ -179,6 +189,7 @@ export function EditExpensePage({ me }: { me: Me }) {
         expense={stored}
         pockets={pockets.data}
         categories={categories.data}
+        users={users.data}
         pending={update.isPending || remove.isPending}
         error={update.error}
         onClearError={() => {

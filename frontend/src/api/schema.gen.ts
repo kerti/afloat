@@ -1253,10 +1253,10 @@ export interface paths {
          *     trim is `VALIDATION {field: description, rule: required}`, so a client
          *     omits an empty one. It is user content and is never logged.
          *
-         *     `ownership` and `owner_user_id` are a pair, both or neither (PRD §4;
-         *     no control sets them yet). `sole_owner` names a live User of the
-         *     caller's own Household; `joint` names none. A pair that does not hold, a
-         *     User who is not the Household's, or an owner with no ownership is
+         *     `ownership` and `owner_user_id` are a pair, both or neither (PRD §4,
+         *     E3). `sole_owner` names a live User of the caller's own Household;
+         *     `joint` names none. A pair that does not hold, a User who is not the
+         *     Household's, or an owner with no ownership is
          *     `VALIDATION {field: owner_user_id, rule: invalid}`. Absent means joint.
          *
          *     **References.** `pocket_id` that is unknown, another Household's or
@@ -1923,8 +1923,8 @@ export interface components {
         SignedMoneyInput: string;
         /**
          * @description Whose an Expense is (CONTEXT.md): `joint`, the Household's, or
-         *     `sole_owner`, attributed to one User (`owner_user_id`). Stored and on the
-         *     wire; no control sets it until a second member exists.
+         *     `sole_owner`, attributed to one User (`owner_user_id`). The app's
+         *     Ownership control appears once the Household has a second User.
          * @enum {string}
          */
         Ownership: "joint" | "sole_owner";

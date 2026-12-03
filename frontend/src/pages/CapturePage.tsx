@@ -10,9 +10,11 @@ import {
   useCreateExpense,
   usePockets,
   useUpdateExpense,
+  useUsers,
+  usersKey,
 } from "@/api/queries";
 import { ExpenseForm } from "@/components/ExpenseForm";
-import { NO_CATEGORY, expenseDiff, type ExpenseValues } from "@/lib/expenseValues";
+import { JOINT, NO_CATEGORY, expenseDiff, type ExpenseValues } from "@/lib/expenseValues";
 import { ErrorState, Loading } from "@/components/states";
 import { EmptyState, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
@@ -29,6 +31,8 @@ export function CapturePage({ me }: { me: Me }) {
   const qc = useQueryClient();
   const pockets = usePockets();
   const categories = useCategories();
+  // Beside the form, never ahead of it: while it loads or fails, Capture saves Joint.
+  const users = useUsers();
   const create = useCreateExpense();
   const update = useUpdateExpense();
 
@@ -74,7 +78,7 @@ export function CapturePage({ me }: { me: Me }) {
   }
 
   async function save(values: ExpenseValues): Promise<Expense> {
-    const { categoryId, pocketId, date, time, description: note } = values;
+    const { categoryId, pocketId, date, time, description: note, owner } = values;
     const stored =
       created ??
       (await create.mutateAsync({
@@ -85,6 +89,8 @@ export function CapturePage({ me }: { me: Me }) {
         ...(date !== "" && { occurred_on: date }),
         ...(time !== "" && { occurred_time: time }),
         ...(note !== "" && { description: note }),
+        ...(owner !== JOINT &&
+          owner !== "" && { ownership: "sole_owner" as const, owner_user_id: owner }),
       }));
     // A lost reply makes the server replay the first body, so the form may have
     // moved on since: PATCH what the stored Expense lacks.
@@ -126,6 +132,7 @@ export function CapturePage({ me }: { me: Me }) {
           const field = (e as { args?: { field?: string } }).args?.field;
           if (field === "pocket_id") void qc.invalidateQueries({ queryKey: pocketsKey });
           if (field === "category_id") void qc.invalidateQueries({ queryKey: categoriesKey });
+          if (field === "owner_user_id") void qc.invalidateQueries({ queryKey: usersKey });
         }
       });
   }
@@ -138,6 +145,7 @@ export function CapturePage({ me }: { me: Me }) {
         mode="create"
         pockets={pockets.data}
         categories={categories.data}
+        users={users.data}
         pending={create.isPending || update.isPending}
         error={create.error ?? update.error}
         onClearError={() => {

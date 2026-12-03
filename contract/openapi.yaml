@@ -21,14 +21,14 @@ info:
 
     Health check, authentication, the founding gate (BOOTSTRAP.md §5.1), the
     Household's settings (PRD S3), the User's own (PRD S4: profile, email and
-    password), the Household's Users (PRD S2: the list), the Household's
-    Pockets (PRD S10: list, create, rename,
-    deactivate, delete and restore), the Household's Categories (PRD S8: list,
-    create with the allocation a new Category starts with, rename, deactivate
-    and reactivate), the Budget of a Budget Period, the current one unless a
-    past one is named (PRD S9, S12, S13: the Monthly Budget and the
-    allocations, read, and both changed) and
-    the Household's Expenses (PRD E1 to E10: create, correct, delete, restore, the
+    password), the Household's Users (PRD S2: the list), its Invitations
+    (PRD S2b: create, list and revoke), the Household's Pockets (PRD S10: list,
+    create, rename, deactivate, delete and restore), the Household's Categories
+    (PRD S8: list, create with the allocation a new Category starts with,
+    rename, deactivate and reactivate), the Budget of a Budget Period, the
+    current one unless a past one is named (PRD S9, S12, S13: the Monthly
+    Budget and the allocations, read, and both changed) and the Household's
+    Expenses (PRD E1 to E10: create, correct, delete, restore, the
     live list and the Recycle Bin) and its dashboard (PRD D1 to D9: the figures
     derived from the Budget and the Expenses, read as one answer). Invitation
     acceptance and the remaining domain resources land in step 9 and are
@@ -47,6 +47,12 @@ tags:
     description: Local email + password sessions (BOOTSTRAP.md §5).
   - name: household
     description: The caller's own Household and its settings (PRD S3).
+  - name: invitation
+    description: |
+      The Household's Invitations (PRD S2, S2b), the inviter's side: a User
+      creates one for an address they type, sees the pending ones and revokes
+      one. The link an Invitation yields is shown once, when it is created.
+      Joining by it is not here.
   - name: pocket
     description: The Household's Pockets (PRD S10), the containers it spends from.
   - name: category
@@ -489,6 +495,119 @@ paths:
                 $ref: '#/components/schemas/UserList'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invitations:
+    get:
+      tags: [invitation]
+      operationId: listInvitations
+      summary: The caller's Household's pending Invitations.
+      description: |
+        The Invitations that are still **pending**: not yet joined, not yet
+        expired, and for an address no live User holds now (a link whose address
+        has since joined by another way is not pending), oldest first
+        (`created_at`, then `id`). Never a token or anything it could be derived
+        from: the token is shown once, in the answer to the create, and is not
+        kept. Never paginated: the list is bounded by the sweep each create
+        makes of the Household's expired rows, and by how many Users can create
+        one. An empty list is `{"items": []}`. The Household is the caller's
+        own, from the session; nothing in the request names one.
+      responses:
+        '200':
+          description: The pending Invitations, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [invitation]
+      operationId: createInvitation
+      summary: Invite someone to the Household.
+      description: |
+        Any User of the Household may invite (PRD S2: no roles), to an address
+        they type. The address is stored trimmed and lower-cased, and it is the
+        address the person's account will be created under. The answer carries
+        the **token**, which is the only thing that opens the Invitation: it is
+        returned here and **never again**, stored only as a hash, and lost with
+        the answer (the client builds the link, `/join#<token>`, from it). The
+        Invitation lives 72 hours and works once. Its `id` is minted by the
+        server, not supplied by the client.
+
+        **Not replay-safe.** Each call mints a new token and replaces the
+        Household's pending Invitation for that address, whose link then stops
+        working. So a `201` that was lost is recovered by inviting again, and a
+        repeat is not a `200`.
+
+        Validation runs in this order: the body's shape (a missing, malformed
+        or over-long `invited_email` is `VALIDATION` with field
+        `invited_email`), then whether a live User already holds the address
+        (`409 EMAIL_TAKEN`; a soft-deleted User's address is free). Inviting an
+        address a live User holds is refused whichever Household that User is
+        in. The Household and the inviter are the caller's own, from the
+        session, never from the request.
+
+        Creating also sweeps the Household's expired, unjoined Invitations, so
+        the list stays bounded. Two creates for one address at the same instant
+        may each leave a live Invitation, and neither fails.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+      responses:
+        '201':
+          description: The Invitation was created. The token is in this answer only.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invitations/{id}:
+    delete:
+      tags: [invitation]
+      operationId: revokeInvitation
+      summary: Revoke an Invitation.
+      description: |
+        This **really deletes** the Invitation, and it cannot be undone: the
+        verb is `DELETE` and the effect is **not** soft, unlike every other
+        `DELETE` in this API (BOOTSTRAP.md §4 exempts `invitations`, which are
+        instance-local auth state). The link stops working at once. A person who
+        was invited again after a revoke is given a new Invitation, not this one
+        back.
+
+        Not idempotent: a second revoke of the same id is `404 NOT_FOUND`. An id
+        that is unknown, that belongs to another Household, or that has already
+        been joined is that same `404`, byte for byte, so no request confirms
+        another Household's id or says that someone joined. An Invitation that
+        has expired but not yet been swept is deleted and answers `204`, even
+        though a list read since would no longer show it. The Household is the
+        caller's own, from the session, never from the request. The id's shape
+        is checked before the lookup.
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '204':
+          description: The Invitation is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -1843,6 +1962,18 @@ components:
         type: string
         format: uuid
 
+    InvitationId:
+      name: id
+      in: path
+      required: true
+      description: |
+        An Invitation's id. Deliberately no `pattern` and no `maxLength`, for
+        the reason `PocketId` gives (#106). A value that is not a UUID is
+        `400 VALIDATION {field: id, rule: invalid}`, from the binder.
+      schema:
+        type: string
+        format: uuid
+
   schemas:
     Health:
       type: object
@@ -2053,6 +2184,72 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/User'
+      additionalProperties: false
+
+    Invitation:
+      type: object
+      description: |
+        A pending Invitation, as the inviter's Household sees it. There is no
+        token and no hash: the token is shown once, by the create.
+      required: [id, invited_email, created_at, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: UUIDv7, minted by the server.
+        invited_email:
+          type: string
+          format: email
+          maxLength: 320
+          description: The address, trimmed and lower-cased.
+        created_at:
+          type: string
+          format: date-time
+          description: When it was created, UTC.
+        expires_at:
+          type: string
+          format: date-time
+          description: When it stops working, UTC (72 hours after it was created).
+      additionalProperties: false
+
+    InvitationList:
+      type: object
+      description: |
+        The Household's pending Invitations, oldest first. An object rather than
+        a bare array so it can grow without breaking a client.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+      additionalProperties: false
+
+    CreateInvitationRequest:
+      type: object
+      required: [invited_email]
+      properties:
+        invited_email:
+          type: string
+          format: email
+          maxLength: 320
+      additionalProperties: false
+
+    InvitationCreated:
+      type: object
+      description: |
+        The new Invitation and the one chance to read its token.
+      required: [invitation, token]
+      properties:
+        invitation:
+          $ref: '#/components/schemas/Invitation'
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+          description: |
+            256 random bits, base64url (43 characters). It opens the Invitation
+            and nothing else does. It is returned here and never again: the
+            server keeps only a hash of it. Not to be logged or stored.
       additionalProperties: false
 
     Household:
@@ -3268,7 +3465,8 @@ components:
         `pocket_id` and `category_id`, its owner `owner_user_id`, its text
         `description`, and a list's cursor and page size `after` and `limit`; a
         Category's bucket is `bucket` and what it is planned at is `allocation`;
-        a Budget's Monthly Budget is `monthly_budget`. `WEAK_PASSWORD` carries
+        a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
+        `invited_email`. `WEAK_PASSWORD` carries
         `{reason}`, `min` or `breached`, at registration and at a password
         change. `INVALID_CURRENT_PASSWORD` is the password change's and the
         email change's own: the current password sent with the request is not
@@ -3357,6 +3555,8 @@ components:
         Household. An unknown id, another Household's and a deleted one answer
         the same bytes. The two operations that can see a deleted row (delete
         and restore) answer it for an unknown or another Household's id only.
+        Revoking an Invitation answers it for an unknown, another Household's
+        and an already-joined id alike.
         A path that matches no route is a bare `404` with no body, not this.
       content:
         application/json:
@@ -3365,11 +3565,11 @@ components:
     Conflict:
       description: |
         `EMAIL_TAKEN`: a live User already holds the address, at registration, at
-        the commit or at an email change. `ID_TAKEN`: a create's client-supplied
-        id is held by another Household's row, or by the caller's own deleted
-        one. `NAME_TAKEN`: another row of the Household that is not deleted
-        already holds the name, case-insensitively, at a create, a rename or a
-        restore. `CATEGORY_IN_USE`: a delete of a Category that holds an
+        the commit, at an email change or at creating an Invitation. `ID_TAKEN`:
+        a create's client-supplied id is held by another Household's row, or by
+        the caller's own deleted one. `NAME_TAKEN`: another row of the
+        Household that is not deleted already holds the name,
+        case-insensitively, at a create, a rename or a restore. `CATEGORY_IN_USE`: a delete of a Category that holds an
         allocation in a Budget Period other than the current one, or that any
         Expense references. `POCKET_IN_USE`: a delete of a Pocket that any
         Expense references. `CURRENCY_LOCKED`: a change of

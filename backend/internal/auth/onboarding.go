@@ -224,15 +224,15 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 		return pgtype.UUID{}, err
 	}
 
-	householdID, err := newUUIDv7()
+	householdID, err := NewUUIDv7()
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
-	userID, err := newUUIDv7()
+	userID, err := NewUUIDv7()
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
-	pocketID, err := newUUIDv7()
+	pocketID, err := NewUUIDv7()
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
@@ -281,9 +281,10 @@ func isEmailTaken(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == usersEmailIndex
 }
 
-// newUUIDv7 mints a primary key. Founding is an online auth flow, so the server
-// generates these, where a domain POST takes the client's (BOOTSTRAP.md §4).
-func newUUIDv7() (pgtype.UUID, error) {
+// NewUUIDv7 mints a primary key. Founding and joining are online auth flows,
+// and an Invitation is created in one, so the server generates these where a
+// domain POST takes the client's (BOOTSTRAP.md §4).
+func NewUUIDv7() (pgtype.UUID, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("generate uuid: %w", err)

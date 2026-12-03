@@ -25,12 +25,14 @@ import (
 // each other (BOOTSTRAP.md §5.2).
 const SessionCookieName = "afloat_session"
 
-// newSessionToken returns a fresh 256-bit URL-safe opaque value. This is the
-// cookie's contents; only its hash is ever stored.
-func newSessionToken() (string, error) {
+// NewOpaqueToken returns a fresh 256-bit URL-safe opaque value (43 characters),
+// from crypto/rand. Whatever carries one stores only its HashToken: a session's
+// cookie, a handshake's cookie and an Invitation's link all share this
+// generator, never a table. The plaintext goes to the one person it is for.
+func NewOpaqueToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate session token: %w", err)
+		return "", fmt.Errorf("generate token: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
@@ -67,7 +69,7 @@ func (h *Handlers) createSession(ctx context.Context, userID pgtype.UUID, userAg
 // and mints the caller's new one atomically (change_password.go), and a session
 // inserted on the pool would survive a rollback of the revocation beside it.
 func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string) (string, time.Time, error) {
-	token, err := newSessionToken()
+	token, err := NewOpaqueToken()
 	if err != nil {
 		return "", time.Time{}, err
 	}

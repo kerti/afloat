@@ -524,7 +524,7 @@ func TestLoginReadsABodyDeclaredLatin1AsUTF8(t *testing.T) {
 
 // The other half of ruling #1 on #18: a padded address does not merely pass
 // validation, it logs in — end to end, over HTTP, with a real database, so
-// the format check's trim-then-validate and login.go's own normalizeEmail
+// the format check's trim-then-validate and login.go's own NormalizeEmail
 // agree on the same outcome.
 func TestLoginOverHTTPTrimsAPaddedEmailAndSucceeds(t *testing.T) {
 	tdb := testutil.NewTestDB(t)

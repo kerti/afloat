@@ -37,7 +37,7 @@ var dummyHash = func() string {
 // and a request for an address with no account still pays the full hashing
 // cost. All three, not two of three: any one missing re-opens enumeration.
 func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequestObject) (api.LocalLoginResponseObject, error) {
-	email := normalizeEmail(request.Body.Email)
+	email := NormalizeEmail(request.Body.Email)
 	password := request.Body.Password
 
 	keys := backoffKeys(ctx, email)
@@ -271,9 +271,10 @@ func backoffKeys(ctx context.Context, email string) []string {
 	return keys
 }
 
-// normalizeEmail lower-cases and trims so the lookup matches the same
-// expression the unique index uses.
-func normalizeEmail(email string) string {
+// NormalizeEmail lower-cases and trims so the lookup matches the same
+// expression the unique index uses. Exported because an Invitation stores its
+// address the same way.
+func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 

@@ -43,8 +43,8 @@ import (
 // a padded address (#14 test 17, emailIsMatchedCaseInsensitivelyAndTrimmed) —
 // this format check is the only place in the request path that runs before a
 // handler gets a chance to normalise anything, so the trim has to happen
-// here or the padded form 400s before login.go's normalizeEmail ever runs.
-// normalizeEmail still trims again for the lookup; this only decides whether
+// here or the padded form 400s before login.go's NormalizeEmail ever runs.
+// NormalizeEmail still trims again for the lookup; this only decides whether
 // the padded form is accepted at all. The trim is local to this check, so
 // maxLength still counts the padding: only an address within a few spaces of
 // the 320 cap, far past RFC 5321's 254, answers differently for it.

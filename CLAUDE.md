@@ -59,7 +59,9 @@ Full detail in `BOOTSTRAP.md` §4; the ones most likely to be violated by a plau
    creates get server-minted UUIDv7s, because it is an online auth flow (`BOOTSTRAP.md` §4).
 3. **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, never
    only in middleware.
-4. **Soft delete everywhere.** No hard-delete endpoint, ever.
+4. **Soft delete everywhere** for Household data. No hard-delete endpoint, ever — except
+   instance-local auth state (`sessions`, `credentials`, `invitations`), which hard-deletes
+   (`BOOTSTRAP.md` §4).
 5. **`occurred_on` is a date; `captured_at` is `timestamptz`.** Period Day math is server-side only —
    if the frontend also derives it, the two disagree at 03:59.
 6. **No telemetry of any kind.** Don't add an events table, a tracking pixel, or an analytics call to

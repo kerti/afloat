@@ -17,6 +17,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/expense"
 	"github.com/kerti/afloat/backend/internal/household"
+	"github.com/kerti/afloat/backend/internal/invitation"
 	"github.com/kerti/afloat/backend/internal/pocket"
 	"github.com/kerti/afloat/backend/internal/system"
 )
@@ -28,25 +29,27 @@ import (
 // both contribute a type named Handlers, and promotion would silently decide
 // which one won.
 type Server struct {
-	system    *system.Handlers
-	auth      *auth.Handlers
-	household *household.Handlers
-	pocket    *pocket.Handlers
-	budget    *budget.Handlers
-	category  *category.Handlers
-	expense   *expense.Handlers
-	dashboard *dashboard.Handlers
+	system     *system.Handlers
+	auth       *auth.Handlers
+	household  *household.Handlers
+	invitation *invitation.Handlers
+	pocket     *pocket.Handlers
+	budget     *budget.Handlers
+	category   *category.Handlers
+	expense    *expense.Handlers
+	dashboard  *dashboard.Handlers
 }
 
 type Deps struct {
-	System    *system.Handlers
-	Auth      *auth.Handlers
-	Household *household.Handlers
-	Pocket    *pocket.Handlers
-	Budget    *budget.Handlers
-	Category  *category.Handlers
-	Expense   *expense.Handlers
-	Dashboard *dashboard.Handlers
+	System     *system.Handlers
+	Auth       *auth.Handlers
+	Household  *household.Handlers
+	Invitation *invitation.Handlers
+	Pocket     *pocket.Handlers
+	Budget     *budget.Handlers
+	Category   *category.Handlers
+	Expense    *expense.Handlers
+	Dashboard  *dashboard.Handlers
 
 	// Web serves the built frontend (web.Handler, BOOTSTRAP.md §8) on every
 	// GET and HEAD outside the API. Nil in a binary built without one: the
@@ -110,6 +113,18 @@ func (s *Server) UpdateHousehold(ctx context.Context, r api.UpdateHouseholdReque
 
 func (s *Server) ListUsers(ctx context.Context, r api.ListUsersRequestObject) (api.ListUsersResponseObject, error) {
 	return s.household.ListUsers(ctx, r)
+}
+
+func (s *Server) ListInvitations(ctx context.Context, r api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
+	return s.invitation.ListInvitations(ctx, r)
+}
+
+func (s *Server) CreateInvitation(ctx context.Context, r api.CreateInvitationRequestObject) (api.CreateInvitationResponseObject, error) {
+	return s.invitation.CreateInvitation(ctx, r)
+}
+
+func (s *Server) RevokeInvitation(ctx context.Context, r api.RevokeInvitationRequestObject) (api.RevokeInvitationResponseObject, error) {
+	return s.invitation.RevokeInvitation(ctx, r)
 }
 
 func (s *Server) ListPockets(ctx context.Context, r api.ListPocketsRequestObject) (api.ListPocketsResponseObject, error) {
@@ -194,7 +209,7 @@ func (s *Server) RestoreExpense(ctx context.Context, r api.RestoreExpenseRequest
 // Middleware is written as func(http.Handler) http.Handler and stays free of
 // chi types, so the stdlib exit ADR-0001 describes remains cheap.
 func New(d Deps) http.Handler {
-	srv := &Server{system: d.System, auth: d.Auth, household: d.Household, pocket: d.Pocket, budget: d.Budget, category: d.Category, expense: d.Expense, dashboard: d.Dashboard}
+	srv := &Server{system: d.System, auth: d.Auth, household: d.Household, invitation: d.Invitation, pocket: d.Pocket, budget: d.Budget, category: d.Category, expense: d.Expense, dashboard: d.Dashboard}
 
 	r := chi.NewRouter()
 	// First, so every response this router produces carries the id and the

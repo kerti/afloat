@@ -31,6 +31,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/expense"
 	"github.com/kerti/afloat/backend/internal/household"
 	"github.com/kerti/afloat/backend/internal/httpserver"
+	"github.com/kerti/afloat/backend/internal/invitation"
 	"github.com/kerti/afloat/backend/internal/pocket"
 	"github.com/kerti/afloat/backend/internal/postgres"
 	"github.com/kerti/afloat/backend/internal/system"
@@ -113,12 +114,13 @@ func run() error {
 			MaxBackoff:         cfg.LoginMaxBackoff,
 			FoundingDisabled:   cfg.FoundingDisabled,
 		}),
-		Household: household.New(household.Deps{Querier: queries, Beginner: pool}),
-		Pocket:    pocket.New(pocket.Deps{Querier: queries, Beginner: pool}),
-		Budget:    budget.New(budget.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
-		Category:  category.New(category.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
-		Expense:   expense.New(expense.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
-		Dashboard: dashboard.New(dashboard.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
+		Household:  household.New(household.Deps{Querier: queries, Beginner: pool}),
+		Invitation: invitation.New(invitation.Deps{Querier: queries, Beginner: pool}),
+		Pocket:     pocket.New(pocket.Deps{Querier: queries, Beginner: pool}),
+		Budget:     budget.New(budget.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
+		Category:   category.New(category.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
+		Expense:    expense.New(expense.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
+		Dashboard:  dashboard.New(dashboard.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
 		System: system.New(system.Deps{
 			Querier:          queries,
 			Version:          cfg.Version,

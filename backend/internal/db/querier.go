@@ -103,6 +103,11 @@ type Querier interface {
 	// an online auth flow, not an offline-capable write. Defaults the schema owns
 	// (currency, period start, time zone) are left to it.
 	CreateHousehold(ctx context.Context, arg CreateHouseholdParams) (Household, error)
+	// The id is minted by the server (BOOTSTRAP.md §4), the expiry is the
+	// database's now() plus the TTL, and the token itself never reaches this
+	// statement: only its hash does. RETURNING names the columns the wire carries,
+	// so the hash never comes back to the handler either.
+	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (CreateInvitationRow, error)
 	// Onboarding handshakes (BOOTSTRAP.md §5.1): the gap between registering a
 	// credential and having an account. Instance-local auth state, so it
 	// hard-deletes. id is the SHA-256 of the cookie's token, like sessions.id.
@@ -125,6 +130,9 @@ type Querier interface {
 	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error)
 	DeleteExpiredOnboardingHandshakes(ctx context.Context) error
 	DeleteExpiredSessions(ctx context.Context) error
+	// Replace on create: this Household's pending Invitation for the same address
+	// dies, so its link stops working. A joined one is history and stays.
+	DeletePendingInvitationsForEmail(ctx context.Context, arg DeletePendingInvitationsForEmailParams) error
 	DeleteSession(ctx context.Context, id string) error
 	// Revoke every session a User holds. Run on a password change, inside the same
 	// transaction as the credential write and before the caller's new session is
@@ -298,6 +306,11 @@ type Querier interface {
 	// since the key depends on mutable settings and is not indexed. page_size is
 	// the page plus one, so the caller can tell a last page from a full one.
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]ListExpensesRow, error)
+	// What is pending: unjoined, unexpired, and for an address no live User holds
+	// now (a link whose address has since joined another way is not an offer any
+	// more). created_at then id: independent of the database's collation. Selects
+	// neither token_hash nor created_by, so neither can reach the wire.
+	ListPendingInvitations(ctx context.Context, householdID pgtype.UUID) ([]ListPendingInvitationsRow, error)
 	// Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md §4).
@@ -324,6 +337,9 @@ type Querier interface {
 	// has none (D14 of #199), and the row type would otherwise carry one to the
 	// handler for nothing.
 	ListUsersByHousehold(ctx context.Context, householdID pgtype.UUID) ([]ListUsersByHouseholdRow, error)
+	// Is the address a live User's? Soft-deleted Users are invisible, as in
+	// GetUserByEmail, and the match is on the expression the unique index uses.
+	LiveUserHoldsEmail(ctx context.Context, email string) (bool, error)
 	// The first statement of a delete, in the delete's own transaction: it takes the
 	// Category's row lock (FOR UPDATE, which conflicts with the FOR SHARE every
 	// allocation write and every Expense create holds, and with the key-share an
@@ -447,6 +463,10 @@ type Querier interface {
 	// lookup, decides it, so two concurrent restores into one name cannot both
 	// win and cannot 500.
 	RestorePocket(ctx context.Context, arg RestorePocketParams) (Pocket, error)
+	// A real delete. Zero rows is the caller's NOT_FOUND, the same for an unknown
+	// id, another Household's and a joined one. An expired row that a stale list
+	// still showed is unjoined, so it is deleted too.
+	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	// A soft delete (BOOTSTRAP.md §4), as SoftDeletePocket: the row stays, the first
 	// deleted_at is kept, and updated_at moves only for the statement that did the
 	// work. Called only after LockCategory and a clear guard. It touches no
@@ -494,6 +514,9 @@ type Querier interface {
 	// same form cannot both win, and the loser's session revocation never runs.
 	// Not UpsertCredential, which would let both through.
 	SwapCredentialPasswordHash(ctx context.Context, arg SwapCredentialPasswordHashParams) (int64, error)
+	// The sweep: this Household's Invitations that lapsed unjoined. A joined row is
+	// kept (accepted_at is the record that it was used).
+	SweepExpiredInvitations(ctx context.Context, householdID pgtype.UUID) error
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	// Rename and/or (de)activate, merge-style, in one statement so a rename and a
 	// deactivation sent by two writers both land. Both arguments are sqlc.narg so

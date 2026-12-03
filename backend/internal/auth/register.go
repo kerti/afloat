@@ -38,7 +38,7 @@ const localeFallback = "en-GB"
 // registration hashes on unauthenticated input and is the same exposure.
 func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterRequestObject) (api.LocalRegisterResponseObject, error) {
 	body := request.Body
-	email := normalizeEmail(body.Email)
+	email := NormalizeEmail(body.Email)
 
 	if err := ValidatePasswordPolicy(body.Password); err != nil {
 		return weakPassword(err), nil
@@ -165,7 +165,7 @@ func throttledOrInternal(refused *api.LocalRegister429JSONResponse, err error) a
 // stored, so a database leak does not yield a presentable handshake: the row
 // holds a password hash, and a leaked id would otherwise be enough to commit it.
 func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, locale, passwordHash string) (*http.Cookie, error) {
-	token, err := newSessionToken()
+	token, err := NewOpaqueToken()
 	if err != nil {
 		return nil, err
 	}

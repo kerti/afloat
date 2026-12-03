@@ -337,6 +337,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's Household's pending Invitations.
+         * @description The Invitations that are still **pending**: not yet joined, not yet
+         *     expired, and for an address no live User holds now (a link whose address
+         *     has since joined by another way is not pending), oldest first
+         *     (`created_at`, then `id`). Never a token or anything it could be derived
+         *     from: the token is shown once, in the answer to the create, and is not
+         *     kept. Never paginated: the list is bounded by the sweep each create
+         *     makes of the Household's expired rows, and by how many Users can create
+         *     one. An empty list is `{"items": []}`. The Household is the caller's
+         *     own, from the session; nothing in the request names one.
+         */
+        get: operations["listInvitations"];
+        put?: never;
+        /**
+         * Invite someone to the Household.
+         * @description Any User of the Household may invite (PRD S2: no roles), to an address
+         *     they type. The address is stored trimmed and lower-cased, and it is the
+         *     address the person's account will be created under. The answer carries
+         *     the **token**, which is the only thing that opens the Invitation: it is
+         *     returned here and **never again**, stored only as a hash, and lost with
+         *     the answer (the client builds the link, `/join#<token>`, from it). The
+         *     Invitation lives 72 hours and works once. Its `id` is minted by the
+         *     server, not supplied by the client.
+         *
+         *     **Not replay-safe.** Each call mints a new token and replaces the
+         *     Household's pending Invitation for that address, whose link then stops
+         *     working. So a `201` that was lost is recovered by inviting again, and a
+         *     repeat is not a `200`.
+         *
+         *     Validation runs in this order: the body's shape (a missing, malformed
+         *     or over-long `invited_email` is `VALIDATION` with field
+         *     `invited_email`), then whether a live User already holds the address
+         *     (`409 EMAIL_TAKEN`; a soft-deleted User's address is free). Inviting an
+         *     address a live User holds is refused whichever Household that User is
+         *     in. The Household and the inviter are the caller's own, from the
+         *     session, never from the request.
+         *
+         *     Creating also sweeps the Household's expired, unjoined Invitations, so
+         *     the list stays bounded. Two creates for one address at the same instant
+         *     may each leave a live Invitation, and neither fails.
+         */
+        post: operations["createInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/invitations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an Invitation.
+         * @description This **really deletes** the Invitation, and it cannot be undone: the
+         *     verb is `DELETE` and the effect is **not** soft, unlike every other
+         *     `DELETE` in this API (BOOTSTRAP.md §4 exempts `invitations`, which are
+         *     instance-local auth state). The link stops working at once. A person who
+         *     was invited again after a revoke is given a new Invitation, not this one
+         *     back.
+         *
+         *     Not idempotent: a second revoke of the same id is `404 NOT_FOUND`. An id
+         *     that is unknown, that belongs to another Household, or that has already
+         *     been joined is that same `404`, byte for byte, so no request confirms
+         *     another Household's id or says that someone joined. An Invitation that
+         *     has expired but not yet been swept is deleted and answers `204`, even
+         *     though a list read since would no longer show it. The Household is the
+         *     caller's own, from the session, never from the request. The id's shape
+         *     is checked before the lookup.
+         */
+        delete: operations["revokeInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pockets": {
         parameters: {
             query?: never;
@@ -1425,6 +1515,53 @@ export interface components {
             items: components["schemas"]["User"][];
         };
         /**
+         * @description A pending Invitation, as the inviter's Household sees it. There is no
+         *     token and no hash: the token is shown once, by the create.
+         */
+        Invitation: {
+            /**
+             * Format: uuid
+             * @description UUIDv7, minted by the server.
+             */
+            id: string;
+            /**
+             * Format: email
+             * @description The address, trimmed and lower-cased.
+             */
+            invited_email: string;
+            /**
+             * Format: date-time
+             * @description When it was created, UTC.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it stops working, UTC (72 hours after it was created).
+             */
+            expires_at: string;
+        };
+        /**
+         * @description The Household's pending Invitations, oldest first. An object rather than
+         *     a bare array so it can grow without breaking a client.
+         */
+        InvitationList: {
+            items: components["schemas"]["Invitation"][];
+        };
+        CreateInvitationRequest: {
+            /** Format: email */
+            invited_email: string;
+        };
+        /** @description The new Invitation and the one chance to read its token. */
+        InvitationCreated: {
+            invitation: components["schemas"]["Invitation"];
+            /**
+             * @description 256 random bits, base64url (43 characters). It opens the Invitation
+             *     and nothing else does. It is returned here and never again: the
+             *     server keeps only a hash of it. Not to be logged or stored.
+             */
+            token: string;
+        };
+        /**
          * @description A Household's settings (PRD S3): the whole set, read-only fields
          *     included, so the shape does not change as more of them become writable.
          *     A User belongs to exactly one Household and the binding is irreversible
@@ -2289,7 +2426,8 @@ export interface components {
          *     `pocket_id` and `category_id`, its owner `owner_user_id`, its text
          *     `description`, and a list's cursor and page size `after` and `limit`; a
          *     Category's bucket is `bucket` and what it is planned at is `allocation`;
-         *     a Budget's Monthly Budget is `monthly_budget`. `WEAK_PASSWORD` carries
+         *     a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
+         *     `invited_email`. `WEAK_PASSWORD` carries
          *     `{reason}`, `min` or `breached`, at registration and at a password
          *     change. `INVALID_CURRENT_PASSWORD` is the password change's and the
          *     email change's own: the current password sent with the request is not
@@ -2373,6 +2511,8 @@ export interface components {
          *     Household. An unknown id, another Household's and a deleted one answer
          *     the same bytes. The two operations that can see a deleted row (delete
          *     and restore) answer it for an unknown or another Household's id only.
+         *     Revoking an Invitation answers it for an unknown, another Household's
+         *     and an already-joined id alike.
          *     A path that matches no route is a bare `404` with no body, not this.
          */
         NotFound: {
@@ -2385,11 +2525,11 @@ export interface components {
         };
         /**
          * @description `EMAIL_TAKEN`: a live User already holds the address, at registration, at
-         *     the commit or at an email change. `ID_TAKEN`: a create's client-supplied
-         *     id is held by another Household's row, or by the caller's own deleted
-         *     one. `NAME_TAKEN`: another row of the Household that is not deleted
-         *     already holds the name, case-insensitively, at a create, a rename or a
-         *     restore. `CATEGORY_IN_USE`: a delete of a Category that holds an
+         *     the commit, at an email change or at creating an Invitation. `ID_TAKEN`:
+         *     a create's client-supplied id is held by another Household's row, or by
+         *     the caller's own deleted one. `NAME_TAKEN`: another row of the
+         *     Household that is not deleted already holds the name,
+         *     case-insensitively, at a create, a rename or a restore. `CATEGORY_IN_USE`: a delete of a Category that holds an
          *     allocation in a Budget Period other than the current one, or that any
          *     Expense references. `POCKET_IN_USE`: a delete of a Pocket that any
          *     Expense references. `CURRENCY_LOCKED`: a change of
@@ -2452,6 +2592,12 @@ export interface components {
          *     `400 VALIDATION {field: id, rule: invalid}`, from the binder.
          */
         ExpenseId: string;
+        /**
+         * @description An Invitation's id. Deliberately no `pattern` and no `maxLength`, for
+         *     the reason `PocketId` gives (#106). A value that is not a UUID is
+         *     `400 VALIDATION {field: id, rule: invalid}`, from the binder.
+         */
+        InvitationId: string;
     };
     requestBodies: never;
     headers: never;
@@ -2743,6 +2889,85 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listInvitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending Invitations, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInvitationRequest"];
+            };
+        };
+        responses: {
+            /** @description The Invitation was created. The token is in this answer only. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationCreated"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    revokeInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description An Invitation's id. Deliberately no `pattern` and no `maxLength`, for
+                 *     the reason `PocketId` gives (#106). A value that is not a UUID is
+                 *     `400 VALIDATION {field: id, rule: invalid}`, from the binder.
+                 */
+                id: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Invitation is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
         };
     };

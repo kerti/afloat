@@ -37,7 +37,7 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
 		}, nil
 	}
-	email := normalizeEmail(body.Email)
+	email := NormalizeEmail(body.Email)
 
 	proof, refused := h.proveCurrentPassword(ctx, "change email", user.ID, body.CurrentPassword)
 	switch refused.kind {

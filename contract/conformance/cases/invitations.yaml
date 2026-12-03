@@ -1,0 +1,615 @@
+# POST, GET and DELETE /invitations (#202, slice 03 of #199): the inviter's side.
+# Create mints a token shown once and stored only as a hash, in a 72 hour
+# Invitation; creating for an address replaces this Household's pending row for it;
+# the list is what is pending, never a token; a revoke is a REAL delete (the one
+# DELETE here that is not soft: BOOTSTRAP.md §4 exempts invitations), and an
+# unknown, another Household's and a joined id are one 404.
+#
+# fixtures/seed.sql holds Household 1 with alice (live, can sign in), bob (live)
+# and carol (soft-deleted). Most cases add, by the last digit of the id
+# 0192f0a0-0000-7000-8002-00000000000N:
+#   1  Household 1  pending@example.com   live, unjoined          (pending)
+#   2  Household 1  expired@example.com   expired, unjoined       (swept by a create; revokable)
+#   3  Household 1  accepted@example.com  joined
+#   4  Household 1  bob@example.com       live, unjoined, but bob is a live User now (not listed)
+#   5  Household 2  theirs@example.com    live (another Household's)
+#   6  Household 2  pending@example.com   live (the same address as 1, in another Household)
+#   7  Household 1  earlier@example.com   live, unjoined, created before 1 (pending, listed first)
+# Tokens are 43 repeated letters (a to g for 1 to 7), hashed in SQL the way the
+# server hashes: SHA-256, hex.
+#
+# Under an outage the session itself cannot be read, which the session middleware
+# answers 500 with the cookie left alone (#27); it never reaches the handler,
+# whose own 500s the backend's suite covers. The three 500 cases below are that.
+
+- name: invitations - the list is the pending ones only, oldest first, and never a token
+  issue: "202"
+  given:
+    - &seed
+      sql: |
+        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO users (id, household_id, email, user_display_name) VALUES
+          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave');
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at, accepted_at) VALUES
+          ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'pending@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', encode(sha256('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00Z', '2000-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', encode(sha256('ccccccccccccccccccccccccccccccccccccccccccc'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00Z', '2999-01-01T00:00:00Z', '2026-01-04T00:00:00Z'),
+          ('0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', encode(sha256('ddddddddddddddddddddddddddddddddddddddddddd'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8000-000000000002', 'theirs@example.com', encode(sha256('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-06T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8000-000000000002', 'pending@example.com', encode(sha256('fffffffffffffffffffffffffffffffffffffffffff'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-07T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000007', '0192f0a0-0000-7000-8000-000000000001', 'earlier@example.com', encode(sha256('ggggggggggggggggggggggggggggggggggggggggggg'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2025-12-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL)
+    - &login
+      request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /invitations
+  expect:
+    status: 200
+    body_json:
+      items:
+        - id: 0192f0a0-0000-7000-8002-000000000007
+          invited_email: earlier@example.com
+          created_at: "2025-12-01T00:00:00Z"
+          expires_at: "2999-01-01T00:00:00Z"
+        - id: 0192f0a0-0000-7000-8002-000000000001
+          invited_email: pending@example.com
+          created_at: "2026-01-01T00:00:00Z"
+          expires_at: "2999-01-01T00:00:00Z"
+    cookies: {}
+
+
+- name: invitations - an empty Household lists items, not null
+  issue: "202"
+  given:
+    - *login
+  request:
+    method: GET
+    path: /invitations
+  expect:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body_json: {items: []}
+    cookies: {}
+
+
+- name: invitations - listing with no session is unauthorized
+  issue: "202"
+  request:
+    method: GET
+    path: /invitations
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+
+- name: invitations - create answers 201 with the token once, the hash stored, 72 hours
+  issue: "202"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"  New.Person@Example.COM "}'
+  expect:
+    status: 201
+    headers:
+      Content-Type: application/json
+    body_json:
+      invitation:
+        id: "<re:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}>"
+        invited_email: new.person@example.com
+        created_at: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>"
+        expires_at: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>"
+      token: "<re:[A-Za-z0-9_-]{43}>"
+    cookies: {}
+    rows:
+      - sql: SELECT invited_email AS email, household_id::text AS household_id, created_by::text AS created_by, (expires_at - created_at = interval '72 hours') AS seventy_two_hours, (length(token_hash) = 64 AND token_hash ~ '^[0-9a-f]+$') AS hashed, (accepted_at IS NULL) AS unjoined FROM invitations
+        rows:
+          - {email: new.person@example.com, household_id: 0192f0a0-0000-7000-8000-000000000001, created_by: 0192f0a0-0000-7000-8000-0000000000a1, seventy_two_hours: true, hashed: true, unjoined: true}
+
+
+- name: invitations - creating for an address replaces this Household's pending row, sweeps its expired ones, and touches no one else's
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"Pending@Example.com"}'
+  expect:
+    status: 201
+    body_json_at:
+      invitation.invited_email: pending@example.com
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id IN ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8002-000000000007') ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false}
+      - sql: SELECT count(*)::int AS n FROM invitations WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' AND invited_email = 'pending@example.com'
+        rows: [{n: 1}]
+
+
+- name: invitations - a soft-deleted User's address is free to invite
+  issue: "202"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"carol@example.com"}'
+  expect:
+    status: 201
+    body_json_at:
+      invitation.invited_email: carol@example.com
+    cookies: {}
+
+
+- name: invitations - a live User's address in this Household is EMAIL_TAKEN, and nothing is written or swept
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"bob@example.com"}'
+  expect:
+    status: 409
+    body_json: {code: EMAIL_TAKEN}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - the address in any case or padding is EMAIL_TAKEN, and nothing is written or swept
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":" ALICE@example.com "}'
+  expect:
+    status: 409
+    body_json: {code: EMAIL_TAKEN}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - another Household's User's address is EMAIL_TAKEN, and nothing is written or swept
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"dave@example.com"}'
+  expect:
+    status: 409
+    body_json: {code: EMAIL_TAKEN}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - create refuses a missing address
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: invited_email, rule: required}}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses a malformed address
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"not-an-address"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: invited_email, rule: email}}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses an empty address
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":""}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: invited_email, rule: email}}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses an address over 320 characters
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: invited_email, rule: max}}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses an unknown property, whatever the address holds (shape first, then EMAIL_TAKEN)
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"bob@example.com","x":1}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses a null address
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":null}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create refuses a body that is not JSON
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 7}]
+
+
+- name: invitations - create with no session is unauthorized, a bad body or not
+  issue: "202"
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*)::int AS n FROM invitations
+        rows: [{n: 0}]
+
+
+- name: invitations - revoke really deletes the row (204) and it is gone
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000001
+  expect:
+    status: 204
+    body_empty: true
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - revoke of an expired unjoined row the list no longer shows is 204 and deletes it
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000002
+  expect:
+    status: 204
+    body_empty: true
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - a second revoke of the same id is 404 NOT_FOUND
+  issue: "202"
+  given:
+    - *seed
+    - *login
+    - request:
+        method: DELETE
+        path: /invitations/0192f0a0-0000-7000-8002-000000000001
+      status: 204
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000001
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - revoke of an unknown id is 404 NOT_FOUND and deletes nothing
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-0000000000ff
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - revoke of another Household's id is 404 NOT_FOUND and deletes nothing
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000005
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - revoke of a joined id is 404 NOT_FOUND and deletes nothing
+  issue: "202"
+  given:
+    - *seed
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000003
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+    rows:
+      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+        rows:
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+
+
+- name: invitations - revoke of a malformed id is 400, before the lookup
+  issue: "202"
+  given:
+    - *login
+  request:
+    method: DELETE
+    path: /invitations/not-a-uuid
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
+    cookies: {}
+
+
+- name: invitations - revoke with no session is unauthorized
+  issue: "202"
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000001
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+
+- name: invitations - create under an outage is 500 INTERNAL
+  issue: "202"
+  given:
+    - *login
+    - outage: true
+  request:
+    method: POST
+    path: /invitations
+    headers:
+      Content-Type: application/json
+    body: '{"invited_email":"new@example.com"}'
+  expect:
+    status: 500
+    body_json: {code: INTERNAL}
+    cookies: {}
+
+
+- name: invitations - list under an outage is 500 INTERNAL
+  issue: "202"
+  given:
+    - *login
+    - outage: true
+  request:
+    method: GET
+    path: /invitations
+  expect:
+    status: 500
+    body_json: {code: INTERNAL}
+    cookies: {}
+
+
+- name: invitations - revoke under an outage is 500 INTERNAL
+  issue: "202"
+  given:
+    - *login
+    - outage: true
+  request:
+    method: DELETE
+    path: /invitations/0192f0a0-0000-7000-8002-000000000001
+  expect:
+    status: 500
+    body_json: {code: INTERNAL}
+    cookies: {}

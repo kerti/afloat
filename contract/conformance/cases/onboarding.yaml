@@ -7,6 +7,9 @@
 # The founding itself is asserted in rows: what was created, in which tables,
 # and that nothing was left behind by a refusal.
 #
+# The founding-disabled cases cannot reach a handshake through register (it is
+# refused at the door), so they seed one in SQL and present its cookie.
+#
 # The seed holds one Household (…0001), three Users and two credentials.
 
 - name: onboarding options of a live handshake
@@ -528,7 +531,8 @@
     cookies: {}
     rows: *handshake-kept
 
-# FOUNDING_DISABLED: registration and the gate still work, the founding does not.
+# FOUNDING_DISABLED: registration is refused at the door; a handshake opened
+# before the flag was set still reaches the gate, and the commit refuses it.
 - name: founding disabled - auth methods reports founding closed
   issue: "108"
   profile: founding-disabled
@@ -543,11 +547,15 @@
   issue: "108"
   profile: founding-disabled
   given:
-    - request: *register-dewi
-      status: 204
+    - sql: |
+        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
+        VALUES (encode(sha256('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'::bytea), 'hex'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
+                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', now() + interval '15 minutes')
   request:
     method: GET
     path: /onboarding/options
+    headers:
+      Cookie: afloat_onboarding=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH
   expect:
     status: 200
     body_json: {email: dewi@example.com, user_display_name: Dewi Putri, founding_open: false}
@@ -556,13 +564,16 @@
   issue: "108"
   profile: founding-disabled
   given:
-    - request: *register-dewi
-      status: 204
+    - sql: |
+        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
+        VALUES (encode(sha256('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'::bytea), 'hex'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
+                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', now() + interval '15 minutes')
   request:
     method: POST
     path: /onboarding/choice
     headers:
       Content-Type: application/json
+      Cookie: afloat_onboarding=HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH
     body: '{"found":true,"household_display_name":"Rumah","pocket_display_name":"Cash"}'
   expect:
     status: 403

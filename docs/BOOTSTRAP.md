@@ -814,8 +814,9 @@ Household always has a Pocket), the Pocket's name under a Pocket's own rule (`au
 the function the Pocket handlers call), checked after the Household's and before the handshake is claimed. Anything that is not a found choice is `400 VALIDATION`.
 No live handshake is `401 UNAUTHORIZED`, and a stale cookie is cleared; `FOUNDING_DISABLED` is `403`,
 checked after the handshake. That ordering hides nothing: `GET /auth/methods` is public and reports
-`founding_open`, so anyone can read the instance's posture without a handshake. The commit enforces
-`FOUNDING_DISABLED`; `founding_open` only tells the client what to show.
+`founding_open`, so anyone can read the instance's posture without a handshake. The server enforces
+`FOUNDING_DISABLED` itself, at register (§5.1.2, §12) and again at the commit; `founding_open` only tells the
+client what to show.
 
 **The commit is one transaction, and Balances' is not — a departure.** The handshake is claimed with
 `DELETE ... RETURNING`; the Household, the User and the credential are inserted; the transaction

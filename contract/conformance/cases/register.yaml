@@ -4,7 +4,8 @@
 # two credentials are all there is afterwards (#108).
 #
 # Validation order: the contract's own checks first (the email's shape,
-# additionalProperties), then the password policy, then whether the address is
+# additionalProperties), then FOUNDING_DISABLED (the founding-disabled profile's
+# cases at the end), then the password policy, then whether the address is
 # held. The ip key is the harness's own loopback address; the row queries fold
 # it to `register-ip:*`, as login.yaml does for `ip:*`.
 
@@ -345,3 +346,79 @@
     path: /auth/local/register
   expect:
     status: 405
+
+# FOUNDING_DISABLED closes registration at the door (BOOTSTRAP.md §5.1.1, §12, D7):
+# the first act after the contract's own shape checks, so it hashes nothing,
+# records no backoff attempt, parks no handshake and sets no cookie.
+- name: founding disabled - a valid register is FOUNDING_DISABLED and writes nothing
+  issue: "204"
+  profile: founding-disabled
+  request:
+    method: POST
+    path: /auth/local/register
+    headers:
+      Content-Type: application/json
+    body: '{"email":"new@example.com","password":"kucing oranye di atap"}'
+  expect:
+    status: 403
+    body_json: {code: FOUNDING_DISABLED}
+    cookies: {}
+    rows: *nothing-opened
+
+# The flag is judged before the policy, so a weak password is 403, not 400.
+- name: founding disabled - a weak password is still FOUNDING_DISABLED
+  issue: "204"
+  profile: founding-disabled
+  request:
+    method: POST
+    path: /auth/local/register
+    headers:
+      Content-Type: application/json
+    body: '{"email":"new@example.com","password":"short"}'
+  expect:
+    status: 403
+    body_json: {code: FOUNDING_DISABLED}
+    cookies: {}
+    rows: *nothing-opened
+
+# The contract's own shape checks run before the handler, so a malformed body is
+# still 400 on a closed instance.
+- name: founding disabled - a malformed body is still VALIDATION
+  issue: "204"
+  profile: founding-disabled
+  request:
+    method: POST
+    path: /auth/local/register
+    headers:
+      Content-Type: application/json
+    body: '{"email":"not-an-address","password":"short"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: email, rule: email}}
+    cookies: {}
+    rows: *nothing-opened
+
+# Judged before the throttle read: an address already inside its register backoff
+# window is still 403, not 429, and nothing is extended. The harness's loopback
+# is 127.0.0.1 or ::1, so both keys are armed.
+- name: founding disabled - an address inside its backoff window is FOUNDING_DISABLED, not TOO_MANY_ATTEMPTS
+  issue: "204"
+  profile: founding-disabled
+  given:
+    - sql: |
+        INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES
+          ('register-ip:127.0.0.1', 1, now() + interval '1 hour'),
+          ('register-ip:::1', 1, now() + interval '1 hour')
+  request:
+    method: POST
+    path: /auth/local/register
+    headers:
+      Content-Type: application/json
+    body: '{"email":"new@example.com","password":"kucing oranye di atap"}'
+  expect:
+    status: 403
+    body_json: {code: FOUNDING_DISABLED}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT max(failure_count) FROM login_attempts)::int AS max_failures
+        rows: [{handshakes: 0, attempts: 2, max_failures: 1}]

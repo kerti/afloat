@@ -17,8 +17,9 @@ type Handlers struct {
 	sessionMaxLifetime time.Duration
 	cookieSecure       bool
 
-	// foundingDisabled is FOUNDING_DISABLED (BOOTSTRAP.md §12): the commit at
-	// the onboarding gate refuses to found a Household while it is set.
+	// foundingDisabled is FOUNDING_DISABLED (BOOTSTRAP.md §12): while it is set,
+	// registration and the commit at the onboarding gate are refused 403.
+	// Joining by an Invitation is not.
 	foundingDisabled bool
 
 	// The backoff for failed logins: firstBackoff after the first, doubling per

@@ -1181,3 +1181,16 @@ func TestJoinWithAnUnsupportedLocaleFallsBackToEnGB(t *testing.T) {
 		})
 	}
 }
+
+// FOUNDING_DISABLED refuses registration and founding, never joining (#204, D7):
+// with it set, an Invitation is the only way to a new account.
+func TestJoinStillSucceedsWithFoundingDisabled(t *testing.T) {
+	f := newInviteFixture(t)
+	f.h = f.h.withFoundingDisabled()
+	f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
+
+	resp := f.h.join(ipContext("198.51.100.93"), t, live(tokenLive))
+	if _, is := resp.(api.LocalJoin204Response); !is {
+		t.Fatalf("response = %T (%+v), want 204", resp, resp)
+	}
+}

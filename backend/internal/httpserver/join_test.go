@@ -294,3 +294,49 @@ func sessionCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Fatal("no session cookie in the response")
 	return ""
 }
+
+// FOUNDING_DISABLED (#204, D7) closes registration at the door and leaves the
+// contract's own body checks in front of it and joining untouched, through the
+// router: a valid or weak-password register is 403 and writes nothing, a
+// malformed body is still the validator's 400, and the seeded Invitation joins.
+func TestFoundingDisabledRefusesRegistrationAndNeverJoining(t *testing.T) {
+	f := newInvitationFixtureWith(t, true, true)
+	f.seedInvitation(t, "newbie@example.com", joinToken)
+
+	state := func() string {
+		var s string
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT
+			(SELECT count(*) FROM onboarding_handshakes) || '/' || (SELECT count(*) FROM login_attempts)`).Scan(&s); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return s // handshakes/login_attempts
+	}
+
+	for name, tc := range map[string]struct {
+		body   string
+		status int
+		want   string
+	}{
+		"a valid register":       {`{"email":"new@example.com","password":"` + joinPassword + `"}`, http.StatusForbidden, `"code":"FOUNDING_DISABLED"`},
+		"a weak password":        {`{"email":"new@example.com","password":"short"}`, http.StatusForbidden, `"code":"FOUNDING_DISABLED"`},
+		"a malformed email":      {`{"email":"not-an-address","password":"short"}`, http.StatusBadRequest, `"args":{"field":"email","rule":"email"}`},
+		"an undeclared property": {`{"email":"new@example.com","password":"` + joinPassword + `","household_id":"x"}`, http.StatusBadRequest, `"code":"INVALID_JSON_BODY"`},
+		"a missing password":     {`{"email":"new@example.com"}`, http.StatusBadRequest, `"args":{"field":"password","rule":"required"}`},
+	} {
+		rec := f.anonymous(http.MethodPost, "/auth/local/register", tc.body, nil)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("%s: %d %s, want %d containing %s", name, rec.Code, rec.Body.String(), tc.status, tc.want)
+		}
+		if got := rec.Result().Cookies(); len(got) != 0 {
+			t.Errorf("%s: set cookies %v, want none", name, got)
+		}
+		if got := state(); got != "0/0" {
+			t.Errorf("%s: handshakes/login_attempts = %s, want 0/0", name, got)
+		}
+	}
+
+	rec := f.anonymous(http.MethodPost, "/auth/local/join", joinBody(""), nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("a join with founding disabled = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+}

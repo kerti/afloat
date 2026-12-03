@@ -29,6 +29,24 @@ func (h harness) atTheGate(t *testing.T, ip, email string, opts ...func(*registr
 	return auth.WithOnboardingTokenForTest(ipContext(ip), cookie.Value), cookie.Value
 }
 
+// seedHandshake inserts a live handshake in SQL and returns the context of a
+// request carrying its cookie, as atTheGate does through register. With
+// FOUNDING_DISABLED set, register is refused, so a closed harness reaches the
+// gate only this way: it stands for a handshake opened before the flag was set.
+// The insert is the one openHandshake makes: the token hashed as a session's,
+// a 15-minute expiry on the database's clock.
+func (h harness) seedHandshake(t *testing.T, ip, email string) (context.Context, string) {
+	t.Helper()
+	token := strings.Repeat("h", 43)
+	if _, err := h.tdb.Pool.Exec(context.Background(),
+		`INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
+		 VALUES ($1, $2, 'A', 'en-GB', NULL, now() + interval '15 minutes')`,
+		auth.HashToken(token), email); err != nil {
+		t.Fatalf("seed handshake: %v", err)
+	}
+	return auth.WithOnboardingTokenForTest(ipContext(ip), token), token
+}
+
 func (h harness) options(ctx context.Context, t *testing.T) api.GetOnboardingOptionsResponseObject {
 	t.Helper()
 	resp, err := h.auth.GetOnboardingOptions(ctx, api.GetOnboardingOptionsRequestObject{})
@@ -124,7 +142,7 @@ func TestOnboardingOptionsOfALiveHandshake(t *testing.T) {
 
 func TestOnboardingOptionsReportFoundingClosed(t *testing.T) {
 	h := newHarness(t, time.Now).withFoundingDisabled()
-	ctx, _ := h.atTheGate(t, "198.51.100.51", "a@example.com")
+	ctx, _ := h.seedHandshake(t, "198.51.100.51", "a@example.com")
 
 	got, is := h.options(ctx, t).(api.GetOnboardingOptions200JSONResponse)
 	if !is {
@@ -403,7 +421,7 @@ func TestAFailedFirstPocketInsertRollsBackTheWholeFounding(t *testing.T) {
 
 func TestCommitWhileFoundingIsDisabledIs403AndSpendsNothing(t *testing.T) {
 	h := newHarness(t, time.Now).withFoundingDisabled()
-	ctx, _ := h.atTheGate(t, "198.51.100.62", "a@example.com")
+	ctx, _ := h.seedHandshake(t, "198.51.100.62", "a@example.com")
 
 	assertCommitCode(t, h.commit(ctx, t, true, "Rumah"), http.StatusForbidden, api.FOUNDINGDISABLED)
 	if got := h.foundingTables(t); got != "0/0/0/0/1" {

@@ -195,7 +195,9 @@ server where login is off.
 
 The other servers share the database and start only once the default one has
 migrated it; nothing the `local-disabled` cases do writes a row, and the
-`founding-disabled` ones write only what a registration does. Only the
+`founding-disabled` ones write only what a `given: sql` step seeds (a
+registration is refused there, so a handshake or an Invitation is inserted in
+SQL, and the case sends its cookie or token itself). Only the
 profiles some case uses are waited for.
 
 Adding a profile means a constant in `case.go`, an entry in

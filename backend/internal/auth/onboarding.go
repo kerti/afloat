@@ -118,7 +118,7 @@ func (h *Handlers) GetOnboardingOptions(ctx context.Context, _ api.GetOnboarding
 	return api.GetOnboardingOptions200JSONResponse{
 		Email:           hs.row.Email,
 		UserDisplayName: hs.row.UserDisplayName,
-		// Display only: the commit enforces it.
+		// What the client shows; the server enforces it at register and at the commit.
 		FoundingOpen: !h.foundingDisabled,
 	}, nil
 }

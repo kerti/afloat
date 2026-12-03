@@ -7,6 +7,8 @@ export const routes = {
   login: "/login",
   register: "/register",
   onboarding: "/onboarding",
+  // An Invitation link is `/join#<token>`; the token stays in the fragment.
+  join: "/join",
   settings: "/settings",
   budget: "/budget",
   // The Budget of a past Period, named by the `YYYY-MM` label the server listed.

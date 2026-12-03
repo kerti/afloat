@@ -379,6 +379,40 @@ appearance, not the OS. (Confirmed by the maintainer, 23 Nov 2026, for #124.)
 (`select.tsx`), `SearchSelect` (`search-select.tsx`), `Dialog` with `DialogContent`, `DialogHeader`, `DialogTitle`, `DialogFooter`
 (`dialog.tsx`), `Toaster` (`sonner.tsx`).
 
+## The invitee's page (`/join`)
+
+**Confirmed by the maintainer on the phone preview (#205).** The page composes `AuthCard`, `PageTitle`, `MutedText`, `BodyText`, `Form`,
+`Field`, `Label`, `Input`, `Button`, `FieldHint`, `FieldError`, `Loading`, `ErrorState` and `TextLink`, and adds no element.
+(Nearest precedent: Balances' accept-invite screen; Uruni has none.)
+
+- The link is `<origin>/join#<token>`. The token is read from the fragment, stays there until the
+  account exists (so a reload works), and is sent only in a POST body: never in a path, a query, a
+  link `href`, storage or a log. Success is `navigate(routes.home, { replace: true })`, so Back does not
+  carry it. No toast and no `NoticeCard`.
+- **States, checked in this order** (as `JoinPage` does): `/me` or `/auth/methods` failed
+  (`ErrorState` with Try again, for whichever failed); either still loading; the join succeeded
+  (Loading, until Home opens); **signed in** ("You already belong to a Household. An account belongs
+  to one Household.", a link to Home, no form, no lookup request); **local sign-in off**
+  (`register.unavailable`, a link to sign in); **dead link** (no token in the hash,
+  `INVITATION_NO_LONGER_VALID`, or `VALIDATION` on `token`, from the lookup or from the submit
+  alike: "This invitation is no longer valid. Ask the person who invited you for a new one.", a link
+  to sign in, no form); a lookup failure other than the dead link (`ErrorState` with Try again);
+  lookup loading; **an address that already has an account** (`EMAIL_TAKEN`, its own state, naming
+  the address, a link to sign in, no retry); **valid**.
+- **Valid:** the `PageTitle` names the Household; one muted sentence names the inviter; the address
+  is a **read-only** `Input` (it is the invitation's, not the person's to change), muted:
+  `Input` styles `read-only` with the muted background and text, so any read-only field looks
+  this way; then a required
+  name ("Your name", no "(optional)") and the password with register's hint; then, in one
+  `BodyText` with no warning tone, the two facts (an account belongs to one Household for good;
+  every member sees all of its spending); then "Join {{household}}", "Joining…" while pending.
+- **Failures:** `WEAK_PASSWORD` under the password; `VALIDATION` on `user_display_name` under the
+  name; `429` and everything else in the form above the button. A blank name shows "Enter your
+  name." on blur once edited and on submit, and sends no request.
+- The lookup does not retry (`retry: false`): a `409` is an answer. It does not refetch on focus or
+  reconnect, so the form is never replaced mid-fill. The join mutation keeps nothing past the page
+  (`gcTime: 0`), and a second submit while one is in flight is ignored.
+
 ## Typography and spacing
 
 One font, Plus Jakarta Sans (`--font-ui`), Uruni's face; it replaced Figtree on 28 Nov 2026, whose figures read too rounded. Sizes and weights come from these roles, never per screen. (The
@@ -468,7 +502,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   - The session check's Loading and ErrorState render in the auth card, before the Shell, so Sign
     out is never offered on a screen about to redirect to login.
 - **One column, set once in the Shell:** `max-w-xl` (576px), centred. Screens never set their own
-  width. Auth screens (login, register, onboarding) are the exception: a `max-w-sm` card. (Uruni.)
+  width. Auth screens (login, register, join, onboarding) are the exception: a `max-w-sm` card. (Uruni.)
 - **Screen title:** one `h1`, 20px (`text-xl font-semibold`), sentence case, on every screen: the top
   bar's "Afloat" is a link, not a heading. (Uruni.) **Home's is visually hidden** ("Home",
   "Beranda", `PageTitle visuallyHidden`): the lit tab and the hero already say what the screen is,

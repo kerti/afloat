@@ -10,7 +10,7 @@ export function Probe({ onNavigate }: { onNavigate: (n: NavigateFunction) => voi
   useEffect(() => onNavigate(navigate), [navigate, onNavigate]);
   return (
     <div hidden data-testid="location">
-      {location.pathname + location.search}
+      {location.pathname + location.search + location.hash}
     </div>
   );
 }

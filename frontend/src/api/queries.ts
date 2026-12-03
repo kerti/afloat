@@ -28,7 +28,9 @@ import {
   listCategories,
   listPockets,
   listUsers,
+  localJoin,
   localLogin,
+  lookupInvitation,
   localRegister,
   logout,
   updateBudget,
@@ -36,6 +38,7 @@ import {
   updatePocket,
   updateHousehold,
   updateMe,
+  type AuthMethods,
   type Budget,
   type Category,
   type Dashboard,
@@ -49,6 +52,8 @@ import {
   type Expense,
   type ExpenseList,
   type Household,
+  type InvitationPreview,
+  type LocalJoinRequest,
   type LocalRegisterRequest,
   type Me,
   type OnboardingChoiceRequest,
@@ -115,7 +120,11 @@ export function useMe() {
 }
 
 export function useAuthMethods() {
-  return useQuery({ queryKey: ["auth", "methods"], queryFn: getAuthMethods, staleTime: Infinity });
+  return useQuery<AuthMethods, ApiError>({
+    queryKey: ["auth", "methods"],
+    queryFn: getAuthMethods,
+    staleTime: Infinity,
+  });
 }
 
 export function useLogin() {
@@ -129,6 +138,40 @@ export function useLogin() {
 
 export function useRegister() {
   return useMutation<void, ApiError, LocalRegisterRequest>({ mutationFn: localRegister });
+}
+
+// What the Invitation behind a link is for. `retry: false` because a 409 is an
+// answer, not a failure (the default retry would hold the page on Loading for
+// about 7 s). Never cached: a link's state changes under it, and the token is
+// a secret that should not outlive the page. No `handshake` meta: this is no
+// session, and a 401 is not part of its contract.
+export function useInvitationLookup(token: string | null, enabled: boolean) {
+  return useQuery<InvitationPreview, ApiError>({
+    queryKey: ["invitation", "lookup", token],
+    queryFn: () => lookupInvitation({ token: token! }),
+    enabled: enabled && token !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    // A refetch that lands mid-fill would replace the form (a link that died
+    // meanwhile) under the person's hands; the submit says so anyway.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+// Joining answers 204 with a session cookie, so /me is the follow-up (as
+// useLogin). The refetch is awaited, so the caller navigates to a Home that
+// already knows who is signed in.
+export function useJoin() {
+  const qc = useQueryClient();
+  return useMutation<void, ApiError, LocalJoinRequest>({
+    mutationFn: localJoin,
+    // The variables hold the token and the password: nothing keeps them past
+    // the page.
+    gcTime: 0,
+    onSuccess: () => qc.invalidateQueries({ queryKey: meKey }),
+  });
 }
 
 export const onboardingKey = ["onboarding", "options"] as const;

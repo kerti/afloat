@@ -37,6 +37,9 @@ export type ChartPoint = components["schemas"]["ChartPoint"];
 export type AuthMethods = components["schemas"]["AuthMethods"];
 export type LocalLoginRequest = components["schemas"]["LocalLoginRequest"];
 export type LocalRegisterRequest = components["schemas"]["LocalRegisterRequest"];
+export type LocalJoinRequest = components["schemas"]["LocalJoinRequest"];
+export type InvitationLookupRequest = components["schemas"]["InvitationLookupRequest"];
+export type InvitationPreview = components["schemas"]["InvitationPreview"];
 export type OnboardingOptions = components["schemas"]["OnboardingOptions"];
 export type OnboardingChoiceRequest = components["schemas"]["OnboardingChoiceRequest"];
 
@@ -140,6 +143,28 @@ export async function localLogin(body: LocalLoginRequest): Promise<void> {
 // onboarding gate's credential, held by the browser and never read here.
 export async function localRegister(body: LocalRegisterRequest): Promise<void> {
   await request("/auth/local/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// What a live Invitation is for, read without consuming it. The token rides the
+// body, never a URL; a dead one is 409 INVITATION_NO_LONGER_VALID.
+export async function lookupInvitation(body: InvitationLookupRequest): Promise<InvitationPreview> {
+  return (
+    await request("/invitations/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json() as Promise<InvitationPreview>;
+}
+
+// One step: consumes the Invitation, creates the account and answers 204 with
+// the session cookie, which the browser keeps and the client never reads.
+export async function localJoin(body: LocalJoinRequest): Promise<void> {
+  await request("/auth/local/join", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

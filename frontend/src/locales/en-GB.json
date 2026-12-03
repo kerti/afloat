@@ -11,6 +11,7 @@
     "email": "Email",
     "password": "Password",
     "userDisplayName": "Your name (optional)",
+    "userDisplayNameRequired": "Your name",
     "pocketDisplayName": "Pocket name",
     "householdDisplayName": "Household name",
     "monthlyBudget": "Monthly Budget",
@@ -31,6 +32,7 @@
     "email": "email",
     "password": "password",
     "user_display_name": "name",
+    "token": "invitation",
     "pocket_display_name": "Pocket name",
     "household_display_name": "Household name",
     "time_zone": "time zone",
@@ -160,7 +162,7 @@
       "min": "Use at least 10 characters.",
       "breached": "That password is too common. Pick another."
     },
-    "FOUNDING_DISABLED": "This instance isn't accepting new Households. Ask whoever runs it.",
+    "FOUNDING_DISABLED": "This instance isn't accepting new accounts or Households. Ask whoever runs it, or use an invitation link.",
     "INVALID_CURRENT_PASSWORD": "That isn't your current password.",
     "NOT_FOUND": "Afloat couldn't find that. It may have been removed."
   },
@@ -171,8 +173,21 @@
     "submitting": "Continuing…",
     "haveAccount": "Already have an account?",
     "signIn": "Sign in",
-    "closed": "This instance isn't accepting new accounts. Ask whoever runs it, or sign in.",
+    "closed": "This instance isn't accepting new accounts. Ask whoever runs it, or sign in. If someone invited you, open the link they sent you.",
     "unavailable": "Creating accounts needs password sign-in, which is turned off on this instance. Ask whoever runs it to turn it on."
+  },
+  "join": {
+    "title": "Join a Household",
+    "heading": "Join {{household}}",
+    "invitedBy": "{{inviter}} invited you to join {{household}}.",
+    "facts": "An account belongs to one Household for good. Everyone in {{household}} sees all of its spending.",
+    "nameRequired": "Enter your name.",
+    "submit": "Join {{household}}",
+    "submitting": "Joining…",
+    "alreadyMember": "You already belong to a Household. An account belongs to one Household.",
+    "goHome": "Go to Home",
+    "signIn": "Sign in",
+    "emailTaken": "An account with {{email}} already exists, and an account belongs to one Household. Sign in instead."
   },
   "onboarding": {
     "title": "Set up your Household",

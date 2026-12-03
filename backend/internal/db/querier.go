@@ -41,6 +41,15 @@ type Querier interface {
 	// commits, then finds it gone and gets no row, so only one of them can found.
 	ClaimOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)
 	ClearLoginAttempts(ctx context.Context, keys []string) error
+	// The consume: single use, decided here and not by the cheap check. Zero rows is
+	// a concurrent join, a revoke or the clock having won. Run inside the join's
+	// transaction, so a later failure puts accepted_at back with the rest.
+	//
+	// TENANCY EXCEPTION, as above: it takes no Household id and returns the one the
+	// row names, which is the only Household the join may create a User in. An
+	// Invitation into a soft-deleted Household is not consumed, the same as an
+	// unknown one (the cheap check refuses it too; this is the decider).
+	ConsumeInvitationByTokenHash(ctx context.Context, tokenHash string) (ConsumeInvitationByTokenHashRow, error)
 	// Carries every allocation from the source into the Period being materialised,
 	// as it stands: only the non-null ones (a Category whose allocation is "none" has
 	// nothing to carry), and only Categories that
@@ -204,6 +213,17 @@ type Querier interface {
 	// FOR NO KEY UPDATE conflicts with another edit's and with nothing else an
 	// Expense row is read by (it has no foreign keys pointing at it).
 	GetLiveExpenseForUpdate(ctx context.Context, arg GetLiveExpenseForUpdateParams) (Expense, error)
+	// The cheap token check, and the lookup's whole answer: one indexed read (the
+	// token_hash UNIQUE index) of a live Invitation, with the Household's name and
+	// the inviter's name the invitee's page shows. Liveness is the database's clock.
+	// Advisory for a join: ConsumeInvitationByTokenHash decides.
+	//
+	// TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
+	// goes in and one comes out, because the token is all the caller has. The
+	// Household is read from the row and is never one the request supplied. The
+	// inviter's name is read whether or not that User has since been soft-deleted,
+	// but an Invitation into a soft-deleted Household is not live (ruled).
+	GetLiveInvitationByTokenHash(ctx context.Context, tokenHash string) (GetLiveInvitationByTokenHashRow, error)
 	// A read, not a claim: it lets a request be refused (400, 403) without
 	// spending the handshake. The commit's own claim is ClaimOnboardingHandshake.
 	GetLiveOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)

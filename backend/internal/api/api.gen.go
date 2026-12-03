@@ -87,6 +87,7 @@ const (
 	INVALIDCREDENTIALS      ErrorCode = "INVALID_CREDENTIALS"
 	INVALIDCURRENTPASSWORD  ErrorCode = "INVALID_CURRENT_PASSWORD"
 	INVALIDJSONBODY         ErrorCode = "INVALID_JSON_BODY"
+	INVITATIONNOLONGERVALID ErrorCode = "INVITATION_NO_LONGER_VALID"
 	LASTPOCKET              ErrorCode = "LAST_POCKET"
 	NAMETAKEN               ErrorCode = "NAME_TAKEN"
 	NOTFOUND                ErrorCode = "NOT_FOUND"
@@ -119,6 +120,8 @@ func (e ErrorCode) Valid() bool {
 	case INVALIDCURRENTPASSWORD:
 		return true
 	case INVALIDJSONBODY:
+		return true
+	case INVITATIONNOLONGERVALID:
 		return true
 	case LASTPOCKET:
 		return true
@@ -906,9 +909,10 @@ type Error struct {
 	// `description`, and a list's cursor and page size `after` and `limit`; a
 	// Category's bucket is `bucket` and what it is planned at is `allocation`;
 	// a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
-	// `invited_email`. `WEAK_PASSWORD` carries
-	// `{reason}`, `min` or `breached`, at registration and at a password
-	// change. `INVALID_CURRENT_PASSWORD` is the password change's and the
+	// `invited_email`; the token an Invitation is looked up or
+	// joined by is `token`. `WEAK_PASSWORD` carries
+	// `{reason}`, `min` or `breached`, at registration, at a join and at a
+	// password change. `INVALID_CURRENT_PASSWORD` is the password change's and the
 	// email change's own: the current password sent with the request is not
 	// the User's. It carries no `args`. `ID_TAKEN` is a create whose
 	// client-supplied id is held by something other than a live row of the
@@ -930,8 +934,12 @@ type Error struct {
 	// `reporting_currency` to another one once it holds any Expense, live or
 	// deleted; no `args`, nothing is changed. `LAST_POCKET` is a delete, or a
 	// deactivation, of the Household's last active Pocket (a Household always
-	// keeps one); it carries no `args`, and nothing is changed. A path that matches no route at all is not this: it
-	// answers a bare `404`.
+	// keeps one); it carries no `args`, and nothing is changed.
+	// `INVITATION_NO_LONGER_VALID` is a lookup or a join whose token matches
+	// no live Invitation: unknown, expired, used and revoked all answer it,
+	// byte for byte, with no `args`, and so does a join whose Invitation was
+	// consumed or revoked while it ran. A path that matches no route at all is
+	// not this: it answers a bare `404`.
 	Code ErrorCode `json:"code"`
 }
 
@@ -950,9 +958,10 @@ type Error struct {
 // `description`, and a list's cursor and page size `after` and `limit`; a
 // Category's bucket is `bucket` and what it is planned at is `allocation`;
 // a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
-// `invited_email`. `WEAK_PASSWORD` carries
-// `{reason}`, `min` or `breached`, at registration and at a password
-// change. `INVALID_CURRENT_PASSWORD` is the password change's and the
+// `invited_email`; the token an Invitation is looked up or
+// joined by is `token`. `WEAK_PASSWORD` carries
+// `{reason}`, `min` or `breached`, at registration, at a join and at a
+// password change. `INVALID_CURRENT_PASSWORD` is the password change's and the
 // email change's own: the current password sent with the request is not
 // the User's. It carries no `args`. `ID_TAKEN` is a create whose
 // client-supplied id is held by something other than a live row of the
@@ -974,8 +983,12 @@ type Error struct {
 // `reporting_currency` to another one once it holds any Expense, live or
 // deleted; no `args`, nothing is changed. `LAST_POCKET` is a delete, or a
 // deactivation, of the Household's last active Pocket (a Household always
-// keeps one); it carries no `args`, and nothing is changed. A path that matches no route at all is not this: it
-// answers a bare `404`.
+// keeps one); it carries no `args`, and nothing is changed.
+// `INVITATION_NO_LONGER_VALID` is a lookup or a join whose token matches
+// no live Invitation: unknown, expired, used and revoked all answer it,
+// byte for byte, with no `args`, and so does a join whose Invitation was
+// consumed or revoked while it ran. A path that matches no route at all is
+// not this: it answers a bare `404`.
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -1140,6 +1153,43 @@ type InvitationList struct {
 	Items []Invitation `json:"items"`
 }
 
+// InvitationLookupRequest defines model for InvitationLookupRequest.
+type InvitationLookupRequest struct {
+	// Token The Invitation's token, from the link's fragment. Never logged.
+	Token string `json:"token"`
+}
+
+// InvitationPreview What a live Invitation is for, for the person who holds its token.
+type InvitationPreview struct {
+	// HouseholdDisplayName The Household the person would join.
+	HouseholdDisplayName string `json:"household_display_name"`
+
+	// InvitedEmail The address the account will be created under, trimmed and
+	// lower-cased. The join takes no address of its own.
+	InvitedEmail string `json:"invited_email"`
+
+	// InviterUserDisplayName The name of the User who created the Invitation.
+	InviterUserDisplayName string `json:"inviter_user_display_name"`
+}
+
+// LocalJoinRequest defines model for LocalJoinRequest.
+type LocalJoinRequest struct {
+	// Locale `en-GB` or `id-ID`. Deliberately not an enum: anything else falls
+	// back to `en-GB` rather than failing the join.
+	Locale   *string `json:"locale,omitempty"`
+	Password string  `json:"password"`
+
+	// Token The Invitation's token, from the link's fragment. Never logged.
+	Token string `json:"token"`
+
+	// UserDisplayName The person's own name; it becomes the User's `user_display_name`.
+	// Required: there is no default and no fallback to the address. The
+	// server stores it trimmed; blank after the trim, or nothing but
+	// invisible characters, is `VALIDATION` (`required`), and a U+0000 is
+	// `pattern`.
+	UserDisplayName string `json:"user_display_name"`
+}
+
 // LocalLoginRequest defines model for LocalLoginRequest.
 type LocalLoginRequest struct {
 	Email    string `json:"email"`
@@ -1240,8 +1290,9 @@ type MoneyInput = string
 // Example: 3000000
 type MoneyInputOrNull = string
 
-// OnboardingChoiceRequest A found choice, the only one today. A later slice adds a join choice to
-// this same body, additively.
+// OnboardingChoiceRequest A found choice, the only one there is. A person who holds an Invitation
+// joins by `POST /auth/local/join` and never reaches the gate, so this
+// body gains no join choice.
 type OnboardingChoiceRequest struct {
 	// Found Must be `true`. Any other body is not a found choice and answers
 	// `VALIDATION`.
@@ -1838,6 +1889,9 @@ type ChangeLocalEmailJSONRequestBody = ChangeEmailRequest
 // ChangeLocalPasswordJSONRequestBody defines body for ChangeLocalPassword for application/json ContentType.
 type ChangeLocalPasswordJSONRequestBody = ChangePasswordRequest
 
+// LocalJoinJSONRequestBody defines body for LocalJoin for application/json ContentType.
+type LocalJoinJSONRequestBody = LocalJoinRequest
+
 // LocalLoginJSONRequestBody defines body for LocalLogin for application/json ContentType.
 type LocalLoginJSONRequestBody = LocalLoginRequest
 
@@ -1865,6 +1919,9 @@ type UpdateHouseholdJSONRequestBody = UpdateHouseholdRequest
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// LookupInvitationJSONRequestBody defines body for LookupInvitation for application/json ContentType.
+type LookupInvitationJSONRequestBody = InvitationLookupRequest
+
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = UpdateMeRequest
 
@@ -1885,6 +1942,9 @@ type ServerInterface interface {
 	// ChangeLocalPassword Change the signed-in User's password.
 	// (POST /auth/local/change-password)
 	ChangeLocalPassword(w http.ResponseWriter, r *http.Request)
+	// LocalJoin Join a Household by an Invitation, in one step.
+	// (POST /auth/local/join)
+	LocalJoin(w http.ResponseWriter, r *http.Request)
 	// LocalLogin Exchange email and password for a server-side session.
 	// (POST /auth/local/login)
 	LocalLogin(w http.ResponseWriter, r *http.Request)
@@ -1951,6 +2011,9 @@ type ServerInterface interface {
 	// CreateInvitation Invite someone to the Household.
 	// (POST /invitations)
 	CreateInvitation(w http.ResponseWriter, r *http.Request)
+	// LookupInvitation Read what an Invitation is for, without consuming it.
+	// (POST /invitations/lookup)
+	LookupInvitation(w http.ResponseWriter, r *http.Request)
 	// RevokeInvitation Revoke an Invitation.
 	// (DELETE /invitations/{id})
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, id InvitationId)
@@ -1999,6 +2062,12 @@ func (_ Unimplemented) ChangeLocalEmail(w http.ResponseWriter, r *http.Request) 
 // ChangeLocalPassword Change the signed-in User's password.
 // (POST /auth/local/change-password)
 func (_ Unimplemented) ChangeLocalPassword(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// LocalJoin Join a Household by an Invitation, in one step.
+// (POST /auth/local/join)
+func (_ Unimplemented) LocalJoin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2134,6 +2203,12 @@ func (_ Unimplemented) CreateInvitation(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// LookupInvitation Read what an Invitation is for, without consuming it.
+// (POST /invitations/lookup)
+func (_ Unimplemented) LookupInvitation(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // RevokeInvitation Revoke an Invitation.
 // (DELETE /invitations/{id})
 func (_ Unimplemented) RevokeInvitation(w http.ResponseWriter, r *http.Request, id InvitationId) {
@@ -2228,6 +2303,20 @@ func (siw *ServerInterfaceWrapper) ChangeLocalPassword(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ChangeLocalPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LocalJoin operation middleware
+func (siw *ServerInterfaceWrapper) LocalJoin(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LocalJoin(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2744,6 +2833,20 @@ func (siw *ServerInterfaceWrapper) CreateInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// LookupInvitation operation middleware
+func (siw *ServerInterfaceWrapper) LookupInvitation(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LookupInvitation(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RevokeInvitation operation middleware
 func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *http.Request) {
 
@@ -3072,6 +3175,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/auth/local/register", wrapper.LocalRegister)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/auth/local/join", wrapper.LocalJoin)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/auth/local/change-password", wrapper.ChangeLocalPassword)
 	})
 	r.Group(func(r chi.Router) {
@@ -3097,6 +3203,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/invitations", wrapper.CreateInvitation)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/invitations/lookup", wrapper.LookupInvitation)
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/invitations/{id}", wrapper.RevokeInvitation)
@@ -3393,6 +3502,89 @@ func (response ChangeLocalPassword429JSONResponse) VisitChangeLocalPasswordRespo
 type ChangeLocalPassword500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response ChangeLocalPassword500JSONResponse) VisitChangeLocalPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LocalJoinRequestObject struct {
+	Body *LocalJoinJSONRequestBody
+}
+
+type LocalJoinResponseObject interface {
+	VisitLocalJoinResponse(w http.ResponseWriter) error
+}
+
+type LocalJoin204ResponseHeaders struct {
+	SetCookie *string
+}
+
+type LocalJoin204Response struct {
+	Headers LocalJoin204ResponseHeaders
+}
+
+func (response LocalJoin204Response) VisitLocalJoinResponse(w http.ResponseWriter) error {
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type LocalJoin400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response LocalJoin400JSONResponse) VisitLocalJoinResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LocalJoin409JSONResponse struct{ ConflictJSONResponse }
+
+func (response LocalJoin409JSONResponse) VisitLocalJoinResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LocalJoin429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response LocalJoin429JSONResponse) VisitLocalJoinResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LocalJoin500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response LocalJoin500JSONResponse) VisitLocalJoinResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -4936,6 +5128,70 @@ func (response CreateInvitation500JSONResponse) VisitCreateInvitationResponse(w 
 	return err
 }
 
+type LookupInvitationRequestObject struct {
+	Body *LookupInvitationJSONRequestBody
+}
+
+type LookupInvitationResponseObject interface {
+	VisitLookupInvitationResponse(w http.ResponseWriter) error
+}
+
+type LookupInvitation200JSONResponse InvitationPreview
+
+func (response LookupInvitation200JSONResponse) VisitLookupInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LookupInvitation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response LookupInvitation400JSONResponse) VisitLookupInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LookupInvitation409JSONResponse struct{ ConflictJSONResponse }
+
+func (response LookupInvitation409JSONResponse) VisitLookupInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LookupInvitation500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response LookupInvitation500JSONResponse) VisitLookupInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeInvitationRequestObject struct {
 	Id InvitationId `json:"id"`
 }
@@ -5743,6 +5999,9 @@ type StrictServerInterface interface {
 	// ChangeLocalPassword Change the signed-in User's password.
 	// (POST /auth/local/change-password)
 	ChangeLocalPassword(ctx context.Context, request ChangeLocalPasswordRequestObject) (ChangeLocalPasswordResponseObject, error)
+	// LocalJoin Join a Household by an Invitation, in one step.
+	// (POST /auth/local/join)
+	LocalJoin(ctx context.Context, request LocalJoinRequestObject) (LocalJoinResponseObject, error)
 	// LocalLogin Exchange email and password for a server-side session.
 	// (POST /auth/local/login)
 	LocalLogin(ctx context.Context, request LocalLoginRequestObject) (LocalLoginResponseObject, error)
@@ -5809,6 +6068,9 @@ type StrictServerInterface interface {
 	// CreateInvitation Invite someone to the Household.
 	// (POST /invitations)
 	CreateInvitation(ctx context.Context, request CreateInvitationRequestObject) (CreateInvitationResponseObject, error)
+	// LookupInvitation Read what an Invitation is for, without consuming it.
+	// (POST /invitations/lookup)
+	LookupInvitation(ctx context.Context, request LookupInvitationRequestObject) (LookupInvitationResponseObject, error)
 	// RevokeInvitation Revoke an Invitation.
 	// (DELETE /invitations/{id})
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
@@ -5938,6 +6200,37 @@ func (sh *strictHandler) ChangeLocalPassword(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ChangeLocalPasswordResponseObject); ok {
 		if err := validResponse.VisitChangeLocalPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LocalJoin operation middleware
+func (sh *strictHandler) LocalJoin(w http.ResponseWriter, r *http.Request) {
+	var request LocalJoinRequestObject
+
+	var body LocalJoinJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LocalJoin(ctx, request.(LocalJoinRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LocalJoin")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LocalJoinResponseObject); ok {
+		if err := validResponse.VisitLocalJoinResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6551,6 +6844,37 @@ func (sh *strictHandler) CreateInvitation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateInvitationResponseObject); ok {
 		if err := validResponse.VisitCreateInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LookupInvitation operation middleware
+func (sh *strictHandler) LookupInvitation(w http.ResponseWriter, r *http.Request) {
+	var request LookupInvitationRequestObject
+
+	var body LookupInvitationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LookupInvitation(ctx, request.(LookupInvitationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LookupInvitation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LookupInvitationResponseObject); ok {
+		if err := validResponse.VisitLookupInvitationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

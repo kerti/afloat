@@ -122,8 +122,9 @@ ALTER TABLE users
 -- structural rather than a per-column thing to remember.
 --
 -- A User with no row here is DORMANT: present, owns data, cannot yet
--- authenticate. That is a legitimate state (an invited member who has not set a
--- password), so "reachable" is an application invariant, not a CHECK.
+-- authenticate. That is a legitimate state (a join always sets a password, so
+-- none is dormant today; it stays for a Google-only identity later), so
+-- "reachable" is an application invariant, not a CHECK.
 CREATE TABLE credentials (
     user_id       uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
     -- Argon2id PHC string: $argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>.
@@ -170,7 +171,8 @@ CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
 -- here; the User, the Household and the credentials row are created together
 -- when the person commits at the gate, in one transaction that claims this row
 -- with DELETE ... RETURNING. So there is no household_id: nothing exists yet to
--- point at, and a later join choice will add its own columns, not reshape these.
+-- point at. An invited person never opens a handshake: a join creates the account
+-- in one step (BOOTSTRAP.md §5.1.2).
 --
 -- Instance-local auth state, so it hard-deletes like sessions. Liveness is
 -- decided by expires_at against the database's own clock, never the app's.
@@ -201,7 +203,7 @@ CREATE INDEX onboarding_handshakes_expires_at_idx ON onboarding_handshakes (expi
 
 -- A one-time link generated and shown in the UI; no email in MVP (PRD S2b).
 -- The token model is nonetheless built as though email will deliver it later,
--- so nothing here assumes the founder reads it off a screen.
+-- so nothing here assumes the link is read off a screen.
 -- Both foreign keys CASCADE, like credentials and sessions and for the same
 -- reason: this is instance-local auth state, so it should never be what blocks
 -- a hard delete. Users are soft-deleted in normal operation, so a DELETE here is
@@ -210,8 +212,9 @@ CREATE INDEX onboarding_handshakes_expires_at_idx ON onboarding_handshakes (expi
 CREATE TABLE invitations (
     id            uuid PRIMARY KEY,
     household_id  uuid NOT NULL REFERENCES households (id) ON DELETE CASCADE,
-    -- Checked against the accepting identity, so forwarding the link to someone
-    -- else does not let them join the Household.
+    -- The new account's email: a join creates the User under this address, and
+    -- the link is the proof of it (no email exists in MVP, BOOTSTRAP.md §5.1.2).
+    -- Forwarding the link therefore joins whoever holds it, as this address.
     invited_email text NOT NULL,
     -- SHA-256 hex of the link token, for the same reason sessions.id is hashed.
     token_hash    text NOT NULL UNIQUE,

@@ -151,7 +151,8 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 	}
 
 	if !body.Found {
-		// Not a found choice. A join choice arrives with invitations, later.
+		// Not a found choice. An invited person never reaches the gate: they join
+		// by POST /auth/local/join (BOOTSTRAP.md §5.1.2).
 		return invalidChoiceField("found", "required"), nil
 	}
 	if h.foundingDisabled {

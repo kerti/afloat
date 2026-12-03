@@ -79,6 +79,14 @@ func (s *Server) LocalRegister(ctx context.Context, r api.LocalRegisterRequestOb
 	return s.auth.LocalRegister(ctx, r)
 }
 
+func (s *Server) LocalJoin(ctx context.Context, r api.LocalJoinRequestObject) (api.LocalJoinResponseObject, error) {
+	return s.auth.LocalJoin(ctx, r)
+}
+
+func (s *Server) LookupInvitation(ctx context.Context, r api.LookupInvitationRequestObject) (api.LookupInvitationResponseObject, error) {
+	return s.auth.LookupInvitation(ctx, r)
+}
+
 func (s *Server) GetOnboardingOptions(ctx context.Context, r api.GetOnboardingOptionsRequestObject) (api.GetOnboardingOptionsResponseObject, error) {
 	return s.auth.GetOnboardingOptions(ctx, r)
 }

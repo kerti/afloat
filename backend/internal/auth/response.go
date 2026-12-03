@@ -37,6 +37,14 @@ func internalError[T any]() (T, error) {
 		resp = api.LocalRegister500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}
+	case *api.LocalJoinResponseObject:
+		resp = api.LocalJoin500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}
+	case *api.LookupInvitationResponseObject:
+		resp = api.LookupInvitation500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}
 	case *api.GetOnboardingOptionsResponseObject:
 		resp = api.GetOnboardingOptions500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},

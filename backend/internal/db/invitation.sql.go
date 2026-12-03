@@ -11,6 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const consumeInvitationByTokenHash = `-- name: ConsumeInvitationByTokenHash :one
+UPDATE invitations
+SET accepted_at = now()
+WHERE token_hash = $1
+  AND accepted_at IS NULL
+  AND expires_at > now()
+  AND EXISTS (
+      SELECT 1 FROM households h
+      WHERE h.id = invitations.household_id AND h.deleted_at IS NULL
+  )
+RETURNING id, household_id, invited_email, created_by
+`
+
+type ConsumeInvitationByTokenHashRow struct {
+	ID           pgtype.UUID
+	HouseholdID  pgtype.UUID
+	InvitedEmail string
+	CreatedBy    pgtype.UUID
+}
+
+// The consume: single use, decided here and not by the cheap check. Zero rows is
+// a concurrent join, a revoke or the clock having won. Run inside the join's
+// transaction, so a later failure puts accepted_at back with the rest.
+//
+// TENANCY EXCEPTION, as above: it takes no Household id and returns the one the
+// row names, which is the only Household the join may create a User in. An
+// Invitation into a soft-deleted Household is not consumed, the same as an
+// unknown one (the cheap check refuses it too; this is the decider).
+func (q *Queries) ConsumeInvitationByTokenHash(ctx context.Context, tokenHash string) (ConsumeInvitationByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, consumeInvitationByTokenHash, tokenHash)
+	var i ConsumeInvitationByTokenHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.HouseholdID,
+		&i.InvitedEmail,
+		&i.CreatedBy,
+	)
+	return i, err
+}
+
 const createInvitation = `-- name: CreateInvitation :one
 INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at)
 VALUES (
@@ -76,6 +116,42 @@ type DeletePendingInvitationsForEmailParams struct {
 func (q *Queries) DeletePendingInvitationsForEmail(ctx context.Context, arg DeletePendingInvitationsForEmailParams) error {
 	_, err := q.db.Exec(ctx, deletePendingInvitationsForEmail, arg.HouseholdID, arg.InvitedEmail)
 	return err
+}
+
+const getLiveInvitationByTokenHash = `-- name: GetLiveInvitationByTokenHash :one
+SELECT h.household_display_name,
+       u.user_display_name AS inviter_user_display_name,
+       i.invited_email
+FROM invitations i
+JOIN households h ON h.id = i.household_id
+JOIN users u ON u.id = i.created_by
+WHERE i.token_hash = $1
+  AND i.accepted_at IS NULL
+  AND i.expires_at > now()
+  AND h.deleted_at IS NULL
+`
+
+type GetLiveInvitationByTokenHashRow struct {
+	HouseholdDisplayName   string
+	InviterUserDisplayName string
+	InvitedEmail           string
+}
+
+// The cheap token check, and the lookup's whole answer: one indexed read (the
+// token_hash UNIQUE index) of a live Invitation, with the Household's name and
+// the inviter's name the invitee's page shows. Liveness is the database's clock.
+// Advisory for a join: ConsumeInvitationByTokenHash decides.
+//
+// TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
+// goes in and one comes out, because the token is all the caller has. The
+// Household is read from the row and is never one the request supplied. The
+// inviter's name is read whether or not that User has since been soft-deleted,
+// but an Invitation into a soft-deleted Household is not live (ruled).
+func (q *Queries) GetLiveInvitationByTokenHash(ctx context.Context, tokenHash string) (GetLiveInvitationByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, getLiveInvitationByTokenHash, tokenHash)
+	var i GetLiveInvitationByTokenHashRow
+	err := row.Scan(&i.HouseholdDisplayName, &i.InviterUserDisplayName, &i.InvitedEmail)
+	return i, err
 }
 
 const listPendingInvitations = `-- name: ListPendingInvitations :many

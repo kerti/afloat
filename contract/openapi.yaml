@@ -22,7 +22,8 @@ info:
     Health check, authentication, the founding gate (BOOTSTRAP.md §5.1), the
     Household's settings (PRD S3), the User's own (PRD S4: profile, email and
     password), the Household's Users (PRD S2: the list), its Invitations
-    (PRD S2b: create, list and revoke), the Household's Pockets (PRD S10: list,
+    (PRD S2b: create, list and revoke, and the invitee's lookup and one-step
+    join), the Household's Pockets (PRD S10: list,
     create, rename, deactivate, delete and restore), the Household's Categories
     (PRD S8: list, create with the allocation a new Category starts with,
     rename, deactivate and reactivate), the Budget of a Budget Period, the
@@ -30,9 +31,9 @@ info:
     Budget and the allocations, read, and both changed) and the Household's
     Expenses (PRD E1 to E10: create, correct, delete, restore, the
     live list and the Recycle Bin) and its dashboard (PRD D1 to D9: the figures
-    derived from the Budget and the Expenses, read as one answer). Invitation
-    acceptance and the remaining domain resources land in step 9 and are
-    deliberately absent here.
+    derived from the Budget and the Expenses, read as one answer). The
+    remaining domain resources land in step 9 and are deliberately absent
+    here.
   license:
     name: AGPL-3.0-only
     url: https://www.gnu.org/licenses/agpl-3.0.html
@@ -51,8 +52,10 @@ tags:
     description: |
       The Household's Invitations (PRD S2, S2b), the inviter's side: a User
       creates one for an address they type, sees the pending ones and revokes
-      one. The link an Invitation yields is shown once, when it is created.
-      Joining by it is not here.
+      one. The link an Invitation yields is shown once, when it is created. The
+      invitee's side is a lookup, which reads it without consuming it
+      (`POST /invitations/lookup`), and one request that joins by it
+      (`POST /auth/local/join`, under `auth`).
   - name: pocket
     description: The Household's Pockets (PRD S10), the containers it spends from.
   - name: category
@@ -81,6 +84,9 @@ tags:
       The gate between a registered credential and an account: a person who has
       registered holds a short-lived handshake cookie, and commits their choice
       here (BOOTSTRAP.md §5.1). Authenticated by that cookie, not a session.
+      The gate offers founding a Household only: a person who holds an
+      Invitation joins in one step (`POST /auth/local/join`) and never reaches
+      it.
 
 security:
   - sessionCookie: []
@@ -208,6 +214,78 @@ paths:
               schema:
                 type: string
               description: The onboarding handshake cookie.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /auth/local/join:
+    post:
+      tags: [auth]
+      operationId: localJoin
+      summary: Join a Household by an Invitation, in one step.
+      description: |
+        Consumes the Invitation, creates the User and its credential in one
+        transaction, and signs the person in: `204` with the session cookie.
+        The account is created **outside the onboarding gate**: no handshake is
+        opened, no onboarding cookie is set, and no Household or Pocket is
+        created. The Household and the email come **only from the Invitation**,
+        never from the request, so the body carries no address and no
+        `household_id` (either is an undeclared property). The server mints
+        the User's id, a UUIDv7 (BOOTSTRAP.md §4). Single use: a second join on
+        one token is `409 INVITATION_NO_LONGER_VALID`.
+
+        The checks run in this order, each reached only if every earlier one
+        passed (BOOTSTRAP.md §5.1.2):
+
+        1. The body's shape (`INVALID_JSON_BODY`, `VALIDATION`): an absent
+           `user_display_name` is `VALIDATION` (`required`) and one over 255
+           code points is `max`, both judged here, before any rule below.
+        2. A cheap check of the token: an Invitation that is unknown, expired,
+           used or revoked is `409 INVITATION_NO_LONGER_VALID`, byte for byte,
+           with nothing hashed and nothing recorded.
+        3. The password policy (`400 WEAK_PASSWORD`, before any hashing).
+        4. The name: `VALIDATION` on `user_display_name`, `required` for a
+           blank, whitespace-only or invisible one, `pattern` for a U+0000. The
+           same rule registration and `PATCH /me` apply, with no default and no
+           fallback to the address. It is stored trimmed.
+        5. The throttle, on registration's own per-IP key: `429`. Read before
+           the next step, so a throttled address learns nothing.
+        6. Whether a live User already holds the Invitation's address:
+           `409 EMAIL_TAKEN`, not hashed.
+        7. The hash, under the Argon2 concurrency cap shared with login and
+           registration, and the attempt recorded against the same per-IP key.
+        8. One transaction consumes the Invitation (a concurrent join, a revoke
+           or the clock having won it is `409 INVITATION_NO_LONGER_VALID`) and
+           creates the User and the credential. An address taken in the
+           meantime is `409 EMAIL_TAKEN`, and the Invitation stays pending.
+        9. After the commit, the session is issued. A failure to issue it is a
+           `500` with the account created: the person signs in with the
+           password they chose.
+
+        With the local provider off, this route answers exactly as a path that
+        was never registered.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocalJoinRequest'
+      responses:
+        '204':
+          description: |
+            The account exists and the Invitation is consumed. The session
+            cookie is set; no onboarding cookie is.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: The session cookie (attributes per BOOTSTRAP.md §5).
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
@@ -571,6 +649,48 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /invitations/lookup:
+    post:
+      tags: [invitation]
+      operationId: lookupInvitation
+      summary: Read what an Invitation is for, without consuming it.
+      description: |
+        What the invitee's page shows before they set a password: the
+        Household's name, the name of the User who invited them and the address
+        the account will be created under. It consumes nothing: asking twice
+        leaves the Invitation as it was. Public, because the person has no
+        session yet, and provider-neutral (a person arriving by another
+        provider needs it too), so it is **not** behind the disabled-local
+        gate.
+
+        A `POST` so the token rides a body and never a URL the request logger
+        would record. An unknown, expired, used or revoked token is one
+        `409 INVITATION_NO_LONGER_VALID`, byte for byte: nothing says which.
+        Nothing is hashed with Argon2 and there is no limiter: the token is 256
+        random bits. The Household's name, the inviter's name and the address
+        reach the holder of the token only. If the inviter has since been
+        removed, their name is still read.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationLookupRequest'
+      responses:
+        '200':
+          description: The Invitation is live.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '409':
           $ref: '#/components/responses/Conflict'
         '500':
@@ -1840,8 +1960,9 @@ paths:
       operationId: getOnboardingOptions
       summary: What the gate offers the holder of a handshake.
       description: |
-        Authenticated by the handshake cookie alone. Today the gate offers
-        founding a Household; invitations arrive later as an additive field.
+        Authenticated by the handshake cookie alone. The gate offers founding a
+        Household and nothing else: a person who holds an Invitation never
+        reaches it (`POST /auth/local/join`).
       security:
         - onboardingCookie: []
       responses:
@@ -1873,7 +1994,8 @@ paths:
         having been taken since registration answers `409 EMAIL_TAKEN` and
         creates nothing. The server mints the Household's, the User's and the
         Pocket's ids, UUIDv7 (BOOTSTRAP.md §4): founding is an online flow, not
-        an offline-capable write.
+        an offline-capable write, and so is joining (`POST /auth/local/join`),
+        which mints the User's id the same way.
       security:
         - onboardingCookie: []
       requestBody:
@@ -2050,6 +2172,72 @@ components:
             back to `en-GB` rather than failing registration.
       additionalProperties: false
 
+    LocalJoinRequest:
+      type: object
+      required: [token, user_display_name, password]
+      properties:
+        token:
+          type: string
+          # No `pattern`, no `minLength`: a link a chat app mangled is "no
+          # longer valid" (409), not a field the person must fix. The cap only
+          # bounds what is hashed.
+          maxLength: 512
+          description: |
+            The Invitation's token, from the link's fragment. Never logged.
+        user_display_name:
+          type: string
+          maxLength: 255
+          description: |
+            The person's own name; it becomes the User's `user_display_name`.
+            Required: there is no default and no fallback to the address. The
+            server stores it trimmed; blank after the trim, or nothing but
+            invisible characters, is `VALIDATION` (`required`), and a U+0000 is
+            `pattern`.
+        password:
+          type: string
+          format: password
+          # As LocalRegisterRequest: no minLength, a short password is
+          # `400 WEAK_PASSWORD`.
+          maxLength: 1024
+        locale:
+          type: string
+          description: |
+            `en-GB` or `id-ID`. Deliberately not an enum: anything else falls
+            back to `en-GB` rather than failing the join.
+      additionalProperties: false
+
+    InvitationLookupRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          maxLength: 512
+          description: |
+            The Invitation's token, from the link's fragment. Never logged.
+      additionalProperties: false
+
+    InvitationPreview:
+      type: object
+      description: |
+        What a live Invitation is for, for the person who holds its token.
+      required: [household_display_name, inviter_user_display_name, invited_email]
+      properties:
+        household_display_name:
+          type: string
+          description: The Household the person would join.
+        inviter_user_display_name:
+          type: string
+          description: The name of the User who created the Invitation.
+        invited_email:
+          type: string
+          format: email
+          maxLength: 320
+          description: |
+            The address the account will be created under, trimmed and
+            lower-cased. The join takes no address of its own.
+      additionalProperties: false
+
     OnboardingOptions:
       type: object
       required: [email, user_display_name, founding_open]
@@ -2071,8 +2259,9 @@ components:
     OnboardingChoiceRequest:
       type: object
       description: |
-        A found choice, the only one today. A later slice adds a join choice to
-        this same body, additively.
+        A found choice, the only one there is. A person who holds an Invitation
+        joins by `POST /auth/local/join` and never reaches the gate, so this
+        body gains no join choice.
       required: [found, household_display_name, pocket_display_name]
       properties:
         found:
@@ -3466,9 +3655,10 @@ components:
         `description`, and a list's cursor and page size `after` and `limit`; a
         Category's bucket is `bucket` and what it is planned at is `allocation`;
         a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
-        `invited_email`. `WEAK_PASSWORD` carries
-        `{reason}`, `min` or `breached`, at registration and at a password
-        change. `INVALID_CURRENT_PASSWORD` is the password change's and the
+        `invited_email`; the token an Invitation is looked up or
+        joined by is `token`. `WEAK_PASSWORD` carries
+        `{reason}`, `min` or `breached`, at registration, at a join and at a
+        password change. `INVALID_CURRENT_PASSWORD` is the password change's and the
         email change's own: the current password sent with the request is not
         the User's. It carries no `args`. `ID_TAKEN` is a create whose
         client-supplied id is held by something other than a live row of the
@@ -3490,8 +3680,12 @@ components:
         `reporting_currency` to another one once it holds any Expense, live or
         deleted; no `args`, nothing is changed. `LAST_POCKET` is a delete, or a
         deactivation, of the Household's last active Pocket (a Household always
-        keeps one); it carries no `args`, and nothing is changed. A path that matches no route at all is not this: it
-        answers a bare `404`.
+        keeps one); it carries no `args`, and nothing is changed.
+        `INVITATION_NO_LONGER_VALID` is a lookup or a join whose token matches
+        no live Invitation: unknown, expired, used and revoked all answer it,
+        byte for byte, with no `args`, and so does a join whose Invitation was
+        consumed or revoked while it ran. A path that matches no route at all is
+        not this: it answers a bare `404`.
       enum:
         - VALIDATION
         - INVALID_JSON_BODY
@@ -3509,14 +3703,16 @@ components:
         - POCKET_IN_USE
         - CURRENCY_LOCKED
         - LAST_POCKET
+        - INVITATION_NO_LONGER_VALID
         - NOT_FOUND
         - INTERNAL
 
   responses:
     BadRequest:
       description: |
-        Malformed body, a field that failed validation, or (registration and a
-        password change only) a password the policy refuses: `WEAK_PASSWORD`.
+        Malformed body, a field that failed validation, or (registration, a join
+        and a password change only) a password the policy refuses:
+        `WEAK_PASSWORD`.
       content:
         application/json:
           schema:
@@ -3565,7 +3761,10 @@ components:
     Conflict:
       description: |
         `EMAIL_TAKEN`: a live User already holds the address, at registration, at
-        the commit, at an email change or at creating an Invitation. `ID_TAKEN`:
+        the commit, at a join, at an email change or at creating an Invitation.
+        `INVITATION_NO_LONGER_VALID`: the token of a lookup or a join matches no
+        live Invitation, or the Invitation was consumed or revoked while the
+        join ran. `ID_TAKEN`:
         a create's client-supplied id is held by another Household's row, or by
         the caller's own deleted one. `NAME_TAKEN`: another row of the
         Household that is not deleted already holds the name,
@@ -3582,7 +3781,8 @@ components:
             $ref: '#/components/schemas/Error'
     TooManyRequests:
       description: |
-        Login backoff (per-IP and per-email), registration's per-IP backoff, or
+        Login backoff (per-IP and per-email), registration's per-IP backoff (a
+        join shares it, because it reaches the same hash), or
         the current-password backoff of a password or email change (per User,
         shared by both). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
         footgun.

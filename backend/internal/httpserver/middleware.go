@@ -72,16 +72,21 @@ func requestLogger(next http.Handler) http.Handler {
 // The onboarding routes (/onboarding/*) are not here: the gate is shared with
 // providers still to come, and with no registration it simply has no handshake
 // to honour, so it answers 401 to everyone. Nor is PATCH /me: a name, a
-// language and a zone are not credentials.
+// language and a zone are not credentials. Nor is POST /invitations/lookup: it
+// reads an Invitation and needs no local credential, and an invitee who arrives
+// by another provider needs it too (BOOTSTRAP.md §5.1.2). The join is here,
+// because it creates one.
 var (
 	localLoginPath          = basePath + "/auth/local/login"
 	localRegisterPath       = basePath + "/auth/local/register"
+	localJoinPath           = basePath + "/auth/local/join"
 	localChangePasswordPath = basePath + "/auth/local/change-password"
 	localChangeEmailPath    = basePath + "/auth/local/change-email"
 
 	localPaths = map[string]struct{}{
 		localLoginPath:          {},
 		localRegisterPath:       {},
+		localJoinPath:           {},
 		localChangePasswordPath: {},
 		localChangeEmailPath:    {},
 	}

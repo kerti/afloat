@@ -88,6 +88,7 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   POCKET_IN_USE: true,
   CURRENCY_LOCKED: true,
   LAST_POCKET: true,
+  INVITATION_NO_LONGER_VALID: true,
   NOT_FOUND: true,
   INTERNAL: true,
 };

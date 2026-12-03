@@ -4,8 +4,12 @@ import { cn } from "@/lib/utils";
 // A divided list of tappable rows. Tapping a row opens its edit dialog, so a
 // row has no chevron (docs/agents/ui-conventions.md, Editing surfaces).
 
-export function ListCard({ children }: { children: ReactNode }) {
-  return <ul className="flex flex-col divide-y rounded-md border">{children}</ul>;
+export function ListCard({ label, children }: { label?: string; children: ReactNode }) {
+  return (
+    <ul aria-label={label} className="flex flex-col divide-y rounded-md border">
+      {children}
+    </ul>
+  );
 }
 
 /** One full-width button, at least 44px, naming its record. Its title is
@@ -51,6 +55,36 @@ export function ListRow({
           </span>
         )}
       </button>
+    </li>
+  );
+}
+
+/** A row that is not a control: nothing opens. Its text, then an optional
+ * muted `note` beside it, and an optional `action` button at the end (a
+ * Revoke), so a row is at least 44px as a tappable one is. PROPOSAL pending the
+ * phone preview, #206 (P7: Balances' Settings > Members rows; Uruni has no
+ * non-interactive list row). */
+export function StaticRow({
+  note,
+  action,
+  children,
+}: {
+  note?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <li className="flex min-h-11 items-center gap-3 px-3 py-2">
+      <span className="mr-auto min-w-0 break-words">
+        {children}
+        {note && (
+          <>
+            {" "}
+            <span className="text-muted-foreground">{note}</span>
+          </>
+        )}
+      </span>
+      {action}
     </li>
   );
 }

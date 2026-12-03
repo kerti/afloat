@@ -292,6 +292,10 @@ JSON. Blank means not yet in the UI.
 | User (in the UI: Member) | anggota | approved 2 Dec 2026 (invitations) |
 | Invitation | undangan | approved 2 Dec 2026 (invitations) |
 | Invitation link | tautan undangan | confirmed by the maintainer (#205): "tautan" is the common Indonesian word for a link |
+| Invite someone (the act) | undang seseorang | approved 3 Dec 2026 (#206), provisional |
+| Pending invitations | undangan tertunda | approved 3 Dec 2026 (#206), provisional |
+| Revoke (an Invitation) | batalkan (undangan) | approved 3 Dec 2026 (#206), provisional; the button reads "Batalkan", its name "Batalkan undangan untuk {{email}}" |
+| "(you)" beside the caller in Members | (Anda) | approved 3 Dec 2026 (#206), provisional; text, not a badge |
 | Ownership | kepemilikan | approved 2 Dec 2026 (invitations) |
 | Joint (Ownership) | bersama | approved 2 Dec 2026 (invitations) |
 | Pocket | kantong | approved 22 Nov 2026 (#121) |

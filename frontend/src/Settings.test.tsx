@@ -8,7 +8,7 @@ const signedIn = (extra: Partial<State> = {}): State => ({ signedIn: true, me: a
 const pocket = (id: string, name: string) => ({ id, pocket_display_name: name, active: true });
 
 describe("the Settings screen", () => {
-  it("is one screen: three h2 sections in order, and the You subsections as h3", async () => {
+  it("is one screen: four h2 sections in order, and the You subsections as h3", async () => {
     server.use(...defaultHandlers(signedIn()));
     renderApp("/settings");
 
@@ -16,10 +16,12 @@ describe("the Settings screen", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Settings");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Household",
+      "Members",
       "Pockets",
       "You",
     ]);
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
+      "Pending invitations",
       "Profile",
       "Email",
       "Password",
@@ -40,6 +42,7 @@ describe("the Settings screen", () => {
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Pengaturan");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Rumah tangga",
+      "Anggota",
       "Kantong",
       "Anda",
     ]);

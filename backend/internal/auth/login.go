@@ -173,7 +173,8 @@ func (h *Handlers) resolve(ctx context.Context, email string) (db.User, string, 
 
 	cred, err := h.q.GetCredentialByUserID(ctx, user.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// A dormant User — invited, never set a password. Same cost, same answer.
+		// A dormant User — one with no credential row (a Google-only identity,
+		// later; a join always sets a password). Same cost, same answer.
 		return db.User{}, dummyHash, nil
 	}
 	if err != nil {

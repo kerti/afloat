@@ -114,6 +114,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/local/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join a Household by an Invitation, in one step.
+         * @description Consumes the Invitation, creates the User and its credential in one
+         *     transaction, and signs the person in: `204` with the session cookie.
+         *     The account is created **outside the onboarding gate**: no handshake is
+         *     opened, no onboarding cookie is set, and no Household or Pocket is
+         *     created. The Household and the email come **only from the Invitation**,
+         *     never from the request, so the body carries no address and no
+         *     `household_id` (either is an undeclared property). The server mints
+         *     the User's id, a UUIDv7 (BOOTSTRAP.md §4). Single use: a second join on
+         *     one token is `409 INVITATION_NO_LONGER_VALID`.
+         *
+         *     The checks run in this order, each reached only if every earlier one
+         *     passed (BOOTSTRAP.md §5.1.2):
+         *
+         *     1. The body's shape (`INVALID_JSON_BODY`, `VALIDATION`): an absent
+         *        `user_display_name` is `VALIDATION` (`required`) and one over 255
+         *        code points is `max`, both judged here, before any rule below.
+         *     2. A cheap check of the token: an Invitation that is unknown, expired,
+         *        used or revoked is `409 INVITATION_NO_LONGER_VALID`, byte for byte,
+         *        with nothing hashed and nothing recorded.
+         *     3. The password policy (`400 WEAK_PASSWORD`, before any hashing).
+         *     4. The name: `VALIDATION` on `user_display_name`, `required` for a
+         *        blank, whitespace-only or invisible one, `pattern` for a U+0000. The
+         *        same rule registration and `PATCH /me` apply, with no default and no
+         *        fallback to the address. It is stored trimmed.
+         *     5. The throttle, on registration's own per-IP key: `429`. Read before
+         *        the next step, so a throttled address learns nothing.
+         *     6. Whether a live User already holds the Invitation's address:
+         *        `409 EMAIL_TAKEN`, not hashed.
+         *     7. The hash, under the Argon2 concurrency cap shared with login and
+         *        registration, and the attempt recorded against the same per-IP key.
+         *     8. One transaction consumes the Invitation (a concurrent join, a revoke
+         *        or the clock having won it is `409 INVITATION_NO_LONGER_VALID`) and
+         *        creates the User and the credential. An address taken in the
+         *        meantime is `409 EMAIL_TAKEN`, and the Invitation stays pending.
+         *     9. After the commit, the session is issued. A failure to issue it is a
+         *        `500` with the account created: the person signs in with the
+         *        password they chose.
+         *
+         *     With the local provider off, this route answers exactly as a path that
+         *     was never registered.
+         */
+        post: operations["localJoin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/local/change-password": {
         parameters: {
             query?: never;
@@ -387,6 +446,40 @@ export interface paths {
          *     may each leave a live Invitation, and neither fails.
          */
         post: operations["createInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/invitations/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read what an Invitation is for, without consuming it.
+         * @description What the invitee's page shows before they set a password: the
+         *     Household's name, the name of the User who invited them and the address
+         *     the account will be created under. It consumes nothing: asking twice
+         *     leaves the Invitation as it was. Public, because the person has no
+         *     session yet, and provider-neutral (a person arriving by another
+         *     provider needs it too), so it is **not** behind the disabled-local
+         *     gate.
+         *
+         *     A `POST` so the token rides a body and never a URL the request logger
+         *     would record. An unknown, expired, used or revoked token is one
+         *     `409 INVITATION_NO_LONGER_VALID`, byte for byte: nothing says which.
+         *     Nothing is hashed with Argon2 and there is no limiter: the token is 256
+         *     random bits. The Household's name, the inviter's name and the address
+         *     reach the holder of the token only. If the inviter has since been
+         *     removed, their name is still read.
+         */
+        post: operations["lookupInvitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1327,8 +1420,9 @@ export interface paths {
         };
         /**
          * What the gate offers the holder of a handshake.
-         * @description Authenticated by the handshake cookie alone. Today the gate offers
-         *     founding a Household; invitations arrive later as an additive field.
+         * @description Authenticated by the handshake cookie alone. The gate offers founding a
+         *     Household and nothing else: a person who holds an Invitation never
+         *     reaches it (`POST /auth/local/join`).
          */
         get: operations["getOnboardingOptions"];
         put?: never;
@@ -1361,7 +1455,8 @@ export interface paths {
          *     having been taken since registration answers `409 EMAIL_TAKEN` and
          *     creates nothing. The server mints the Household's, the User's and the
          *     Pocket's ids, UUIDv7 (BOOTSTRAP.md §4): founding is an online flow, not
-         *     an offline-capable write.
+         *     an offline-capable write, and so is joining (`POST /auth/local/join`),
+         *     which mints the User's id the same way.
          */
         post: operations["commitOnboardingChoice"];
         delete?: never;
@@ -1418,6 +1513,42 @@ export interface components {
              */
             locale?: string;
         };
+        LocalJoinRequest: {
+            /** @description The Invitation's token, from the link's fragment. Never logged. */
+            token: string;
+            /**
+             * @description The person's own name; it becomes the User's `user_display_name`.
+             *     Required: there is no default and no fallback to the address. The
+             *     server stores it trimmed; blank after the trim, or nothing but
+             *     invisible characters, is `VALIDATION` (`required`), and a U+0000 is
+             *     `pattern`.
+             */
+            user_display_name: string;
+            /** Format: password */
+            password: string;
+            /**
+             * @description `en-GB` or `id-ID`. Deliberately not an enum: anything else falls
+             *     back to `en-GB` rather than failing the join.
+             */
+            locale?: string;
+        };
+        InvitationLookupRequest: {
+            /** @description The Invitation's token, from the link's fragment. Never logged. */
+            token: string;
+        };
+        /** @description What a live Invitation is for, for the person who holds its token. */
+        InvitationPreview: {
+            /** @description The Household the person would join. */
+            household_display_name: string;
+            /** @description The name of the User who created the Invitation. */
+            inviter_user_display_name: string;
+            /**
+             * Format: email
+             * @description The address the account will be created under, trimmed and
+             *     lower-cased. The join takes no address of its own.
+             */
+            invited_email: string;
+        };
         OnboardingOptions: {
             /** Format: email */
             email: string;
@@ -1429,8 +1560,9 @@ export interface components {
             founding_open: boolean;
         };
         /**
-         * @description A found choice, the only one today. A later slice adds a join choice to
-         *     this same body, additively.
+         * @description A found choice, the only one there is. A person who holds an Invitation
+         *     joins by `POST /auth/local/join` and never reaches the gate, so this
+         *     body gains no join choice.
          */
         OnboardingChoiceRequest: {
             /**
@@ -2427,9 +2559,10 @@ export interface components {
          *     `description`, and a list's cursor and page size `after` and `limit`; a
          *     Category's bucket is `bucket` and what it is planned at is `allocation`;
          *     a Budget's Monthly Budget is `monthly_budget`; an Invitation's address is
-         *     `invited_email`. `WEAK_PASSWORD` carries
-         *     `{reason}`, `min` or `breached`, at registration and at a password
-         *     change. `INVALID_CURRENT_PASSWORD` is the password change's and the
+         *     `invited_email`; the token an Invitation is looked up or
+         *     joined by is `token`. `WEAK_PASSWORD` carries
+         *     `{reason}`, `min` or `breached`, at registration, at a join and at a
+         *     password change. `INVALID_CURRENT_PASSWORD` is the password change's and the
          *     email change's own: the current password sent with the request is not
          *     the User's. It carries no `args`. `ID_TAKEN` is a create whose
          *     client-supplied id is held by something other than a live row of the
@@ -2451,16 +2584,21 @@ export interface components {
          *     `reporting_currency` to another one once it holds any Expense, live or
          *     deleted; no `args`, nothing is changed. `LAST_POCKET` is a delete, or a
          *     deactivation, of the Household's last active Pocket (a Household always
-         *     keeps one); it carries no `args`, and nothing is changed. A path that matches no route at all is not this: it
-         *     answers a bare `404`.
+         *     keeps one); it carries no `args`, and nothing is changed.
+         *     `INVITATION_NO_LONGER_VALID` is a lookup or a join whose token matches
+         *     no live Invitation: unknown, expired, used and revoked all answer it,
+         *     byte for byte, with no `args`, and so does a join whose Invitation was
+         *     consumed or revoked while it ran. A path that matches no route at all is
+         *     not this: it answers a bare `404`.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "NOT_FOUND" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "INTERNAL";
     };
     responses: {
         /**
-         * @description Malformed body, a field that failed validation, or (registration and a
-         *     password change only) a password the policy refuses: `WEAK_PASSWORD`.
+         * @description Malformed body, a field that failed validation, or (registration, a join
+         *     and a password change only) a password the policy refuses:
+         *     `WEAK_PASSWORD`.
          */
         BadRequest: {
             headers: {
@@ -2525,7 +2663,10 @@ export interface components {
         };
         /**
          * @description `EMAIL_TAKEN`: a live User already holds the address, at registration, at
-         *     the commit, at an email change or at creating an Invitation. `ID_TAKEN`:
+         *     the commit, at a join, at an email change or at creating an Invitation.
+         *     `INVITATION_NO_LONGER_VALID`: the token of a lookup or a join matches no
+         *     live Invitation, or the Invitation was consumed or revoked while the
+         *     join ran. `ID_TAKEN`:
          *     a create's client-supplied id is held by another Household's row, or by
          *     the caller's own deleted one. `NAME_TAKEN`: another row of the
          *     Household that is not deleted already holds the name,
@@ -2546,7 +2687,8 @@ export interface components {
             };
         };
         /**
-         * @description Login backoff (per-IP and per-email), registration's per-IP backoff, or
+         * @description Login backoff (per-IP and per-email), registration's per-IP backoff (a
+         *     join shares it, because it reaches the same hash), or
          *     the current-password backoff of a password or email change (per User,
          *     shared by both). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
          *     footgun.
@@ -2699,6 +2841,37 @@ export interface operations {
             204: {
                 headers: {
                     /** @description The onboarding handshake cookie. */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    localJoin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalJoinRequest"];
+            };
+        };
+        responses: {
+            /**
+             * @description The account exists and the Invitation is consumed. The session
+             *     cookie is set; no onboarding cookie is.
+             */
+            204: {
+                headers: {
+                    /** @description The session cookie (attributes per BOOTSTRAP.md §5). */
                     "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
@@ -2938,6 +3111,33 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    lookupInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description The Invitation is live. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationPreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
         };

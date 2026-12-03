@@ -447,8 +447,8 @@
       - sql: SELECT char_length(pocket_display_name)::int AS code_points FROM pockets
         rows: [{code_points: 60}]
 
-# `found` is a boolean and the body declares nothing else: a later join choice
-# adds properties to the contract, not a different shape.
+# `found` is a boolean and the body declares nothing else: there is no join
+# choice, because an invited person never reaches the gate (POST /auth/local/join).
 - name: onboarding choice with a non-boolean found is INVALID_JSON_BODY
   issue: "108"
   given:
@@ -466,7 +466,7 @@
     cookies: {}
     rows: *handshake-kept
 
-- name: onboarding choice naming a join is INVALID_JSON_BODY, invitations being a later slice
+- name: onboarding choice naming a join is INVALID_JSON_BODY, an invited person never reaching the gate
   issue: "108"
   given:
     - request: *register-dewi

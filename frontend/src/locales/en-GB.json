@@ -151,6 +151,7 @@
     "CATEGORY_IN_USE": "This Category is part of your records, so it can't be deleted. Deactivate it instead.",
     "POCKET_IN_USE": "This Pocket is part of your records, so it can't be deleted. Deactivate it instead.",
     "CURRENCY_LOCKED": "Your currency can't change once you've recorded an Expense.",
+    "INVITATION_NO_LONGER_VALID": "This invitation is no longer valid. Ask the person who invited you for a new one.",
     "LAST_POCKET": "Your Household needs at least one active Pocket, so this one can't be deleted or deactivated.",
     "NETWORK": "Can't reach Afloat. Check your connection and try again.",
     "UNKNOWN": "Something went wrong. Try again in a moment.",

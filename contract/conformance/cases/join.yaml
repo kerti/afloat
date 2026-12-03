@@ -1,0 +1,610 @@
+# POST /invitations/lookup and POST /auth/local/join (#203, slice 04 of #199): the
+# invitee's side. The lookup reads a live Invitation and consumes nothing; the
+# join consumes it, creates the User and its credential in one transaction and
+# signs the person in, with no handshake, no gate, no Household and no Pocket
+# (BOOTSTRAP.md §5.1.2). A dead token (unknown, expired, used, revoked) is one
+# 409 INVITATION_NO_LONGER_VALID, byte for byte.
+#
+# fixtures/seed.sql holds Household 1 with alice (live, can sign in), bob (live)
+# and carol (soft-deleted). The seed step below adds, by the last digit of the id
+# 0192f0a0-0000-7000-8003-00000000000N, with the token of 43 repeated letters:
+#   1  newbie@example.com    live, unjoined         token a x43
+#   2  expired@example.com   expired, unjoined      token b x43
+#   3  accepted@example.com  joined                 token c x43
+#   4  bob@example.com       live, unjoined, but bob is a live User (EMAIL_TAKEN)  token d x43
+#   5  revoked@example.com   deleted straight after the insert (a revoke)           token r x43
+# A token nobody minted is z x43. Tokens are hashed in SQL the way the server
+# hashes them: SHA-256, hex. The ip key is the harness's own loopback address;
+# the row queries fold it to `register-ip:*`, as register.yaml does.
+
+- name: lookup - a live token answers the three fields and nothing else
+  issue: "203"
+  given:
+    - &seed
+      sql: |
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at, accepted_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', encode(sha256('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00Z', '2000-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', encode(sha256('ccccccccccccccccccccccccccccccccccccccccccc'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00Z', '2999-01-01T00:00:00Z', '2026-01-04T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', encode(sha256('ddddddddddddddddddddddddddddddddddddddddddd'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000005', '0192f0a0-0000-7000-8000-000000000001', 'revoked@example.com', encode(sha256('rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-06T00:00:00Z', '2999-01-01T00:00:00Z', NULL);
+        DELETE FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000005'
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  expect:
+    status: 200
+    headers:
+      Content-Type: application/json
+      Cache-Control: no-cache, no-store, max-age=0, must-revalidate
+    body_json:
+      household_display_name: Conformance Household
+      inviter_user_display_name: Alice
+      invited_email: newbie@example.com
+    cookies: {}
+    rows:
+      - sql: SELECT (accepted_at IS NULL) AS pending FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        rows: [{pending: true}]
+      - sql: SELECT (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT count(*) FROM sessions)::int AS sessions
+        rows: [{attempts: 0, sessions: 0}]
+
+- name: lookup - asking twice answers the same and leaves the row as it was
+  issue: "203"
+  given:
+    - *seed
+    - request: &lookup-live
+        method: POST
+        path: /invitations/lookup
+        headers:
+          Content-Type: application/json
+        body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+      status: 200
+  request: *lookup-live
+  expect:
+    status: 200
+    body_json:
+      household_display_name: Conformance Household
+      inviter_user_display_name: Alice
+      invited_email: newbie@example.com
+    cookies: {}
+    rows:
+      - sql: SELECT (accepted_at IS NULL) AS pending, expires_at = '2999-01-01T00:00:00Z' AS untouched FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        rows: [{pending: true, untouched: true}]
+
+- name: lookup - an unknown token is 409 INVITATION_NO_LONGER_VALID
+  issue: "203"
+  given:
+    - *seed
+  request: &lookup-unknown
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    cookies: {}
+
+# The four dead cases answer the unknown token's bytes: status, headers and body.
+- name: lookup - an expired token answers exactly like an unknown one
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    same_as: *lookup-unknown
+    cookies: {}
+
+- name: lookup - a used token answers exactly like an unknown one
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"ccccccccccccccccccccccccccccccccccccccccccc"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    same_as: *lookup-unknown
+    cookies: {}
+
+- name: lookup - a revoked token answers exactly like an unknown one
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    same_as: *lookup-unknown
+    cookies: {}
+
+# No `pattern` on the token: a link a chat app mangled reads as no longer valid.
+- name: lookup - a mangled token is 409, not VALIDATION
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"not a token!"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    same_as: *lookup-unknown
+    cookies: {}
+
+- name: lookup - a missing token is VALIDATION required
+  issue: "203"
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: token, rule: required}}
+    cookies: {}
+
+- name: lookup - a token over 512 characters is VALIDATION max
+  issue: "203"
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: token, rule: max}}
+    cookies: {}
+
+- name: lookup - a property the contract does not declare is INVALID_JSON_BODY
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","household_id":"0192f0a0-0000-7000-8000-000000000001"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: lookup - a cross-site request is blocked
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+- name: join - a live token creates the User, the credential and a session, and nothing else
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+      User-Agent: conformance/1.0
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"  Dewi Putri ","password":"kucing oranye di atap","locale":"id-ID"}'
+  expect:
+    status: 204
+    body_empty: true
+    cookies:
+      afloat_session: &session-cookie
+        value_pattern: '[A-Za-z0-9_-]{43}'
+        path: /
+        max_age: 2592000
+        http_only: true
+        secure: false   # COOKIE_SECURE=false in the harness, which speaks plain HTTP
+        same_site: Lax
+        expires: max-age
+    rows:
+      # The Household and the address are the Invitation's; the name is stored trimmed.
+      - sql: |
+          SELECT email, user_display_name, locale, household_id::text AS household_id,
+                 (id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS uuid_v7
+          FROM users WHERE email = 'newbie@example.com'
+        rows:
+          - {email: newbie@example.com, user_display_name: Dewi Putri, locale: id-ID, household_id: 0192f0a0-0000-7000-8000-000000000001, uuid_v7: true}
+      - sql: |
+          SELECT left(c.password_hash, 31) AS hash_prefix
+          FROM credentials c JOIN users u ON u.id = c.user_id WHERE u.email = 'newbie@example.com'
+        rows: [{hash_prefix: "$argon2id$v=19$m=19456,t=2,p=1$"}]
+      - sql: SELECT (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        rows: [{accepted: true}]
+      # One session, for the new User. No handshake, no Household, no Pocket.
+      - sql: |
+          SELECT (SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'newbie@example.com')::int AS sessions,
+                 (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM pockets)::int AS pockets,
+                 (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM users)::int AS users
+        rows: [{sessions: 1, households: 1, pockets: 0, handshakes: 0, users: 4}]
+      - sql: |
+          SELECT regexp_replace(key, '^register-ip:.*', 'register-ip:*') AS key, failure_count
+          FROM login_attempts
+        rows: [{key: "register-ip:*", failure_count: 1}]
+
+- name: join - the session it issues works, and so does signing in with the password just chosen
+  issue: "203"
+  given:
+    - *seed
+    - request: &join-live
+        method: POST
+        path: /auth/local/join
+        headers:
+          Content-Type: application/json
+        body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+      status: 204
+  request:
+    method: GET
+    path: /me
+  expect:
+    status: 200
+    body_json_at:
+      email: newbie@example.com
+      user_display_name: Dewi Putri
+      locale: en-GB
+      household.household_display_name: Conformance Household
+    cookies: {}
+
+- name: join - the account signs in through login afterwards
+  issue: "203"
+  given:
+    - *seed
+    - request: *join-live
+      status: 204
+  request:
+    method: POST
+    path: /auth/local/login
+    headers:
+      Content-Type: application/json
+    body: '{"email":"newbie@example.com","password":"kucing oranye di atap"}'
+  expect:
+    status: 204
+    body_empty: true
+    cookies:
+      afloat_session: *session-cookie
+
+- name: join - a second join on one token is 409 INVITATION_NO_LONGER_VALID
+  issue: "203"
+  given:
+    - *seed
+    - request: *join-live
+      status: 204
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Someone Else","password":"another long password here"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM users WHERE email = 'newbie@example.com')::int AS users, (SELECT count(*) FROM credentials)::int AS credentials
+        rows: [{users: 1, credentials: 3}]
+
+- name: join - a dead token is 409 with nothing hashed and nothing recorded
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz","user_display_name":"Dewi","password":"kucing oranye di atap"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    cookies: {}
+    rows: &nothing-written
+      - sql: |
+          SELECT (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT count(*) FROM users)::int AS users,
+                 (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM invitations WHERE accepted_at IS NULL)::int AS pending
+        rows: [{attempts: 0, users: 3, sessions: 0, pending: 3}]
+
+# The token is judged before the name: a dead token with a blank name is the 409.
+- name: join - a dead token with a blank name is the 409, not VALIDATION
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","user_display_name":"   ","password":"short"}'
+  expect:
+    status: 409
+    body_json: {code: INVITATION_NO_LONGER_VALID}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - an address a live User holds is 409 EMAIL_TAKEN and the Invitation stays pending
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"ddddddddddddddddddddddddddddddddddddddddddd","user_display_name":"Bobby","password":"kucing oranye di atap"}'
+  expect:
+    status: 409
+    body_json: {code: EMAIL_TAKEN}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a weak password is WEAK_PASSWORD min and the Invitation stays pending
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi","password":"short"}'
+  expect:
+    status: 400
+    body_json: {code: WEAK_PASSWORD, args: {reason: min}}
+    cookies: {}
+    rows: *nothing-written
+
+# Weak password and blank name together: the policy is checked first.
+- name: join - a weak password is reported ahead of a blank name
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"   ","password":"short"}'
+  expect:
+    status: 400
+    body_json: {code: WEAK_PASSWORD, args: {reason: min}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a missing user_display_name is VALIDATION required, from the contract
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: user_display_name, rule: required}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a blank user_display_name is VALIDATION required, from the handler
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"   ","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: user_display_name, rule: required}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a user_display_name of invisible characters only is VALIDATION required
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"\u200b\u200b","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: user_display_name, rule: required}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a user_display_name with a U+0000 is VALIDATION pattern
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi\u0000Putri","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: user_display_name, rule: pattern}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a user_display_name of 256 code points is VALIDATION max
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: user_display_name, rule: max}}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a missing token is VALIDATION required
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"user_display_name":"Dewi","password":"kucing oranye di atap"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: token, rule: required}}
+    cookies: {}
+    rows: *nothing-written
+
+# The Household and the address come only from the Invitation, so a body that
+# names either is a body the contract does not declare.
+- name: join - a body naming a household_id is INVALID_JSON_BODY
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi","password":"kucing oranye di atap","household_id":"0192f0a0-0000-7000-8000-000000000001"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a body naming an email is INVALID_JSON_BODY
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi","password":"kucing oranye di atap","email":"someone.else@example.com"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - a cross-site request is blocked before it hashes
+  issue: "203"
+  given:
+    - *seed
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi","password":"kucing oranye di atap"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+    rows: *nothing-written
+
+- name: join - GET is method not allowed
+  issue: "203"
+  request:
+    method: GET
+    path: /auth/local/join
+  expect:
+    status: 405
+
+# FOUNDING_DISABLED refuses registration and founding, never joining (BOOTSTRAP.md
+# §5.1.2, §12): with it set, an Invitation is the only way to a new account.
+- name: founding disabled - a seeded Invitation still looks up
+  issue: "203"
+  profile: founding-disabled
+  given:
+    - sql: |
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  expect:
+    status: 200
+    body_json:
+      household_display_name: Conformance Household
+      inviter_user_display_name: Alice
+      invited_email: newbie@example.com
+    cookies: {}
+
+- name: founding disabled - a seeded Invitation still joins
+  issue: "203"
+  profile: founding-disabled
+  given:
+    - sql: |
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+  expect:
+    status: 204
+    body_empty: true
+    cookies:
+      afloat_session: *session-cookie
+    rows:
+      - sql: SELECT email, user_display_name, household_id::text AS household_id FROM users WHERE email = 'newbie@example.com'
+        rows: [{email: newbie@example.com, user_display_name: Dewi Putri, household_id: 0192f0a0-0000-7000-8000-000000000001}]
+      - sql: SELECT (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        rows: [{accepted: true}]

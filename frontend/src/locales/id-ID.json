@@ -149,6 +149,7 @@
     "CATEGORY_IN_USE": "Kategori ini bagian dari catatan Anda, jadi tidak dapat dihapus. Nonaktifkan saja.",
     "POCKET_IN_USE": "Kantong ini bagian dari catatan Anda, jadi tidak dapat dihapus. Nonaktifkan saja.",
     "CURRENCY_LOCKED": "Mata uang tidak dapat diubah setelah Anda mencatat pengeluaran.",
+    "INVITATION_NO_LONGER_VALID": "Undangan ini sudah tidak berlaku. Minta orang yang mengundang Anda untuk mengirim undangan baru.",
     "LAST_POCKET": "Rumah tangga Anda perlu setidaknya satu kantong yang aktif, jadi kantong ini tidak dapat dihapus atau dinonaktifkan.",
     "NETWORK": "Tidak dapat menghubungi Afloat. Periksa koneksi Anda lalu coba lagi.",
     "UNKNOWN": "Terjadi kesalahan. Coba beberapa saat lagi.",

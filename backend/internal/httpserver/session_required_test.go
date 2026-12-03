@@ -432,9 +432,11 @@ func TestTheUnprotectedOperationsArePinned(t *testing.T) {
 		"getAuthMethods",
 		"getHealth",
 		"getOnboardingOptions",
+		"localJoin",
 		"localLogin",
 		"localRegister",
 		"logout",
+		"lookupInvitation",
 	}
 
 	var got []string

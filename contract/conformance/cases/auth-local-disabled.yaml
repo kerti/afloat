@@ -405,3 +405,119 @@
       method: BREW
       path: /no-such-route
     rows: *nothing-opened
+
+# The join is the local provider's fourth credential route (#203), behind the same
+# gate: it creates a local credential, so with local off it answers exactly like an
+# unregistered path, on every method and every spelling, before any hash. A seeded
+# live Invitation is there to be consumed if the gate leaked: nothing is written,
+# the Invitation stays pending and no attempt is recorded. The lookup is NOT gated
+# (it needs no local credential, and an invitee arriving by another provider needs it).
+- name: local join disabled - POST is an unregistered-path 404
+  issue: "203"
+  profile: local-disabled
+  given:
+    - &join-seed
+      sql: |
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+  request:
+    method: POST
+    path: /auth/local/join
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+  expect:
+    status: 404
+    same_as:
+      method: POST
+      path: /no-such-route
+      headers:
+        Content-Type: application/json
+      body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+    cookies: {}
+    rows: &nothing-joined
+      - sql: |
+          SELECT (SELECT count(*) FROM users)::int AS users, (SELECT count(*) FROM sessions)::int AS sessions,
+                 (SELECT count(*) FROM login_attempts)::int AS attempts,
+                 (SELECT count(*) FROM invitations WHERE accepted_at IS NULL)::int AS pending
+        rows: [{users: 3, sessions: 0, attempts: 0, pending: 1}]
+
+- name: local join disabled - GET is an unregistered-path 404, not a 405
+  issue: "203"
+  profile: local-disabled
+  request:
+    method: GET
+    path: /auth/local/join
+  expect:
+    status: 404
+    same_as:
+      method: GET
+      path: /no-such-route
+
+- name: local join disabled - an encoded spelling of the path is gated too
+  issue: "203"
+  profile: local-disabled
+  given:
+    - *join-seed
+  request:
+    method: POST
+    path: /auth/local/j%6Fin
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+  expect:
+    status: 404
+    same_as:
+      method: POST
+      path: /no-such-route
+      headers:
+        Content-Type: application/json
+      body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_display_name":"Dewi Putri","password":"kucing oranye di atap"}'
+    rows: *nothing-joined
+
+- name: local join disabled - HEAD is an unregistered-path 404
+  issue: "203"
+  profile: local-disabled
+  request:
+    method: HEAD
+    path: /auth/local/join
+  expect:
+    status: 404
+    same_as:
+      method: HEAD
+      path: /no-such-route
+
+- name: local join disabled - an unknown method answers like an unregistered path
+  issue: "203"
+  profile: local-disabled
+  given:
+    - *join-seed
+  request:
+    method: BREW
+    path: /auth/local/join
+  expect:
+    status: 405
+    same_as:
+      method: BREW
+      path: /no-such-route
+    rows: *nothing-joined
+
+- name: local join disabled - the invitation lookup is not gated and answers normally
+  issue: "203"
+  profile: local-disabled
+  given:
+    - *join-seed
+  request:
+    method: POST
+    path: /invitations/lookup
+    headers:
+      Content-Type: application/json
+    body: '{"token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  expect:
+    status: 200
+    body_json:
+      household_display_name: Conformance Household
+      inviter_user_display_name: Alice
+      invited_email: newbie@example.com
+    cookies: {}
+    rows: *nothing-joined

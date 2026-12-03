@@ -73,6 +73,7 @@ func TestEveryDisabledLocalRouteIsIndistinguishableFromAnUnregisteredPath(t *tes
 	paths := []string{
 		localLoginPath,
 		localRegisterPath,
+		localJoinPath,
 		localChangePasswordPath,
 		localChangeEmailPath,
 		// An encoded spelling is the same route once decoded (#56), so the gate
@@ -81,6 +82,7 @@ func TestEveryDisabledLocalRouteIsIndistinguishableFromAnUnregisteredPath(t *tes
 		"/api/auth/local/r%65gister",
 		"/api/auth/local/change-%70assword",
 		"/api/auth/local/ch%61nge-email",
+		"/api/auth/local/j%6Fin",
 	}
 	methods := []string{
 		http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,

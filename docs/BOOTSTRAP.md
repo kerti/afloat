@@ -966,12 +966,15 @@ routes, because it creates a local credential. The body is the token, the person
 field and rule, no default and no local-part fallback), a password and an optional locale. The checks run in
 this order, each reached only if every earlier one passed:
 
-1. The contract's body shape (`INVALID_JSON_BODY`, `VALIDATION`).
+1. The contract's body shape (`INVALID_JSON_BODY`, `VALIDATION`): an absent `user_display_name` is
+   `{user_display_name, required}` and one over 255 code points is `max`, both judged before any rule below.
 2. A **cheap token check**: the SHA-256 of the token and one indexed read of a live Invitation. None is
    `409 INVITATION_NO_LONGER_VALID`, with nothing hashed and nothing recorded. The read is advisory; step 8
    decides.
 3. The password policy (`400 WEAK_PASSWORD`, §5.1.1), before any hashing.
-4. The name rule.
+4. The name rule, `auth.CheckUserDisplayName` on the typed name: `required` for a blank, whitespace-only
+   or invisible one, `pattern` for a U+0000. It is cheap, so it runs before the throttle and Argon2,
+   after the password policy (registration's relative order), and the name is stored trimmed.
 5. The throttle, read on registration's own key (`register-ip:<addr>`, §5.1.1): `429`. It is read **before**
    the `EMAIL_TAKEN` lookup, so a throttled address learns nothing.
 6. The `EMAIL_TAKEN` lookup on the Invitation's address, not hashed.

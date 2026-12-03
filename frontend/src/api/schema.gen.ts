@@ -85,16 +85,38 @@ export interface paths {
         put?: never;
         /**
          * Register a credential and open an onboarding handshake.
-         * @description Creates no User, no Household and no session. It validates, hashes the
-         *     password and stores the credential in a short-lived onboarding
-         *     handshake; the account is born only when the person commits at the
-         *     gate (`POST /onboarding/choice`). On success the response carries the
-         *     handshake cookie (host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per
-         *     deployment) and the client navigates to the gate.
+         * @description Registration exists to found a Household: it is the first step of
+         *     founding, and a person invited into an existing Household joins by
+         *     `POST /auth/local/join` instead. Creates no User, no Household and no
+         *     session. It validates, hashes the password and stores the credential in
+         *     a short-lived onboarding handshake; the account is born only when the
+         *     person commits at the gate (`POST /onboarding/choice`). On success the
+         *     response carries the handshake cookie (host-only, `HttpOnly`,
+         *     `SameSite=Lax`, `Secure` per deployment) and the client navigates to the
+         *     gate.
          *
-         *     Validation runs in this order: the email's shape, then the password
-         *     policy (before any hashing), then whether a live User already holds the
-         *     address. A `400` with `WEAK_PASSWORD` carries `args.reason`, `min` (under
+         *     The checks run in this order, each reached only if every earlier one
+         *     passed (BOOTSTRAP.md §5.1.1). Before them all, the cross-site guard
+         *     (`403 CROSS_SITE_REQUEST_BLOCKED`) runs, and with the local provider off
+         *     the route is a `404` as described below.
+         *
+         *     1. The body's shape (`INVALID_JSON_BODY`, `VALIDATION`), judged by the
+         *        contract's own validation before the handler runs.
+         *     2. `403 FOUNDING_DISABLED` when the operator set `FOUNDING_DISABLED`:
+         *        the instance is closed to new Households, so nothing below is
+         *        reached. It costs nothing and records nothing: no hash, no backoff
+         *        attempt, no handshake, no cookie. A weak password is therefore
+         *        `403`, not `400`, on a closed instance.
+         *     3. The password policy (`400 WEAK_PASSWORD`, before any hashing), then
+         *        the name rule (`VALIDATION`).
+         *     4. The throttle, read before the next step so a throttled address
+         *        learns nothing from it: `429`.
+         *     5. Whether a live User already holds the address: `409 EMAIL_TAKEN`,
+         *        not hashed.
+         *     6. The hash, under the Argon2 concurrency cap, with the throttle read
+         *        again under the permit.
+         *
+         *     A `400` with `WEAK_PASSWORD` carries `args.reason`, `min` (under
          *     10 code points) or `breached` (in the embedded common-password list,
          *     compared case-insensitively). A `409 EMAIL_TAKEN` names a held address:
          *     registration enumerates by design, where login never does.
@@ -1451,9 +1473,11 @@ export interface paths {
          *     (PRD S10), so founding is what gives it its first one: active, named
          *     by `pocket_display_name`.
          *
-         *     Founding disabled (`FOUNDING_DISABLED`) answers `403`; the address
-         *     having been taken since registration answers `409 EMAIL_TAKEN` and
-         *     creates nothing. The server mints the Household's, the User's and the
+         *     Founding disabled (`FOUNDING_DISABLED`) answers `403`. Registration is
+         *     refused with the same code before it opens a handshake, so this is
+         *     defence in depth, reached only by a handshake opened before the flag
+         *     was set. The address having been taken since registration answers
+         *     `409 EMAIL_TAKEN` and creates nothing. The server mints the Household's, the User's and the
          *     Pocket's ids, UUIDv7 (BOOTSTRAP.md §4): founding is an online flow, not
          *     an offline-capable write, and so is joining (`POST /auth/local/join`),
          *     which mints the User's id the same way.
@@ -1484,9 +1508,12 @@ export interface components {
             /** @description Always false in MVP; planned, not built (PRD §4.1). */
             google: boolean;
             /**
-             * @description True unless the operator set `FOUNDING_DISABLED`. Display only: the
-             *     sign-in screen offers "Create account" from it, and the commit at
-             *     the gate is what enforces it.
+             * @description True unless the operator set `FOUNDING_DISABLED`. The sign-in
+             *     screen offers "Create account" from it. The server enforces it
+             *     itself: with it false, `POST /auth/local/register` answers
+             *     `403 FOUNDING_DISABLED` before doing any work, and the commit at
+             *     the gate answers the same for a handshake opened before the flag
+             *     was set. Joining by an Invitation is unaffected.
              */
             founding_open: boolean;
         };
@@ -1554,8 +1581,10 @@ export interface components {
             email: string;
             user_display_name: string;
             /**
-             * @description False when the operator set `FOUNDING_DISABLED`; the gate then has
-             *     nothing to offer a stranger.
+             * @description False when the operator set `FOUNDING_DISABLED`. Registration is
+             *     then refused at the door, so the gate is reached only by a
+             *     handshake opened before the flag was set, and it has nothing to
+             *     offer: the commit answers `403 FOUNDING_DISABLED`.
              */
             founding_open: boolean;
         };
@@ -2633,7 +2662,10 @@ export interface components {
         };
         /**
          * @description `FOUNDING_DISABLED`: the operator has closed this instance to new
-         *     Households. `INVALID_CURRENT_PASSWORD`: the current password sent with
+         *     Households, so registration (`POST /auth/local/register`) is refused,
+         *     and so is the commit at the onboarding gate for a handshake opened
+         *     before the flag was set. Joining by an Invitation is never refused.
+         *     `INVALID_CURRENT_PASSWORD`: the current password sent with
          *     a password or email change is not the User's.
          */
         Forbidden: {
@@ -2847,6 +2879,7 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];

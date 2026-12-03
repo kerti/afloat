@@ -30,13 +30,24 @@ const localeFallback = "en-GB"
 // when the person commits at the gate (CommitOnboardingChoice), so a
 // registration nobody finishes leaves nothing behind but a row that expires.
 //
-// Order, and why: the password policy runs before any hashing, so a weak
-// password costs nothing; the backoff is read before the email lookup, so a
-// throttled address is answered without a query it could use to enumerate; and
+// Order, and why: FOUNDING_DISABLED is judged first, before anything reads or
+// writes, because registration exists only to found a Household and a closed
+// instance has nothing a stranger can usefully do after it: a refusal at the
+// door costs no hash, records no backoff and parks no handshake. (The
+// contract's body-shape checks run earlier still, in the validator.) Then the
+// password policy runs before any hashing, so a weak password costs nothing;
+// the backoff is read before the email lookup, so a throttled address is
+// answered without a query it could use to enumerate; and
 // the hash runs under an Argon2 permit with the backoff attempt recorded before
 // that permit passes on, exactly as a failed login's is (login.go), because
 // registration hashes on unauthenticated input and is the same exposure.
 func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterRequestObject) (api.LocalRegisterResponseObject, error) {
+	if h.foundingDisabled {
+		return api.LocalRegister403JSONResponse{
+			ForbiddenJSONResponse: api.ForbiddenJSONResponse{Code: api.FOUNDINGDISABLED},
+		}, nil
+	}
+
 	body := request.Body
 	email := NormalizeEmail(body.Email)
 

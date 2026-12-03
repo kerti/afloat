@@ -504,3 +504,82 @@ func TestRegisterSweepsExpiredHandshakes(t *testing.T) {
 		t.Errorf("handshakes after the sweep = %s, want live@example.com,new@example.com", emails)
 	}
 }
+
+// With FOUNDING_DISABLED set, registration is refused at the door (#204, D7):
+// before the policy, the name rule, the throttle, the EMAIL_TAKEN lookup, the
+// Argon2 permit and any backoff write, so it hashes nothing, records nothing and
+// parks nothing. There is no counter seam on the Argon2 permit, so "no permit
+// taken" is asserted on what taking one would have left: a handshake row and a
+// backoff row, and neither exists. The body's shape is the contract validator's,
+// upstream of the handler (httpserver/join_test.go covers the 400 there).
+func TestRegisterWithFoundingDisabledIs403AndWritesNothing(t *testing.T) {
+	h := newHarness(t, time.Now).withFoundingDisabled()
+	householdID := h.tdb.CreateHousehold(t, "Home")
+	h.tdb.CreateUser(t, householdID, "held@example.com", "Held")
+
+	for _, tc := range []struct {
+		name string
+		r    registration
+	}{
+		{"a valid registration", registration{email: "new@example.com", password: registerPassword}},
+		{"a weak password: the flag is judged first", registration{email: "new@example.com", password: "short"}},
+		{"a breached password", registration{email: "new@example.com", password: "password123"}},
+		{"a blank name that cannot default", registration{email: "new@example.com", password: registerPassword, userDisplayName: ptr("\u200b")}},
+		{"a held address: not EMAIL_TAKEN", registration{email: "held@example.com", password: registerPassword}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Twice from one IP: a refusal arms no window, so the second is not a 429.
+			for range 2 {
+				resp := h.register(ipContext("198.51.100.90"), t, tc.r)
+				got, is := resp.(api.LocalRegister403JSONResponse)
+				if !is {
+					t.Fatalf("response = %T (%+v), want 403", resp, resp)
+				}
+				if got.Code != api.FOUNDINGDISABLED {
+					t.Errorf("code = %v, want FOUNDING_DISABLED", got.Code)
+				}
+				if got.Args != nil {
+					t.Errorf("args = %v, want none", *got.Args)
+				}
+			}
+			for _, table := range []string{"onboarding_handshakes", "login_attempts", "sessions", "credentials"} {
+				if n := h.count(t, table); n != 0 {
+					t.Errorf("%s rows after a refused register = %d, want 0", table, n)
+				}
+			}
+			if n := h.count(t, "users"); n != 1 {
+				t.Errorf("users = %d, want only the seeded one", n)
+			}
+		})
+	}
+}
+
+// The flag is judged before the throttle is read: a request from an address
+// already inside its register backoff window is 403, not 429, and the refusal
+// extends nothing.
+func TestRegisterWithFoundingDisabledIsJudgedBeforeTheThrottle(t *testing.T) {
+	h := newHarness(t, time.Now).withFoundingDisabled()
+	h.armWindow(t, "198.51.100.94")
+
+	resp := h.register(ipContext("198.51.100.94"), t, registration{email: "new@example.com", password: registerPassword})
+	got, is := resp.(api.LocalRegister403JSONResponse)
+	if !is {
+		t.Fatalf("response = %T (%+v), want 403 and not 429", resp, resp)
+	}
+	if got.Code != api.FOUNDINGDISABLED {
+		t.Errorf("code = %v, want FOUNDING_DISABLED", got.Code)
+	}
+	var count int
+	if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT failure_count FROM login_attempts WHERE key = 'register-ip:198.51.100.94'`).Scan(&count); err != nil || count != 1 {
+		t.Errorf("failure_count = %d (err %v), want the seeded 1 untouched", count, err)
+	}
+}
+
+// Flag off, nothing changes: the same registration opens a handshake.
+func TestRegisterWithFoundingOpenStillOpensAHandshake(t *testing.T) {
+	h := newHarness(t, time.Now)
+	h.registerOK(ipContext("198.51.100.92"), t, "new@example.com")
+	if n := h.count(t, "onboarding_handshakes"); n != 1 {
+		t.Errorf("handshakes = %d, want 1", n)
+	}
+}

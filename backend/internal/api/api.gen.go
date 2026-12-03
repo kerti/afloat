@@ -267,9 +267,12 @@ type Appearance string
 
 // AuthMethods defines model for AuthMethods.
 type AuthMethods struct {
-	// FoundingOpen True unless the operator set `FOUNDING_DISABLED`. Display only: the
-	// sign-in screen offers "Create account" from it, and the commit at
-	// the gate is what enforces it.
+	// FoundingOpen True unless the operator set `FOUNDING_DISABLED`. The sign-in
+	// screen offers "Create account" from it. The server enforces it
+	// itself: with it false, `POST /auth/local/register` answers
+	// `403 FOUNDING_DISABLED` before doing any work, and the commit at
+	// the gate answers the same for a handshake opened before the flag
+	// was set. Joining by an Invitation is unaffected.
 	FoundingOpen bool `json:"founding_open"`
 
 	// Google Always false in MVP; planned, not built (PRD §4.1).
@@ -1322,8 +1325,10 @@ type OnboardingChoiceRequest struct {
 type OnboardingOptions struct {
 	Email string `json:"email"`
 
-	// FoundingOpen False when the operator set `FOUNDING_DISABLED`; the gate then has
-	// nothing to offer a stranger.
+	// FoundingOpen False when the operator set `FOUNDING_DISABLED`. Registration is
+	// then refused at the door, so the gate is reached only by a
+	// handshake opened before the flag was set, and it has nothing to
+	// offer: the commit answers `403 FOUNDING_DISABLED`.
 	FoundingOpen    bool   `json:"founding_open"`
 	UserDisplayName string `json:"user_display_name"`
 }
@@ -3713,6 +3718,20 @@ func (response LocalRegister400JSONResponse) VisitLocalRegisterResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LocalRegister403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response LocalRegister403JSONResponse) VisitLocalRegisterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
 	_, err := buf.WriteTo(w)
 	return err
 }

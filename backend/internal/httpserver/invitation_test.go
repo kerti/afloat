@@ -35,6 +35,13 @@ type invitationFixture struct {
 
 func newInvitationFixture(t *testing.T, localEnabled bool) invitationFixture {
 	t.Helper()
+	return newInvitationFixtureWith(t, localEnabled, false)
+}
+
+// newInvitationFixtureWith is newInvitationFixture with FOUNDING_DISABLED as
+// given, on both the system and auth handlers as main wires them.
+func newInvitationFixtureWith(t *testing.T, localEnabled, foundingDisabled bool) invitationFixture {
+	t.Helper()
 	tdb := testutil.NewTestDB(t)
 	householdID := tdb.CreateHousehold(t, "Home")
 	userID := tdb.CreateUser(t, householdID, "a@example.com", "A")
@@ -49,13 +56,14 @@ func newInvitationFixture(t *testing.T, localEnabled bool) invitationFixture {
 	}
 
 	srv := New(Deps{
-		System: system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: localEnabled, GoogleEnabled: !localEnabled}),
+		System: system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: localEnabled, GoogleEnabled: !localEnabled, FoundingDisabled: foundingDisabled}),
 		Auth: auth.New(auth.Deps{
 			Querier:            tdb.Queries,
 			Beginner:           tdb.Pool,
 			SessionTTL:         30 * 24 * time.Hour,
 			SessionMaxLifetime: 90 * 24 * time.Hour,
 			CookieSecure:       true,
+			FoundingDisabled:   foundingDisabled,
 		}),
 		Invitation:     invitation.New(invitation.Deps{Querier: tdb.Queries, Beginner: tdb.Pool}),
 		HandlerTimeout: testHandlerTimeout,

@@ -11,6 +11,7 @@
     "email": "Email",
     "password": "Kata sandi",
     "userDisplayName": "Nama Anda (opsional)",
+    "userDisplayNameRequired": "Nama Anda",
     "pocketDisplayName": "Nama kantong",
     "householdDisplayName": "Nama rumah tangga",
     "monthlyBudget": "Anggaran bulanan",
@@ -31,6 +32,7 @@
     "email": "email",
     "password": "kata sandi",
     "user_display_name": "nama",
+    "token": "undangan",
     "pocket_display_name": "nama kantong",
     "household_display_name": "nama rumah tangga",
     "time_zone": "zona waktu",
@@ -158,7 +160,7 @@
       "min": "Gunakan minimal 10 karakter.",
       "breached": "Kata sandi itu terlalu umum. Pilih yang lain."
     },
-    "FOUNDING_DISABLED": "Instans ini tidak menerima rumah tangga baru. Tanyakan kepada pengelolanya.",
+    "FOUNDING_DISABLED": "Instans ini tidak menerima akun atau rumah tangga baru. Tanyakan kepada pengelolanya, atau gunakan tautan undangan.",
     "INVALID_CURRENT_PASSWORD": "Itu bukan kata sandi Anda saat ini.",
     "NOT_FOUND": "Afloat tidak dapat menemukannya. Mungkin sudah dihapus."
   },
@@ -169,8 +171,21 @@
     "submitting": "Melanjutkan…",
     "haveAccount": "Sudah punya akun?",
     "signIn": "Masuk",
-    "closed": "Instans ini tidak menerima akun baru. Tanyakan kepada pengelolanya, atau masuk.",
+    "closed": "Instans ini tidak menerima akun baru. Tanyakan kepada pengelolanya, atau masuk. Jika seseorang mengundang Anda, buka tautan yang dikirimkannya.",
     "unavailable": "Membuat akun memerlukan masuk dengan kata sandi, yang dinonaktifkan di instans ini. Minta pengelolanya untuk mengaktifkannya."
+  },
+  "join": {
+    "title": "Bergabung dengan rumah tangga",
+    "heading": "Bergabung dengan {{household}}",
+    "invitedBy": "{{inviter}} mengundang Anda bergabung dengan {{household}}.",
+    "facts": "Satu akun hanya bisa tergabung dalam satu rumah tangga, selamanya. Setiap anggota {{household}} dapat melihat semua pengeluarannya.",
+    "nameRequired": "Masukkan nama Anda.",
+    "submit": "Bergabung dengan {{household}}",
+    "submitting": "Bergabung…",
+    "alreadyMember": "Anda sudah tergabung dalam sebuah rumah tangga. Satu akun hanya bisa tergabung dalam satu rumah tangga.",
+    "goHome": "Ke Beranda",
+    "signIn": "Masuk",
+    "emailTaken": "Akun dengan {{email}} sudah ada, dan satu akun hanya bisa tergabung dalam satu rumah tangga. Silakan masuk."
   },
   "onboarding": {
     "title": "Siapkan rumah tangga Anda",

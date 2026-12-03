@@ -17,8 +17,8 @@ import type { FoundedState } from "@/pages/HomePage";
 // survives as three states only: pending, a failure with Try again (the same
 // body is resent), and founding closed. The handshake cookie is the credential,
 // so the page holds nothing of its own: a 401 from either call means it is gone
-// and the person starts again at sign-in. When a real choice returns (a pending
-// invitation) the gate returns with it.
+// and the person starts again at sign-in. The gate offers founding only: an
+// invited person joins on /join and never passes through here.
 export function OnboardingPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();

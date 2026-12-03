@@ -22,6 +22,8 @@ type UpdateExpenseBody = components["schemas"]["UpdateExpenseRequest"];
 type Budget = components["schemas"]["Budget"];
 type Dashboard = components["schemas"]["Dashboard"];
 type UpdateBudgetBody = components["schemas"]["UpdateBudgetRequest"];
+type JoinBody = components["schemas"]["LocalJoinRequest"];
+type InvitationPreview = components["schemas"]["InvitationPreview"];
 type ChoiceBody = components["schemas"]["OnboardingChoiceRequest"];
 
 // The handshake a registration opens, as the fake server holds it.
@@ -36,6 +38,14 @@ export type State = {
   // What the fake server was sent, for a test to assert on.
   registered?: RegisterBody;
   committed?: ChoiceBody;
+  // The fake server's live Invitations by token (POST /invitations/lookup
+  // answers 409 for any other), every token it was asked about, and every
+  // POST /auth/local/join body. A join spends its token and signs in.
+  invitations?: Record<string, InvitationPreview>;
+  lookups?: string[];
+  joins?: JoinBody[];
+  // A code the next join answers with instead of applying (then cleared).
+  joinFails?: { status: number; code: ErrorBody["code"]; args?: ErrorBody["args"] };
   // Every PATCH /household body, in order.
   patches?: UpdateHouseholdBody[];
   // Every PATCH /me body, change-email body and change-password body, in order.
@@ -256,6 +266,29 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         user_display_name: body.user_display_name ?? body.email.split("@")[0]!,
         locale: body.locale ?? "en-GB",
       };
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post("/api/invitations/lookup", async ({ request }) => {
+      const { token } = (await request.json()) as { token: string };
+      (state.lookups ??= []).push(token);
+      const preview = state.invitations?.[token];
+      return preview
+        ? HttpResponse.json(preview)
+        : HttpResponse.json(envelope("INVITATION_NO_LONGER_VALID"), { status: 409 });
+    }),
+    http.post("/api/auth/local/join", async ({ request }) => {
+      const body = (await request.json()) as JoinBody;
+      (state.joins ??= []).push(body);
+      if (state.joinFails) {
+        const { status, code, args } = state.joinFails;
+        state.joinFails = undefined;
+        return HttpResponse.json(envelope(code, args), { status });
+      }
+      if (!state.invitations?.[body.token]) {
+        return HttpResponse.json(envelope("INVITATION_NO_LONGER_VALID"), { status: 409 });
+      }
+      delete state.invitations[body.token];
+      state.signedIn = true;
       return new HttpResponse(null, { status: 204 });
     }),
     http.get("/api/onboarding/options", () =>

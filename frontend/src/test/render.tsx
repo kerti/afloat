@@ -5,8 +5,11 @@ import { createQueryClient } from "@/api/queryClient";
 import { App } from "@/App";
 import { Probe } from "./Probe";
 
-export function renderApp(path = "/") {
-  const client = createQueryClient({ defaultOptions: { queries: { retry: false } } });
+// `client` replaces the tests' no-retry client, for a test about retrying.
+export function renderApp(
+  path = "/",
+  client = createQueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   let navigateFn: NavigateFunction | null = null;
   const view = render(
     <QueryClientProvider client={client}>

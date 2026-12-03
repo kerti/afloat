@@ -11,6 +11,7 @@ import { EditExpensePage } from "@/pages/EditExpensePage";
 import { ExpensesPage } from "@/pages/ExpensesPage";
 import { RecycleBinPage } from "@/pages/RecycleBinPage";
 import { HomePage } from "@/pages/HomePage";
+import { JoinPage } from "@/pages/JoinPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { OnboardingPage } from "@/pages/OnboardingPage";
 import { RegisterPage } from "@/pages/RegisterPage";
@@ -22,6 +23,7 @@ export function App() {
       <Routes>
         <Route path={routes.login} element={<LoginPage />} />
         <Route path={routes.register} element={<RegisterPage />} />
+        <Route path={routes.join} element={<JoinPage />} />
         <Route path={routes.onboarding} element={<OnboardingPage />} />
         <Route
           path={routes.home}

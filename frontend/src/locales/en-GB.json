@@ -23,7 +23,8 @@
     "pocket": "Pocket",
     "category": "Category (optional)",
     "description": "Description (optional)",
-    "date": "Date"
+    "date": "Date",
+    "invitedEmail": "Their email address"
   },
   "fieldNames": {
     "reporting_currency": "reporting currency",
@@ -48,7 +49,8 @@
     "pocket_id": "Pocket",
     "occurred_on": "date",
     "occurred_time": "time",
-    "description": "description"
+    "description": "description",
+    "invited_email": "email address"
   },
   "login": {
     "title": "Sign in",
@@ -395,5 +397,28 @@
     "nextMonth": "Next month",
     "previousYear": "Previous year",
     "nextYear": "Next year"
+  },
+  "members": {
+    "title": "Members",
+    "you": "(you)",
+    "pendingHeading": "Pending invitations",
+    "noPending": "No pending invitations.",
+    "revoke": "Revoke",
+    "revokeFor": "Revoke the invitation for {{email}}",
+    "revoked": "Revoked the invitation for {{email}}.",
+    "invite": "Invite someone",
+    "inviteHeading": "Invite someone",
+    "cancel": "Cancel",
+    "submit": "Invite",
+    "submitting": "Inviting…",
+    "emailRequired": "Enter an email address.",
+    "emailTaken": "An account with that address already exists. An account belongs to one Household, so it can't be invited.",
+    "created": "Invitation created",
+    "linkLabel": "Invitation link",
+    "linkFor": "Link for {{email}}",
+    "copy": "Copy",
+    "copied": "Copied",
+    "linkNote": "Shown once. It works once and lasts 72 hours.",
+    "dismiss": "Dismiss"
   }
 }

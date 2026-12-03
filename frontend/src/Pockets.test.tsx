@@ -38,7 +38,9 @@ describe("pockets list", () => {
 
     await user.click(await screen.findByRole("link", { name: "Settings" }));
 
-    const rows = await within(screen.getByRole("main")).findAllByRole("listitem");
+    const rows = await within(screen.getByRole("region", { name: "Pockets" })).findAllByRole(
+      "listitem",
+    );
     expect(rows.map((r) => r.textContent)).toEqual(["Cash", "BCA debit", "OVO"]);
     // One button per row, named for the Pocket: no Edit/Deactivate pair.
     expect(screen.getAllByRole("button", { name: /^(Edit|Deactivate|Reactivate) / })).toHaveLength(
@@ -65,7 +67,9 @@ describe("pockets list", () => {
     const user = userEvent.setup();
     const view = renderApp("/settings");
     expect(await screen.findByText(p.empty)).toBeInTheDocument();
-    expect(within(screen.getByRole("main")).queryByRole("list")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Pockets" })).queryByRole("list"),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: p.addHeading }));
     expect(await screen.findByRole("dialog", { name: p.addHeading })).toBeInTheDocument();

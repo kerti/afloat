@@ -40,6 +40,10 @@ export type LocalRegisterRequest = components["schemas"]["LocalRegisterRequest"]
 export type LocalJoinRequest = components["schemas"]["LocalJoinRequest"];
 export type InvitationLookupRequest = components["schemas"]["InvitationLookupRequest"];
 export type InvitationPreview = components["schemas"]["InvitationPreview"];
+export type Invitation = components["schemas"]["Invitation"];
+export type InvitationList = components["schemas"]["InvitationList"];
+export type CreateInvitationRequest = components["schemas"]["CreateInvitationRequest"];
+export type InvitationCreated = components["schemas"]["InvitationCreated"];
 export type OnboardingOptions = components["schemas"]["OnboardingOptions"];
 export type OnboardingChoiceRequest = components["schemas"]["OnboardingChoiceRequest"];
 
@@ -230,6 +234,28 @@ export async function logout(): Promise<void> {
 // The Household's Users, oldest first: an id and a name each, never an address.
 export async function listUsers(): Promise<UserList> {
   return (await request("/users")).json() as Promise<UserList>;
+}
+
+// The Household's pending Invitations, oldest first: never a token.
+export async function listInvitations(): Promise<InvitationList> {
+  return (await request("/invitations")).json() as Promise<InvitationList>;
+}
+
+// Not replay-safe: each call mints a new token (and the server an id), and the
+// token is in this answer only.
+export async function createInvitation(body: CreateInvitationRequest): Promise<InvitationCreated> {
+  return (
+    await request("/invitations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json() as Promise<InvitationCreated>;
+}
+
+// A real delete: 204, then 404 for an id already gone.
+export async function revokeInvitation(id: string): Promise<void> {
+  await request(`/invitations/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function listPockets(): Promise<PocketList> {

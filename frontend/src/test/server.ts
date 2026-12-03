@@ -24,6 +24,8 @@ type Dashboard = components["schemas"]["Dashboard"];
 type UpdateBudgetBody = components["schemas"]["UpdateBudgetRequest"];
 type JoinBody = components["schemas"]["LocalJoinRequest"];
 type InvitationPreview = components["schemas"]["InvitationPreview"];
+type Invitation = components["schemas"]["Invitation"];
+type CreateInvitationBody = components["schemas"]["CreateInvitationRequest"];
 type ChoiceBody = components["schemas"]["OnboardingChoiceRequest"];
 
 // The handshake a registration opens, as the fake server holds it.
@@ -44,6 +46,15 @@ export type State = {
   invitations?: Record<string, InvitationPreview>;
   lookups?: string[];
   joins?: JoinBody[];
+  // The Household's pending Invitations as GET /invitations lists them, oldest
+  // first, every POST /invitations body, and the id of every DELETE. A create
+  // appends and answers `inviteToken`; `inviteFails` makes the next create
+  // answer that code instead (then cleared). A revoke of an id not listed is 404.
+  pendingInvitations?: Invitation[];
+  invitationPosts?: CreateInvitationBody[];
+  invitationRevokes?: string[];
+  inviteToken?: string;
+  inviteFails?: { status: number; code: ErrorBody["code"]; args?: ErrorBody["args"] };
   // A code the next join answers with instead of applying (then cleared).
   joinFails?: { status: number; code: ErrorBody["code"]; args?: ErrorBody["args"] };
   // Every PATCH /household body, in order.
@@ -373,6 +384,42 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       return HttpResponse.json({
         items: state.users ?? [{ id: state.me.id, user_display_name: state.me.user_display_name }],
       });
+    }),
+    http.get("/api/invitations", () => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      return HttpResponse.json({ items: state.pendingInvitations ?? [] });
+    }),
+    http.post("/api/invitations", async ({ request }) => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      const body = (await request.json()) as CreateInvitationBody;
+      (state.invitationPosts ??= []).push(body);
+      if (state.inviteFails) {
+        const { status, code, args } = state.inviteFails;
+        state.inviteFails = undefined;
+        return HttpResponse.json(envelope(code, args), { status });
+      }
+      const invitation: Invitation = {
+        id: `0192f0a0-0000-7000-8000-00000000c${String((state.pendingInvitations?.length ?? 0) + 1).padStart(3, "0")}`,
+        invited_email: body.invited_email.trim().toLowerCase(),
+        created_at: "2026-11-25T03:00:00Z",
+        expires_at: "2026-11-28T03:00:00Z",
+      };
+      (state.pendingInvitations ??= []).push(invitation);
+      return HttpResponse.json(
+        { invitation, token: state.inviteToken ?? "invite-test-token-".padEnd(43, "x") },
+        { status: 201 },
+      );
+    }),
+    http.delete("/api/invitations/:id", ({ params }) => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      const id = params.id as string;
+      (state.invitationRevokes ??= []).push(id);
+      const list = state.pendingInvitations ?? [];
+      if (!list.some((i) => i.id === id)) {
+        return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
+      }
+      state.pendingInvitations = list.filter((i) => i.id !== id);
+      return new HttpResponse(null, { status: 204 });
     }),
     http.get("/api/pockets", () => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });

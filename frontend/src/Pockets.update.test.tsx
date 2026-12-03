@@ -417,7 +417,7 @@ describe("Show inactive Pockets", () => {
     expect(screen.queryByText("Old")).not.toBeInTheDocument();
 
     await user.click(box);
-    const rows = within(screen.getByRole("main")).getAllByRole("listitem");
+    const rows = within(screen.getByRole("region", { name: "Pockets" })).getAllByRole("listitem");
     expect(rows.map((r) => r.firstElementChild?.firstElementChild?.textContent)).toEqual([
       "Cash",
       "Old",

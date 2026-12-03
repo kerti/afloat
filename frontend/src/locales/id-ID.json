@@ -23,7 +23,8 @@
     "pocket": "Kantong",
     "category": "Kategori (opsional)",
     "description": "Keterangan (opsional)",
-    "date": "Tanggal"
+    "date": "Tanggal",
+    "invitedEmail": "Alamat email mereka"
   },
   "fieldNames": {
     "reporting_currency": "mata uang pelaporan",
@@ -48,7 +49,8 @@
     "pocket_id": "kantong",
     "occurred_on": "tanggal",
     "occurred_time": "waktu",
-    "description": "keterangan"
+    "description": "keterangan",
+    "invited_email": "alamat email"
   },
   "login": {
     "title": "Masuk",
@@ -392,5 +394,28 @@
     "nextMonth": "Bulan berikutnya",
     "previousYear": "Tahun sebelumnya",
     "nextYear": "Tahun berikutnya"
+  },
+  "members": {
+    "title": "Anggota",
+    "you": "(Anda)",
+    "pendingHeading": "Undangan tertunda",
+    "noPending": "Tidak ada undangan tertunda.",
+    "revoke": "Batalkan",
+    "revokeFor": "Batalkan undangan untuk {{email}}",
+    "revoked": "Undangan untuk {{email}} dibatalkan.",
+    "invite": "Undang seseorang",
+    "inviteHeading": "Undang seseorang",
+    "cancel": "Batal",
+    "submit": "Undang",
+    "submitting": "Mengundang…",
+    "emailRequired": "Masukkan alamat email.",
+    "emailTaken": "Sudah ada akun dengan alamat itu. Satu akun hanya milik satu rumah tangga, jadi tidak dapat diundang.",
+    "created": "Undangan dibuat",
+    "linkLabel": "Tautan undangan",
+    "linkFor": "Tautan untuk {{email}}",
+    "copy": "Salin",
+    "copied": "Tersalin",
+    "linkNote": "Hanya tampil sekali. Hanya berlaku sekali dan bertahan 72 jam.",
+    "dismiss": "Tutup"
   }
 }

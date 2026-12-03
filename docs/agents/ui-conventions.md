@@ -413,6 +413,48 @@ appearance, not the OS. (Confirmed by the maintainer, 23 Nov 2026, for #124.)
   reconnect, so the form is never replaced mid-fill. The join mutation keeps nothing past the page
   (`gcTime: 0`), and a second submit while one is in flight is ignored.
 
+## Settings > Members
+
+**Confirmed by the maintainer on the phone preview (3 Dec 2026, #206).**
+Precedents: Balances' Settings > Members (`invite.copyLink`, `members.revoke*`), `NoticeCard` and the
+no-confirm rule (§ Feedback); Uruni has no members screen.
+
+- **Settings sections** (ruling D15): Household, **Members**, Pockets, You. Members is an `h2`; its
+  "Pending invitations" is an `h3` `SubsectionLabel`.
+- **A member row is not a control** (P7): `StaticRow` (`components/List.tsx`), a plain `li` at least
+  44px, with nothing to open, no chevron and no hover. A User is listed by `user_display_name`; the
+  caller is marked "(you)" as muted **text** beside the name, not a `Badge` (P3).
+- **A pending invitation row** is a `StaticRow` with a trailing ghost "Revoke" `Button` (44px) named
+  "Revoke the invitation for {{email}}". No per-row expiry (P4: an instant has no formatter, and the
+  device clock is not used for it). Empty: "No pending invitations."
+- **Revoke is immediate** (P2): no confirm, because a slip costs one new invitation, and no Undo,
+  because a revoked link cannot come back. One plain toast naming the address. A `404` means it is
+  already gone: the lists refetch and no error toast is raised. (No-confirm rule: § Feedback, R3.)
+- **The invite dialog** is URL-driven (`?new=invitation`), one email `Field`, [Cancel | Invite], and
+  closes on an outside tap (it is not a money dialog). It never changes mode. `EMAIL_TAKEN` and
+  `VALIDATION` on `invited_email` show under the field. **No client id**: see the exemption in
+  § Forms.
+- **The one-time link card** (P1): on `201` the dialog closes and a `NoticeCard` opens in the Members
+  section holding the address it is for, the link `<origin>` + `routes.join` + `#<token>` in a
+  read-only selectable `Input` (the fallback when the clipboard is refused), a **Copy** outline
+  `Button` that reads "Copied" once it has worked, and one `MutedText` sentence: shown once, works
+  once, lasts 72 hours. It is component state only: gone when dismissed, on leaving Settings and on
+  refresh, never stored, never in a URL, a log or the query cache (`gcTime: 0` on the create). The
+  create ends in one plain toast, "Invitation created".
+- **The card's place and focus:** the card is the first thing in the Members section, above the
+  Users list, and sits outside the list and error states, so a failed list refetch does not hide
+  it. After a create, focus lands on its Copy button, so it is in view and reachable on a phone. It
+  goes away by itself when its invitation is revoked or is no longer pending (someone joined). The
+  link field selects its whole text on focus, so a long press or a tap copies by hand.
+- **While a Revoke is in flight** every Revoke is disabled. The invite dialog's submit reads
+  "Inviting…" while pending and its field is disabled.
+- **The "Invite someone" button** is the full-width default `Button` below the lists, as "Add a
+  Pocket" is below Pockets (§ Editing surfaces, the create action).
+- **Each list is named** for assistive technology: the Users list "Members", the pending list
+  "Pending invitations" (`ListCard`'s `label`).
+- **A failed list** shows the section's `ErrorState` with Retry and never blocks the rest of
+  Settings. A one-User Household still shows the section.
+
 ## Typography and spacing
 
 One font, Plus Jakarta Sans (`--font-ui`), Uruni's face; it replaced Figtree on 28 Nov 2026, whose figures read too rounded. Sizes and weights come from these roles, never per screen. (The
@@ -465,10 +507,11 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   - **The app opens on Home** (PRD Q-11, reversed 24 Nov 2026). **Capture is a full screen**, never
     a dialog, and returns to Home after a save. It is the only create without its noun's list; every
     other create lives on its own list. No floating button. (Uruni ADR-032, ADR-046.)
-  - **Settings is one screen in sections**: Household, Pockets, You (Uruni Pengaturan, ADR-047:
-    configuration in Settings, operations where the money is). Budget and its Categories are an
+  - **Settings is one screen in sections**: Household, Members, Pockets, You (Uruni Pengaturan,
+    ADR-047: configuration in Settings, operations where the money is; Members ruled 3 Dec 2026,
+    #206, § Settings > Members). Budget and its Categories are an
     operation and keep their own tab. This sets aside #119's "no settings hub": one sectioned
-    screen, not a list of links. Household, Pockets and You are `h2`s; You's Profile, Email and
+    screen, not a list of links. Household, Members, Pockets and You are `h2`s; You's Profile, Email and
     Password are `h3` `SubsectionLabel`s (ruled 24 Nov 2026, #140 PR 1). The Email subsection opens
     with a `MutedText` naming the address in use ("Signed in as a@example.com"), above the change
     form (Uruni `Settings/User.tsx`; ruled 27 Nov 2026). The Pocket dialogs stay
@@ -616,6 +659,8 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 - **A create keeps one client id per attempt**, in page state: closing and reopening the dialog after
   a failure resends the same UUIDv7, so a retry meets the `200` replay. Replaced only after a success
   or an `ID_TAKEN`. (#121 R5.)
+  **Exemption (§ Settings > Members):** an Invitation's create has no client id, because
+  the server mints it and the create is not replay-safe, so a retry is a fresh create.
 - **Errors go where the user is looking.** A server code that belongs to a field shows under that
   field (one code→field map). Any other failure while a form is open shows inside the form, above the
   footer. With no form open (a failed Undo, deactivate from a toast) it is a toast. The wire's text is

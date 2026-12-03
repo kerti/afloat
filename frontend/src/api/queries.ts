@@ -25,6 +25,9 @@ import {
   getMe,
   getOnboardingOptions,
   listExpenses,
+  listInvitations,
+  createInvitation,
+  revokeInvitation,
   listCategories,
   listPockets,
   listUsers,
@@ -52,6 +55,9 @@ import {
   type Expense,
   type ExpenseList,
   type Household,
+  type CreateInvitationRequest,
+  type InvitationCreated,
+  type InvitationList,
   type InvitationPreview,
   type LocalJoinRequest,
   type LocalRegisterRequest,
@@ -258,10 +264,40 @@ export function useLogout() {
 
 export const usersKey = ["users"] as const;
 
-// The Household's Users (GET /users). Nothing renders it yet: the Members
-// section and the Ownership control (#199) will.
+// The Household's Users (GET /users): the Members section lists them.
 export function useUsers() {
   return useQuery<UserList, ApiError>({ queryKey: usersKey, queryFn: listUsers });
+}
+
+export const invitationsKey = ["invitations"] as const;
+
+// The Household's pending Invitations. They refetch on window focus (the
+// default), which is how an inviter sees that a link was used.
+export function useInvitations() {
+  return useQuery<InvitationList, ApiError>({
+    queryKey: invitationsKey,
+    queryFn: listInvitations,
+  });
+}
+
+// The answer carries the one-time token, so nothing keeps it past the caller
+// (`gcTime: 0`); only the list is invalidated, never the answer cached.
+export function useCreateInvitation() {
+  const qc = useQueryClient();
+  return useMutation<InvitationCreated, ApiError, CreateInvitationRequest>({
+    mutationFn: createInvitation,
+    gcTime: 0,
+    onSuccess: () => qc.invalidateQueries({ queryKey: invitationsKey }),
+  });
+}
+
+// A 404 means it is already gone: the list is refetched either way.
+export function useRevokeInvitation() {
+  const qc = useQueryClient();
+  return useMutation<void, ApiError, string>({
+    mutationFn: revokeInvitation,
+    onSettled: () => qc.invalidateQueries({ queryKey: invitationsKey }),
+  });
 }
 
 export const pocketsKey = ["pockets"] as const;

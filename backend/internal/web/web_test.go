@@ -76,3 +76,25 @@ func TestSPAServing(t *testing.T) {
 		})
 	}
 }
+
+const wantCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+func TestContentSecurityPolicyIsPinned(t *testing.T) {
+	if ContentSecurityPolicy != wantCSP {
+		t.Fatalf("ContentSecurityPolicy changed:\n got %q\nwant %q", ContentSecurityPolicy, wantCSP)
+	}
+}
+
+func TestEveryStaticAnswerCarriesTheCSP(t *testing.T) {
+	h := NewHandler(build())
+	for _, tc := range []struct{ method, target string }{
+		{"GET", "/"}, {"GET", "/login"}, {"GET", "/assets/index-abc.js"}, {"GET", "/sw.js"},
+		{"GET", "/manifest.webmanifest"}, {"GET", "/assets/index-old.js"}, {"GET", "/favicon.ico"},
+		{"GET", "/api/no-such-route"}, {"HEAD", "/login"}, {"HEAD", "/assets/index-old.js"},
+	} {
+		rec := get(t, h, tc.method, tc.target)
+		if got := rec.Header().Get("Content-Security-Policy"); got != wantCSP {
+			t.Errorf("%s %s (%d): CSP = %q", tc.method, tc.target, rec.Code, got)
+		}
+	}
+}

@@ -120,7 +120,9 @@ only through a dynamic `import()` (a test holds both), so Home's entry chunk doe
 Lazy protects first paint, not the install: Workbox's `globPatterns` precaches every built chunk, so
 the PWA install downloads it. Its inline `style` attributes are set through the CSSOM, which a
 `style-src` without `'unsafe-inline'` allows; it renders no `<style>` element, and the shadcn
-`ChartStyle`, which does, is not carried over.
+`ChartStyle`, which does, is not carried over. Sonner (its toaster stylesheet) and Radix's scroll lock
+(`react-remove-scroll-bar`) do inject `<style>` elements at runtime, which is why `style-src` has
+`'unsafe-inline'` (§5.2).
 
 **Backend** — Go 1.27.x. Migrations embedded via `//go:embed` and applied by the binary, mirroring
 Balances. The IANA zone database is embedded too (`_ "time/tzdata"` in `cmd/afloat`, about 450 KB) as
@@ -1211,7 +1213,24 @@ The backend sends this fixed set on every response, as explicit middleware (issu
 | `Pragma` | `no-cache` |
 | `Expires` | `0` |
 | `X-XSS-Protection` | `0` |
+| `Referrer-Policy` | `no-referrer` (#99). Nothing in the app needs a Referer: the CSRF guard reads `Sec-Fetch-Site` and `Origin`, and the `/join#<token>` fragment is never sent in one anyway. |
 | `X-Request-Id` | The inbound id, sanitised; otherwise one minted server-side (below). |
+
+**`Content-Security-Policy` is sent on static responses only** (#99): everything `web.NewHandler`
+serves, its `404`s included, and never an API JSON answer (`/api/health` and API `404`s too). A CSP
+governs a document the browser renders, so on JSON it does nothing, and the table above stays the
+literal set the API sends. The policy is one constant, `web.ContentSecurityPolicy`, which a test pins
+so a loosening is a visible diff, and the handler sets it itself, so `web` stays testable alone:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+Scripts are strict. `style-src` allows `'unsafe-inline'` because Sonner and Radix's scroll lock inject
+`<style>` elements at runtime (§3); inline styles cannot run code. `frame-ancestors 'none'` repeats
+`X-Frame-Options: DENY` for browsers that read only one. There is no `report-uri` or `report-to`: a
+reporting endpoint is a telemetry endpoint (PRD Q-01), so the browser console is the only report.
+`Permissions-Policy` and the cross-origin isolation headers are not sent.
 
 **`X-Request-Id`** is honoured inbound so a reverse proxy's id survives into the backend's logs,
 but the header is attacker-controlled when nothing sits in front, so it is sanitised first: keep only
@@ -1439,7 +1458,7 @@ onto the screen without a wrong-scheme flash is the one thing that needs a rule 
   `light-dark()` to `--lightningcss-light`/`--lightningcss-dark` toggles. `system` is the absence of
   the attribute.
 - **`frontend/public/appearance-init.js`** is an external classic script loaded from `index.html`
-  before the app bundle, because the CSP (#99) allows no inline script. It runs before first paint,
+  before the app bundle, because the CSP (§5.2) allows no inline script. It runs before first paint,
   reads `localStorage["afloat.appearance"]`, sets `data-appearance` on `<html>` for `light` or `dark`
   (nothing for `system`, or a value it does not know, or storage that throws), and sets `theme-color`
   to match. It is written over a small table of keys (today one row, `appearance` to
@@ -1705,10 +1724,10 @@ them from the release they pin, not from `main`, which may be ahead of the image
   address>` keys on `<forged>`, §5.1.1). An operator who publishes the port, or attaches another container
   to `web`, has made that container a trusted proxy. The first two are the compose file's to guarantee;
   the third is the `Caddyfile`'s, and slice 04 must guarantee it and test it.
-- **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99). The scripts
+- **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99, built). The scripts
   are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
   injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them
-  is worth a broken toast (ruled 4 Dec 2026). Their rows join §5.2's table in the PR that builds them.
+  is worth a broken toast (ruled 4 Dec 2026). Both are in §5.2.
 - **The development compose is `docker-compose.dev.yml`**, renamed from `docker-compose.yml`; the
   `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore starts the
   operator stack.

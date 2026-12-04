@@ -18,6 +18,15 @@ import (
 	"time"
 )
 
+// ContentSecurityPolicy is sent on every static response and never on the API
+// (BOOTSTRAP.md §5.2). Scripts are strict; style-src allows 'unsafe-inline'
+// because Sonner and Radix's scroll lock inject <style> elements at runtime
+// (#99, ruled 4 Dec 2026). No report-uri or report-to: a reporting endpoint
+// is telemetry (PRD Q-01). A test pins the string, so a loosening is a diff.
+const ContentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; " +
+	"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
 //go:embed all:dist
 var embedded embed.FS
 
@@ -51,6 +60,8 @@ func NewHandler(fsys fs.FS) http.Handler {
 		return nil
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Set before any branch, so the 404s carry it too.
+		w.Header().Set("Content-Security-Policy", ContentSecurityPolicy)
 		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if name == "api" || strings.HasPrefix(name, "api/") {
 			http.NotFound(w, r)

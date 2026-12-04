@@ -289,7 +289,7 @@ func requestIDFrom(ctx context.Context) string {
 
 // securityHeaders writes the fixed set BOOTSTRAP.md §5.2 pins (issue #26).
 // The values never
-// depend on the request, so every response carries the same six.
+// depend on the request, so every response carries the same seven.
 //
 // Strict-Transport-Security is not among them: HSTS is
 // policy about the operator's domain, and whatever terminates TLS owns it.
@@ -302,6 +302,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Pragma", "no-cache")
 		h.Set("Expires", "0")
 		h.Set("X-XSS-Protection", "0")
+		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }

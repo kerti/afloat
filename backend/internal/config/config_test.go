@@ -17,6 +17,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 		"DATABASE_URL", "PORT", "LOG_FORMAT", "LOG_LEVEL", "AUTO_MIGRATE",
 		"AUTH_LOCAL_ENABLED", "AUTH_GOOGLE_ENABLED", "COOKIE_SECURE", "VERSION",
 		"HTTP_WRITE_TIMEOUT", "LOGIN_FIRST_BACKOFF", "LOGIN_MAX_BACKOFF", "FOUNDING_DISABLED",
+		"TRUSTED_PROXIES",
 	} {
 		if old, ok := os.LookupEnv(k); ok {
 			t.Cleanup(func() { _ = os.Setenv(k, old) })
@@ -232,4 +233,58 @@ func durationFieldByEnvName(cfg Config, envName string) time.Duration {
 		}
 	}
 	panic("no Config field tagged env:" + envName)
+}
+
+// TRUSTED_PROXIES has no default and trusts nothing when empty (#110): the
+// connection's own address is the client, which is also right with no proxy.
+func TestLoadTrustedProxies(t *testing.T) {
+	t.Run("unset trusts nothing", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y"})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.TrustedProxies != "" || cfg.Trusted.Len() != 0 {
+			t.Errorf("unset: %q parsed to %d entries, want none", cfg.TrustedProxies, cfg.Trusted.Len())
+		}
+	})
+	t.Run("set but empty is accepted", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": ""})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.Trusted.Len() != 0 {
+			t.Errorf("%d entries from an empty value", cfg.Trusted.Len())
+		}
+	})
+	t.Run("a valid list is parsed", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": "172.16.0.0/12, 192.168.0.0/16,fd00::2"})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.Trusted.Len() != 3 {
+			t.Errorf("parsed %d entries, want 3", cfg.Trusted.Len())
+		}
+	})
+	for _, tc := range []struct{ name, value, names string }{
+		{"a bad entry is named", "172.16.0.0/12,bogus", "bogus"},
+		{"an empty entry", "172.16.0.0/12,,10.0.0.0/8", "empty entry"},
+		{"0.0.0.0/0 is refused", "0.0.0.0/0", "0.0.0.0/0"},
+		{"::/0 is refused", "10.0.0.0/8,::/0", "::/0"},
+		{"::ffff:0:0/96 is 0.0.0.0/0 and is refused", "::ffff:0:0/96", "::ffff:0:0/96"},
+		{"a prefix too long", "10.0.0.0/33", "10.0.0.0/33"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": tc.value})
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("Load accepted TRUSTED_PROXIES=%q", tc.value)
+			}
+			if !strings.Contains(err.Error(), tc.names) {
+				t.Errorf("error %q does not name %q", err, tc.names)
+			}
+		})
+	}
 }

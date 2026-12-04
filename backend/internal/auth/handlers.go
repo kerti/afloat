@@ -5,6 +5,7 @@ package auth
 import (
 	"time"
 
+	"github.com/kerti/afloat/backend/internal/clientip"
 	"github.com/kerti/afloat/backend/internal/db"
 )
 
@@ -29,6 +30,10 @@ type Handlers struct {
 	firstBackoff time.Duration
 	maxBackoff   time.Duration
 
+	// trusted is TRUSTED_PROXIES (BOOTSTRAP.md §12): the proxies whose
+	// X-Forwarded-For names the client. The zero value trusts nothing.
+	trusted clientip.Trusted
+
 	// now is a seam for tests, which need to reach a session's expiry without
 	// waiting thirty days for it.
 	now func() time.Time
@@ -48,7 +53,10 @@ type Deps struct {
 	FoundingDisabled   bool
 	FirstBackoff       time.Duration
 	MaxBackoff         time.Duration
-	Now                func() time.Time
+	// TrustedProxies is clientip.Parse of TRUSTED_PROXIES. The zero value
+	// trusts nothing, so the connection's own address keys the backoff.
+	TrustedProxies clientip.Trusted
+	Now            func() time.Time
 }
 
 func New(d Deps) *Handlers {
@@ -65,6 +73,7 @@ func New(d Deps) *Handlers {
 		foundingDisabled:   d.FoundingDisabled,
 		firstBackoff:       d.FirstBackoff,
 		maxBackoff:         d.MaxBackoff,
+		trusted:            d.TrustedProxies,
 		now:                now,
 	}
 }

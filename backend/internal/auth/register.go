@@ -116,6 +116,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 	}
 	h.recordFailure(ctx, keys)
 	releasePermit()
+	h.sweepLoginAttempts(ctx)
 
 	cookie, err := h.openHandshake(ctx, email, userDisplayName, locale, hash)
 	if err != nil {
@@ -138,7 +139,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 // the address does not change.
 func registerBackoffKeys(ctx context.Context) []string {
 	if ip := clientIPFrom(ctx); ip != "" {
-		return []string{"register-ip:" + ip}
+		return []string{"register-ip:" + ipKeyPart(ip)}
 	}
 	return nil
 }

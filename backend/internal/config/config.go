@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+
+	"github.com/kerti/afloat/backend/internal/clientip"
 )
 
 // Config is parsed once, in main, before anything else starts. A missing
@@ -72,6 +74,17 @@ type Config struct {
 	// on — a session cookie without Secure travels in clear (BOOTSTRAP.md §5.1).
 	CookieSecure bool `env:"COOKIE_SECURE" envDefault:"true"`
 
+	// TrustedProxies is the operator's list of reverse proxies whose
+	// X-Forwarded-For is believed (BOOTSTRAP.md §12, #110). No default: empty
+	// trusts nothing, so the connection's own address keys the rate limiter.
+	// A bad entry fails boot (Load), and a /0 prefix is refused.
+	TrustedProxies string `env:"TRUSTED_PROXIES"`
+
+	// Trusted is TrustedProxies parsed, by Load. Not read from the
+	// environment: a caller that builds a Config by hand gets the zero value,
+	// which trusts nothing.
+	Trusted clientip.Trusted
+
 	// Version is stamped at build time via -ldflags and reported by GET /health.
 	Version string `env:"VERSION" envDefault:"dev"`
 }
@@ -85,6 +98,11 @@ func Load() (Config, error) {
 	if err := cfg.validate(); err != nil {
 		return Config{}, err
 	}
+	trusted, err := clientip.Parse(cfg.TrustedProxies)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.Trusted = trusted
 	return cfg, nil
 }
 

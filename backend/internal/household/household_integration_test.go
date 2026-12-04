@@ -552,7 +552,7 @@ func TestFoundingAndEditingAgreeOnEveryName(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("open handshake: %v", err)
 			}
-			ctx := atTheGate(token)
+			ctx := f.atTheGate(token)
 			resp, err := f.auth.CommitOnboardingChoice(ctx, api.CommitOnboardingChoiceRequestObject{
 				Body: &api.CommitOnboardingChoiceJSONRequestBody{Found: true, HouseholdDisplayName: tc.input, PocketDisplayName: "Cash"},
 			})
@@ -578,11 +578,11 @@ func TestFoundingAndEditingAgreeOnEveryName(t *testing.T) {
 
 // atTheGate is the context a request carrying the handshake cookie gets from
 // the real middleware.
-func atTheGate(token string) context.Context {
+func (f fixture) atTheGate(token string) context.Context {
 	var ctx context.Context
 	req := httptest.NewRequest(http.MethodPost, "/api/onboarding/choice", nil)
 	req.AddCookie(&http.Cookie{Name: auth.OnboardingCookieName, Value: token})
-	auth.RequestContextMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	f.auth.RequestContextMiddleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		ctx = r.Context()
 	})).ServeHTTP(httptest.NewRecorder(), req)
 	return ctx

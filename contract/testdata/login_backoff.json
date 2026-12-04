@@ -1,14 +1,23 @@
 {
   "_comment": [
-    "The login backoff as pinned (BOOTSTRAP.md §5.1, issue #16).",
+    "The login backoff as pinned (BOOTSTRAP.md §5.1, §5.1.1, issues #16 and #110).",
     "`parameters` are the §12 defaults, LOGIN_FIRST_BACKOFF and LOGIN_MAX_BACKOFF; the config test holds",
     "the defaults to them, so a default that drifts fails there.",
-    "`curve`: the window after the nth consecutive failure on one key, in seconds. Rows ascend but need not be",
+    "`curve`: the window after the nth consecutive failure on one key, in seconds. \"Consecutive\" means with no quiet",
+    "gap between them: a failure that arrives more than `retention` after the key's previous backoff ended is",
+    "failure 1 again, whatever the count was (see `retention`). Rows ascend but need not be",
     "adjacent: each suite drives the query up to each row's count. The rows past 40 hold the cap where an unclamped",
     "doubling overflows interval (failure 45 at 1s), which stopped the key from ever being throttled again.",
-    "`keys`: the keys one failed login writes. `ip` is the client address as its connection carries it, in",
-    "canonical form; the suite presents it the way the server would (Go's RemoteAddr host:port) and expects",
-    "this spelling back.",
+    "`keys`: the keys one failed login or one registration writes. `ip` is the client address as its connection",
+    "carries it, in any spelling a connection could (the suite presents it the way the server would, Go's",
+    "RemoteAddr host:port). `keys` is what a failed login writes, `register_keys` what a registration writes.",
+    "An IPv4 address is its canonical string; an IPv6 address is keyed by its /64, spelled `<prefix>/64`, so",
+    "every address in one /64 is one key and every spelling of one address is the same key; an IPv4-mapped",
+    "IPv6 address is its IPv4.",
+    "`retention`: how long after a key's backoff ended its count is forgotten, as `multiple` times",
+    "`parameters.max_backoff`. A failure-write also deletes every row (any key kind) past it. Each case records a",
+    "failure on a key that has `failures_before` and whose backoff ended `seconds_since_backoff_ended` ago, and",
+    "expects the key to be at `failures_after`, with that row's window from `curve`.",
     "The suite reads this file and keeps no copy of the numbers."
   ],
   "parameters": {
@@ -92,6 +101,9 @@
       "keys": [
         "email:user@example.com",
         "ip:203.0.113.7"
+      ],
+      "register_keys": [
+        "register-ip:203.0.113.7"
       ]
     },
     {
@@ -100,6 +112,9 @@
       "keys": [
         "email:user@example.com",
         "ip:203.0.113.7"
+      ],
+      "register_keys": [
+        "register-ip:203.0.113.7"
       ]
     },
     {
@@ -108,6 +123,9 @@
       "keys": [
         "email:padded@example.com",
         "ip:198.51.100.20"
+      ],
+      "register_keys": [
+        "register-ip:198.51.100.20"
       ]
     },
     {
@@ -115,7 +133,10 @@
       "ip": "::1",
       "keys": [
         "email:loopback@example.com",
-        "ip:::1"
+        "ip:::/64"
+      ],
+      "register_keys": [
+        "register-ip:::/64"
       ]
     },
     {
@@ -123,7 +144,10 @@
       "ip": "2001:db8::1",
       "keys": [
         "email:v6@example.com",
-        "ip:2001:db8::1"
+        "ip:2001:db8::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8::/64"
       ]
     },
     {
@@ -131,7 +155,10 @@
       "ip": "2001:db8::1:0:0:1",
       "keys": [
         "email:v6@example.com",
-        "ip:2001:db8::1:0:0:1"
+        "ip:2001:db8::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8::/64"
       ]
     },
     {
@@ -139,8 +166,106 @@
       "ip": "2001:db8:0:1::1",
       "keys": [
         "email:v6@example.com",
-        "ip:2001:db8:0:1::1"
+        "ip:2001:db8:0:1::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:0:1::/64"
+      ]
+    },
+    {
+      "email": "v6@example.com",
+      "ip": "2001:db8:1:2:aaaa:bbbb:cccc:dddd",
+      "keys": [
+        "email:v6@example.com",
+        "ip:2001:db8:1:2::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:1:2::/64"
+      ]
+    },
+    {
+      "email": "v6@example.com",
+      "ip": "2001:db8:1:2::1",
+      "keys": [
+        "email:v6@example.com",
+        "ip:2001:db8:1:2::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:1:2::/64"
+      ]
+    },
+    {
+      "email": "v6@example.com",
+      "ip": "2001:db8:1:3::1",
+      "keys": [
+        "email:v6@example.com",
+        "ip:2001:db8:1:3::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:1:3::/64"
+      ]
+    },
+    {
+      "email": "v6@example.com",
+      "ip": "2001:DB8:1:2::BEEF",
+      "keys": [
+        "email:v6@example.com",
+        "ip:2001:db8:1:2::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:1:2::/64"
+      ]
+    },
+    {
+      "email": "v6@example.com",
+      "ip": "2001:0db8:0001:0002:0000:0000:0000:0001",
+      "keys": [
+        "email:v6@example.com",
+        "ip:2001:db8:1:2::/64"
+      ],
+      "register_keys": [
+        "register-ip:2001:db8:1:2::/64"
+      ]
+    },
+    {
+      "email": "v4mapped@example.com",
+      "ip": "::ffff:203.0.113.7",
+      "keys": [
+        "email:v4mapped@example.com",
+        "ip:203.0.113.7"
+      ],
+      "register_keys": [
+        "register-ip:203.0.113.7"
       ]
     }
-  ]
+  ],
+  "retention": {
+    "multiple": 2,
+    "cases": [
+      {
+        "name": "backoff ended just inside the retention: the count continues",
+        "failures_before": 5,
+        "seconds_since_backoff_ended": 599,
+        "failures_after": 6
+      },
+      {
+        "name": "backoff ended just past the retention: failure 1 again",
+        "failures_before": 5,
+        "seconds_since_backoff_ended": 601,
+        "failures_after": 1
+      },
+      {
+        "name": "a capped count past the retention: failure 1 again",
+        "failures_before": 1000,
+        "seconds_since_backoff_ended": 601,
+        "failures_after": 1
+      },
+      {
+        "name": "a capped count just inside the retention: still counting",
+        "failures_before": 11,
+        "seconds_since_backoff_ended": 599,
+        "failures_after": 12
+      }
+    ]
+  }
 }

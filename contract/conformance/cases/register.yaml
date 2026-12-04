@@ -400,7 +400,7 @@
 
 # Judged before the throttle read: an address already inside its register backoff
 # window is still 403, not 429, and nothing is extended. The harness's loopback
-# is 127.0.0.1 or ::1, so both keys are armed.
+# is 127.0.0.1 or ::1 (keyed by its /64, `::/64`, #110), so both keys are armed.
 - name: founding disabled - an address inside its backoff window is FOUNDING_DISABLED, not TOO_MANY_ATTEMPTS
   issue: "204"
   profile: founding-disabled
@@ -408,7 +408,7 @@
     - sql: |
         INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES
           ('register-ip:127.0.0.1', 1, now() + interval '1 hour'),
-          ('register-ip:::1', 1, now() + interval '1 hour')
+          ('register-ip:::/64', 1, now() + interval '1 hour')
   request:
     method: POST
     path: /auth/local/register

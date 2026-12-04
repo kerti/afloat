@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -153,5 +155,27 @@ func TestOversizeHeadersAreRefused(t *testing.T) {
 	}
 	if got := statusFor(16 << 10); got != "HTTP/1.1 431 Request Header Fields Too Large" {
 		t.Errorf("a 16 KiB header section answered %q, want 431 - is MaxHeaderBytes still 8 KiB?", got)
+	}
+}
+
+// Boot says how many proxies are trusted, and never which (#110): the entries
+// describe the operator's network.
+func TestBootLogsTheTrustedProxyCount(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://x/y")
+	t.Setenv("TRUSTED_PROXIES", "172.16.0.0/12,192.168.0.0/16")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	var buf bytes.Buffer
+	logTrustedProxies(slog.New(slog.NewTextHandler(&buf, nil)), cfg)
+
+	line := buf.String()
+	if !strings.Contains(line, "level=INFO") || !strings.Contains(line, "count=2") {
+		t.Errorf("log line %q: want an info line with count=2", line)
+	}
+	if strings.Contains(line, "172.16") || strings.Contains(line, "192.168") {
+		t.Errorf("log line %q names an entry", line)
 	}
 }

@@ -76,6 +76,7 @@ func run() error {
 		return err
 	}
 	slog.SetDefault(newLogger(cfg))
+	logTrustedProxies(slog.Default(), cfg)
 
 	// Cancelled on SIGINT/SIGTERM, which starts graceful shutdown below.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -113,6 +114,7 @@ func run() error {
 			FirstBackoff:       cfg.LoginFirstBackoff,
 			MaxBackoff:         cfg.LoginMaxBackoff,
 			FoundingDisabled:   cfg.FoundingDisabled,
+			TrustedProxies:     cfg.Trusted,
 		}),
 		Household:  household.New(household.Deps{Querier: queries, Beginner: pool}),
 		Invitation: invitation.New(invitation.Deps{Querier: queries, Beginner: pool}),
@@ -179,6 +181,14 @@ func newHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
 		// (#66).
 		DisableGeneralOptionsHandler: true,
 	}
+}
+
+// logTrustedProxies says how many proxies the instance trusts to name the
+// client (#110): the count, never the entries, which describe the operator's
+// network. Zero is the safe default, and it is worth a line either way: behind
+// a reverse proxy, zero means every visitor shares one rate-limit key.
+func logTrustedProxies(l *slog.Logger, cfg config.Config) {
+	l.Info("trusted proxies", "count", cfg.Trusted.Len())
 }
 
 func newLogger(cfg config.Config) *slog.Logger {

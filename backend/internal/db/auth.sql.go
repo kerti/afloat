@@ -423,19 +423,30 @@ const recordLoginFailure = `-- name: RecordLoginFailure :exec
 INSERT INTO login_attempts (key, failure_count, backoff_until)
 VALUES ($1, 1, now() + $2::interval)
 ON CONFLICT (key) DO UPDATE SET
-    failure_count = login_attempts.failure_count + 1,
+    failure_count = CASE
+        WHEN coalesce(login_attempts.backoff_until, login_attempts.updated_at)
+             < now() - $3::interval
+        THEN 1
+        ELSE login_attempts.failure_count + 1
+    END,
     -- Exponential, capped: 2^n seconds from the first failure, never longer
     -- than the cap. Backoff, never a hard lockout. The exponent stops one past
     -- the first doubling that reaches the cap: unclamped, the product
     -- overflows interval at failure 45 at 1s, the statement fails, the row
-    -- stops updating and its key is never throttled again.
+    -- stops updating and its key is never throttled again. n is the count
+    -- before this failure, which a stale row has forgotten.
     backoff_until = now() + least(
         $2::interval * pow(2, least(
-            login_attempts.failure_count,
-            ceil(log(2, extract(epoch FROM $3::interval)
+            CASE
+                WHEN coalesce(login_attempts.backoff_until, login_attempts.updated_at)
+                     < now() - $3::interval
+                THEN 0
+                ELSE login_attempts.failure_count
+            END,
+            ceil(log(2, extract(epoch FROM $4::interval)
                 / extract(epoch FROM $2::interval)))::int + 1
         )),
-        $3::interval
+        $4::interval
     ),
     updated_at = now()
 `
@@ -443,11 +454,27 @@ ON CONFLICT (key) DO UPDATE SET
 type RecordLoginFailureParams struct {
 	Key          string
 	FirstBackoff pgtype.Interval
+	Retention    pgtype.Interval
 	MaxBackoff   pgtype.Interval
 }
 
+// Records one failure on a key, and restarts the count of a key that has had a
+// quiet gap (BOOTSTRAP.md §5.1.1, #110). "Stale" is: its backoff ended more
+// than `retention` ago (the caller passes a multiple of LOGIN_MAX_BACKOFF), or,
+// for a row with no backoff_until, it was last touched that long ago.
+//
+// The key being written is restarted HERE, not by SweepLoginAttempts, and that
+// is the point of the statement's shape: a DELETE of the stale row and this
+// INSERT ... ON CONFLICT in one statement do not see each other, so the upsert
+// would still find the old row and increment it. A stale row's count is 1 again
+// and its window is the curve's first row.
 func (q *Queries) RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) error {
-	_, err := q.db.Exec(ctx, recordLoginFailure, arg.Key, arg.FirstBackoff, arg.MaxBackoff)
+	_, err := q.db.Exec(ctx, recordLoginFailure,
+		arg.Key,
+		arg.FirstBackoff,
+		arg.Retention,
+		arg.MaxBackoff,
+	)
 	return err
 }
 
@@ -470,6 +497,39 @@ type SwapCredentialPasswordHashParams struct {
 // Not UpsertCredential, which would let both through.
 func (q *Queries) SwapCredentialPasswordHash(ctx context.Context, arg SwapCredentialPasswordHashParams) (int64, error) {
 	result, err := q.db.Exec(ctx, swapCredentialPasswordHash, arg.NewPasswordHash, arg.UserID, arg.VerifiedPasswordHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepLoginAttempts = `-- name: SweepLoginAttempts :execrows
+DELETE FROM login_attempts
+WHERE key IN (
+    SELECT key FROM login_attempts
+    WHERE backoff_until < now() - $1::interval
+    LIMIT $2::int
+    FOR UPDATE SKIP LOCKED
+)
+`
+
+type SweepLoginAttemptsParams struct {
+	Retention pgtype.Interval
+	Batch     int32
+}
+
+// The sweep: deletes the rows whose backoff ended more than `retention` ago,
+// for every key kind (ip:, email:, register-ip:, current-password:), so the
+// table does not grow for the life of the instance and register's count decays
+// (BOOTSTRAP.md §5.1.1, #110). It runs on the write path, after a failure is
+// recorded and the Argon2 permit is given back (PRD Q-09: no scheduler).
+// Bounded: at most `batch` rows, taken FOR UPDATE SKIP LOCKED, so one request
+// never holds a long lock, two sweeps never wait on each other, and a
+// concurrent upsert of a key being swept waits for one short delete, not a
+// cycle. Every row written has a backoff_until, so the predicate is served by
+// the partial index login_attempts_backoff_until_idx.
+func (q *Queries) SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sweepLoginAttempts, arg.Retention, arg.Batch)
 	if err != nil {
 		return 0, err
 	}

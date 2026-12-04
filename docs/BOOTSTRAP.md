@@ -91,6 +91,7 @@ afloat/
 │       ├── expense/                # Expenses: create, get, edit, delete, restore and the live and Recycle Bin keyset-paged lists (#140)
 │       ├── dashboard/              # the dashboard read: the figures the Budget and the Expenses add up to, one snapshot (#155)
 │       ├── invitation/             # Invitations: create, list, revoke (the inviter's side); the accept and the lookup live in auth/ beside registration — §5.1.2 (#199)
+│       ├── clientip/               # which address keys the rate limiter: the peer, or a trusted proxy's forwarded client — §5.1, §12 (#110)
 │       ├── migrations/             # CANONICAL goose migrations, hand-written, //go:embed — §7
 │       └── auth/common_passwords.txt  # the password denylist — §5.1
 ├── frontend/                       # React app
@@ -691,11 +692,16 @@ clears (about 80 logins a second) grows memory with its rate for as long as it l
 database connection while it waits: pgx takes one per query. A client that leaves
 ends its wait, and no hash runs for it. Whether the wait needs a bound is open: #54.
 
-**The rate-limit key is the connection's own address, never `X-Forwarded-For`.** Self-hosting means
-there may be no proxy in front, so nothing strips that header and it is attacker-controlled — using
-it means an attacker picks a fresh key per request and the per-IP backoff stops existing. chi's
-`RealIP` middleware stays unmounted. A deployment that does
-put a trusted proxy in front changes this behind a config flag, never by default.
+**The rate-limit key is the connection's own address, unless the operator names the proxy in front
+(`TRUSTED_PROXIES`, §12, #110).** Self-hosting means there may be no proxy in front, so nothing strips
+`X-Forwarded-For` and it is attacker-controlled — using it unconditionally means an attacker picks a
+fresh key per request and the per-IP backoff stops existing. So `X-Forwarded-For` is read **only from a
+peer in the operator's list**, from the right, and the client is the first address in it that is not
+itself a trusted hop (`backend/internal/clientip`; the rules are in §12). With the list empty, which is
+the default, no header is read and the key is the peer's address, as it was before the variable
+existed. chi's `RealIP` middleware stays unmounted: it rewrites `RemoteAddr` from the header whoever
+sent it. The address that keys `ip:` and `register-ip:` is that client's: an IPv4 address as its
+canonical string, an IPv6 address as its **/64** (§5.1.1).
 
 **Login backoff lives in Postgres — a departure, and the load-bearing one.** Per-IP and per-email
 exponential backoff, capped, returning `429` with `Retry-After`. Backoff, never a hard lockout: a
@@ -775,9 +781,8 @@ before the permit passes on, on a context detached from the request (§5.1.1's r
 **cleared on success**. A request inside the window is `429 TOO_MANY_ATTEMPTS` with `Retry-After`. It is
 not login's keys, and the reasons are the point: `email:<address>` would let a stolen session throttle
 the owner's sign-in, and the owner's own typos here would throttle sign-in on every device. Keyed on the
-User it also does not depend on #110 (behind a reverse proxy every visitor shares one address key), adds
-at most one `login_attempts` row per User, and has none of register's never-decaying count. There is no
-`ip:` component. A User with no credential row is answered as a wrong current password, verified
+User it needs no address, so it has no `ip:` component, adds at most one `login_attempts` row per User,
+and decays like every other key (§5.1.1). A User with no credential row is answered as a wrong current password, verified
 against the dummy hash at the same cost, as login's dormant User is.
 
 **A second CSRF layer behind `SameSite=Lax`.** Reject a non-safe-method request whose
@@ -893,36 +898,62 @@ failed logins out of registering. Per IP only: an address key would let anyone t
 address's registration, and what is limited is hashing work, which the address does not change. It
 counts every request that reaches the hash (a registration is an attempt whether or not it ends in an
 account), with the same curve (`LOGIN_FIRST_BACKOFF`, doubling, `LOGIN_MAX_BACKOFF`), and nothing clears
-it: a person who registered several accounts from one address waits up to the cap between them.
+it, though it decays: a person who registered several accounts from one address waits up to the cap
+between them until a quiet gap forgets them (below).
 Requests refused before the hash (policy, `EMAIL_TAKEN`, validation) record nothing. With
 `FOUNDING_DISABLED` set, registration answers `403` before the limiter (§5.1.2, §12): nothing is hashed and
 nothing is recorded.
 
-**Known limitations of that limiter** (ruled to document rather than change; follow-up #110):
+**The limiter forgets, and keys on the visitor (ruled 3 and 4 Dec 2026, built by #110).** Three limitations
+this section once documented are reduced, not abolished, and the reasons are kept here because they are why
+the design is what it is.
 
-- **The key is the connection's own address (`RemoteAddr`), as login's is** (§5.1, never
-  `X-Forwarded-For`). Behind a reverse proxy every visitor therefore shares one `register-ip:` key.
-  Login shares that limitation, but a successful login clears its keys; registration never does.
-- **`failure_count` never clears or decays.** The window doubles per attempt from
-  `LOGIN_FIRST_BACKOFF` to the cap, so after about ten lifetime registrations through one address
-  every registration is followed by a `LOGIN_MAX_BACKOFF` (5m by default) window: any two within
-  five minutes are a `429`.
-- **So one party registering every five minutes keeps registration closed to everyone else on that
-  key, the instance's own operator included.** That is the cost of having a limiter at all on an
-  unauthenticated, hashing endpoint; it denies registration, never sign-in (login's keys are
-  separate), and `FOUNDING_DISABLED` makes it moot once the operator has founded their Household.
+- **The key is the visitor's, not the proxy's.** Behind a reverse proxy every visitor used to share one
+  `register-ip:` key, and one `ip:` key for login. The address is now the client `TRUSTED_PROXIES` names
+  (§5.1, §12), the canonical `netip.Addr.String()` of it, so every spelling of one address is one key.
+  Login shared the problem but a successful login clears its keys; registration never did.
+- **A count decays.** Every failure-write deletes the `login_attempts` rows whose backoff ended more than
+  **twice `LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`,
+  `current-password:`), in a bounded batch, `FOR UPDATE SKIP LOCKED`, after the failure is recorded and
+  the Argon2 permit is given back, so a delete never lengthens the permit's window. It is
+  opportunistic on the write path: there is no scheduler (PRD Q-09). The key being written is **not left
+  to that delete**: a `DELETE` in a CTE and an `INSERT ... ON CONFLICT` of one key in one statement do not
+  see each other, so the upsert itself restarts the count at 1 when the existing row's backoff ended more
+  than the retention ago (`RecordLoginFailure`). The multiple, 2, is a fixed constant in `auth`
+  (`loginRetentionMultiple`), not a §12 variable. The gap is measured from when the backoff **ended**, so
+  at the cap it is up to about 15 minutes after the last failure (5 for the window, 10 for the
+  retention). A row with no `backoff_until` (none is written today) restarts by `updated_at` on the same
+  rule when its own key is written; the sweep looks only at `backoff_until`, which the partial index
+  serves.
+  **"Consecutive failures"**, in `contract/testdata/login_backoff.json` and in this section, means
+  failures with **no quiet gap of that length between them**. Without it, after about ten lifetime
+  registrations through one address every registration was followed by a `LOGIN_MAX_BACKOFF` window, and
+  one party registering every five minutes could keep registration closed to everyone else on that key,
+  the instance's own operator included. Now a visitor who stays away for the retention starts
+  again at the first window, and **a party registering every five minutes no longer closes registration to
+  every other visitor** behind a correctly configured proxy. It does not close it to the party's own
+  key: someone who shares it (the same IPv4 address, or the same /64) and registers just under the cap
+  keeps it armed for everyone on that key. It denied registration, never sign-in (login's keys are
+  separate), and `FOUNDING_DISABLED` still makes it moot once the operator has founded their Household.
+- **An IPv6 client is keyed by its /64**, spelled `<prefix>/64` (`2001:db8:1:2::/64`), so a host that owns
+  a block cannot mint a fresh key per request, and a key can never be mistaken for a bare address. An IPv4
+  address is its canonical string, and an IPv4-mapped IPv6 address is its IPv4. One helper builds the
+  address part of both `ip:` and `register-ip:`; `email:` and `current-password:` have no address.
+  `contract/testdata/login_backoff.json` pins the spellings, the retention and what "consecutive" means.
 
-**Ruled 3 and 4 Dec 2026, built by slice 01 of milestone v0.1.0 (#110): the backoff decays, and the key is
-the visitor's.** The never-decaying count above and the unswept table are superseded when it merges. Every
-failure-write first deletes the `login_attempts` rows whose backoff ended more than **twice
-`LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`, `current-password:`),
-the key being written included, so a count that has had a quiet period restarts at 1. "Consecutive
-failures" is read with that gap, and register's count decays instead of closing registration for the life
-of the instance. The multiple is a fixed constant, not a §12 variable. An address key is the canonical
-`netip.Addr.String()` of the client (§12, `TRUSTED_PROXIES`), and **an IPv6 address is keyed by its /64**,
-spelled `<prefix>/64`, so a host that owns a /64 cannot mint a fresh key per request.
-`contract/testdata/login_backoff.json` pins both, the IPv6 spelling of the `ip:` keys and what
-"consecutive" means. *Decided ahead of the code: until then the limitations above are the behaviour.*
+What remains:
+
+- The limiter is per key, so an attacker with many /64s (or many IPv4 addresses) has many keys, as with
+  any per-address limiter; the `email:` key bounds one account's guessing whatever they spread across.
+- **Decay raises the rate of a patient guesser on one email**, to about 25 guesses an hour from about 12
+  (a long wait at the cap, then a restart from the short windows). Accepted.
+- **A client inside a trusted range can name itself.** Reading `X-Forwarded-For` from the right skips every
+  trusted hop, so a peer in `TRUSTED_PROXIES` that sends `X-Forwarded-For: <forged>, <its own address>`
+  is keyed on `<forged>`. That is inherent to the walk and is kept. It is why the trust list carries a
+  **third condition**, beyond the two in §12 and §14.5: **the proxy overwrites, never appends to, an
+  incoming `X-Forwarded-For` from untrusted clients**, so that what reaches the app is what the proxy
+  itself saw. Slice 04's `Caddyfile` must guarantee it. `backend/internal/clientip` pins the behaviour.
+- No minimum prefix length is enforced on `TRUSTED_PROXIES`: only `/0` is refused.
 
 **With the local provider off, register is a path that does not exist.** So are change password and
 change email (#119): everything that needs the local credential lives under `/auth/local/*` and is behind
@@ -1039,8 +1070,8 @@ replay, and the secret is shown once.
 - Any User can add a permanent member, and no route removes one: deactivating a member is #198. There is no
   leave and no removal here.
 - There is no password reset CLI yet (#118). It is not a prerequisite, and neither blocks: #99 (a
-  `Content-Security-Policy` and `Referrer-Policy` for the served frontend) and #110 (its limits apply to
-  the join as to registration).
+  `Content-Security-Policy` and `Referrer-Policy` for the served frontend) and #110 (built: the join's key is
+  registration's, so it decays and keys on the /64 as registration does).
 - Creating an Invitation asks for no current-password re-entry (ruled).
 - `POST /invitations` and the join answer `EMAIL_TAKEN`: an enumeration at database speed, as change-email
   already allows (§5.1.1).
@@ -1475,7 +1506,7 @@ conversation from a self-hosted app.
    endpoints exist**. Red tests first.
 9. Domain: households, pockets, categories, budgets, expenses. Then trajectory. Then the dashboard.
 10. Self-hosting (milestone v0.1.0 "Self-hosted MVP", ruled 3 Dec 2026; the design is §14). In
-    dependency order: `TRUSTED_PROXIES` (#110) and the CSP and Referrer-Policy the backend sends (#99),
+    dependency order: `TRUSTED_PROXIES` (#110, built) and the CSP and Referrer-Policy the backend sends (#99),
     which stand alone; the image (`Dockerfile`, the `afloat serve` and `afloat healthcheck`
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
     `Caddyfile`, with the development compose renamed `docker-compose.dev.yml`; the release workflow;
@@ -1506,30 +1537,17 @@ it: a name read but not documented, documented but not read, or a default that d
 | `SHUTDOWN_TIMEOUT` | `10s` | |
 | `AUTH_LOCAL_ENABLED` | `true` | |
 | `AUTH_GOOGLE_ENABLED` | `false` | Planned, not built (PRD §4.1). |
-| `FOUNDING_DISABLED` | `false` | Refuses to found a new Household, and with it registration: `POST /auth/local/register` answers `403 FOUNDING_DISABLED` first (nothing hashed, nothing recorded), and the commit at the onboarding gate keeps its own `403 FOUNDING_DISABLED` for a handshake opened before the flag was set. `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding and registration, not sign-in, and **joining by an Invitation is unaffected**: once it is set the only way to a new account is an Invitation (§5.1.2). **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, set this to `true`, **then invite**. An operator who skips that step has handed their instance to whoever finds it first. Balances does not refuse registration once founding is closed; this is a departure. Registration's per-IP backoff keys on the connection's address, so behind a reverse proxy every visitor shares one key, and it never decays: one party registering every five minutes can keep registration closed to everyone, you included, until you set this (§5.1.1, #110). §5.1. |
+| `FOUNDING_DISABLED` | `false` | Refuses to found a new Household, and with it registration: `POST /auth/local/register` answers `403 FOUNDING_DISABLED` first (nothing hashed, nothing recorded), and the commit at the onboarding gate keeps its own `403 FOUNDING_DISABLED` for a handshake opened before the flag was set. `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding and registration, not sign-in, and **joining by an Invitation is unaffected**: once it is set the only way to a new account is an Invitation (§5.1.2). **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, set this to `true`, **then invite**. An operator who skips that step has handed their instance to whoever finds it first. Balances does not refuse registration once founding is closed; this is a departure. Registration's per-IP backoff keys on the visitor (`TRUSTED_PROXIES`) and decays after a quiet gap (§5.1.1, #110), so one party registering no longer closes registration to every other visitor behind a correctly configured proxy. A party that shares the key (the same IPv4 address, or the same /64) and registers just under the cap can still keep it armed for that key; registration is still an unauthenticated, hashing endpoint, and setting this is what closes it. §5.1. |
 | `SESSION_TTL` | `720h` | The sliding window (§5.1). |
 | `SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
 | `LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |
 | `LOGIN_MAX_BACKOFF` | `5m` | The backoff's cap. Not shorter than `LOGIN_FIRST_BACKOFF`. The backend refuses to boot on either violation. |
+| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. While both hold, the two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, can only be Caddy (§14.5). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). Slice 04's `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
 `AFLOAT_REQUIRE_TEST_DB` is test-only and so not in the table: set to `1`, it turns the integration
 suite's docker-missing *skip* into a *failure*. CI sets it once.
-
-### Decided for step 10, not yet read by the backend
-
-| Variable | Default | Notes |
-|---|---|---|
-| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries. It keys login's `ip:` and register's `register-ip:` backoff (§5.1.1). **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. While both hold, the two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, can only be Caddy (§14.5). |
-
-This table is outside the one `scripts/check-env-docs.sh` holds the backend to, because that script
-fails a row the backend does not read yet. **The PR that builds the variable moves its row into the
-table above**, which is when the gate starts holding it. **The Default cell stays blank**: the script
-reads a blank cell as "no default to hold", so the script needs no edit. That PR also rewrites the
-places that say the key is the connection's address behind a proxy (§5.1's paragraph on the rate-limit
-key and its note that the current-password key "does not depend on #110", §5.1.1's known limitations,
-`FOUNDING_DISABLED`'s row).
 
 ### Parsing rules
 
@@ -1680,10 +1698,13 @@ them from the release they pin, not from `main`, which may be ahead of the image
   Caddy adapts the file themselves, and that topology is not one this document supports.
 - **The proxy owns HSTS**, in the `Caddyfile`, as §5.2 already says: the backend never sends it.
 - **`TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, so that
-  login's and register's backoff key on the visitor and not on Caddy. That is safe **on two conditions**,
-  and only while both hold: the app's port is never published, and nothing but Caddy joins the `web`
-  network. An operator who publishes the port, or attaches another container to `web`, has made that
-  container a trusted proxy.
+  login's and register's backoff key on the visitor and not on Caddy. That is safe **on three conditions**,
+  and only while all hold: the app's port is never published, nothing but Caddy joins the `web`
+  network, and **the `Caddyfile` overwrites, never appends to, an `X-Forwarded-For` that arrives from an
+  untrusted client** (a trusted peer can otherwise name itself: `X-Forwarded-For: <forged>, <its own
+  address>` keys on `<forged>`, §5.1.1). An operator who publishes the port, or attaches another container
+  to `web`, has made that container a trusted proxy. The first two are the compose file's to guarantee;
+  the third is the `Caddyfile`'s, and slice 04 must guarantee it and test it.
 - **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99). The scripts
   are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
   injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them

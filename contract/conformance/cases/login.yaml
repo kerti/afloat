@@ -259,6 +259,46 @@
           - {key: "email:alice@example.com", failure_count: 2, window_seconds: 2}
           - {key: "ip:*", failure_count: 2, window_seconds: 2}
 
+# #110: the harness runs with TRUSTED_PROXIES empty, so no peer is vouched for
+# and X-Forwarded-For is not evidence. Two failed logins that each carry a
+# different forged address land on ONE ip key, the harness's own, and nothing
+# ever names a forged address. (A profile with a trusted proxy would need a port
+# of its own, BOOTSTRAP.md section 1: the case that a proxy's header IS read is
+# in the backend's suite.)
+- name: login ignores a forged X-Forwarded-For when no proxy is trusted
+  issue: "110"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+          X-Forwarded-For: 6.6.6.6
+        body: '{"email":"alice@example.com","password":"not the password"}'
+      status: 401
+    - sql: UPDATE login_attempts SET backoff_until = now() - interval '1 second'
+  request:
+    method: POST
+    path: /auth/local/login
+    headers:
+      Content-Type: application/json
+      X-Forwarded-For: 7.7.7.7, 8.8.8.8
+    body: '{"email":"nobody@example.com","password":"not the password"}'
+  expect:
+    status: 401
+    body_json: {code: INVALID_CREDENTIALS}
+    cookies: {}
+    rows:
+      - sql: SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count FROM login_attempts ORDER BY 1
+        rows:
+          - {key: "email:alice@example.com", failure_count: 1}
+          - {key: "email:nobody@example.com", failure_count: 1}
+          - {key: "ip:*", failure_count: 2}
+      - sql: |
+          SELECT count(*)::int AS n FROM login_attempts
+          WHERE key ~ '(6\.6\.6\.6|7\.7\.7\.7|8\.8\.8\.8)'
+        rows: [{n: 0}]
+
 # A success clears both keys, so a bad evening does not throttle the
 # household for the rest of it.
 - name: login success after the window clears the backoff

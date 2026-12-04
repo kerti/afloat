@@ -458,6 +458,17 @@ type Querier interface {
 	// Does any Expense, live or deleted, reference the Pocket? POCKET_IN_USE.
 	// Served by (household_id, pocket_id).
 	PocketHasExpenses(ctx context.Context, arg PocketHasExpensesParams) (bool, error)
+	// Records one failure on a key, and restarts the count of a key that has had a
+	// quiet gap (BOOTSTRAP.md §5.1.1, #110). "Stale" is: its backoff ended more
+	// than `retention` ago (the caller passes a multiple of LOGIN_MAX_BACKOFF), or,
+	// for a row with no backoff_until, it was last touched that long ago.
+	//
+	// The key being written is restarted HERE, not by SweepLoginAttempts, and that
+	// is the point of the statement's shape: a DELETE of the stale row and this
+	// INSERT ... ON CONFLICT in one statement do not see each other, so the upsert
+	// would still find the old row and increment it. A stale row's count is 1 again
+	// and its window is the curve's first row.
+	//
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) error
 	// The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
 	// returns the row, active as it was. Idempotent (a live Category is a row and
@@ -537,6 +548,17 @@ type Querier interface {
 	// The sweep: this Household's Invitations that lapsed unjoined. A joined row is
 	// kept (accepted_at is the record that it was used).
 	SweepExpiredInvitations(ctx context.Context, householdID pgtype.UUID) error
+	// The sweep: deletes the rows whose backoff ended more than `retention` ago,
+	// for every key kind (ip:, email:, register-ip:, current-password:), so the
+	// table does not grow for the life of the instance and register's count decays
+	// (BOOTSTRAP.md §5.1.1, #110). It runs on the write path, after a failure is
+	// recorded and the Argon2 permit is given back (PRD Q-09: no scheduler).
+	// Bounded: at most `batch` rows, taken FOR UPDATE SKIP LOCKED, so one request
+	// never holds a long lock, two sweeps never wait on each other, and a
+	// concurrent upsert of a key being swept waits for one short delete, not a
+	// cycle. Every row written has a backoff_until, so the predicate is served by
+	// the partial index login_attempts_backoff_until_idx.
+	SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error)
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	// Rename and/or (de)activate, merge-style, in one statement so a rename and a
 	// deactivation sent by two writers both land. Both arguments are sqlc.narg so

@@ -91,6 +91,8 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 		return refused, nil
 	}
 	if !ok {
+		// A failure was just recorded; sweep outside the Argon2 permit.
+		h.sweepLoginAttempts(ctx)
 		return invalidCredentials()
 	}
 
@@ -243,17 +245,38 @@ func (h *Handlers) backoffRemaining(ctx context.Context, keys []string) (time.Du
 	return time.Duration(remainingSeconds * float64(time.Second)), nil
 }
 
+// loginRetentionMultiple is how many LOGIN_MAX_BACKOFFs a key's backoff must
+// have been over for before its row is forgotten (BOOTSTRAP.md §5.1.1, #110):
+// a failure after that gap is failure 1 again, and a sweep may delete the row.
+// Two, so a caller who waits out the longest window and then returns within one
+// more of them is still counted, and one who stays away for longer is not. A
+// fixed constant, not a §12 variable; contract/testdata/login_backoff.json pins
+// it, and a change to it changes that fixture in the same commit.
+const loginRetentionMultiple = 2
+
+// loginSweepBatch bounds one sweep (queries/auth.sql, SweepLoginAttempts). A
+// backlog drains across failures, a few at a time, instead of one request
+// holding a long delete.
+const loginSweepBatch = 100
+
 // recordFailure writes every key's row independently: email: and ip: are two
 // separate rate limiters, so one failing to write (a transient DB error) must
 // not stop the other from being recorded — that is exactly when the per-IP
 // limiter matters most. Logs and continues rather than returning on the first
 // error (#32 item 3). Registration records its attempts here too, under its
 // own key (register.go).
+//
+// The keys written here are not left to the sweep: the upsert restarts a stale
+// row's count itself (queries/auth.sql, RecordLoginFailure). The sweep of
+// OTHER rows is sweepLoginAttempts, which every caller runs after it has given
+// the Argon2 permit back, so a delete never lengthens the permit's window.
 func (h *Handlers) recordFailure(ctx context.Context, keys []string) {
+	retention := intervalFrom(loginRetentionMultiple * h.maxBackoff)
 	for _, key := range keys {
 		if err := h.q.RecordLoginFailure(ctx, db.RecordLoginFailureParams{
 			Key:          key,
 			FirstBackoff: intervalFrom(h.firstBackoff),
+			Retention:    retention,
 			MaxBackoff:   intervalFrom(h.maxBackoff),
 		}); err != nil {
 			slog.Error("record backoff failure", "key", key, "err", err)
@@ -261,13 +284,28 @@ func (h *Handlers) recordFailure(ctx context.Context, keys []string) {
 	}
 }
 
+// sweepLoginAttempts deletes the rows, of any key kind, whose backoff ended
+// more than the retention ago (BOOTSTRAP.md §5.1.1, #110). Opportunistic on
+// the write path, after a failure was recorded and the Argon2 permit released.
+func (h *Handlers) sweepLoginAttempts(ctx context.Context) {
+	if _, err := h.q.SweepLoginAttempts(ctx, db.SweepLoginAttemptsParams{
+		Retention: intervalFrom(loginRetentionMultiple * h.maxBackoff),
+		Batch:     loginSweepBatch,
+	}); err != nil {
+		// A stale row left behind costs nothing but space, and the next failure
+		// sweeps again.
+		slog.Warn("sweep login attempts", "err", err)
+	}
+}
+
 // backoffKeys rate-limits per IP and per email together: per-IP alone lets one
 // attacker spread across addresses, per-email alone lets anyone lock out a
-// known address. The pair is checked in a single read.
+// known address. The pair is checked in a single read. An IPv6 client is keyed
+// by its /64 (ipKeyPart).
 func backoffKeys(ctx context.Context, email string) []string {
 	keys := []string{"email:" + email}
 	if ip := clientIPFrom(ctx); ip != "" {
-		keys = append(keys, "ip:"+ip)
+		keys = append(keys, "ip:"+ipKeyPart(ip))
 	}
 	return keys
 }

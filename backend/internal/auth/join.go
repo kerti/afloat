@@ -146,6 +146,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	}
 	h.recordFailure(ctx, keys)
 	releasePermit()
+	h.sweepLoginAttempts(ctx)
 
 	userID, err := h.join(ctx, body.Token, userDisplayName, locale, hash)
 	switch {

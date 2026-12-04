@@ -87,3 +87,14 @@ func GiveBackArgonPermitsForTest(n int) {
 		<-argonSem
 	}
 }
+
+// LoginRetentionMultipleForTest reports the retention multiple, for the test
+// that holds it to contract/testdata/login_backoff.json.
+func LoginRetentionMultipleForTest() int {
+	return loginRetentionMultiple
+}
+
+// LoginSweepBatchForTest reports how many rows one sweep may delete.
+func LoginSweepBatchForTest() int {
+	return loginSweepBatch
+}

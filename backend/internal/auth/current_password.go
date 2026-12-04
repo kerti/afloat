@@ -22,10 +22,11 @@ import (
 //   - login's email: key would let a stolen session throttle the owner's
 //     sign-in, and the owner's own typos here would throttle sign-in on every
 //     device;
-//   - an ip: component depends on #110 (behind a reverse proxy every visitor
-//     shares one), and the guesser is already inside a session anyway.
+//   - an ip: component would add nothing: the guesser is already inside a
+//     session, and the User is the thing being guarded.
 //
-// It adds at most one login_attempts row per User, and success clears it.
+// It adds at most one login_attempts row per User, success clears it, and like
+// every key it is forgotten after a quiet gap (loginRetentionMultiple).
 func currentPasswordKeys(userID pgtype.UUID) []string {
 	return []string{"current-password:" + uuid.UUID(userID.Bytes).String()}
 }
@@ -152,6 +153,10 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 	}
 	if !verifyHoldingPermit(password, stored) {
 		h.recordFailure(ctx, keys)
+		// Permit back first, then the sweep on the still-live ctx, then the
+		// cancel: the sweep never runs inside the permit window.
+		proof.release()
+		h.sweepLoginAttempts(ctx)
 		proof.close()
 		return nil, refusal{kind: refusedWrong}
 	}

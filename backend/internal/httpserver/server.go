@@ -229,9 +229,12 @@ func New(d Deps) http.Handler {
 	// (#56).
 	r.Use(routeOnDecodedPath)
 	// middleware.RealIP is deliberately NOT mounted. It rewrites RemoteAddr from
-	// X-Forwarded-For, which nothing strips in a self-hosted deployment with no
-	// proxy in front — so an attacker would choose their own rate-limit key and
-	// the per-IP login backoff would stop existing.
+	// X-Forwarded-For whoever sent it, and nothing strips that header in a
+	// self-hosted deployment with no proxy in front — so an attacker would
+	// choose their own rate-limit key and the per-IP login backoff would stop
+	// existing. The client address is resolved by auth.RequestContextMiddleware
+	// instead, which reads the header only from a peer in TRUSTED_PROXIES
+	// (clientip, #110).
 	//
 	// recoverer (middleware.go) turns a handler panic into the shared envelope
 	// instead of killing the process and dropping every in-flight request with
@@ -291,7 +294,7 @@ func mountAPI(r chi.Router, srv *Server, d Deps) {
 	r.Use(crossSiteGuard)
 	// Carries the client IP, User-Agent and presented token into the handler
 	// context: strict handlers receive only a context, not the request.
-	r.Use(auth.RequestContextMiddleware)
+	r.Use(d.Auth.RequestContextMiddleware)
 	// Resolves a session into a User but never rejects: a public route must
 	// still be reachable with a stale cookie. Enforcement is sessionRequired,
 	// per operation, below.

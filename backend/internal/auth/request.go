@@ -2,8 +2,8 @@ package auth
 
 import (
 	"context"
-	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,9 +25,14 @@ type (
 // 500 ("invalid byte sequence for encoding \"UTF8\": 0x85"), and userAgentFrom
 // has exactly one caller (login.go), so there is no other use this would
 // short-change.
-func RequestContextMiddleware(next http.Handler) http.Handler {
+//
+// The client IP is the connection's own address unless the peer is in
+// TRUSTED_PROXIES, in which case it is the visitor the proxy forwarded
+// (clientip, BOOTSTRAP.md §5.1, §12). A method, not a function, because the
+// trust list is the Handlers' configuration and not a package global.
+func (h *Handlers) RequestContextMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), clientIPKey{}, clientIP(r))
+		ctx := context.WithValue(r.Context(), clientIPKey{}, h.trusted.ClientIP(r))
 		ctx = context.WithValue(ctx, userAgentKey{}, sanitizeUserAgent(r.UserAgent()))
 		if cookie, err := r.Cookie(SessionCookieName); err == nil {
 			ctx = context.WithValue(ctx, sessionTokenKey{}, cookie.Value)
@@ -108,18 +113,22 @@ func onboardingTokenFrom(ctx context.Context) string {
 	return token
 }
 
-// clientIP is the address the connection came from.
-//
-// It deliberately does NOT read X-Forwarded-For. Afloat is self-hosted with no
-// guaranteed proxy, so that header is attacker-controlled — and using it for a
-// rate-limit key means an attacker picks a fresh key per request and the
-// per-IP backoff stops existing. chi's RealIP middleware is likewise not
-// mounted in front of this. If a deployment ever puts a trusted proxy in front,
-// that is a config-gated change, not a default.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+// ipKeyPart is the address part of an `ip:` or `register-ip:` backoff key
+// (BOOTSTRAP.md §5.1.1, #110). An IPv4 address is its canonical string. An
+// IPv6 address is keyed by its /64, spelled `<prefix>/64` so a key can never be
+// mistaken for a bare address: a host that owns a /64 would otherwise mint a
+// fresh key per request, and a /64 is the smallest block a site is routinely
+// given. The caller's address is already canonical (clientip); it is parsed
+// again here so every spelling still collapses when a context was built
+// another way. Something that is not an address at all is left as it was.
+func ipKeyPart(ip string) string {
+	a, err := netip.ParseAddr(ip)
 	if err != nil {
-		return strings.TrimSpace(r.RemoteAddr)
+		return ip
 	}
-	return host
+	a = a.Unmap().WithZone("")
+	if a.Is4() {
+		return a.String()
+	}
+	return netip.PrefixFrom(a, 64).Masked().String()
 }

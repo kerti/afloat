@@ -64,3 +64,23 @@ func TestSanitizeUserAgent(t *testing.T) {
 		})
 	}
 }
+
+// An IPv4 address keys as itself; an IPv6 one as its /64 in the `<prefix>/64`
+// spelling, which no bare address can be mistaken for (#110).
+func TestIPKeyPart(t *testing.T) {
+	for in, want := range map[string]string{
+		"203.0.113.7":                      "203.0.113.7",
+		"::ffff:203.0.113.7":               "203.0.113.7",
+		"2001:db8:1:2:aaaa:bbbb:cccc:dddd": "2001:db8:1:2::/64",
+		"2001:DB8:1:2::1":                  "2001:db8:1:2::/64",
+		"2001:db8:1:2::1%eth0":             "2001:db8:1:2::/64",
+		"::1":                              "::/64",
+		// Not an address at all (net/http never produces one): left alone.
+		"not-an-address": "not-an-address",
+		"":               "",
+	} {
+		if got := ipKeyPart(in); got != want {
+			t.Errorf("ipKeyPart(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -912,6 +912,18 @@ nothing is recorded.
   unauthenticated, hashing endpoint; it denies registration, never sign-in (login's keys are
   separate), and `FOUNDING_DISABLED` makes it moot once the operator has founded their Household.
 
+**Ruled 3 and 4 Dec 2026, built by slice 01 of milestone v0.1.0 (#110): the backoff decays, and the key is
+the visitor's.** The never-decaying count above and the unswept table are superseded when it merges. Every
+failure-write first deletes the `login_attempts` rows whose backoff ended more than **twice
+`LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`, `current-password:`),
+the key being written included, so a count that has had a quiet period restarts at 1. "Consecutive
+failures" is read with that gap, and register's count decays instead of closing registration for the life
+of the instance. The multiple is a fixed constant, not a §12 variable. An address key is the canonical
+`netip.Addr.String()` of the client (§12, `TRUSTED_PROXIES`), and **an IPv6 address is keyed by its /64**,
+spelled `<prefix>/64`, so a host that owns a /64 cannot mint a fresh key per request.
+`contract/testdata/login_backoff.json` pins both, the IPv6 spelling of the `ip:` keys and what
+"consecutive" means. *Decided ahead of the code: until then the limitations above are the behaviour.*
+
 **With the local provider off, register is a path that does not exist.** So are change password and
 change email (#119): everything that needs the local credential lives under `/auth/local/*` and is behind
 the gate, and `httpserver`'s list of gated paths must grow with the namespace (a test reads the contract
@@ -1321,6 +1333,44 @@ schema while the code expects the new one. Never edit in place without resetting
 `is_applied` and `tstamp` — no checksum. The test asserts it, so if goose ever changes behaviour, this
 section fails rather than quietly becoming wrong.
 
+**Releases before v1.0 keep this rule (ruled 3 Dec 2026).** A `v0.x` tag (§14) ships a baseline that a
+later `v0.x` may edit in place, so the operator upgrade contract does not apply below v1.0: an upgrade
+across a baseline edit means dropping the database and starting again, and an operator who runs a
+`v0.x` release accepts that. `SELF-HOSTING.md` says so before it says anything else about upgrading.
+What a release changes is that the hazard stops being silent. After migrating (or, with `AUTO_MIGRATE`
+off, instead of migrating), the binary builds the schema its embedded migration creates, compares it
+with the live one, and **refuses to start on any difference**, with one line that counts the differences,
+names the first few as *missing*, *changed* or *unexpected*, and points at the upgrade notes. goose is
+not asked, since it tracks version numbers and nothing else. This is the second option of #116, built in
+step 10 on the model of Uruni's #497 (its ADR-025 is this section's precedent); the mechanism is
+`docs/adr/go/0005` (draft). It meets every database the binary starts against, a development one
+included.
+
+- **The expected schema is built in the session's temporary schema** (`pg_temp`), in a transaction that
+  rolls back, so the role needs only the `TEMP` privilege on the database, which Postgres grants to
+  everyone by default and §12's `DATABASE_URL` row names. Nothing is created in a schema that outlives
+  the check, and a role without `TEMP` is refused with a message that names the privilege. The live side
+  is read from `current_schema()`, never a hard-coded `public`.
+- **A difference is a member of one set that the other lacks, or a member whose definition differs.**
+  The sets are keyed by (kind, table, name) and the kinds are tables, columns, constraints of type
+  primary key, unique, foreign key, check and exclusion, and indexes. A column's definition is its type,
+  its nullability (`attnotnull`) and its default; a constraint's or an index's is its rendered
+  definition, with `public.`, the target schema and the temporary schema stripped from every rendering.
+  **Not compared:** column order, comments, owners and privileges, storage parameters, tablespaces,
+  statistics, row data, goose's own table, and anything an extension owns. A baseline that creates an
+  object of a kind not listed makes a test fail, so the comparison has to learn it before a release can
+  ship without it.
+- **Each difference is classified**: *missing* (expected, absent), *changed* (both, different) or
+  *unexpected* (present, not expected). An unexpected object is reported with the `DROP` that removes it,
+  since it is the one an operator may have added. **Below v1.0 any difference refuses**, an unexpected
+  object included; v1.0 revisits unexpected objects, and then builds the expected schema from every Up
+  section and not from the baseline alone. There is no variable that bypasses the check.
+- **For a developer** the cost is `make db-reset` after every baseline edit, and whatever was loaded into a
+  development database (imported, seeded or entered by hand) goes with it, so a load script is re-run each
+  time. That was always so; the check turns a `500` for a missing table into a refusal that says why.
+
+*Decided ahead of the code: until slice 03 of milestone v0.1.0 merges, nothing checks.*
+
 ## 8. Frontend delivery
 
 The backend embeds the built frontend via `//go:embed` (`backend/internal/web`). `//go:embed` cannot
@@ -1424,7 +1474,16 @@ conversation from a self-hosted app.
 8. `contract/testdata/trajectory.json` and the calculation unit tests, **before the dashboard
    endpoints exist**. Red tests first.
 9. Domain: households, pockets, categories, budgets, expenses. Then trajectory. Then the dashboard.
-10. Caddyfile, deploy.
+10. Self-hosting (milestone v0.1.0 "Self-hosted MVP", ruled 3 Dec 2026; the design is §14). In
+    dependency order: `TRUSTED_PROXIES` (#110) and the CSP and Referrer-Policy the backend sends (#99),
+    which stand alone; the image (`Dockerfile`, the `afloat serve` and `afloat healthcheck`
+    subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
+    `Caddyfile`, with the development compose renamed `docker-compose.dev.yml`; the release workflow;
+    `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118), which the alphas may go without
+    and `v0.1.0` may not. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
+
+After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo", §14.7; `PRD.md`
+§4.1).
 
 ## 12. Environment variables
 
@@ -1436,11 +1495,11 @@ it: a name read but not documented, documented but not read, or a default that d
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. |
+| `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. The role needs the `TEMP` privilege on the database (Postgres grants it to everyone by default): from step 10 the boot-time schema check builds the expected schema in a temporary schema (§7.1). |
 | `PORT` | `16703` | §1. |
 | `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `LOG_LEVEL` | `info` | |
-| `AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. |
+| `AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. The schema check (§7.1) runs either way. |
 | `HTTP_READ_TIMEOUT` | `30s` | |
 | `HTTP_WRITE_TIMEOUT` | `60s` | The handler-timeout middleware (`middleware.Timeout`, issue #30) uses the value itself; `http.Server.WriteTimeout` is the value plus a fixed 5s grace, because with the two equal the connection's write deadline passes first and the cut-off handler's 503 never reaches the client. The same deadline bounds a login's wait for an Argon2 permit (§5.1, #33). Must be positive: the backend refuses to boot on `0` or a negative value, since `0` does not mean "no timeout" to the handler timeout but a deadline already passed. |
 | `HTTP_IDLE_TIMEOUT` | `120s` | |
@@ -1457,6 +1516,20 @@ it: a name read but not documented, documented but not read, or a default that d
 
 `AFLOAT_REQUIRE_TEST_DB` is test-only and so not in the table: set to `1`, it turns the integration
 suite's docker-missing *skip* into a *failure*. CI sets it once.
+
+### Decided for step 10, not yet read by the backend
+
+| Variable | Default | Notes |
+|---|---|---|
+| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries. It keys login's `ip:` and register's `register-ip:` backoff (§5.1.1). **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. While both hold, the two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, can only be Caddy (§14.5). |
+
+This table is outside the one `scripts/check-env-docs.sh` holds the backend to, because that script
+fails a row the backend does not read yet. **The PR that builds the variable moves its row into the
+table above**, which is when the gate starts holding it. **The Default cell stays blank**: the script
+reads a blank cell as "no default to hold", so the script needs no edit. That PR also rewrites the
+places that say the key is the connection's address behind a proxy (§5.1's paragraph on the rate-limit
+key and its note that the current-password key "does not depend on #110", §5.1.1's known limitations,
+`FOUNDING_DISABLED`'s row).
 
 ### Parsing rules
 
@@ -1530,3 +1603,116 @@ not its conversation, which makes the brief-writing rules load-bearing. Tools wi
 the `AGENTS.md` symlink) get the phases and the prohibitions but not the pinning. Every delegation
 adds a permission prompt, accepted deliberately: an ungated `Agent` call is the one action here that
 can spend a lot without touching a file.
+
+## 14. Releases and self-hosting
+
+> **Status.** Ruled by the maintainer on 3 Dec 2026 and written down ahead of the code, as §5.1.2 was.
+> Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice, and until a slice merges the artefact it
+> names does not exist. The shape follows what the sibling projects already learned, cited by number
+> and not restated: Balances ADR-0029 (branching and release), 0033 (versioning and the upgrade
+> contract), 0037 (the self-hostable compose stack); Uruni ADR-009 (Caddy), 010 (packaging), 017
+> (CI/CD), 018 (release and versioning) and, for the schema check, its issue #497. Where Afloat
+> departs from them, the departure is named.
+
+### 14.1 Target
+
+**A Linux server** running Docker Engine with Compose v2, on `amd64` or `arm64`. Out of scope, as in
+Balances ADR-0037: Kubernetes or Helm, and a non-Docker install path.
+
+### 14.2 Versions and tags
+
+Tag-driven SemVer, batched: several PRs land on `main`, then one tag cuts a release. The first line is
+`v0.1.0-alpha.1`, `v0.1.0-alpha.2` and so on, **and the milestone closes on a final tag, `v0.1.0`, not
+on another alpha** (Uruni ADR-018), so every minor ships a version an operator can pin without a
+pre-release suffix. Milestone = minor is a convention: the version is the public contract and the
+milestone only a mnemonic. The final tag also waits for `afloat reset-password` (#118): the alphas may
+ship without a way back in, `v0.1.0` may not.
+
+The version is the **operator's upgrade contract**, what an upgrade costs whoever runs
+`docker compose pull && up -d` (Balances ADR-0033, Uruni ADR-018). From v1.0 a patch is drop-in; a
+minor is additive and its migration runs on boot; a major is breaking but the data survives, so the
+notes must be read. **Below v1.0 the contract promises nothing**: breaking changes ride minor bumps,
+and under §7.1 an upgrade across a baseline edit starts the database again. That is accepted, and
+`SELF-HOSTING.md` says it first.
+
+### 14.3 The release gate
+
+A release is a tag, `vX.Y.Z` or `vX.Y.Z-alpha.N`, pushed by the maintainer (never an agent, §13 item
+6). **Never a red `main`, enforced and not trusted:** the release workflow refuses unless the tagged
+commit is reachable from `origin/main` and every check that `main`'s branch protection requires is green
+on that exact commit. It reads once and does not wait: a check still running means the tag was pushed
+too early. The workflow lists the required checks by name, because `GITHUB_TOKEN` cannot read branch
+protection, so changing a required check means changing both, and a check the list names that the run
+lacks is a failure, not a pass.
+
+### 14.4 The image
+
+`ghcr.io/kerti/afloat:<tag>`, built **once** from the tagged commit by the release workflow and never
+rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls that tag.
+
+- **Multi-arch, no emulation.** `linux/amd64` and `linux/arm64`. Every build stage runs on the build
+  host and Go cross-compiles, which `CGO_ENABLED=0` allows.
+- **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
+  IANA zone database (§3), so the image needs nothing else, and it writes nothing to disk.
+- **The version is stamped at build**: `VERSION` (§12), the release tag, is what `GET /api/health`
+  reports. An image that says `dev` makes the upgrade contract unverifiable.
+- **Three subcommands:** `afloat serve`, the image's default command; `afloat healthcheck`, which probes
+  `GET /api/health` on the local `PORT` and exits 0 only when it answers `ok` (it exists because a
+  distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has nothing else to call);
+  and `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec`.
+- **The schema is checked at boot** (§7.1; the database role needs `TEMP`, §12).
+- **Licence notices travel with the binary**, under `/licenses`: the project's own licence and the
+  third-party notices its binary and its bundled frontend owe.
+
+### 14.5 The operator stack
+
+The operator's files are `docker-compose.yml`, `Caddyfile` and `SELF-HOSTING.md` at the repository
+root, plus a template of the variables the compose file reads, which its slice names. An operator takes
+them from the release they pin, not from `main`, which may be ahead of the image.
+
+- **`docker-compose.yml` is pull-based**: the published image of §14.4, never `build:`, pinned by the
+  operator to one tag, and a PostgreSQL service on a named volume. It is hardened: the app's root
+  filesystem read-only, no capabilities, no new privileges.
+- **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
+  is the only service with published ports; the app is `expose`-only. This departs from Balances
+  ADR-0037, where Caddy is an optional profile and the app's port is published by default for a
+  bring-your-own proxy; Uruni's ADR-009 and 010 are always-on, as here. An operator whose proxy is not
+  Caddy adapts the file themselves, and that topology is not one this document supports.
+- **The proxy owns HSTS**, in the `Caddyfile`, as §5.2 already says: the backend never sends it.
+- **`TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, so that
+  login's and register's backoff key on the visitor and not on Caddy. That is safe **on two conditions**,
+  and only while both hold: the app's port is never published, and nothing but Caddy joins the `web`
+  network. An operator who publishes the port, or attaches another container to `web`, has made that
+  container a trusted proxy.
+- **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99). The scripts
+  are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
+  injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them
+  is worth a broken toast (ruled 4 Dec 2026). Their rows join §5.2's table in the PR that builds them.
+- **The development compose is `docker-compose.dev.yml`**, renamed from `docker-compose.yml`; the
+  `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore starts the
+  operator stack.
+- **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
+  under §14.2, getting back in (`afloat reset-password`), backing up by `pg_dump` (an operator's tool;
+  the application's own backup and restore stays post-MVP, `PRD.md` Q-14), and what a refusal at boot
+  means. A change to the compose file, its
+  variables or the upgrade rules changes it in the same PR.
+
+### 14.6 Release notes
+
+Each tag has a GitHub Release, and a tag with a suffix is marked pre-release. Its notes are generated
+from the merged PRs and grouped by label by `.github/release.yml` (`enhancement`, `bug`,
+`documentation`, `dependencies`, everything else under Other), so issues and PRs are the system of
+record for what changed and there is no `CHANGELOG` file (Balances ADR-0029, Uruni ADR-018).
+
+### 14.7 The public demo (held)
+
+Milestone **v0.2.0 "Demo"** is held and unscheduled. The maintainer ruled its shape on 3 Dec 2026 and
+nothing is built. One setting, `AFLOAT_DEMO`, turns an instance into the project's demo: it **wipes and
+seeds the database at boot, refuses a database that is not a demo's, and exits after an hour of
+uptime**, so nothing a visitor leaves outlives the hour. It runs on Fly with a Neon database at
+`demo.afloat.kerti.dev` (§1), deployed by a `demo.yml` workflow from the image of a **final** tag only
+(§14.4: built once, never rebuilt), never an alpha. Precedents: Uruni ADR-045 (the switch, the hourly
+exit, the refusal to boot over someone else's data), Balances ADR-0041 (the shared demo account) and
+0049 (deployment target decoupled from release maturity). It differs from both on the tag: Uruni's
+demo follows every release and Balances' is promoted by hand from any. `PRD.md` §4.1 records the scope,
+and the held parent issue lists what to rule before it is sliced.

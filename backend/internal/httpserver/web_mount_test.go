@@ -18,8 +18,10 @@ func newTestServerWithWeb(t *testing.T) http.Handler {
 	t.Helper()
 	q := fakeQuerier{}
 	h := web.NewHandler(fstest.MapFS{
-		"index.html":          {Data: []byte("<!doctype html><title>Afloat</title>")},
-		"assets/index-abc.js": {Data: []byte("console.log(1)")},
+		"index.html":           {Data: []byte("<!doctype html><title>Afloat</title>")},
+		"assets/index-abc.js":  {Data: []byte("console.log(1)")},
+		"sw.js":                {Data: []byte("self.skipWaiting()")},
+		"manifest.webmanifest": {Data: []byte("{}")},
 	})
 	if h == nil {
 		t.Fatal("web.NewHandler returned nil for a build with index.html")
@@ -118,6 +120,52 @@ func TestWebMount(t *testing.T) {
 			t.Fatalf("status %d, want 405", rec.Code)
 		}
 	})
+}
+
+const mountCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+// #99: the CSP rides static answers only; Referrer-Policy rides every answer.
+func TestWebMountSecurityHeaders(t *testing.T) {
+	srv := newTestServerWithWeb(t)
+	do := func(method, target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
+		return rec
+	}
+	for _, tc := range []struct {
+		method, target string
+		status         int
+		csp            bool
+	}{
+		{"GET", "/", 200, true},
+		{"GET", "/login", 200, true},
+		{"GET", "/assets/index-abc.js", 200, true},
+		{"GET", "/sw.js", 200, true},
+		{"GET", "/manifest.webmanifest", 200, true},
+		{"GET", "/assets/index-old.js", 404, true},
+		{"HEAD", "/login", 200, true},
+		{"HEAD", "/assets/index-abc.js", 200, true},
+		{"GET", "/api/health", 200, false},
+		{"HEAD", "/api/health", 200, false},
+		{"GET", "/api/no-such-route", 404, false},
+		{"POST", "/login", 405, false},
+		{"OPTIONS", "/login", 405, false},
+	} {
+		rec := do(tc.method, tc.target)
+		if rec.Code != tc.status {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.target, rec.Code, tc.status)
+		}
+		if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Errorf("%s %s: Referrer-Policy = %q", tc.method, tc.target, got)
+		}
+		got := rec.Header().Get("Content-Security-Policy")
+		switch {
+		case tc.csp && got != mountCSP:
+			t.Errorf("%s %s: CSP = %q, want the pinned policy", tc.method, tc.target, got)
+		case !tc.csp && got != "":
+			t.Errorf("%s %s: CSP = %q, want none", tc.method, tc.target, got)
+		}
+	}
 }
 
 // Without a frontend build, a path outside the API is the router's plain 404,

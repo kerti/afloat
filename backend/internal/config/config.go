@@ -118,8 +118,8 @@ func (c Config) validate() error {
 	if !c.AuthLocalEnabled && !c.AuthGoogleEnabled {
 		return fmt.Errorf("no identity provider enabled: set AUTH_LOCAL_ENABLED or AUTH_GOOGLE_ENABLED")
 	}
-	if c.Port < 1 || c.Port > 65535 {
-		return fmt.Errorf("PORT %d is not a valid port", c.Port)
+	if err := validatePort(c.Port); err != nil {
+		return err
 	}
 	switch c.LogFormat {
 	case "text", "json":

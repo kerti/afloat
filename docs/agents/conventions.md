@@ -88,8 +88,13 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   formula change updates the fixture and the tests together.
 - **Migrations, pre-release:** a schema change **edits `00001_baseline.sql` in place** — it does not
   add `00002`. That freedom lasts until v1.0. Always reset the database after an in-place edit
-  (`make db-reset`): goose has no checksum, skips the file, and silently leaves the database on the
-  old schema — observed, and asserted by `make test-migrations`. `BOOTSTRAP.md` §7.1.
+  (`make db-reset`): goose has no checksum, skips the file, and would silently leave the database on
+  the old schema — observed, and asserted by `make test-migrations` — so the binary now builds the
+  baseline's schema at every boot, compares it with the live one, and **refuses to start** on any
+  difference. **The cost is the developer's:** `make db-reset` after *every* baseline edit and every
+  pull that carries one, and whatever was loaded into the development database (imported, seeded or
+  entered by hand) is gone with it, so re-run the load. `BOOTSTRAP.md` §7.1,
+  `docs/adr/go/0005-boot-time-schema-check.md`.
 - **Migrations:** `backend/internal/migrations/#####_name.sql` is canonical and hand-written, goose
   format with `-- +goose Up` and `-- +goose Down` in one file. The binary embeds them; sqlc reads
   their Up sections as the schema. `BOOTSTRAP.md` §7.

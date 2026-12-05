@@ -1392,9 +1392,9 @@ off, instead of migrating), the binary builds the schema its embedded migration 
 with the live one, and **refuses to start on any difference**, with one line that counts the differences,
 names the first few as *missing*, *changed* or *unexpected*, and points at the upgrade notes. goose is
 not asked, since it tracks version numbers and nothing else. This is the second option of #116, built in
-step 10 on the model of Uruni's #497 (its ADR-025 is this section's precedent); the mechanism is
-`docs/adr/go/0005` (draft). It meets every database the binary starts against, a development one
-included.
+step 10 (slice 03 of milestone v0.1.0) on the model of Uruni's #497 (its ADR-025 is this section's
+precedent); the mechanism is `docs/adr/go/0005`. It meets every database the binary starts against, a
+development one included, and runs whatever `AUTO_MIGRATE` says.
 
 - **The expected schema is built in the session's temporary schema** (`pg_temp`), in a transaction that
   rolls back, so the role needs only the `TEMP` privilege on the database, which Postgres grants to
@@ -1418,8 +1418,6 @@ included.
 - **For a developer** the cost is `make db-reset` after every baseline edit, and whatever was loaded into a
   development database (imported, seeded or entered by hand) goes with it, so a load script is re-run each
   time. That was always so; the check turns a `500` for a missing table into a refusal that says why.
-
-*Decided ahead of the code: until slice 03 of milestone v0.1.0 merges, nothing checks.*
 
 ## 8. Frontend delivery
 
@@ -1545,7 +1543,7 @@ it: a name read but not documented, documented but not read, or a default that d
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. The role needs the `TEMP` privilege on the database (Postgres grants it to everyone by default): from step 10 the boot-time schema check builds the expected schema in a temporary schema (§7.1). |
+| `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. The role needs the `TEMP` privilege on the database (Postgres grants it to everyone by default): the boot-time schema check builds the expected schema in a temporary schema (§7.1), and a role without it is refused with a message that names the privilege. |
 | `PORT` | `16703` | §1. |
 | `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `LOG_LEVEL` | `info` | |
@@ -1693,11 +1691,16 @@ rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls
   IANA zone database (§3), so the image needs nothing else, and it writes nothing to disk.
 - **The version is stamped at build**: `VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
-- **Three subcommands:** `afloat serve`, the image's default command; `afloat healthcheck`, which probes
-  `GET /api/health` on the local `PORT` and exits 0 only when it answers `ok` (it exists because a
-  distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has nothing else to call);
-  and `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec`.
-- **The schema is checked at boot** (§7.1; the database role needs `TEMP`, §12).
+- **Three subcommands:** `afloat serve`, the image's default command and what a bare `afloat` runs;
+  `afloat healthcheck`, which probes `GET http://127.0.0.1:<PORT>/api/health` (3 s, no redirect followed)
+  and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
+  body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
+  nothing else to call, and it reads `PORT` alone, so it works where `DATABASE_URL` is not set); and
+  `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec`
+  (slice 07: not yet built). An unknown subcommand prints usage to stderr and exits 2.
+- **The schema is checked at boot** (§7.1; the database role needs `TEMP`, §12): after migrating, or in
+  place of migrating when `AUTO_MIGRATE` is off, and before the server listens. A difference is a
+  refusal to start, with a non-zero exit and one log line.
 - **Licence notices travel with the binary**, under `/licenses`: the project's own licence and the
   third-party notices its binary and its bundled frontend owe.
 

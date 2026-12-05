@@ -59,6 +59,10 @@ review misses and a linter does not.
 
 - `backend/internal/testutil` owns `NewTestDB`. It needs docker; `make check-go` runs the full suite,
   so `make check` now needs docker for the backend surface.
+- A test that alters the schema or the roles does not use `NewTestDB`'s TRUNCATE isolation, which would
+  hand the damage to the next test. `testutil.NewIsolatedDB` (a migrated database) and `NewEmptyDB`
+  (nothing in it), in `backend/internal/testutil/isolated.go`, give it a database of its own in the
+  same container, dropped after it: a `CREATE DATABASE`, not a container start.
 - Tests within a package run sequentially. None call `t.Parallel`, because they share one database
   and truncate between.
 - A test that needs two Households creates two. The harness does not pre-seed a tenant, because a

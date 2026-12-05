@@ -26,8 +26,25 @@ var (
 	// once per package rather than once per test function.
 	once      sync.Once
 	sharedDB  *pgxpool.Pool
+	sharedDSN string
 	sharedErr error
 )
+
+// ImageEnv names the environment variable that picks the Postgres image the
+// test container runs. Unset, it is DefaultImage. The schema check is the code
+// that must hold on every Postgres afloat supports, so CI runs its tests again
+// with ImageEnv=postgres:17-alpine (make test-pg17).
+const ImageEnv = "AFLOAT_TEST_PG_IMAGE"
+
+// DefaultImage is the Postgres the suite runs on unless ImageEnv says otherwise.
+const DefaultImage = "postgres:18-alpine"
+
+func image() string {
+	if v := strings.TrimSpace(os.Getenv(ImageEnv)); v != "" {
+		return v
+	}
+	return DefaultImage
+}
 
 // TestDB is a migrated, empty database. Every call truncates, so each test
 // opens on a clean schema without a wrapping transaction — the code under test
@@ -63,7 +80,7 @@ func NewTestDB(t *testing.T) *TestDB {
 func startShared() (*pgxpool.Pool, error) {
 	ctx := context.Background()
 
-	container, err := tcpostgres.Run(ctx, "postgres:18-alpine",
+	container, err := tcpostgres.Run(ctx, image(),
 		tcpostgres.WithDatabase("afloat_test"),
 		tcpostgres.WithUsername("afloat"),
 		tcpostgres.WithPassword("afloat"),
@@ -81,6 +98,8 @@ func startShared() (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connection string: %w", err)
 	}
+
+	sharedDSN = dsn
 
 	// The same runner and the same embedded FS the binary ships, so tests run a
 	// bit-identical schema rather than a hand-maintained copy that drifts.

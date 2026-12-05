@@ -1,0 +1,22 @@
+# The build context carries no secret and no local state. LICENSE, backend/,
+# frontend/, contract/testdata/currency.json and the scripts the build runs
+# stay in.
+.git
+**/node_modules
+frontend/dist
+frontend/coverage
+backend/coverage.out
+backend/internal/web/dist/*
+!backend/internal/web/dist/.gitkeep
+tmp/
+**/.env*
+!**/.env.example
+.pii-patterns
+.pii-patterns.example
+**/*.local
+**/*.pem
+**/*.key
+**/.DS_Store
+.claude/
+docs/scratch/
+.github/

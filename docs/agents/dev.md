@@ -54,6 +54,14 @@ file grows as real targets land.
   (in `make check`) treats that table as the source of truth: it fails when the backend reads a name
   the table lacks, lacks one it lists, or defaults differently — including a duration spelled with a
   `d` suffix, which Go's `time.ParseDuration` rejects.
+- `make image` — builds the container image (`Dockerfile`, BOOTSTRAP §14.4) as `afloat:local`, with
+  `VERSION=dev`; slice 04's operator compose reads it with `AFLOAT_IMAGE=afloat:local`. Needs docker, so
+  it is **not** in `make check`. Its CI mirror is `.github/workflows/image.yml`: path-filtered, so **never
+  a required check**; it boots the amd64 image against a Postgres under `--read-only --tmpfs /tmp
+  --cap-drop ALL --security-opt no-new-privileges:true`, asserts `/api/health`, the version and that
+  `GET /` is HTML, boots a second time against a stale schema and expects the refusal, and builds arm64
+  without running it. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
+  build; it needs the stage's own toolchain, so run it through `make image`.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
 - **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`

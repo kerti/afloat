@@ -100,7 +100,9 @@ afloat/
 │   ├── testdata/                   # fixtures the backend's tests read (trajectory, periods, budget…) — §6
 │   └── conformance/                # black-box HTTP cases against the real backend
 ├── docs/{adr/go,brand,qa}/
-├── scripts/                        # repo tooling the Makefile shells out to
+├── scripts/                        # repo tooling the Makefile shells out to; third-party-notices.sh runs inside the image build (§14.4)
+├── Dockerfile                      # the image: three stages, distroless nonroot — §14.4
+├── .dockerignore                   # keeps secrets and local state out of the build context
 ├── docker-compose.yml              # one Postgres, one database
 └── Makefile
 ```
@@ -1702,7 +1704,16 @@ rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls
   place of migrating when `AUTO_MIGRATE` is off, and before the server listens. A difference is a
   refusal to start, with a non-zero exit and one log line.
 - **Licence notices travel with the binary**, under `/licenses`: the project's own licence and the
-  third-party notices its binary and its bundled frontend owe.
+  third-party notices its binary and its bundled frontend owe. `scripts/third-party-notices.sh` writes
+  them during the image build, so they always match it: the Go modules `go list -deps` says the binary
+  links, the Go standard library, the frontend's production tree (`npm ls --omit=dev --all`), and an
+  addendum for what ships without being a production dependency (the Workbox packages the built files
+  name, read from `dist`), Plus Jakarta Sans (OFL 1.1) and the shadcn component code. Nothing is
+  committed and no drift gate runs: build-only.
+- **Built by `Dockerfile`** (`make image` tags it `afloat:local`; `.github/workflows/image.yml` boots it
+  and is not a required check): the frontend stage, the Go stage and the runtime stage, the first two on
+  `$BUILDPLATFORM`, the last with `COPY` and metadata only. Base images are pinned as `tag@digest` in the
+  `FROM` line, and Dependabot's `docker` ecosystem rewrites both.
 
 ### 14.5 The operator stack
 

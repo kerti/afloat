@@ -1,0 +1,150 @@
+# Builds and boots the container image before a release does. Path-filtered on
+# PRs, so it must never be a required check (a skipped required check blocks
+# the merge); main runs it on every push. Local mirror: `make image`.
+# Modelled on github.com/kerti/uruni's image.yml. Actions are SHA-pinned as in
+# ci.yml; keep the trailing version comments.
+name: Container image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - backend/**
+      - frontend/**
+      - contract/testdata/currency.json
+      - scripts/third-party-notices.sh
+      - LICENSE
+      - .github/workflows/image.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  boot:
+    name: Image boots (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: afloat-ci:test
+      VERSION_STAMP: ci-0.0.0
+      # postgres:18-alpine
+      POSTGRES_IMAGE: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}
+          build-args: VERSION=${{ env.VERSION_STAMP }}
+          cache-from: type=gha,scope=image-amd64
+          cache-to: type=gha,mode=max,scope=image-amd64
+      - name: Start Postgres
+        run: |
+          docker network create afloat-ci
+          docker run -d --name afloat-ci-db --network afloat-ci \
+            -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=afloat \
+            "$POSTGRES_IMAGE"
+          for _ in $(seq 1 30); do
+            docker exec afloat-ci-db pg_isready -h 127.0.0.1 -U postgres -d afloat && exit 0
+            sleep 1
+          done
+          docker logs afloat-ci-db
+          exit 1
+      - name: Boot (hardened as the operator compose will be)
+        run: |
+          docker run -d --name afloat-ci --network afloat-ci -p 127.0.0.1:16703:16703 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e DATABASE_URL=postgres://postgres:ci@afloat-ci-db:5432/afloat?sslmode=disable \
+            "$IMAGE"
+      - name: Container becomes healthy
+        run: |
+          for _ in $(seq 1 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' afloat-ci)
+            [ "$status" = healthy ] && exit 0
+            sleep 2
+          done
+          echo "health status after 60s: $status"
+          docker logs afloat-ci
+          exit 1
+      - name: Runs as the nonroot user
+        run: |
+          pid=$(docker inspect -f '{{.State.Pid}}' afloat-ci)
+          grep -E '^Uid:' "/proc/$pid/status" | tee /tmp/uid.txt
+          grep -Eq '^Uid:[[:space:]]+65532[[:space:]]+65532' /tmp/uid.txt
+      - name: Health reports ok and the stamped version
+        run: |
+          curl -fsS http://127.0.0.1:16703/api/health | tee /tmp/health.json
+          jq -e --arg v "$VERSION_STAMP" '.status == "ok" and .version == $v' /tmp/health.json
+      # An image built without the frontend serves the API alone and still passes
+      # health, so this is the assertion that proves the bundle is embedded.
+      - name: GET / answers the app shell
+        run: |
+          curl -fsS -D /tmp/root.headers -o /tmp/root.html http://127.0.0.1:16703/
+          grep -qi '^content-type:[[:space:]]*text/html' /tmp/root.headers
+          grep -qi '<!doctype html' /tmp/root.html
+      - name: Healthcheck exits 1 when Postgres is down
+        run: |
+          docker stop afloat-ci-db
+          rc=0
+          docker exec afloat-ci /afloat healthcheck || rc=$?
+          [ "$rc" = 1 ] || { echo "healthcheck exited $rc with Postgres stopped, want 1"; exit 1; }
+          docker start afloat-ci-db
+          for _ in $(seq 1 30); do
+            docker exec afloat-ci-db pg_isready -h 127.0.0.1 -U postgres -d afloat && break
+            sleep 1
+          done
+      - name: A stale schema refuses to boot
+        run: |
+          docker stop afloat-ci
+          docker exec afloat-ci-db psql -U postgres -d afloat \
+            -c 'ALTER TABLE households ADD COLUMN stale_probe text'
+          rc=0
+          timeout 60 docker run --rm --name afloat-ci-stale --network afloat-ci \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -e DATABASE_URL=postgres://postgres:ci@afloat-ci-db:5432/afloat?sslmode=disable \
+            "$IMAGE" >/tmp/stale.log 2>&1 || rc=$?
+          cat /tmp/stale.log
+          [ "$rc" != 0 ] && [ "$rc" != 124 ] || { echo "stale-schema boot exited $rc, want a non-zero refusal"; exit 1; }
+          grep -q 'the database schema does not match this version of afloat' /tmp/stale.log
+      - name: Container logs on failure
+        if: failure()
+        run: |
+          docker logs afloat-ci || true
+          docker logs afloat-ci-db || true
+      - name: Clean up
+        if: always()
+        run: |
+          docker rm -f afloat-ci afloat-ci-stale afloat-ci-db || true
+          docker network rm afloat-ci || true
+
+  # No QEMU: the Dockerfile cross-compiles on the build platform and its only
+  # target-platform stage is COPY, so this checks exactly that claim.
+  arm64:
+    name: Image builds (arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          cache-from: type=gha,scope=image-arm64
+          cache-to: type=gha,mode=max,scope=image-arm64

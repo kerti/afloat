@@ -1654,8 +1654,10 @@ can spend a lot without touching a file.
 ## 14. Releases and self-hosting
 
 > **Status.** Ruled by the maintainer on 3 Dec 2026 and written down ahead of the code, as §5.1.2 was.
-> Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice: §14.3, §14.4 and §14.6 are built (the
-> release workflow, #222), and for the rest, until a slice merges the artefact it names does not exist. The shape follows what the sibling projects already learned, cited by number
+> Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice: §14.3 to §14.6 are built (the image,
+> #220; the operator stack, #221; the release workflow, #222; `SELF-HOSTING.md`, #219), except
+> `afloat reset-password` (#118), which §14.2, §14.4 and §14.5 name and which does not exist yet, and §14.7
+> is held. Until a slice merges, the artefact it names does not exist. The shape follows what the sibling projects already learned, cited by number
 > and not restated: Balances ADR-0029 (branching and release), 0033 (versioning and the upgrade
 > contract), 0037 (the self-hostable compose stack); Uruni ADR-009 (Caddy), 010 (packaging), 017
 > (CI/CD), 018 (release and versioning) and, for the schema check, its issue #497. Where Afloat
@@ -1702,9 +1704,10 @@ only one the image carries (no `latest`, no aliases). The workflow boots an amd6
 Postgres service and asserts `GET /api/health` reports the tag and `GET /` is HTML **before** the
 multi-arch push, so a tag whose image does not start is never published; it then attests the pushed
 digest with `actions/attest-build-provenance`, so an operator can run `gh attestation verify`. The image
-index also carries buildx provenance (`mode=max`) and an SPDX SBOM. A
-package pushed with `GITHUB_TOKEN` starts private: making it public is a one-time manual step
-(`docs/agents/dev.md`, "Cutting a release").
+index also carries buildx provenance (`mode=max`) and an SPDX SBOM. The package took
+the public repository's visibility when `v0.1.0-alpha.1` was pushed, with no manual step; confirm each
+release's image pulls anonymously, and if the package is ever private the visibility toggle is in its
+settings (`docs/agents/dev.md`, "Cutting a release").
 
 - **Multi-arch, no emulation.** `linux/amd64` and `linux/arm64`. Every build stage runs on the build
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
@@ -1778,10 +1781,11 @@ them from the release they pin, not from `main`, which may be ahead of the image
   `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore reads the
   operator file and fails fast, naming the missing variable.
 - **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
-  under §14.2, getting back in (`afloat reset-password`), backing up by `pg_dump` (an operator's tool;
-  the application's own backup and restore stays post-MVP, `PRD.md` Q-14), and what a refusal at boot
-  means. A change to the compose file, its
-  variables or the upgrade rules changes it in the same PR.
+  under §14.2, getting back in (`afloat reset-password`; until #118 lands it says plainly that there is no
+  recovery), backing up by `pg_dump` (an operator's tool; the application's own backup and restore stays
+  post-MVP, `PRD.md` Q-14), verifying an image, and what a refusal at boot means. A change to the compose
+  file, its variables or the upgrade rules changes it in the same PR, and every command and log line it
+  quotes is copied from a run.
 
 ### 14.6 Release notes
 

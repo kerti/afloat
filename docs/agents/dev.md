@@ -70,6 +70,12 @@ file grows as real targets land.
   `AFLOAT_DOMAIN` and `AFLOAT_DB_PASSWORD`. To try it on a locally built image: `make image`, then
   `AFLOAT_IMAGE=afloat AFLOAT_TAG=local AFLOAT_DOMAIN=localhost AFLOAT_DB_PASSWORD=$(openssl rand -hex 24) docker compose up -d --wait`
   and `curl -k https://localhost/api/health` (needs ports 80 and 443 free; use `down -v` to throw it away).
+- **`SELF-HOSTING.md`** (repository root) is the operator's guide to that stack and is maintained with it
+  (BOOTSTRAP §14.5): a change to `docker-compose.yml`, `Caddyfile`, `selfhost.env.example`, a variable the
+  compose file reads or the upgrade rules changes it in the same PR. Every command and log line it quotes
+  was copied from a run against the real image, so re-run the ones you touch (`docker compose up -d` with
+  `AFLOAT_DOMAIN=localhost` and `curl -k` covers most of them) and do not quote from memory. Its relative links
+  are checked by hand: there is no link check in `make check`.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
 - **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`
@@ -125,9 +131,10 @@ Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes 
 4. The image is built once at `ghcr.io/kerti/afloat:<tag>` for `amd64` and `arm64`, after an amd64 smoke
    boot that asserts `GET /api/health` reports the tag. The check is
    `docker buildx imagetools inspect ghcr.io/kerti/afloat:<tag>` (both platforms).
-5. **The first time only: make the package public by hand** in the package's settings on GitHub. A
-   package pushed with `GITHUB_TOKEN` starts private, and a workflow cannot change that. Confirm with
-   `docker pull ghcr.io/kerti/afloat:<tag>` from a logged-out shell.
+5. **Confirm the package is public.** Anonymous pull is what `SELF-HOSTING.md` tells an operator to rely
+   on: `docker pull ghcr.io/kerti/afloat:<tag>` from a logged-out shell. The package took the public
+   repository's visibility when `v0.1.0-alpha.1` was pushed, with no manual step; if it is ever not
+   public, the visibility toggle is in the package's settings on GitHub.
 6. The draft Release carries `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` (with
    `AFLOAT_TAG=` set to the tag) and notes grouped by PR label (`.github/release.yml`). Write the digest,
    then publish it. A tag with a suffix is marked pre-release.

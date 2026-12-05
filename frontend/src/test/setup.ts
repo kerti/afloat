@@ -45,6 +45,25 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 };
 
+// From 3.11.3 Recharts takes the size from the element itself (clientWidth,
+// offsetWidth) and uses the observer only as a cue to measure again; jsdom
+// lays nothing out, so every element measures 0 and the chart draws nothing.
+// The chart's container gets the same phone-width box; every other element,
+// the legend's wrapper included, keeps 0 (a legend measured 220 tall leaves no plot).
+for (const prop of ["clientWidth", "clientHeight", "offsetWidth", "offsetHeight"] as const) {
+  const proto = prop.startsWith("client") ? Element.prototype : HTMLElement.prototype;
+  const original = Object.getOwnPropertyDescriptor(proto, prop)!;
+  Object.defineProperty(proto, prop, {
+    configurable: true,
+    get(this: Element) {
+      if (this.classList.contains("recharts-responsive-container")) {
+        return prop.endsWith("Width") ? 320 : 220;
+      }
+      return original.get!.call(this);
+    },
+  });
+}
+
 // jsdom has no matchMedia; sonner reads it to follow the OS colour scheme.
 window.matchMedia ??= (query: string) =>
   ({

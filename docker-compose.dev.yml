@@ -14,7 +14,7 @@ name: afloat
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     # 5184, not 5432: a machine already running Postgres for something else
     # should not have to stop it to work on Afloat. See BOOTSTRAP.md §1 for why
     # this number and not a higher one — anything above 32767 lands in the

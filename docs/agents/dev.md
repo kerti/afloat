@@ -93,7 +93,9 @@ file grows as real targets land.
   and nothing else belongs in that job: `codeql.yml` (Go, manual build mode — autobuild looks at the
   repository root and finds no backend), `gitleaks.yml` (full history,
   and not the same thing as the local pre-commit pii-guard), and `govulncheck.yml` (Go only;
-  reachability-based, so it reports a CVE only in a path the binary can reach).
+  reachability-based, so it reports a CVE only in a path the binary can reach). `release.yml` runs on a
+  `v*` tag, not on a push or PR: see "Cutting a release" below. It is not `.github/release.yml`, which
+  is GitHub's release-notes config (labels to headings).
 - **Every action is pinned to a commit SHA** with a trailing `# vX.Y.Z` comment. The comment is not
   decoration — Dependabot reads it and rewrites both. `.github/dependabot.yml` groups minor and patch
   bumps per ecosystem; ungrouped, a week's bumps open a dozen PRs and each one burns a full CI run.
@@ -106,3 +108,28 @@ file grows as real targets land.
 
 Don't invent targets — if a task needs a dev command `make help` doesn't list, add it to the `Makefile`
 (and here) rather than assuming one from Balances-v2 or Uruni carries over unchanged.
+
+## Cutting a release
+
+Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes one.
+
+1. `main` is green, on the commit you mean to tag. The release reads the checks once and does not
+   wait, so a check still running is a failed release. Tag a commit whose checks completed: a later push
+   to `main` cancels an earlier commit's runs, and a cancelled check fails `verify` too.
+2. Tag and push: `git tag vX.Y.Z-alpha.N <commit> && git push origin vX.Y.Z-alpha.N`. The guard accepts
+   `vX.Y.Z`, or `vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N`; anything else (a stray `vtest`) publishes nothing.
+3. Wait for the run (`.github/workflows/release.yml`). `verify` refuses a commit that is not on `main` or
+   whose required checks are not all green; nothing is pushed before it passes, so a failed run costs
+   nothing: fix and tag the next `-alpha.N`. The required-check list in that job and `main`'s branch
+   protection change together.
+4. The image is built once at `ghcr.io/kerti/afloat:<tag>` for `amd64` and `arm64`, after an amd64 smoke
+   boot that asserts `GET /api/health` reports the tag. The check is
+   `docker buildx imagetools inspect ghcr.io/kerti/afloat:<tag>` (both platforms).
+5. **The first time only: make the package public by hand** in the package's settings on GitHub. A
+   package pushed with `GITHUB_TOKEN` starts private, and a workflow cannot change that. Confirm with
+   `docker pull ghcr.io/kerti/afloat:<tag>` from a logged-out shell.
+6. The draft Release carries `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` (with
+   `AFLOAT_TAG=` set to the tag) and notes grouped by PR label (`.github/release.yml`). Write the digest,
+   then publish it. A tag with a suffix is marked pre-release.
+7. An operator can check an image came from this workflow at this commit:
+   `gh attestation verify oci://ghcr.io/kerti/afloat:<tag> --owner kerti`.

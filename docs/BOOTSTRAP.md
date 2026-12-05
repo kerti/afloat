@@ -1654,8 +1654,8 @@ can spend a lot without touching a file.
 ## 14. Releases and self-hosting
 
 > **Status.** Ruled by the maintainer on 3 Dec 2026 and written down ahead of the code, as §5.1.2 was.
-> Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice, and until a slice merges the artefact it
-> names does not exist. The shape follows what the sibling projects already learned, cited by number
+> Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice: §14.3, §14.4 and §14.6 are built (the
+> release workflow, #222), and for the rest, until a slice merges the artefact it names does not exist. The shape follows what the sibling projects already learned, cited by number
 > and not restated: Balances ADR-0029 (branching and release), 0033 (versioning and the upgrade
 > contract), 0037 (the self-hostable compose stack); Uruni ADR-009 (Caddy), 010 (packaging), 017
 > (CI/CD), 018 (release and versioning) and, for the schema check, its issue #497. Where Afloat
@@ -1688,14 +1688,23 @@ A release is a tag, `vX.Y.Z` or `vX.Y.Z-alpha.N`, pushed by the maintainer (neve
 6). **Never a red `main`, enforced and not trusted:** the release workflow refuses unless the tagged
 commit is reachable from `origin/main` and every check that `main`'s branch protection requires is green
 on that exact commit. It reads once and does not wait: a check still running means the tag was pushed
-too early. The workflow lists the required checks by name, because `GITHUB_TOKEN` cannot read branch
-protection, so changing a required check means changing both, and a check the list names that the run
-lacks is a failure, not a pass.
+too early. The workflow (`.github/workflows/release.yml`: `guard`, `verify`, `image`, `release`, in that
+order) lists the required checks by name, because `GITHUB_TOKEN` cannot read branch protection, so
+changing a required check means changing both, and a check the list names that the run lacks is a
+failure, not a pass. A tag that is not `vX.Y.Z` or `vX.Y.Z-(alpha|beta|rc).N` stops at `guard`, and the
+latest run of each name decides (a re-run has a higher id).
 
 ### 14.4 The image
 
 `ghcr.io/kerti/afloat:<tag>`, built **once** from the tagged commit by the release workflow and never
-rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls that tag.
+rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls that tag. The tag is the
+only one the image carries (no `latest`, no aliases). The workflow boots an amd64 build against a
+Postgres service and asserts `GET /api/health` reports the tag and `GET /` is HTML **before** the
+multi-arch push, so a tag whose image does not start is never published; it then attests the pushed
+digest with `actions/attest-build-provenance`, so an operator can run `gh attestation verify`. The image
+index also carries buildx provenance (`mode=max`) and an SPDX SBOM. A
+package pushed with `GITHUB_TOKEN` starts private: making it public is a one-time manual step
+(`docs/agents/dev.md`, "Cutting a release").
 
 - **Multi-arch, no emulation.** `linux/amd64` and `linux/arm64`. Every build stage runs on the build
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
@@ -1779,7 +1788,11 @@ them from the release they pin, not from `main`, which may be ahead of the image
 Each tag has a GitHub Release, and a tag with a suffix is marked pre-release. Its notes are generated
 from the merged PRs and grouped by label by `.github/release.yml` (`enhancement`, `bug`,
 `documentation`, `dependencies`, everything else under Other), so issues and PRs are the system of
-record for what changed and there is no `CHANGELOG` file (Balances ADR-0029, Uruni ADR-018).
+record for what changed and there is no `CHANGELOG` file (Balances ADR-0029, Uruni ADR-018). The release
+job creates the Release as a **draft**, after the image exists, with `docker-compose.yml`, `Caddyfile`
+and `selfhost.env.example` attached (the attached template has `AFLOAT_TAG=` set to the tag); the
+maintainer writes the digest and publishes. A re-run attaches the files again (`--clobber`) instead of
+failing.
 
 ### 14.7 The public demo (held)
 

@@ -38,15 +38,28 @@ file grows as real targets land.
   defaults) are Go tests in `backend/internal/migrations/schema_test.go`, which `make check` runs —
   but like every integration test they **skip** when docker is down, and `make check` still reports
   green. Run it as `AFLOAT_REQUIRE_TEST_DB=1 make check` to make a missing docker fail instead.
+- `make test-pg17` — the boot-time schema check's tests (`backend/internal/postgres`), the schema's own
+  rules and the boot wiring in `cmd/afloat`, on PostgreSQL 17. `make check` runs the whole suite on 18,
+  the default; the test container's image is `AFLOAT_TEST_PG_IMAGE` (`backend/internal/testutil`), and
+  a test fails if it names a major the container is not. Needs docker, so it is **not** in `make check`;
+  CI runs it as the `schema-pg17` job.
+- **A test that alters the schema** takes its database from `testutil.NewIsolatedDB` (migrated) or
+  `NewEmptyDB`: one database per test in the shared container, dropped after it, so the damage cannot
+  reach the next test. `NewTestDB`'s `TRUNCATE` isolation is for tests that only write rows.
+- **The binary's subcommands:** `afloat [serve|healthcheck]`; no argument is `serve`, anything else
+  prints usage and exits 2. `healthcheck` probes `/api/health` on `127.0.0.1:$PORT` and needs no
+  `DATABASE_URL`. At every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
+  stale development database **refuses to start** and the fix is `make db-reset`.
 - **Environment variables are documented in `BOOTSTRAP.md` §12**, and `scripts/check-env-docs.sh`
   (in `make check`) treats that table as the source of truth: it fails when the backend reads a name
   the table lacks, lacks one it lists, or defaults differently — including a duration spelled with a
   `d` suffix, which Go's `time.ParseDuration` rejects.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
-- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has three jobs: `check`
-  runs `make check`, `migrations` runs `make test-migrations`, and `conformance` runs
-  `make conformance` — the last two need docker and minutes and so stay out of the local gate. It sets
+- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`
+  runs `make check`, `migrations` runs `make test-migrations`, `schema-pg17` runs `make test-pg17`, and
+  `conformance` runs `make conformance` — the last three need docker and minutes and so stay out of the
+  local gate. It sets
   `AFLOAT_REQUIRE_TEST_DB=1`, which turns the integration tests' docker-missing skip into a failure —
   a runner that has docker must never report green on a suite that never ran.
 - **Coverage** is produced by the gate, not beside it. `make check-go` always writes

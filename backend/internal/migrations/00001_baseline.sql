@@ -4,7 +4,7 @@
 -- Households, Users, credentials, sessions, onboarding handshakes, invitations,
 -- login backoff, Pockets, Categories, Budgets, Expenses. A dev database already
 -- at version 1 does not gain a table or a constraint added here, so run
--- `make db-reset` after pulling one.
+-- `make db-reset` after pulling one, or the binary refuses to start.
 --
 -- Canonical and hand-written: the binary embeds it, goose applies it, and sqlc
 -- reads its Up section as the schema (BOOTSTRAP.md §7).

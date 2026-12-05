@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -63,10 +64,47 @@ const writeTimeoutGrace = 5 * time.Second
 const maxHeaderBytes = 8 << 10
 
 func main() {
+	os.Exit(dispatch(os.Args[1:], os.Stderr, commands{serve: serve, healthcheck: healthcheck}))
+}
+
+// commands are the subcommand bodies, passed in so the dispatcher can be tested
+// without starting a server.
+type commands struct {
+	serve       func() int
+	healthcheck func() int
+}
+
+const usage = "usage: afloat [serve|healthcheck]\n"
+
+// dispatch is the whole command line: a plain switch on the first argument, no
+// CLI library (BOOTSTRAP.md section 14.4). No argument means serve, so `go run
+// ./cmd/afloat` and scripts/conformance.sh keep working. Anything else, an
+// unknown subcommand or an argument a subcommand does not take, prints usage
+// and exits 2.
+func dispatch(args []string, stderr io.Writer, cmds commands) int {
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	if len(args) == 0 {
+		switch cmd {
+		case "serve":
+			return cmds.serve()
+		case "healthcheck":
+			return cmds.healthcheck()
+		}
+	}
+	_, _ = io.WriteString(stderr, usage)
+	return 2
+}
+
+// serve is `afloat serve`: run the server until it is told to stop.
+func serve() int {
 	if err := run(); err != nil {
 		slog.Error("fatal", "err", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func run() error {
@@ -82,12 +120,8 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if cfg.AutoMigrate {
-		if err := postgres.Migrate(ctx, cfg.DatabaseURL); err != nil {
-			return fmt.Errorf("migrate: %w", err)
-		}
-	} else {
-		slog.Warn("AUTO_MIGRATE is off; assuming the schema is already current")
+	if err := prepareSchema(ctx, cfg); err != nil {
+		return err
 	}
 
 	pool, err := postgres.Connect(ctx, cfg.DatabaseURL)
@@ -161,6 +195,26 @@ func run() error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	slog.Info("stopped")
+	return nil
+}
+
+// prepareSchema migrates when AUTO_MIGRATE says so, then checks the schema
+// against the one this binary's baseline creates, whatever AUTO_MIGRATE says
+// (BOOTSTRAP.md section 7.1): goose records version numbers and nothing else,
+// so it cannot tell a database on an older baseline from a current one. A
+// mismatch is an error and the server does not start.
+func prepareSchema(ctx context.Context, cfg config.Config) error {
+	if cfg.AutoMigrate {
+		if err := postgres.Migrate(ctx, cfg.DatabaseURL); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	} else {
+		slog.Warn("AUTO_MIGRATE is off; migrations are not applied, but the schema is still checked")
+	}
+	if err := postgres.CheckSchema(ctx, cfg.DatabaseURL); err != nil {
+		return err
+	}
+	slog.Info("schema matches this version")
 	return nil
 }
 

@@ -25,6 +25,11 @@ updates:
       frontend-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    # TypeScript stays on 6 (maintainer ruling, 5 Dec 2026): typescript-eslint
+    # does not accept 7 as a peer yet. Lift this when it does.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   # Pins in .github/workflows/*.yml are SHAs with a `# vX.Y.Z` comment;
   # Dependabot reads that comment and rewrites both. Grouped for the same
@@ -46,6 +51,12 @@ updates:
     schedule:
       interval: weekly
     labels: [dependencies]
+    # Node moves only to an LTS line, by hand (maintainer ruling, 5 Dec 2026):
+    # 22 now, a later LTS deliberately, together with .nvmrc. Dependabot would
+    # otherwise offer every major, odd-numbered short-lived ones included.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     groups:
       docker-minor-and-patch:
         patterns: ["*"]

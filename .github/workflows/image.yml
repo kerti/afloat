@@ -17,6 +17,9 @@ on:
       - contract/testdata/currency.json
       - scripts/third-party-notices.sh
       - LICENSE
+      - docker-compose.yml
+      - Caddyfile
+      - selfhost.env.example
       - .github/workflows/image.yml
 
 permissions:
@@ -34,7 +37,8 @@ jobs:
     env:
       IMAGE: afloat-ci:test
       VERSION_STAMP: ci-0.0.0
-      # postgres:18-alpine
+      # postgres:18-alpine. Dependabot cannot read an env value: bump by hand
+      # alongside docker-compose.yml.
       POSTGRES_IMAGE: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,6 +133,80 @@ jobs:
         run: |
           docker rm -f afloat-ci afloat-ci-stale afloat-ci-db || true
           docker network rm afloat-ci || true
+
+  # The operator stack as an operator runs it, on the image just built. Its
+  # port and network assertions keep the TRUSTED_PROXIES conditions in
+  # docker-compose.yml from being edited away.
+  operator-stack:
+    name: Operator compose validates and boots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AFLOAT_IMAGE: afloat-ci
+      AFLOAT_TAG: test
+      AFLOAT_DOMAIN: localhost
+      AFLOAT_DB_PASSWORD: cidbpassword
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compose file validates
+        run: docker compose -f docker-compose.yml config -q
+      - name: An unset required variable fails and names itself
+        run: |
+          for var in AFLOAT_TAG AFLOAT_DOMAIN AFLOAT_DB_PASSWORD; do
+            rc=0
+            env -u "$var" docker compose -f docker-compose.yml config -q 2>/tmp/err.txt || rc=$?
+            [ "$rc" != 0 ] || { echo "config passed with $var unset"; exit 1; }
+            grep -q "set $var" /tmp/err.txt || { cat /tmp/err.txt; echo "error did not name $var"; exit 1; }
+          done
+      - name: The TRUSTED_PROXIES conditions hold
+        run: |
+          docker compose -f docker-compose.yml config --format json > /tmp/compose.json
+          jq -e '.services.app | has("ports") | not' /tmp/compose.json
+          jq -e '.services.postgres | has("ports") | not' /tmp/compose.json
+          jq -e '[.services | to_entries[] | select(.value.networks | has("web")) | .key] | sort == ["app", "caddy"]' /tmp/compose.json
+          jq -e '[.services | to_entries[] | select(.value.networks | has("db")) | .key] | sort == ["app", "postgres"]' /tmp/compose.json
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: afloat-ci:test
+          build-args: VERSION=ci-0.0.0
+          cache-from: type=gha,scope=image-amd64
+      - name: Stack comes up healthy
+        run: docker compose -f docker-compose.yml up -d --wait
+      - name: Health through Caddy, HSTS, and the http redirect
+        run: |
+          curl -fsSk --retry 5 --retry-connrefused --retry-all-errors -D /tmp/h.headers https://localhost/api/health | jq -e '.status == "ok"'
+          grep -qi '^strict-transport-security:[[:space:]]*max-age=31536000' /tmp/h.headers
+          curl -sI --retry 5 --retry-connrefused --retry-all-errors http://localhost | grep -qi '^location: https://localhost'
+      - name: A forged X-Forwarded-For never becomes the key, and Host passes through
+        run: |
+          login() {
+            curl -sk --retry 5 --retry-connrefused --retry-all-errors -o /dev/null -w '%{http_code}' \
+              -H 'Content-Type: application/json' -H 'Origin: https://localhost' "$@" \
+              -X POST https://localhost/api/auth/local/login \
+              -d '{"email":"nobody@example.test","password":"wrong wrong wrong 1"}'
+          }
+          code=$(login -H 'Sec-Fetch-Site: same-origin' -H 'X-Forwarded-For: 1.2.3.4')
+          [ "$code" = 401 ] || { echo "forged-XFF login answered $code, want 401"; exit 1; }
+          # No Sec-Fetch-Site: the guard compares Origin with Host, so a rewritten Host is a 403.
+          code=$(login)
+          [ "$code" != 403 ] || { echo "login without Sec-Fetch-Site was refused by the cross-site guard"; exit 1; }
+          keys=$(docker compose -f docker-compose.yml exec -T postgres psql -U afloat -d afloat -Atc 'select key from login_attempts')
+          echo "$keys"
+          ! grep -qx 'ip:1.2.3.4' <<<"$keys" || { echo "the forged address became the key"; exit 1; }
+          grep -q '^ip:' <<<"$keys" || { echo "no ip: row was written"; exit 1; }
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml logs --tail=50
+      - name: Clean up
+        if: always()
+        run: docker compose -f docker-compose.yml down -v
 
   # No QEMU: the Dockerfile cross-compiles on the build platform and its only
   # target-platform stage is COPY, so this checks exactly that claim.

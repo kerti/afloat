@@ -1,0 +1,15 @@
+# The site address is AFLOAT_DOMAIN from .env, so the instance's host name is
+# configured once and cannot drift from it. Caddy gets and renews the
+# certificate itself; for `localhost` it uses its own internal CA.
+{$AFLOAT_DOMAIN} {
+	encode zstd gzip
+	# HSTS lives here, not in the app (BOOTSTRAP.md §5.2): Caddy terminates TLS
+	# and the app speaks plain HTTP behind it. No includeSubDomains and no
+	# preload: the domain may serve other things this instance knows nothing
+	# about.
+	header Strict-Transport-Security "max-age=31536000"
+	# No trusted_proxies is set, so Caddy overwrites any inbound X-Forwarded-For
+	# with the connection's own address. TRUSTED_PROXIES in the compose file
+	# relies on that (BOOTSTRAP.md §14.5): do not add trusted_proxies here.
+	reverse_proxy app:16703
+}

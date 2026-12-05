@@ -187,4 +187,4 @@ jobs:
 
       - name: Postgres logs
         if: failure()
-        run: docker compose logs --tail=50 postgres
+        run: docker compose -f docker-compose.dev.yml logs --tail=50 postgres

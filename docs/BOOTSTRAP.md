@@ -103,7 +103,10 @@ afloat/
 ├── scripts/                        # repo tooling the Makefile shells out to; third-party-notices.sh runs inside the image build (§14.4)
 ├── Dockerfile                      # the image: three stages, distroless nonroot — §14.4
 ├── .dockerignore                   # keeps secrets and local state out of the build context
-├── docker-compose.yml              # one Postgres, one database
+├── docker-compose.yml              # the operator's stack: app, Postgres, Caddy — §14.5
+├── docker-compose.dev.yml          # the development Postgres: one Postgres, one database
+├── Caddyfile                       # the operator's reverse proxy; owns HSTS — §14.5
+├── selfhost.env.example            # the variables the operator compose reads — §14.5
 └── Makefile
 ```
 
@@ -956,7 +959,7 @@ What remains:
   is keyed on `<forged>`. That is inherent to the walk and is kept. It is why the trust list carries a
   **third condition**, beyond the two in §12 and §14.5: **the proxy overwrites, never appends to, an
   incoming `X-Forwarded-For` from untrusted clients**, so that what reaches the app is what the proxy
-  itself saw. Slice 04's `Caddyfile` must guarantee it. `backend/internal/clientip` pins the behaviour.
+  itself saw. The `Caddyfile` guarantees it (§14.5). `backend/internal/clientip` pins the behaviour.
 - No minimum prefix length is enforced on `TRUSTED_PROXIES`: only `/0` is refused.
 
 **With the local provider off, register is a path that does not exist.** So are change password and
@@ -1515,7 +1518,7 @@ conversation from a self-hosted app.
    `Makefile` shell, `.githooks`.
 2. `contract/openapi.yaml` — health check plus auth only. Enough to prove the generator chain.
 3. The baseline migration — households, users, credentials, sessions, invitations.
-4. `docker-compose.yml`; Postgres up; migrations green.
+4. `docker-compose.dev.yml` (renamed from `docker-compose.yml` in step 10); Postgres up; migrations green.
 5. Backend: module init, config, DB, embedded migrations, generated server interfaces, health,
    auth, session cookie.
 6. *Retired.*
@@ -1561,7 +1564,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | `SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
 | `LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |
 | `LOGIN_MAX_BACKOFF` | `5m` | The backoff's cap. Not shorter than `LOGIN_FIRST_BACKOFF`. The backend refuses to boot on either violation. |
-| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. While both hold, the two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, can only be Caddy (§14.5). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). Slice 04's `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
+| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
@@ -1583,9 +1586,16 @@ backend at boot. `check-env-docs.sh` rejects a `d` suffix on any duration variab
 
 ### Compose-level variables
 
-`docker-compose.yml` reads `AFLOAT_DB_PORT`, `AFLOAT_DB_USER` and `AFLOAT_DB_PASSWORD` to build the
+`docker-compose.dev.yml` reads `AFLOAT_DB_PORT`, `AFLOAT_DB_USER` and `AFLOAT_DB_PASSWORD` to build the
 local Postgres. They configure the *container*, not the backend, and are out of the table above — the
 backend never reads them. `.env.example` carries both groups, separated.
+
+The operator `docker-compose.yml` reads a different set, templated in `selfhost.env.example`:
+`AFLOAT_DOMAIN`, `AFLOAT_TAG` and `AFLOAT_DB_PASSWORD` (all required; an unset one fails
+`docker compose config` naming it), and optionally `AFLOAT_IMAGE` and `FOUNDING_DISABLED`, the one
+backend variable it passes through (§12). `AFLOAT_DB_PASSWORD` is spliced into `DATABASE_URL`, so it
+must be URL-safe (`openssl rand -hex 24`). Nothing else in §12 is set by it: the rest take their
+defaults, `AUTO_MIGRATE` and `VERSION` included.
 
 ## 13. Agent operating model
 
@@ -1717,8 +1727,8 @@ rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls
 
 ### 14.5 The operator stack
 
-The operator's files are `docker-compose.yml`, `Caddyfile` and `SELF-HOSTING.md` at the repository
-root, plus a template of the variables the compose file reads, which its slice names. An operator takes
+The operator's files are `docker-compose.yml`, `Caddyfile`, `selfhost.env.example` (the template of the
+variables the compose file reads) and `SELF-HOSTING.md` at the repository root. An operator takes
 them from the release they pin, not from `main`, which may be ahead of the image.
 
 - **`docker-compose.yml` is pull-based**: the published image of §14.4, never `build:`, pinned by the
@@ -1730,21 +1740,34 @@ them from the release they pin, not from `main`, which may be ahead of the image
   bring-your-own proxy; Uruni's ADR-009 and 010 are always-on, as here. An operator whose proxy is not
   Caddy adapts the file themselves, and that topology is not one this document supports.
 - **The proxy owns HSTS**, in the `Caddyfile`, as §5.2 already says: the backend never sends it.
-- **`TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, so that
-  login's and register's backoff key on the visitor and not on Caddy. That is safe **on three conditions**,
-  and only while all hold: the app's port is never published, nothing but Caddy joins the `web`
-  network, and **the `Caddyfile` overwrites, never appends to, an `X-Forwarded-For` that arrives from an
-  untrusted client** (a trusted peer can otherwise name itself: `X-Forwarded-For: <forged>, <its own
-  address>` keys on `<forged>`, §5.1.1). An operator who publishes the port, or attaches another container
-  to `web`, has made that container a trusted proxy. The first two are the compose file's to guarantee;
-  the third is the `Caddyfile`'s, and slice 04 must guarantee it and test it.
+- **`TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, Docker's
+  **default** address pools (172.17 to 172.31 in /16s, then 192.168.0.0/16 in /20s), so that login's and
+  register's backoff key on the visitor and not on Caddy. That is safe **on four conditions**, and only
+  while all hold: the app's port is never published; nothing but Caddy joins the `web` network;
+  **the `Caddyfile` overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted
+  client** (a trusted peer can otherwise name itself: `X-Forwarded-For: <forged>, <its own address>` keys
+  on `<forged>`, §5.1.1); and the daemon uses its default pools. While the first two hold, a peer in those
+  ranges is one on a network the app joins (Caddy on `web`, Postgres on `db`) or the host itself and any
+  `network_mode: host` container, which reach the bridge from its gateway address; it is not an arbitrary
+  stranger. An operator who publishes the port, or attaches another container to `web`, has made that
+  container a trusted proxy. **The failure mode of the fourth is fail-safe but silent:** with custom
+  `default-address-pools` in `10.0.0.0/8`, or under Podman (netavark's 10.89.x), Caddy's address is not
+  in the list, the header is not read, and no visitor can forge a key; but every visitor then shares one
+  `ip:<caddy>` and one `register-ip:<caddy>` backoff bucket, up to `LOGIN_MAX_BACKOFF`, and nothing in the
+  logs says so. The remedy is to add your pool to `TRUSTED_PROXIES`. The first two conditions are the
+  compose file's to guarantee, the third is the `Caddyfile`'s, which sets no `trusted_proxies`, so Caddy
+  overwrites an inbound `X-Forwarded-For` with the address it saw and passes `Host` unchanged, which the
+  cross-site guard compares with `Origin`. `image.yml`'s `operator-stack` job tests it: no published
+  port on `app` or `postgres`, `web` joined by exactly `app` and `caddy` and `db` by exactly `app` and
+  `postgres`, a failed login through Caddy carrying a forged `X-Forwarded-For` that leaves no `ip:` row
+  for the forged address, and a login with `Origin` and no `Sec-Fetch-Site` that is not refused.
 - **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99, built). The scripts
   are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
   injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them
   is worth a broken toast (ruled 4 Dec 2026). Both are in §5.2.
 - **The development compose is `docker-compose.dev.yml`**, renamed from `docker-compose.yml`; the
-  `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore starts the
-  operator stack.
+  `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore reads the
+  operator file and fails fast, naming the missing variable.
 - **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
   under §14.2, getting back in (`afloat reset-password`), backing up by `pg_dump` (an operator's tool;
   the application's own backup and restore stays post-MVP, `PRD.md` Q-14), and what a refusal at boot

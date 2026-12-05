@@ -155,16 +155,16 @@ test-pg17:
 # ---- database --------------------------------------------------------------
 # One Postgres instance, one database (BOOTSTRAP.md §3).
 db-up:
-	@docker compose up -d
+	@docker compose -f docker-compose.dev.yml up -d
 	@printf 'waiting for postgres'
 	@for i in $$(seq 1 60); do \
 	  if [ "$$(docker inspect -f '{{.State.Health.Status}}' afloat-postgres-1 2>/dev/null)" = healthy ]; then \
 	    echo ' ok'; exit 0; fi; \
 	  printf '.'; sleep 1; \
-	done; echo ' TIMED OUT'; docker compose logs --tail=20 postgres; exit 1
+	done; echo ' TIMED OUT'; docker compose -f docker-compose.dev.yml logs --tail=20 postgres; exit 1
 
 db-down:
-	@docker compose down
+	@docker compose -f docker-compose.dev.yml down
 	@echo 'ok postgres stopped (data kept - use db-reset to destroy it)'
 
 # The other half of the in-place migration policy (BOOTSTRAP.md §7.1). Editing
@@ -172,7 +172,7 @@ db-down:
 # is only safe paired with throwing the database away. This is that command,
 # and the reason the policy is safe to follow.
 db-reset:
-	@docker compose down -v
+	@docker compose -f docker-compose.dev.yml down -v
 	@$(MAKE) --no-print-directory db-up
 	@echo 'ok database recreated empty - re-run your migrations'
 

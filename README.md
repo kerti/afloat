@@ -58,6 +58,8 @@ defaults (`BOOTSTRAP.md` §1).
 - [`docs/PRD.md`](docs/PRD.md) — scope, requirements, open questions.
 - [`docs/CONTEXT.md`](docs/CONTEXT.md) — domain vocabulary and the calculation spec.
 - [`docs/BOOTSTRAP.md`](docs/BOOTSTRAP.md) — stack, conventions, scaffold order.
+- [`SELF-HOSTING.md`](SELF-HOSTING.md) — install, configure, back up, upgrade and remove Afloat on a Linux
+  server.
 - [`docs/adr/`](docs/adr/) — backend-specific decisions.
 - [`CLAUDE.md`](CLAUDE.md) — rules for AI agents working in this repo.
 

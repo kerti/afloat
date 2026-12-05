@@ -1,0 +1,26 @@
+# Release-notes config: which merged-PR labels land under which heading when
+# `gh release create --generate-notes` (the release workflow) or the "Generate
+# release notes" button runs. NOT the workflow: that is
+# .github/workflows/release.yml, a different file with the same name.
+#
+# Keep this file ASCII. Uruni recorded that an emoji written as a surrogate
+# pair here makes GitHub answer HTTP 400, and only when notes are generated: on
+# a tag already pushed.
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+      - question
+  categories:
+    - title: Added
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Other Changes
+      labels: ["*"]

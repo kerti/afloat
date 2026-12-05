@@ -1,0 +1,252 @@
+# Publishes the container image to GHCR when a version tag is pushed, and drafts
+# the GitHub Release (docs/BOOTSTRAP.md section 14.3, 14.4, 14.6; modelled on
+# github.com/kerti/uruni's release.yml).
+#
+# NAME COLLISION, on purpose and easy to trip over: THIS file,
+# .github/workflows/release.yml, is the workflow. .github/release.yml is
+# GitHub's release-notes config (which PR labels land under which heading), read
+# by `gh release create --generate-notes`. Different files, same name.
+#
+# Job order is the safety: guard -> verify -> image -> release. Nothing is
+# pushed until verify passes, nothing is published until the image boots, and
+# the Release comes last so it never advertises a tag whose image does not
+# exist. A bad run is benign: fix, and tag the next -alpha.N.
+#
+# Every action is pinned to a commit SHA (a tag is mutable, and a compromised
+# one runs with this workflow's token). Keep the trailing `# vX.Y.Z` comment:
+# Dependabot reads and rewrites it. The tag name is user-controlled, so it
+# reaches a shell only through `env:`, never through `${{ }}` inside `run:`.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# One group per tag: a re-push of the same tag queues behind the run in flight
+# instead of cancelling it (a half-pushed image is worse than a queued one).
+# Different tags run independently; their images and Releases do not overlap.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # A stray `vtest` tag must publish nothing.
+  guard:
+    name: Tag is a version
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Tag matches vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::tag is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"
+            exit 1
+          fi
+
+  # "Never tag a red main", enforced: the tag must sit on main and main's
+  # required checks must already be green on that exact commit. One read, no
+  # waiting and no polling: a check still running means the tag was pushed too
+  # early (BOOTSTRAP 14.3).
+  verify:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::the tagged commit $GITHUB_SHA is not reachable from main"
+            exit 1
+          fi
+      - name: Required checks are green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The check-run names main's branch protection requires (GITHUB_TOKEN
+          # cannot read the protection itself). THIS LIST AND THE BRANCH
+          # PROTECTION CHANGE TOGETHER: a name here that no run carries is a
+          # failure, so a renamed job breaks the release rather than slipping
+          # through. Each is the `name:` of a job in ci.yml, codeql.yml,
+          # gitleaks.yml or govulncheck.yml.
+          REQUIRED: |
+            check (mirrors make check)
+            Analyze (go)
+            gitleaks (full history)
+            govulncheck (Go, reachability)
+            migrations (goose, real schema)
+            conformance (black-box suite)
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --paginate > runs.json
+          # Per required name: the latest run (a re-run has a higher id), its
+          # conclusion, or its status while it has none; no run at all is missing.
+          jq -r -s --arg required "$REQUIRED" '
+            [.[].check_runs[]] as $runs
+            | ($required | split("\n") | map(select(length > 0)))[]
+            | . as $n
+            | ([$runs[] | select(.name == $n)] | sort_by(.id) | last) as $r
+            | [$n, (if $r == null then "missing" else ($r.conclusion // $r.status) end)]
+            | @tsv' runs.json > results.tsv
+          failed=0
+          while IFS=$'\t' read -r name result; do
+            if [ "$result" != "success" ]; then
+              echo "::error::required check \"$name\" is $result on $GITHUB_SHA"
+              failed=1
+            fi
+          done < results.tsv
+          exit "$failed"
+
+  image:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      # attest-build-provenance: a Sigstore certificate from this workflow's
+      # OIDC identity, and the attestation stored on the repository.
+      id-token: write
+      attestations: write
+    services:
+      # postgres:18-alpine, the digest of docker-compose.yml. Dependabot cannot
+      # read it here: bump by hand alongside docker-compose.yml and image.yml.
+      postgres:
+        image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: afloat
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d afloat"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      IMAGE: afloat-release-smoke:test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The release tag and nothing else: no `latest`, no semver aliases. The
+      # labels link the GHCR package to this repository.
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/afloat
+          flavor: latest=false
+          tags: type=raw,value=${{ github.ref_name }}
+
+      # Smoke first: build amd64 into the local daemon and boot it, so a tag
+      # whose image does not start is never published.
+      - name: Build amd64 for the smoke boot
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}
+          build-args: VERSION=${{ github.ref_name }}
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,mode=max,scope=release
+      - name: Smoke boot reports the tag and serves the app
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          docker run -d --name afloat-smoke --network host \
+            -e DATABASE_URL='postgres://postgres:ci@127.0.0.1:5432/afloat?sslmode=disable' \
+            "$IMAGE"
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:16703/api/health -o health.json && break
+            sleep 2
+          done
+          cat health.json
+          jq -e --arg v "$TAG" '.status == "ok" and .version == $v' health.json
+          curl -fsS -D root.headers -o root.html http://127.0.0.1:16703/
+          grep -qi '^content-type:[[:space:]]*text/html' root.headers
+          grep -qi '<!doctype html' root.html
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs afloat-smoke || true
+
+      # The multi-arch push. The amd64 layers are a cache hit from the build above.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ github.ref_name }}
+          cache-from: type=gha,scope=release
+          cache-to: type=gha,mode=max,scope=release
+          # Full build provenance and an SPDX SBOM on the image index.
+          provenance: mode=max
+          sbom: true
+      # A signed statement that this digest came from this workflow at this
+      # commit, which an operator checks with `gh attestation verify`.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/afloat
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  # After the image on purpose: a Release must never advertise a tag whose image
+  # does not exist. A DRAFT: the maintainer writes the digest and publishes.
+  release:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history and tags: the previous tag is found from the checkout.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Draft the release with the self-host files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Fails loudly if any of the three is missing (no skip).
+          mkdir assets
+          cp docker-compose.yml Caddyfile selfhost.env.example assets/
+          # The copy an operator downloads pins the release it came with.
+          sed -i "s/^AFLOAT_TAG=.*/AFLOAT_TAG=$TAG/" assets/selfhost.env.example
+          grep -Fxq "AFLOAT_TAG=$TAG" assets/selfhost.env.example
+          assets=(assets/docker-compose.yml assets/Caddyfile assets/selfhost.env.example)
+          # A re-run, or a release the maintainer already started, must not
+          # fail: just (re)attach the files.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            exit 0
+          fi
+          args=(--draft --generate-notes --verify-tag)
+          case "$TAG" in *-*) args+=(--prerelease) ;; esac
+          # The first tag has no predecessor: GitHub's own default applies.
+          if prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$TAG^" 2> /dev/null); then
+            args+=(--notes-start-tag "$prev")
+          fi
+          gh release create "$TAG" "${args[@]}" --title "$TAG" "${assets[@]}"

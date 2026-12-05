@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+
+# Multi-arch (linux/amd64 + linux/arm64) without QEMU: every stage but the last
+# runs on the *build* platform and the Go compiler cross-compiles to the target,
+# which CGO_ENABLED=0 allows. The only target-platform stage is the final one,
+# and it holds COPY and metadata, no RUN. Modelled on github.com/kerti/uruni's
+# Dockerfile. BOOTSTRAP.md section 14.4.
+
+# 1) Build the React PWA -> frontend/dist, and the frontend's licence notices.
+# node:22-alpine (Node 22, .nvmrc)
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
+WORKDIR /src
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN --mount=type=cache,target=/root/.npm cd frontend && npm ci
+COPY frontend/ ./frontend/
+# The one file outside frontend/ the build imports (src/components/settings).
+COPY contract/testdata/currency.json ./contract/testdata/
+COPY scripts/third-party-notices.sh ./scripts/
+RUN cd frontend && npm run build \
+ && ../scripts/third-party-notices.sh frontend . > /THIRD-PARTY-NOTICES.frontend
+
+# 2) Build the Go binary with the frontend embedded (what `make frontend-build`
+#    does), and assemble /licenses.
+# golang:1.27.4-alpine (the Go patch the toolchain here is built with)
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./backend/
+RUN --mount=type=cache,target=/go/pkg/mod cd backend && go mod download
+COPY backend/ ./backend/
+COPY --from=web /src/frontend/dist/ ./backend/internal/web/dist/
+ARG TARGETOS
+ARG TARGETARCH
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    cd backend && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags "-s -w" -o /out/afloat ./cmd/afloat
+# Licences of what the binary links, for the platform it is built for. After the
+# Go build, so editing the script or the frontend's notices does not recompile.
+COPY LICENSE ./
+COPY scripts/third-party-notices.sh ./scripts/
+COPY --from=web /THIRD-PARTY-NOTICES.frontend /tmp/
+RUN mkdir /licenses && cp LICENSE /licenses/LICENSE \
+ && { cat /tmp/THIRD-PARTY-NOTICES.frontend; \
+      GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 scripts/third-party-notices.sh go backend; \
+    } > /licenses/THIRD-PARTY-NOTICES
+
+# 3) Minimal runtime: distroless static, nonroot (uid/gid 65532). It writes
+#    nothing to disk, so no data directory is created.
+# gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+LABEL org.opencontainers.image.source="https://github.com/kerti/afloat" \
+      org.opencontainers.image.licenses="AGPL-3.0"
+# What GET /api/health reports. release.yml fills it from the pushed tag; an
+# image that says dev makes the upgrade contract unverifiable (BOOTSTRAP.md 14.4).
+ARG VERSION=dev
+ENV VERSION=${VERSION}
+COPY --from=build /out/afloat /afloat
+COPY --from=build /licenses /licenses
+EXPOSE 16703
+USER nonroot:nonroot
+# No shell and no curl in distroless, so the binary checks itself.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["/afloat", "healthcheck"]
+ENTRYPOINT ["/afloat"]
+CMD ["serve"]

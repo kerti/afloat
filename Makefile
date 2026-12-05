@@ -1,6 +1,6 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations test-pg17 \
         db-up db-down db-reset gen-oapi gen-sqlc gen-ts gen check-go conformance lint-install \
-        frontend-install frontend-dev frontend-build check-frontend
+        frontend-install frontend-dev frontend-build check-frontend image
 
 # `make` with no target prints help.
 .DEFAULT_GOAL := help
@@ -41,6 +41,7 @@ help:
 	@echo "  check                   pre-push gate: pass/fail per surface"
 	@echo "  check-go                lint and test the Go backend"
 	@echo "  check-frontend          typecheck, lint, format-check, test and build the frontend"
+	@echo "  image                   build the container image as afloat:local"
 	@echo "  conformance             boot the backend and run the conformance suite against it"
 	@echo "  lint-install            install the pinned golangci-lint (the version CI uses)"
 	@echo ""
@@ -265,3 +266,8 @@ check:
 	elif $(MAKE) --no-print-directory check-frontend >/dev/null 2>&1; then echo 'ok'; \
 	else echo 'FAIL - see: make check-frontend'; fail=1; fi; \
 	if [ $$fail -eq 0 ]; then echo 'all green'; else echo 'FAILED - wire the surface(s) above into check'; exit 1; fi
+
+# The container image (BOOTSTRAP.md 14.4), tagged afloat:local, which the operator
+# compose reads with AFLOAT_IMAGE=afloat:local. Needs docker; not in `make check`.
+image:
+	docker build -t afloat:local --build-arg VERSION=dev .

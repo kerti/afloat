@@ -1,4 +1,4 @@
-# Weekly dependency updates for the three ecosystems this repo has.
+# Weekly dependency updates for the four ecosystems this repo has.
 #
 # GROUPED, and this is the point of the file rather than a tidiness preference:
 # ungrouped, a week's bumps open a dozen pull requests and every one of them
@@ -36,5 +36,17 @@ updates:
     labels: [dependencies]
     groups:
       actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The Dockerfile's base images are pinned as tag@digest in the FROM line;
+  # Dependabot rewrites the tag and the digest together, so the digests do not rot.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      docker-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]

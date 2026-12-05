@@ -1,0 +1,4 @@
+# A fake CI database password (high-entropy only by accident) in a commit
+# already pushed to PR #235; the value is now low-entropy. One fingerprint,
+# commit:file:rule:line, so nothing else is ignored.
+a3810dff4437ba6bdce0e5b66a1455a02b40a50d:.github/workflows/image.yml:generic-api-key:148

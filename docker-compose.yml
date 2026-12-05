@@ -1,41 +1,133 @@
-# One Postgres instance, one database, `afloat` (BOOTSTRAP.md §3).
+# Afloat operator stack: the app, PostgreSQL and Caddy (automatic HTTPS), pulled
+# from the published image and hardened (BOOTSTRAP.md §14.5). The development
+# Postgres is docker-compose.dev.yml.
 #
-# Service names are bare (§1: a per-file namespace, nothing to disambiguate
-# from).
+# Take this file, the Caddyfile and selfhost.env.example from the RELEASE you
+# pin, not from main: main may be ahead of the image. Copy selfhost.env.example
+# to .env and set the variables this file reads:
 #
-#   docker compose up -d          # Postgres
-#   make db-up / db-reset / db-down
+#   AFLOAT_DOMAIN       the host name Caddy serves and gets a certificate for
+#   AFLOAT_TAG          the release to run, e.g. v0.1.0
+#   AFLOAT_DB_PASSWORD  the database password (URL-safe: openssl rand -hex 24)
+#   AFLOAT_IMAGE        optional, defaults to ghcr.io/kerti/afloat
+#   FOUNDING_DISABLED   optional, defaults to false (BOOTSTRAP.md §12)
+#
+# A different project name from the development file's, or both would share the
+# volume postgres-data and this Postgres would attach to development data.
+name: afloat-selfhost
 
-name: afloat
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 
 services:
   postgres:
-    image: postgres:18-alpine
-    # 5184, not 5432: a machine already running Postgres for something else
-    # should not have to stop it to work on Afloat. See BOOTSTRAP.md §1 for why
-    # this number and not a higher one — anything above 32767 lands in the
-    # ephemeral range and fails to bind at random. Override with AFLOAT_DB_PORT.
-    ports:
-      - "${AFLOAT_DB_PORT:-5184}:5432"
+    # postgres:18-alpine
+    image: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    restart: unless-stopped
+    logging: *logging
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
     environment:
-      POSTGRES_USER: "${AFLOAT_DB_USER:-afloat}"
-      POSTGRES_PASSWORD: "${AFLOAT_DB_PASSWORD:-afloat}"
+      POSTGRES_USER: afloat
+      POSTGRES_PASSWORD: ${AFLOAT_DB_PASSWORD:?set AFLOAT_DB_PASSWORD}
       POSTGRES_DB: afloat
     volumes:
-      # Mounted at /var/lib/postgresql, NOT .../data. Postgres 18 changed the
-      # recommended layout so the data directory is a subdirectory of the mount,
-      # which is what lets `pg_upgrade --link` work later without crossing a
-      # mount boundary. Mounting the old path makes the 18 image refuse to start.
+      # Mounted at /var/lib/postgresql, NOT .../data. Postgres 18 keeps the data
+      # directory in a subdirectory of the mount, and the 18 image refuses to
+      # start on the old path.
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      # Names the user explicitly: pg_isready defaults to the OS user (root in
-      # the container), which is not a Postgres role here and reports failure.
-      test: ["CMD-SHELL", "pg_isready -U ${AFLOAT_DB_USER:-afloat} -d afloat"]
+      # Names the user: pg_isready defaults to the OS user (root in the
+      # container), which is not a Postgres role here and reports failure.
+      test: ["CMD-SHELL", "pg_isready -U afloat -d afloat"]
       interval: 2s
       timeout: 3s
       retries: 30
       start_period: 5s
+    networks:
+      - db
+
+  app:
+    image: ${AFLOAT_IMAGE:-ghcr.io/kerti/afloat}:${AFLOAT_TAG:?set AFLOAT_TAG to the release you pin}
     restart: unless-stopped
+    logging: *logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Longer than SHUTDOWN_TIMEOUT (10s), so Docker's SIGKILL never cuts a drain.
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      DATABASE_URL: postgres://afloat:${AFLOAT_DB_PASSWORD:?set AFLOAT_DB_PASSWORD}@postgres:5432/afloat?sslmode=disable
+      PORT: "16703"
+      LOG_FORMAT: json
+      COOKIE_SECURE: "true"
+      FOUNDING_DISABLED: ${FOUNDING_DISABLED:-false}
+      # Caddy's X-Forwarded-For names the visitor, so login's and register's
+      # backoff key on them and not on Caddy. These ranges are Docker's DEFAULT
+      # address pools, and trusting them is safe only on these conditions:
+      #   - the app's port 16703 is never published;
+      #   - nothing but Caddy joins the web network (a container there, or the
+      #     host, is a peer in these ranges and a trusted proxy);
+      #   - the Caddyfile overwrites X-Forwarded-For (it sets no trusted_proxies);
+      #   - the daemon uses its default pools.
+      # If it does not (custom default-address-pools in 10.0.0.0/8, or Podman's
+      # 10.89.x), Caddy is not trusted: forging stays impossible, but every
+      # visitor shares one login backoff bucket and nothing logs it. Add your
+      # pool here (BOOTSTRAP.md §12, §14.5).
+      TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
+    # Never `ports`. The image's own HEALTHCHECK is the health Caddy waits for.
+    expose:
+      - "16703"
+    networks:
+      - web
+      - db
+
+  caddy:
+    # caddy:2.11.9
+    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      AFLOAT_DOMAIN: ${AFLOAT_DOMAIN:?set AFLOAT_DOMAIN}
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - web
+
+networks:
+  # Caddy and the app, and nothing else: see TRUSTED_PROXIES above.
+  web:
+  # The app and Postgres. internal: Postgres has no route out.
+  db:
+    internal: true
 
 volumes:
   postgres-data:
+  caddy-data:
+  caddy-config:

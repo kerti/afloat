@@ -41,7 +41,7 @@ trap cleanup EXIT
 
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 # Mounted at /var/lib/postgresql, not .../data — Postgres 18 refuses the old
-# layout (see docker-compose.yml).
+# layout (see docker-compose.dev.yml).
 if ! docker run -d --rm --name "$CONTAINER" \
   -e POSTGRES_PASSWORD=test -e POSTGRES_DB=afloat_test \
   -p "$PORT":5432 postgres:18-alpine >/dev/null; then

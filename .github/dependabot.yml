@@ -1,4 +1,4 @@
-# Weekly dependency updates for the four ecosystems this repo has.
+# Weekly dependency updates for the ecosystems this repo has.
 #
 # GROUPED, and this is the point of the file rather than a tidiness preference:
 # ungrouped, a week's bumps open a dozen pull requests and every one of them
@@ -48,5 +48,18 @@ updates:
     labels: [dependencies]
     groups:
       docker-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The operator compose's postgres and caddy images are pinned as tag@digest.
+  # image.yml's POSTGRES_IMAGE is an env value, which no ecosystem reads: bump
+  # it by hand alongside docker-compose.yml.
+  - package-ecosystem: docker-compose
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      compose-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]

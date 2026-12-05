@@ -55,13 +55,21 @@ file grows as real targets land.
   the table lacks, lacks one it lists, or defaults differently — including a duration spelled with a
   `d` suffix, which Go's `time.ParseDuration` rejects.
 - `make image` — builds the container image (`Dockerfile`, BOOTSTRAP §14.4) as `afloat:local`, with
-  `VERSION=dev`; slice 04's operator compose reads it with `AFLOAT_IMAGE=afloat:local`. Needs docker, so
+  `VERSION=dev`; the operator compose runs it with `AFLOAT_IMAGE=afloat AFLOAT_TAG=local`. Needs docker, so
   it is **not** in `make check`. Its CI mirror is `.github/workflows/image.yml`: path-filtered, so **never
   a required check**; it boots the amd64 image against a Postgres under `--read-only --tmpfs /tmp
   --cap-drop ALL --security-opt no-new-privileges:true`, asserts `/api/health`, the version and that
   `GET /` is HTML, boots a second time against a stale schema and expects the refusal, and builds arm64
-  without running it. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
+  without running it. Its `operator-stack` job validates `docker-compose.yml`, asserts the port and
+  network conditions, boots the stack and checks health, HSTS, the redirect, a forged
+  `X-Forwarded-For` and `Host`. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
   build; it needs the stage's own toolchain, so run it through `make image`.
+- **The operator stack** is the root `docker-compose.yml` with `Caddyfile` (BOOTSTRAP §14.5), and the
+  development Postgres is `docker-compose.dev.yml`: `make db-up`, `db-down` and `db-reset` name it, so a
+  bare `docker compose up` starts the operator stack and fails fast without `AFLOAT_TAG`,
+  `AFLOAT_DOMAIN` and `AFLOAT_DB_PASSWORD`. To try it on a locally built image: `make image`, then
+  `AFLOAT_IMAGE=afloat AFLOAT_TAG=local AFLOAT_DOMAIN=localhost AFLOAT_DB_PASSWORD=$(openssl rand -hex 24) docker compose up -d --wait`
+  and `curl -k https://localhost/api/health` (needs ports 80 and 443 free; use `down -v` to throw it away).
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
 - **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`

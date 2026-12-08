@@ -14,7 +14,7 @@ name: afloat
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     # 5184, not 5432: a machine already running Postgres for something else
     # should not have to stop it to work on Afloat. See BOOTSTRAP.md §1 for why
     # this number and not a higher one — anything above 32767 lands in the
@@ -27,9 +27,10 @@ services:
       POSTGRES_DB: afloat
     volumes:
       # Mounted at /var/lib/postgresql, NOT .../data. Postgres 18 changed the
-      # recommended layout so the data directory is a subdirectory of the mount,
-      # which is what lets `pg_upgrade --link` work later without crossing a
-      # mount boundary. Mounting the old path makes the 18 image refuse to start.
+      # recommended layout so the data directory is a versioned subdirectory of
+      # the mount (19 uses /var/lib/postgresql/19/docker), which is what lets
+      # `pg_upgrade --link` work later without crossing a mount boundary.
+      # Mounting the old path makes the image refuse to start.
       - postgres-data:/var/lib/postgresql
     healthcheck:
       # Names the user explicitly: pg_isready defaults to the OS user (root in

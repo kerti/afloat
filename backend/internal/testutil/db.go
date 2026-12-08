@@ -33,11 +33,11 @@ var (
 // ImageEnv names the environment variable that picks the Postgres image the
 // test container runs. Unset, it is DefaultImage. The schema check is the code
 // that must hold on every Postgres afloat supports, so CI runs its tests again
-// with ImageEnv=postgres:17-alpine (make test-pg17).
+// with ImageEnv=postgres:18-alpine (make test-pg18).
 const ImageEnv = "AFLOAT_TEST_PG_IMAGE"
 
 // DefaultImage is the Postgres the suite runs on unless ImageEnv says otherwise.
-const DefaultImage = "postgres:18-alpine"
+const DefaultImage = "postgres:19-alpine"
 
 func image() string {
 	if v := strings.TrimSpace(os.Getenv(ImageEnv)); v != "" {

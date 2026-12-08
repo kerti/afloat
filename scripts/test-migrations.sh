@@ -40,11 +40,11 @@ cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
-# Mounted at /var/lib/postgresql, not .../data — Postgres 18 refuses the old
+# Mounted at /var/lib/postgresql, not .../data — Postgres 18 and later refuse the old
 # layout (see docker-compose.dev.yml).
 if ! docker run -d --rm --name "$CONTAINER" \
   -e POSTGRES_PASSWORD=test -e POSTGRES_DB=afloat_test \
-  -p "$PORT":5432 postgres:18-alpine >/dev/null; then
+  -p "$PORT":5432 postgres:19-alpine >/dev/null; then
   echo "test-migrations: could not start a container on port $PORT (already in use?)" >&2
   echo "  set AFLOAT_TEST_DB_PORT to something free." >&2
   exit 1

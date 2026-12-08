@@ -38,11 +38,11 @@ file grows as real targets land.
   defaults) are Go tests in `backend/internal/migrations/schema_test.go`, which `make check` runs —
   but like every integration test they **skip** when docker is down, and `make check` still reports
   green. Run it as `AFLOAT_REQUIRE_TEST_DB=1 make check` to make a missing docker fail instead.
-- `make test-pg17` — the boot-time schema check's tests (`backend/internal/postgres`), the schema's own
-  rules and the boot wiring in `cmd/afloat`, on PostgreSQL 17. `make check` runs the whole suite on 18,
+- `make test-pg18` — the boot-time schema check's tests (`backend/internal/postgres`), the schema's own
+  rules and the boot wiring in `cmd/afloat`, on PostgreSQL 18. `make check` runs the whole suite on 19,
   the default; the test container's image is `AFLOAT_TEST_PG_IMAGE` (`backend/internal/testutil`), and
   a test fails if it names a major the container is not. Needs docker, so it is **not** in `make check`;
-  CI runs it as the `schema-pg17` job.
+  CI runs it as the `schema-pg18` job.
 - **A test that alters the schema** takes its database from `testutil.NewIsolatedDB` (migrated) or
   `NewEmptyDB`: one database per test in the shared container, dropped after it, so the damage cannot
   reach the next test. `NewTestDB`'s `TRUNCATE` isolation is for tests that only write rows.
@@ -79,7 +79,7 @@ file grows as real targets land.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
 - **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`
-  runs `make check`, `migrations` runs `make test-migrations`, `schema-pg17` runs `make test-pg17`, and
+  runs `make check`, `migrations` runs `make test-migrations`, `schema-pg18` runs `make test-pg18`, and
   `conformance` runs `make conformance` — the last three need docker and minutes and so stay out of the
   local gate. It sets
   `AFLOAT_REQUIRE_TEST_DB=1`, which turns the integration tests' docker-missing skip into a failure —

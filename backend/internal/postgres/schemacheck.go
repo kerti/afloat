@@ -300,9 +300,10 @@ func randomSuffix() (string, error) {
 // default collation is the expected column), nullability, default, generation
 // expression and identity. An index is its definition, and INVALID when
 // indisvalid is false, which is what a failed CREATE INDEX CONCURRENTLY leaves. Constraints are
-// p, u, f, c and x: not n, because PG 18 lists NOT NULL in pg_constraint and
-// PG 17 does not, so nullability comes from attnotnull. An index that backs a
-// p, u or x constraint is that constraint, and is not reported a second time.
+// p, u, f, c and x: not n. Nullability comes from attnotnull, one source, not a
+// second one in pg_constraint (PG 18 and later list NOT NULL there; PG 17 did
+// not). An index that backs a p, u or x constraint is that constraint, and is
+// not reported a second time.
 // goose's table is excluded.
 const catalogQuery = `
 WITH rels AS (

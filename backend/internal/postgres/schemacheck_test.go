@@ -285,16 +285,10 @@ func TestFailedConcurrentIndexBuildIsAnExtraInvalidIndex(t *testing.T) {
 	}
 }
 
-// PostgreSQL 18 only: a virtual generated column.
+// A virtual generated column, which PostgreSQL 18 introduced: every supported
+// major has them, so there is no version to skip on.
 func TestVirtualGeneratedColumnRefuses(t *testing.T) {
 	d := testutil.NewIsolatedDB(t)
-	var ver int
-	if err := d.Pool.QueryRow(context.Background(), `SELECT current_setting('server_version_num')::int`).Scan(&ver); err != nil {
-		t.Fatal(err)
-	}
-	if ver < 180000 {
-		t.Skip("virtual generated columns arrived in PostgreSQL 18")
-	}
 	d.Exec(t, `ALTER TABLE sessions DROP COLUMN user_agent;
 		ALTER TABLE sessions ADD COLUMN user_agent text GENERATED ALWAYS AS (id || 'x') VIRTUAL`)
 	got := diffs(t, check(d))

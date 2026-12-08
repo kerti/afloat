@@ -37,9 +37,9 @@ jobs:
     env:
       IMAGE: afloat-ci:test
       VERSION_STAMP: ci-0.0.0
-      # postgres:18-alpine. Dependabot cannot read an env value: bump by hand
+      # postgres:19-alpine. Dependabot cannot read an env value: bump by hand
       # alongside docker-compose.yml.
-      POSTGRES_IMAGE: postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+      POSTGRES_IMAGE: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

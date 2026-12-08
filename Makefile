@@ -1,4 +1,4 @@
-.PHONY: help setup hooks-install claude-install doctor start-task check test-migrations test-pg17 \
+.PHONY: help setup hooks-install claude-install doctor start-task check test-migrations test-pg18 \
         db-up db-down db-reset gen-oapi gen-sqlc gen-ts gen check-go conformance lint-install \
         frontend-install frontend-dev frontend-build check-frontend image
 
@@ -37,7 +37,7 @@ help:
 	@echo "  gen-sqlc                regenerate typed queries from the migrations + backend/queries"
 	@echo "  gen-ts                  regenerate frontend/src/api/schema.gen.ts from contract/openapi.yaml"
 	@echo "  test-migrations         goose up, in-place edit and down against a throwaway Postgres"
-	@echo "  test-pg17               the schema check's tests on PostgreSQL 17 (make check runs them on 18)"
+	@echo "  test-pg18               the schema check's tests on PostgreSQL 18 (make check runs them on 19)"
 	@echo "  check                   pre-push gate: pass/fail per surface"
 	@echo "  check-go                lint and test the Go backend"
 	@echo "  check-frontend          typecheck, lint, format-check, test and build the frontend"
@@ -143,13 +143,13 @@ test-migrations:
 	@./scripts/test-migrations.sh
 
 # The boot-time schema check (docs/adr/go/0005) has to hold on every Postgres
-# Afloat supports, and `make check` runs the suite on the default one, 18. This
-# runs the packages that carry the check's tests, and the schema's own rules,
-# on 17 as well: the test container's image is a parameter
-# (backend/internal/testutil). Needs docker; CI runs it as the schema-pg17 job.
+# Afloat supports (18 and 19), and `make check` runs the suite on the default
+# one, 19. This runs the packages that carry the check's tests, and the
+# schema's own rules, on 18 as well: the test container's image is a parameter
+# (backend/internal/testutil). Needs docker; CI runs it as the schema-pg18 job.
 # -p 1: one test binary at a time, each with a container of its own.
-test-pg17:
-	@cd backend && AFLOAT_TEST_PG_IMAGE=postgres:17-alpine go test -p 1 -race \
+test-pg18:
+	@cd backend && AFLOAT_TEST_PG_IMAGE=postgres:18-alpine go test -p 1 -race \
 	  ./internal/postgres/... ./internal/migrations/... ./cmd/...
 
 # ---- database --------------------------------------------------------------

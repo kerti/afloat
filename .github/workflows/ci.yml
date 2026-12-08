@@ -3,7 +3,7 @@
 # green here, and a surface wired into one is wired into the other in the same
 # commit. As backends land, they gain steps in `make check` — not jobs here.
 #
-# `migrations`, `schema-pg17` and `conformance` are the exceptions, and
+# `migrations`, `schema-pg18` and `conformance` are the exceptions, and
 # deliberately so: each needs docker and minutes, which is why `make check`
 # leaves them out locally. CI has all three, so nothing merges on an unproven
 # schema, on a boot-time schema check that holds on one Postgres and not the
@@ -143,14 +143,14 @@ jobs:
       # `check` (backend/internal/migrations/schema_test.go).
       - run: make test-migrations
 
-  # The boot-time schema check on PostgreSQL 17 (docs/adr/go/0005). `check`
-  # runs every test on 18, the default container; PG 18 moved NOT NULL into
-  # pg_constraint, which is the kind of difference the check has to be immune
-  # to, so its tests run on the older major too. The target sets the image
-  # (AFLOAT_TEST_PG_IMAGE) and AFLOAT_REQUIRE_TEST_DB turns a missing docker
-  # into a failure.
-  schema-pg17:
-    name: schema check (PostgreSQL 17)
+  # The boot-time schema check on PostgreSQL 18, the older of the two supported
+  # majors (docs/adr/go/0005). `check` runs every test on 19, the default
+  # container; PG 18 moved NOT NULL into pg_constraint, which is the kind of
+  # difference the check has to be immune to, so its tests run on the older
+  # major too. The target sets the image (AFLOAT_TEST_PG_IMAGE) and
+  # AFLOAT_REQUIRE_TEST_DB turns a missing docker into a failure.
+  schema-pg18:
+    name: schema check (PostgreSQL 18)
     runs-on: ubuntu-latest
     env:
       AFLOAT_REQUIRE_TEST_DB: "1"
@@ -162,7 +162,7 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - run: make test-pg17
+      - run: make test-pg18
 
   # The conformance harness (#28): the backend built and booted from this
   # commit, every case in contract/conformance/cases run against it, answers

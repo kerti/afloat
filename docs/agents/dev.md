@@ -110,7 +110,6 @@ file grows as real targets land.
 
 - Playwright end-to-end tests against a real backend, once there is a flow worth driving: opt-in
   locally, a CI job of its own like `conformance`.
-- The Caddyfile and deploy (§11 step 10).
 
 Don't invent targets — if a task needs a dev command `make help` doesn't list, add it to the `Makefile`
 (and here) rather than assuming one from Balances-v2 or Uruni carries over unchanged.
@@ -139,4 +138,4 @@ Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes 
    `AFLOAT_TAG=` set to the tag) and notes grouped by PR label (`.github/release.yml`). Write the digest,
    then publish it. A tag with a suffix is marked pre-release.
 7. An operator can check an image came from this workflow at this commit:
-   `gh attestation verify oci://ghcr.io/kerti/afloat:<tag> --owner kerti`.
+   `gh attestation verify oci://ghcr.io/kerti/afloat:<tag> --repo kerti/afloat`.

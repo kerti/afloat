@@ -3,6 +3,16 @@
 The `Makefile` is a shell so far (`BOOTSTRAP.md` §11 step 1). `make help` is the current list; this
 file grows as real targets land.
 
+> **Pending: the SQLite move (`docs/adr/go/0006`, `draft`).** Everything below is what ships today. When
+> slices 4 and 5 land: there is no Postgres to start, so `make db-up` and `db-down` go and `make db-reset`
+> removes the database file; `make check`, the integration tests and `make conformance` need no docker
+> (and `make conformance` stops emptying the developer's database); `make test-pg18` and
+> `AFLOAT_REQUIRE_TEST_DB` go; `make test-migrations` runs goose against a throwaway file; the backend
+> reads `DATABASE_PATH`, which a developer sets (the default, `/data/afloat.db`, is the image's); CI's
+> `migrations`, `schema-pg18` and `conformance` jobs change or go together with `release.yml`'s required
+> names and `main`'s branch protection. A query file with a byte above 0x7F fails a guard test. No
+> target is added before its slice.
+
 **Today:**
 
 - `make setup` — fresh clone: `hooks-install` (pre-commit pii-guard, seeds the gitignored

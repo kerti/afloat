@@ -4,6 +4,20 @@ Tactical, load-bearing rules that don't rise to an ADR. `BOOTSTRAP.md` §4 is th
 for all of these — this file exists so an agent working a specific file doesn't have to re-read the
 whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this file is out of date.
 
+> **Pending: the SQLite move (`docs/adr/go/0006`, `draft`; `BOOTSTRAP.md` carries the long form).** The
+> rules below are what ships today and stay true until the slice that changes each lands. What changes:
+> **Money** is an integer scaled by 10^4, at most 12 integer digits on the way in (slice 2 on Postgres,
+> slice 4 for the column); **Ids** are `TEXT`, lowercase canonical, canonicalised before they are bound;
+> **Dates** and instants are fixed-form `TEXT`; **no query calls `now()`**, the application's clock is
+> passed in (slices 3 and 4); the **lock recipes** under *Soft delete* and *A list of changes*, *A read
+> of derived figures* (row locks, `FOR SHARE`, a separate later `EXISTS`, `REPEATABLE READ`) collapse to
+> one connection, `BEGIN IMMEDIATE` on every write transaction, a check and its write in one
+> transaction; **what stays** is the order in which refusals answer and that a refusal writes nothing;
+> a unique violation is no longer mapped by the constraint's name but pre-checked inside the
+> transaction; **names** fold ASCII only in the unique index; **login backoff** is arithmetic in Go;
+> **migrations**: the same in-place rule, `make db-reset` removes the file. Query files are pure ASCII
+> once they are SQLite's (a byte above 0x7F silently truncates the generated SQL).
+
 - **Money:** `DECIMAL(20,4)` columns, strings on the wire. A JSON number or scientific notation is a
   bug. Worth its own conformance test rather than trusting review. Out: exactly four decimals
   (`StringFixed(4)`). In: an unsigned decimal string, at most 16 integer digits and 4 decimals, refused

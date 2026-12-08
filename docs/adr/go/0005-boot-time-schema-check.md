@@ -1,5 +1,7 @@
 # Boot-time schema check
 
+**Superseded in part by [0006](0006-sqlite-replaces-postgres.md)** (`draft`, decided 8 Dec 2026; it takes effect as its slices land, and until then the status line below stands). Superseded: the mechanism: the build in `pg_temp`, the `pg_catalog` comparison, the `TEMP` privilege and its refusal, and the PostgreSQL 18 and 19 test matrix. Stands: the reason, the policy (any difference refuses below v1.0, the set-based comparison and its three classes, the one-line refusal, no bypass variable, the Up section cut at `-- +goose Down`, the guard against an unknown object kind). 0006's *What it supersedes* is the precise list.
+
 **Status: implemented** (milestone v0.1.0, slice 03; `backend/internal/postgres/schemacheck.go`). Ruled in outline by the maintainer on 3 and 4 Dec 2026; this file settles the mechanism and was edited in place to what was built. Edited 8 Dec 2026 (#240), on the maintainer's 5 Dec ruling: the supported range is PostgreSQL 18 and 19 only, 19 the default; the second major the tests run on is 18, no longer 17. The policy is `BOOTSTRAP.md` §7.1, which this ADR serves and does not restate.
 
 On every boot, after migrating (or instead of migrating, with `AUTO_MIGRATE` off), the binary builds the schema its embedded migration creates inside the session's **temporary schema**, compares it with the live schema, and **refuses to start on any difference**. goose is not asked.

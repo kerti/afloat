@@ -10,7 +10,7 @@ This file is for someone who can run `docker compose` and has not seen the repos
 
 **The host.** A Linux server with Docker Engine and Docker Compose v2 or newer (the `docker compose` command, not the older `docker-compose`), on `amd64` or `arm64`. The commands in this file were run with Docker Engine 29.8.2 and Docker Compose v5.5.0.
 
-**The network.** A domain name you control, to which you can add an `A` record (and an `AAAA` record, if the server has IPv6) pointing at the server. Ports 80/tcp, 443/tcp and 443/udp (HTTP/3) free on the host and reachable from the internet: Caddy needs 80 and 443 to get its certificate. You create the DNS record in [First run](#first-run) after the stack is up, not before; the reason is there.
+**The network.** A domain name you control, to which you can add an `A` record (and an `AAAA` record, if the server has IPv6) pointing at the server. Ports 80/tcp, 443/tcp and 443/udp (HTTP/3) free on the host and reachable from the internet: Caddy needs 80 and 443 to get its certificate. If a reverse proxy you already run holds those ports, Afloat runs behind it instead: read [Behind a reverse proxy you already run](#behind-a-reverse-proxy-you-already-run) before you start anything. You create the DNS record in [First run](#first-run) after the stack is up, not before; the reason is there.
 
 **Memory and disk.** TODO(maintainer): measured resource figure
 
@@ -72,6 +72,8 @@ docker compose up -d
 ```
 
 Do not create the DNS record yet: step 4 says when, and why.
+
+**Moving a Household here from a dump?** Do not run `docker compose up -d`. The app would create an empty schema that the dump cannot be loaded over. Go to [Restore into a fresh stack](#data-and-backups) instead: it starts PostgreSQL alone, loads the dump, and only then starts the app.
 
 The first run pulls the Afloat image from `ghcr.io` and the PostgreSQL and Caddy images from their registries, creates the volumes and the two networks, and starts the services in order: PostgreSQL; the app, once PostgreSQL is healthy (it migrates the empty database, checks the schema and listens); Caddy, once the app is healthy. Then look at them:
 
@@ -241,6 +243,45 @@ The compose file fixes the rest, deliberately:
 
 Every other backend variable, with its default, is in [`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables); this stack leaves them all at their defaults. To change one, add it under `app` > `environment` in `docker-compose.yml`, and carry that edit to the file of every release you upgrade to.
 
+## Behind a reverse proxy you already run
+
+If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, nginx, Traefik), do not start Afloat's own Caddy. Start PostgreSQL and the app only, and let your proxy forward to the app over a Docker network they share.
+
+1. Take the files and fill in `.env` as in [First run](#first-run) steps 1 and 2. `AFLOAT_DOMAIN` is still required, because the compose file refuses to parse without it, but only the Caddy you are not starting reads it.
+2. Next to `docker-compose.yml`, add a `docker-compose.override.yml` that also puts the app on your proxy's network. Compose reads this file on its own. Here the network is called `proxy`; use your own network's name:
+
+   ```yaml
+   services:
+     app:
+       networks:
+         - web
+         - db
+         - proxy
+
+   networks:
+     proxy:
+       external: true
+   ```
+
+   The app still publishes no port on the host.
+3. Start the two services by name, **every time**, now and after every upgrade:
+
+   ```sh
+   docker compose up -d postgres app
+   ```
+
+   A plain `docker compose up -d` also starts Afloat's Caddy, which then fights your proxy for ports 80 and 443.
+
+   ```text
+   SERVICE    STATUS
+   app        Up 30 minutes (healthy)
+   postgres   Up 30 minutes (healthy)
+   ```
+4. Point your proxy at `afloat-selfhost-app-1:16703`, the app's container name and port. Your proxy must terminate HTTPS, because the session cookie is `Secure`. It must also **set** `X-Forwarded-For` to the address it saw, not pass on one it received: that is condition 3 below, applied to your proxy. Caddy's `reverse_proxy` does this by default. For any other proxy, check its documentation.
+5. Found your Household ([First run](#first-run) step 4), then run the check in step 5.
+
+**What the trust list means on a shared network.** `TRUSTED_PROXIES` trusts every address in `172.16.0.0/12` and `192.168.0.0/16`. Your proxy's network almost certainly falls inside those ranges, so the app believes `X-Forwarded-For` from **every** container on that network, not just your proxy. Condition 2 of [step 5](#5-check-that-afloat-sees-your-visitors-not-caddy) no longer holds. Any of those containers could then send requests under a forged visitor address and dodge the sign-in rate limit. That is acceptable if you trust everything on that network. If you do not, give your proxy a fixed address on the network and set `TRUSTED_PROXIES` in `docker-compose.yml` to that address alone, carrying the edit to every release you upgrade to.
+
 ## Data and backups
 
 **Where the data lives.** In named Docker volumes. The compose file sets its own project name, `afloat-selfhost`, so the volumes are called the same whatever directory you keep the files in:
@@ -305,7 +346,7 @@ app-1  | {"time":"2026-12-05T15:42:48.790004666Z","level":"INFO","msg":"goose: n
 app-1  | {"time":"2026-12-05T15:42:48.820255421Z","level":"INFO","msg":"schema matches this version"}
 ```
 
-If you had set `FOUNDING_DISABLED=true`, it is still in `.env`, which is what you want for a restored Household.
+If you had set `FOUNDING_DISABLED=true`, it is still in `.env`, which is what you want for a restored Household. On a new machine, put `FOUNDING_DISABLED=true` in the new `.env` before the last line starts the app. A restored Household does not close founding by itself: until that is set, anyone who reaches the site can found a second Household.
 
 **A dump holds the schema of the version that wrote it.** Load it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a dump is for **rolling back** (restoring onto the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
 

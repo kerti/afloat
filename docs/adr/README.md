@@ -42,7 +42,8 @@ change log.
 | # | Decision | Stage |
 |---|---|---|
 | [0001](go/0001-chi-router-and-oapi-codegen-strict-handlers.md) | chi as the HTTP router, with oapi-codegen strict handlers | implemented |
-| [0002](go/0002-pgx-and-sqlc-for-typed-postgres-access.md) | pgx and sqlc for typed Postgres access | implemented |
+| [0002](go/0002-pgx-and-sqlc-for-typed-postgres-access.md) | pgx and sqlc for typed Postgres access | implemented; superseded in part by 0006 (draft) |
 | [0003](go/0003-config-logging-and-validation.md) | Config, logging and validation | implemented |
-| [0004](go/0004-testing-strategy.md) | Testing strategy | implemented |
-| [0005](go/0005-boot-time-schema-check.md) | Boot-time schema check: build the expected schema in `pg_temp`, refuse on any difference | implemented |
+| [0004](go/0004-testing-strategy.md) | Testing strategy | implemented; superseded in part by 0006 (draft) |
+| [0005](go/0005-boot-time-schema-check.md) | Boot-time schema check: build the expected schema in `pg_temp`, refuse on any difference | implemented; mechanism superseded in part by 0006 (draft) |
+| [0006](go/0006-sqlite-replaces-postgres.md) | SQLite replaces PostgreSQL | `draft` |

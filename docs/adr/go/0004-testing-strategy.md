@@ -1,5 +1,7 @@
 # Testing strategy
 
+**Status: implemented. Superseded in part by [0006](0006-sqlite-replaces-postgres.md)** (`draft`, decided 8 Dec 2026; it takes effect as its slices land, and until then this describes the code). Superseded: a real Postgres through `testcontainers-go`, one container per test binary, `TRUNCATE` isolation, `NewIsolatedDB` and `NewEmptyDB` as `CREATE DATABASE`, "`make check` needs docker" and "tests share one database". Stands: why a real database and not fakes, migrations applied by the binary's own goose runner, stdlib assertions with no `go-cmp`, the lint set and `-race`, and "a test that needs two Households creates two". 0006's *What it supersedes* is the precise list.
+
 
 Integration tests run against a **real Postgres via `testcontainers-go`**, started once per test
 binary and shared by every test in it. Assertions are **stdlib `testing`** — no assertion library.

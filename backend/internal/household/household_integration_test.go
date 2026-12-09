@@ -548,7 +548,8 @@ func TestFoundingAndEditingAgreeOnEveryName(t *testing.T) {
 			// under test, not registration's hashing.
 			const token = "a-handshake-token-for-the-name-rule-test"
 			if _, err := f.tdb.Queries.CreateOnboardingHandshake(context.Background(), db.CreateOnboardingHandshakeParams{
-				ID: auth.HashToken(token), Email: "new@example.com", UserDisplayName: "New", Locale: "en-GB", Ttl: pgtype.Interval{Microseconds: int64(time.Hour / time.Microsecond), Valid: true},
+				ID: auth.HashToken(token), Email: "new@example.com", UserDisplayName: "New", Locale: "en-GB",
+				Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
 			}); err != nil {
 				t.Fatalf("open handshake: %v", err)
 			}

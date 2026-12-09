@@ -64,15 +64,16 @@ FOR SHARE;
 -- locked before this statement, so no row here never means "a reference failed"
 -- (#140 X4: an INSERT ... SELECT that checked its references would make
 -- ErrNoRows mean two things). captured_at, created_at and updated_at are the
--- database's own clock. currency is the Household's, read under the lock above.
+-- caller's clock, one value for the three (ADR 0006 R2). currency is the
+-- Household's, read under the lock above.
 -- name: CreateExpense :one
 INSERT INTO expenses (
-    id, household_id, occurred_on, occurred_time, amount, currency,
-    pocket_id, category_id, description, ownership, owner_user_id
+    id, household_id, occurred_on, occurred_time, captured_at, amount, currency,
+    pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at
 ) VALUES (
-    sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(occurred_on), sqlc.narg(occurred_time),
+    sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(occurred_on), sqlc.narg(occurred_time), sqlc.arg(now),
     sqlc.arg(amount), sqlc.arg(currency), sqlc.arg(pocket_id), sqlc.narg(category_id),
-    sqlc.narg(description), sqlc.arg(ownership), sqlc.narg(owner_user_id)
+    sqlc.narg(description), sqlc.arg(ownership), sqlc.narg(owner_user_id), sqlc.arg(now), sqlc.arg(now)
 )
 ON CONFLICT (id) DO NOTHING
 RETURNING *;
@@ -139,93 +140,82 @@ UPDATE expenses SET
                                   CASE WHEN sqlc.arg(set_owner_user_id)::boolean
                                        THEN sqlc.narg(owner_user_id)::uuid ELSE owner_user_id END
                               )
-                         THEN now() ELSE updated_at END
+                         THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
 -- ---- the list --------------------------------------------------------------
 --
--- Newest first, keyset-paged (#140 R7). The order is declared here and never
--- left to the database: occurred_on DESC, then the effective time DESC, then
--- captured_at DESC, then id DESC, so a page boundary is exact.
+-- Newest first, keyset-paged (#140 R7). The order is occurred_on DESC, then the
+-- effective time DESC, then captured_at DESC, then id DESC, so a page boundary
+-- is exact, and it is Go's to apply (expense/list.go, ADR 0006): the effective
+-- time depends on the Household's mutable day_starts_at and the User's zone and
+-- is computed there, with the period package, as every other Period Day figure
+-- is. It is never stored, shown or indexed.
 --
--- The effective time (time_key) is computed on read and never stored or shown:
---   1. occurred_time, when the Expense has one;
---   2. else, when it was captured on that same Period Day, the time of day it
---      was captured at, in the caller's time zone;
---   3. else the start of the day.
--- Every time is an offset into its Period Day, (t - day_starts_at) mod 24h, so
--- with a 04:00 start 01:30 sorts after 23:00: time minus interval wraps. The
--- Period Day of a capture is its wall clock less day_starts_at, the date part,
--- which is period.Today's rule (wall clock, never elapsed time, so a DST jump
--- cannot move where the day ends).
+-- What SQL does is page by WHOLE occurred_on days and nothing finer. It names
+-- the newest day_limit days, at or before on_or_before, that hold a live row,
+-- and answers every live row of them: a day is never cut to a row limit, so
+-- Go always sorts a complete day. The caller asks for the page size plus two
+-- days, which is enough whatever the cursor's day has left: each day named
+-- holds at least one row, the cursor's day may have none after the cursor, and
+-- a page needs one row more than it shows. The index
+-- (household_id, occurred_on DESC, captured_at DESC, id DESC) WHERE
+-- deleted_at IS NULL serves both the day lookup and the row read.
 --
--- The cursor is the last row's (occurred_on, time_key, captured_at, id). The
--- occurred_on bound lets the index (household_id, occurred_on DESC, captured_at
--- DESC, id DESC) serve the page: Postgres sorts within a day (incremental sort),
--- since the key depends on mutable settings and is not indexed. page_size is
--- the page plus one, so the caller can tell a last page from a full one.
+-- The cursor's date is on_or_before (the caller passes a date past every
+-- Expense for a first page); the rows of that day already shown come back too,
+-- and Go drops them by the cursor's tuple.
 -- name: ListExpenses :many
-SELECT sqlc.embed(e), k.time_key::time AS time_key
-FROM expenses e
-JOIN households h ON h.id = e.household_id
-CROSS JOIN LATERAL (
-    SELECT CASE
-        WHEN e.occurred_time IS NOT NULL
-            THEN e.occurred_time - (h.day_starts_at - time '00:00')
-        WHEN ((e.captured_at AT TIME ZONE sqlc.arg(time_zone)::text) - (h.day_starts_at - time '00:00'))::date = e.occurred_on
-            THEN (e.captured_at AT TIME ZONE sqlc.arg(time_zone)::text)::time - (h.day_starts_at - time '00:00')
-        ELSE time '00:00'
-    END AS time_key
-) k
+SELECT e.* FROM expenses e
 WHERE e.household_id = sqlc.arg(household_id)
   AND e.deleted_at IS NULL
-  AND e.occurred_on <= coalesce(sqlc.narg(after_occurred_on)::date, 'infinity'::date)
-  AND (
-        sqlc.narg(after_occurred_on)::date IS NULL
-        OR e.occurred_on < sqlc.narg(after_occurred_on)::date
-        OR (k.time_key, e.captured_at, e.id)
-           < (sqlc.narg(after_time_key)::time, sqlc.narg(after_captured_at)::timestamptz, sqlc.narg(after_id)::uuid)
+  AND e.occurred_on IN (
+      SELECT d.occurred_on FROM expenses d
+      WHERE d.household_id = sqlc.arg(household_id)
+        AND d.deleted_at IS NULL
+        AND d.occurred_on <= sqlc.arg(on_or_before)
+      GROUP BY d.occurred_on
+      ORDER BY d.occurred_on DESC
+      LIMIT sqlc.arg(day_limit)::int
   )
-ORDER BY e.occurred_on DESC, k.time_key DESC, e.captured_at DESC, e.id DESC
-LIMIT sqlc.arg(page_size);
+ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC;
 
 -- ---- the uncategorised list and its count -----------------------------------
 --
 -- GET /expenses?uncategorised=true (#140 R8): ListExpenses with one more
--- predicate, `category_id IS NULL`, and everything else the same (the order, the
--- effective time and the keyset), so a cursor from either list resumes in the
--- other. A statement of its own and not a boolean argument on ListExpenses, on
--- purpose: the predicate has to be a literal in the text for the planner to
--- choose the partial index (household_id, occurred_on DESC, id DESC) WHERE
--- deleted_at IS NULL AND category_id IS NULL (expenses_household_uncategorised_idx),
--- which a prepared statement's generic plan, with the flag as a parameter, cannot
--- promise. Keep the two bodies in step.
+-- predicate, `category_id IS NULL`, in the day lookup and in the row read, and
+-- everything else the same (the whole days, the order Go applies, the keyset), so
+-- a cursor from either list resumes in the other. A statement of its own and not
+-- a boolean argument on ListExpenses, on purpose: the predicate has to be a
+-- literal in the text for the planner to choose the partial index
+-- (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
+-- category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
+-- statement's generic plan, with the flag as a parameter, cannot promise. Keep
+-- the two bodies in step.
 -- name: ListUncategorisedExpenses :many
-SELECT sqlc.embed(e), k.time_key::time AS time_key
-FROM expenses e
-JOIN households h ON h.id = e.household_id
-CROSS JOIN LATERAL (
-    SELECT CASE
-        WHEN e.occurred_time IS NOT NULL
-            THEN e.occurred_time - (h.day_starts_at - time '00:00')
-        WHEN ((e.captured_at AT TIME ZONE sqlc.arg(time_zone)::text) - (h.day_starts_at - time '00:00'))::date = e.occurred_on
-            THEN (e.captured_at AT TIME ZONE sqlc.arg(time_zone)::text)::time - (h.day_starts_at - time '00:00')
-        ELSE time '00:00'
-    END AS time_key
-) k
+SELECT e.* FROM expenses e
 WHERE e.household_id = sqlc.arg(household_id)
   AND e.deleted_at IS NULL
   AND e.category_id IS NULL
-  AND e.occurred_on <= coalesce(sqlc.narg(after_occurred_on)::date, 'infinity'::date)
-  AND (
-        sqlc.narg(after_occurred_on)::date IS NULL
-        OR e.occurred_on < sqlc.narg(after_occurred_on)::date
-        OR (k.time_key, e.captured_at, e.id)
-           < (sqlc.narg(after_time_key)::time, sqlc.narg(after_captured_at)::timestamptz, sqlc.narg(after_id)::uuid)
+  AND e.occurred_on IN (
+      SELECT d.occurred_on FROM expenses d
+      WHERE d.household_id = sqlc.arg(household_id)
+        AND d.deleted_at IS NULL
+        AND d.category_id IS NULL
+        AND d.occurred_on <= sqlc.arg(on_or_before)
+      GROUP BY d.occurred_on
+      ORDER BY d.occurred_on DESC
+      LIMIT sqlc.arg(day_limit)::int
   )
-ORDER BY e.occurred_on DESC, k.time_key DESC, e.captured_at DESC, e.id DESC
-LIMIT sqlc.arg(page_size);
+ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC;
+
+-- The Household's day_starts_at, which the list's effective time is an offset
+-- from. Not filtered on deleted_at, as the join it replaces was not. The id is
+-- the authenticated User's household_id, never the request's.
+-- name: GetHouseholdDayStartsAt :one
+SELECT day_starts_at FROM households
+WHERE id = sqlc.arg(household_id);
 
 -- How many live Expenses of the Household have no Category: the figure behind
 -- "Needs a category (N)", independent of the page and the filter. Derived on
@@ -253,8 +243,8 @@ WHERE household_id = sqlc.arg(household_id)
 -- row's new version, which is the delete the caller asked for.
 -- name: SoftDeleteExpense :execrows
 UPDATE expenses SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
+    deleted_at = coalesce(deleted_at, sqlc.arg(now)::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 
 -- The Recycle Bin (GET /expenses?deleted=true): only the Household's deleted
@@ -311,12 +301,12 @@ FOR NO KEY UPDATE;
 -- The Undo of SoftDeleteExpense: clears deleted_at and returns the row, every
 -- other column as it was. Called only for a row GetExpenseForUpdate found
 -- deleted, with its references locked, so no row here would be a statement that
--- disagrees with its own lock. updated_at is the database's clock and moves
+-- disagrees with its own lock. updated_at is the caller's clock and moves
 -- because this statement did the work.
 -- name: RestoreExpense :one
 UPDATE expenses SET
     deleted_at = NULL,
-    updated_at = now()
+    updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NOT NULL
 RETURNING *;
 

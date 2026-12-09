@@ -42,8 +42,9 @@ type Handlers struct {
 }
 
 // Deps. Beginner is for the create, which is one transaction. Now is the clock
-// an absent occurred_on is resolved from; production passes time.Now and nil
-// means time.Now.
+// an absent occurred_on is resolved from and every instant a write sets
+// (captured_at included) comes from (ADR 0006 R2); production passes time.Now
+// and nil means time.Now.
 type Deps struct {
 	Querier  db.Querier
 	Beginner auth.Beginner
@@ -109,6 +110,10 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 		return validation(*bad), nil
 	}
 
+	// The request's one clock (ADR 0006 R2): the Period Day an absent
+	// occurred_on resolves to, and the one instant that is the Expense's
+	// captured_at, created_at and updated_at.
+	now := h.now()
 	var row db.Expense
 	var replay bool
 	err := h.inTx(ctx, func(q *db.Queries) error {
@@ -160,7 +165,7 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 
 		occurredOn := in.occurredOn
 		if !occurredOn.Valid {
-			at, err := budget.Locate(ctx, q, h.now, user)
+			at, err := budget.Locate(ctx, q, now, user)
 			if err != nil {
 				return opaque("resolve today", err)
 			}
@@ -179,6 +184,7 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 			Description:  in.description,
 			Ownership:    in.ownership,
 			OwnerUserID:  in.owner,
+			Now:          pgtype.Timestamptz{Time: now, Valid: true},
 		})
 		switch {
 		case err == nil:

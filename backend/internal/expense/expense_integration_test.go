@@ -918,3 +918,25 @@ func race[T any](n int, fn func(i int) T) []T {
 	done.Wait()
 	return out
 }
+
+// ADR 0006 R2: the instants a create stamps are the application's one clock, not
+// the database's. The clock is fixed far from the real now, so a column filled by
+// the database (DEFAULT now()) cannot pass for it, and the three are one instant:
+// created_at equals updated_at on create, and a capture's captured_at is the same.
+func TestACreateStampsTheApplicationsClockInEveryInstantColumn(t *testing.T) {
+	f := newFixture(t)
+	_, pocket, ctx := f.member(t, "Home", "a@example.com")
+	req := body(pocket)
+	assertStatus(t, f.create(ctx, t, req), "201")
+
+	var captured, created, updated time.Time
+	if err := f.tdb.Pool.QueryRow(context.Background(),
+		`SELECT captured_at, created_at, updated_at FROM expenses WHERE id = $1`, req.Id).Scan(&captured, &created, &updated); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]time.Time{"captured_at": captured, "created_at": created, "updated_at": updated} {
+		if !got.Equal(wednesday) {
+			t.Errorf("%s = %v, want the fixed clock %v", name, got, wednesday)
+		}
+	}
+}

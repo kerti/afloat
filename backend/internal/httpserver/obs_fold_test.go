@@ -70,6 +70,7 @@ func TestObsFoldUserAgentConvergesInTheStoredRow(t *testing.T) {
 			if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 				UserID:       userID,
 				PasswordHash: hash,
+				Now:          pgtypeTimestamptz(time.Now()),
 			}); err != nil {
 				t.Fatalf("UpsertCredential: %v", err)
 			}

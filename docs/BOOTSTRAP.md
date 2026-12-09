@@ -806,8 +806,9 @@ residual, and the extra round trip it rides on, is #55.
 > moved a boundary that one side wrote and the other evaluated (`aa1f68f`, #25; #190 is the same
 > fault, still open for a session's `expires_at`). With an embedded database there is one clock, and
 > SQLite's own cannot be faked in a test where the application's can (`budget.Deps.Now`, `auth`'s
-> `h.now()`). The rule becomes: **the application reads its clock once per request and passes it into
-> every statement that sets or compares an instant; no query and no column default calls `now()`.**
+> `h.now()`). The rule becomes: **the application reads its clock once per unit of work (again only after
+> waiting for the Argon2 permit or a hash) and passes it into every statement that sets or compares an
+> instant; no query and no column default calls `now()`.**
 > What survives of the paragraph is its last sentence, for one clock: compute anything derived from a
 > boundary in the same place as the comparison. Interval arithmetic (`now() + interval '72 hours'`, a
 > backoff's remainder) is Go's.

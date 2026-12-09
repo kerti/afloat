@@ -15,6 +15,7 @@ import (
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/db"
 )
 
 // atTheGate registers an address and returns the context of a request carrying
@@ -467,7 +468,10 @@ func TestAnExpiredHandshakeCannotBeClaimed(t *testing.T) {
 		t.Fatalf("expire: %v", err)
 	}
 
-	if _, err := h.tdb.Queries.ClaimOnboardingHandshake(context.Background(), auth.HashToken(token)); !errors.Is(err, pgx.ErrNoRows) {
+	if _, err := h.tdb.Queries.ClaimOnboardingHandshake(context.Background(), db.ClaimOnboardingHandshakeParams{
+		ID:  auth.HashToken(token),
+		Now: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("claiming an expired handshake = %v, want no rows", err)
 	}
 	if got := h.foundingTables(t); got != "0/0/0/0/1" {

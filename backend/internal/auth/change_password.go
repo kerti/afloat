@@ -84,7 +84,10 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 	proof.release()
 	proof.clear()
 
-	token, expiresAt, err := h.rotateCredential(proof.ctx, user.ID, proof.hash, newHash, userAgentFrom(ctx))
+	// One instant for the credential, the revocation, the new session and its
+	// cookie, read after the hash it waited for.
+	now := h.now()
+	token, expiresAt, err := h.rotateCredential(proof.ctx, user.ID, proof.hash, newHash, userAgentFrom(ctx), now)
 	switch {
 	case errors.Is(err, errCredentialChanged):
 		return invalidCurrentPasswordForPasswordChange(), nil
@@ -98,7 +101,7 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 	// replaces any refreshed-cookie header the session middleware added for the
 	// OLD token on a session past half its life: the client must end up holding
 	// this one.
-	setCookie := h.sessionCookie(token, expiresAt).String()
+	setCookie := h.sessionCookie(token, expiresAt, now).String()
 	return api.ChangeLocalPassword204Response{
 		Headers: api.ChangeLocalPassword204ResponseHeaders{SetCookie: &setCookie},
 	}, nil
@@ -112,7 +115,7 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 //
 // errCredentialChanged means the swap matched no row; the transaction rolled
 // back, so no session was touched.
-func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, verifiedHash, newHash, userAgent string) (string, time.Time, error) {
+func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, verifiedHash, newHash, userAgent string, now time.Time) (string, time.Time, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("begin: %w", err)
@@ -126,6 +129,7 @@ func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, ver
 		NewPasswordHash:      newHash,
 		UserID:               userID,
 		VerifiedPasswordHash: verifiedHash,
+		Now:                  pgtype.Timestamptz{Time: now, Valid: true},
 	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("swap credential: %w", err)
@@ -136,7 +140,7 @@ func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, ver
 	if err := q.DeleteSessionsForUser(ctx, userID); err != nil {
 		return "", time.Time{}, fmt.Errorf("revoke sessions: %w", err)
 	}
-	token, expiresAt, err := h.createSessionWith(ctx, q, userID, userAgent)
+	token, expiresAt, err := h.createSessionWith(ctx, q, userID, userAgent, now)
 	if err != nil {
 		return "", time.Time{}, err
 	}

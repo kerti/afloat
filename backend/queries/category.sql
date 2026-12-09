@@ -15,8 +15,8 @@ ORDER BY created_at, id;
 -- row is the id already being held (see GetLiveCategory). A name clash is not
 -- arbitrated and still raises 23505 on categories_household_name_idx.
 -- name: CreateCategory :one
-INSERT INTO categories (id, household_id, category_display_name, bucket)
-VALUES (sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(category_display_name), sqlc.arg(bucket))
+INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at)
+VALUES (sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(category_display_name), sqlc.arg(bucket), sqlc.arg(now), sqlc.arg(now))
 ON CONFLICT (id) DO NOTHING
 RETURNING *;
 
@@ -38,7 +38,7 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at
 --
 -- updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 -- as in UpdateExpense), so a {} or a resend of the stored values is a no-op
--- (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+-- (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 -- name: UpdateCategory :one
 UPDATE categories SET
     category_display_name = coalesce(sqlc.narg(category_display_name), category_display_name),
@@ -48,7 +48,7 @@ UPDATE categories SET
                                           coalesce(sqlc.narg(category_display_name), category_display_name),
                                           coalesce(sqlc.narg(active), active)
                                       )
-                                 THEN now() ELSE updated_at END
+                                 THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
@@ -89,8 +89,8 @@ SELECT EXISTS (
 -- live Categories, and a restore brings the figures back exactly.
 -- name: SoftDeleteCategory :execrows
 UPDATE categories SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
+    deleted_at = coalesce(deleted_at, sqlc.arg(now)::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 
 -- The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
@@ -104,6 +104,6 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 -- name: RestoreCategory :one
 UPDATE categories SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN now() ELSE updated_at END
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id)
 RETURNING *;

@@ -82,7 +82,10 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 		}, nil
 	}
 
-	at, household, err := budget.LocateHousehold(ctx, h.q, h.now, user)
+	// The request's one clock (ADR 0006 R2): Today and, on a first read, the
+	// instant the materialised Period is stamped with.
+	now := h.now()
+	at, household, err := budget.LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
 		slog.Error("get dashboard: resolve the period", "err", err)
 		return internalError(), nil
@@ -96,7 +99,7 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 		return invalidPeriod(), nil
 	}
 	if named == at.Period.YearMonth {
-		if err := budget.EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, at.Period); err != nil {
+		if err := budget.EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, at.Period, now); err != nil {
 			slog.Error("get dashboard: ensure the period", "err", err)
 			return internalError(), nil
 		}

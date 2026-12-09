@@ -70,6 +70,13 @@ func newFixtureWith(t *testing.T, wrapQ func(db.Querier) db.Querier, wrapTx func
 	return f
 }
 
+// advance moves the fixture's clock on.
+func (f fixture) advance(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	*f.now = f.now.Add(d)
+}
+
 func (f fixture) clock() time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()

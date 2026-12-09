@@ -186,7 +186,9 @@ func TestDeletingADeletedCategoryIs204AndKeepsTheFirstInstant(t *testing.T) {
 
 	assertDeleted(t, f.del(ctx, t, id))
 	first := f.row(t, id)
-	time.Sleep(5 * time.Millisecond)
+	// The instant is the application's clock (ADR 0006 R2), fixed in this
+	// fixture: time passes only once the clock moves.
+	f.advance(time.Minute)
 	assertDeleted(t, f.del(ctx, t, id))
 	if after := f.row(t, id); after != first {
 		t.Errorf("a repeat delete changed the row:\n%s\n%s", first, after)
@@ -206,7 +208,9 @@ func TestDeleteRestoreDeleteSetsANewInstant(t *testing.T) {
 	if f.isDeleted(t, id) {
 		t.Fatal("still deleted after a restore")
 	}
-	time.Sleep(5 * time.Millisecond)
+	// The instant is the application's clock (ADR 0006 R2), fixed in this
+	// fixture: time passes only once the clock moves.
+	f.advance(time.Minute)
 	assertDeleted(t, f.del(ctx, t, id))
 	if second := f.scalar(t, `SELECT deleted_at::text FROM categories WHERE id = $1`, id); second == first {
 		t.Error("the second delete kept the first one's instant")
@@ -721,6 +725,7 @@ func TestTheCopyMeetingAConcurrentInsertOfTheSameRowWritesNothingAndFailsNothing
 			HouseholdID: householdID,
 			YearMonth:   "2026-11",
 			Source:      "2026-10",
+			Now:         pgtype.Timestamptz{Time: decemberNoon, Valid: true},
 		})
 		done <- result{n, err}
 	}()
@@ -1288,6 +1293,10 @@ func (f fixture) waitForALockWait(t *testing.T) {
 	t.Fatal("no backend ever waited for a lock: the delete did not block on the writer")
 }
 
+// decemberNoon is the instant the writers above stamp what they write with: the
+// tests are about locks, and no row's timestamp is read.
+var decemberNoon = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
 func decemberPosition(t *testing.T) budget.Position {
 	t.Helper()
 	today, err := period.ParseDate("2026-12-01")
@@ -1314,7 +1323,7 @@ var writers = []writer{
 		// FOR SHARE on the Categories it carries.
 		"the carry-forward of a first read",
 		func(t *testing.T, _ fixture, tx pgx.Tx, householdID, _ pgtype.UUID) {
-			if err := budget.Materialise(context.Background(), db.New(tx), householdID, decemberPosition(t).Period); err != nil {
+			if err := budget.Materialise(context.Background(), db.New(tx), householdID, decemberPosition(t).Period, decemberNoon); err != nil {
 				t.Fatalf("materialise: %v", err)
 			}
 		},
@@ -1325,7 +1334,7 @@ var writers = []writer{
 		"an allocation write",
 		func(t *testing.T, f fixture, tx pgx.Tx, householdID, rent pgtype.UUID) {
 			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, householdID)
-			if err := budget.SetAllocation(context.Background(), db.New(tx), householdID, decemberPosition(t), rent, decimal.RequireFromString("5")); err != nil {
+			if err := budget.SetAllocation(context.Background(), db.New(tx), householdID, decemberPosition(t), rent, decimal.RequireFromString("5"), decemberNoon); err != nil {
 				t.Fatalf("set allocation: %v", err)
 			}
 		},
@@ -1467,7 +1476,7 @@ func TestAnAllocationWriteRacingADeleteIsRefusedOrNotCopied(t *testing.T) {
 				return
 			}
 			defer func() { _ = tx.Rollback(bg) }()
-			if err := budget.Materialise(bg, db.New(tx), householdID, decemberPosition(t).Period); err != nil {
+			if err := budget.Materialise(bg, db.New(tx), householdID, decemberPosition(t).Period, decemberNoon); err != nil {
 				done <- err
 				return
 			}
@@ -1533,7 +1542,7 @@ func (f fixture) holdDelete(t *testing.T, householdID pgtype.UUID, id uuid.UUID)
 	if _, err := q.LockCategory(bg, p); err != nil {
 		t.Fatalf("lock: %v", err)
 	}
-	if _, err := q.SoftDeleteCategory(bg, db.SoftDeleteCategoryParams{ID: p.ID, HouseholdID: householdID}); err != nil {
+	if _, err := q.SoftDeleteCategory(bg, db.SoftDeleteCategoryParams{ID: p.ID, HouseholdID: householdID, Now: pgtype.Timestamptz{Time: decemberNoon, Valid: true}}); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 	return tx

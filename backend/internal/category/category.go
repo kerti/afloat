@@ -53,8 +53,9 @@ type Handlers struct {
 type Deps struct {
 	Querier  db.Querier
 	Beginner budget.Beginner
-	// Now is the clock the first allocation's Period Day is worked out from.
-	// Production passes time.Now. Nil means time.Now.
+	// Now is the clock the first allocation's Period Day is worked out from and
+	// every instant a write sets comes from (ADR 0006 R2). Production passes
+	// time.Now. Nil means time.Now.
 	Now func() time.Time
 }
 
@@ -147,11 +148,15 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 	}
 
 	id := pgtype.UUID{Bytes: body.Id, Valid: true}
+	// The request's one clock: the row's created_at and updated_at, and with an
+	// allocation the Period Day and what materialising stamps.
+	now := h.now()
 	params := db.CreateCategoryParams{
 		ID:                  id,
 		HouseholdID:         user.HouseholdID,
 		CategoryDisplayName: name,
 		Bucket:              string(body.Bucket),
+		Now:                 pgtype.Timestamptz{Time: now, Valid: true},
 	}
 
 	var row db.Category
@@ -159,7 +164,7 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 	if allocation == nil {
 		row, err = h.q.CreateCategory(ctx, params)
 	} else {
-		row, err = h.createWithAllocation(ctx, user, params, *allocation)
+		row, err = h.createWithAllocation(ctx, user, params, *allocation, now)
 	}
 	switch {
 	case err == nil:
@@ -225,6 +230,7 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
 		HouseholdID: user.HouseholdID,
 		Active:      body.Active,
+		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
 	}
 	if body.CategoryDisplayName != nil {
 		name, rule := auth.CheckBoundedName(*body.CategoryDisplayName, maxCategoryDisplayNameCodePoints)
@@ -301,6 +307,7 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 	}
 
 	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	now := h.now()
 	err := h.inTx(ctx, func(q *db.Queries) error {
 		deletedAt, err := q.LockCategory(ctx, db.LockCategoryParams{ID: id, HouseholdID: user.HouseholdID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -315,7 +322,7 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 			// the first deleted_at stands.
 			return nil
 		}
-		at, err := budget.Locate(ctx, q, h.now, user)
+		at, err := budget.Locate(ctx, q, now, user)
 		if err != nil {
 			return opaque("resolve the period", err)
 		}
@@ -342,7 +349,7 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 		if used {
 			return errInUse
 		}
-		n, err := q.SoftDeleteCategory(ctx, db.SoftDeleteCategoryParams{ID: id, HouseholdID: user.HouseholdID})
+		n, err := q.SoftDeleteCategory(ctx, db.SoftDeleteCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: pgtype.Timestamptz{Time: now, Valid: true}})
 		if err != nil {
 			return opaque("delete", err)
 		}
@@ -409,6 +416,7 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 	}
 
 	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	now := h.now()
 	var row db.Category
 	err := h.inTx(ctx, func(q *db.Queries) error {
 		deletedAt, err := q.LockCategory(ctx, db.LockCategoryParams{ID: id, HouseholdID: user.HouseholdID})
@@ -418,7 +426,7 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 		if err != nil {
 			return opaque("lock", err)
 		}
-		row, err = q.RestoreCategory(ctx, db.RestoreCategoryParams{ID: id, HouseholdID: user.HouseholdID})
+		row, err = q.RestoreCategory(ctx, db.RestoreCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: pgtype.Timestamptz{Time: now, Valid: true}})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return errNotFound
@@ -430,14 +438,14 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 		if !deletedAt.Valid {
 			return nil
 		}
-		at, err := budget.Locate(ctx, q, h.now, user)
+		at, err := budget.Locate(ctx, q, now, user)
 		if err != nil {
 			return opaque("resolve the period", err)
 		}
-		if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period); err != nil {
+		if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, now); err != nil {
 			return opaque("materialise the period", err)
 		}
-		if err := budget.CarryCategoryForward(ctx, q, user.HouseholdID, at.Period, id); err != nil {
+		if err := budget.CarryCategoryForward(ctx, q, user.HouseholdID, at.Period, id, now); err != nil {
 			return opaque("carry the category forward", err)
 		}
 		return nil
@@ -497,7 +505,7 @@ func (h *Handlers) inTx(ctx context.Context, fn func(q *db.Queries) error) error
 // allocation dated the writer's Today, in one transaction. The error is the
 // insert's own when that is what failed (pgx.ErrNoRows for a held id, a 23505
 // for a name), so CreateCategory classifies it as it does the single statement's.
-func (h *Handlers) createWithAllocation(ctx context.Context, user db.User, params db.CreateCategoryParams, allocation decimal.Decimal) (db.Category, error) {
+func (h *Handlers) createWithAllocation(ctx context.Context, user db.User, params db.CreateCategoryParams, allocation decimal.Decimal, now time.Time) (db.Category, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return db.Category{}, opaque("begin", err)
@@ -511,14 +519,14 @@ func (h *Handlers) createWithAllocation(ctx context.Context, user db.User, param
 	if err != nil {
 		return db.Category{}, err
 	}
-	at, err := budget.Locate(ctx, q, h.now, user)
+	at, err := budget.Locate(ctx, q, now, user)
 	if err != nil {
 		return db.Category{}, opaque("resolve the period", err)
 	}
-	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period); err != nil {
+	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, now); err != nil {
 		return db.Category{}, opaque("materialise the period", err)
 	}
-	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, row.ID, allocation); err != nil {
+	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, row.ID, allocation, now); err != nil {
 		return db.Category{}, opaque("set the allocation", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

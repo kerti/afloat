@@ -28,7 +28,7 @@ func TestTheFixtureRowsAreAnsweredAsPinned(t *testing.T) {
 			t.Run(h.spec.Name+"/"+row.Name, func(t *testing.T) {
 				f.clock.set(t, row.Now)
 
-				at, _, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, mustUser(t, h))
+				at, _, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now(), mustUser(t, h))
 				if err != nil {
 					t.Fatalf("LocateHousehold: %v", err)
 				}
@@ -110,11 +110,11 @@ func checkCurrentPeriod(t *testing.T, f fixture, h seeded, row fixtureRead, at b
 		t.Errorf("S_future = %s, want %s", got, want.Spend.Future)
 	}
 
-	at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, mustUser(t, h))
+	at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now(), mustUser(t, h))
 	if err != nil {
 		t.Fatalf("LocateHousehold: %v", err)
 	}
-	if err := budget.EnsurePeriod(h.ctx, f.tdb.Queries, f.tdb.Pool, h.householdID, at.Period); err != nil {
+	if err := budget.EnsurePeriod(h.ctx, f.tdb.Queries, f.tdb.Pool, h.householdID, at.Period, f.clock.now()); err != nil {
 		t.Fatalf("EnsurePeriod: %v", err)
 	}
 	assembly, ok, err := dashboard.Assemble(h.ctx, f.tdb.Queries, h.householdID, at, trajectory.Mode(household.AllowanceMode))
@@ -140,7 +140,7 @@ func TestAnotherHouseholdsExpensesAreInNoFigureOfThisOne(t *testing.T) {
 	f.clock.set(t, "2026-11-26T10:00:00+07:00") // inside both Households' Periods
 
 	for _, h := range households {
-		at, _, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, mustUser(t, h))
+		at, _, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now(), mustUser(t, h))
 		if err != nil {
 			t.Fatalf("LocateHousehold: %v", err)
 		}

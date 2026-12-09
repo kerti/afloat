@@ -73,13 +73,13 @@ func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) 
 }
 
 const copyAllocationsForward = `-- name: CopyAllocationsForward :execrows
-INSERT INTO allocations (household_id, year_month, category_id, allocation)
-SELECT c.household_id, $1, c.id, a.allocation
+INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
+SELECT c.household_id, $1, c.id, a.allocation, $2::timestamptz
 FROM allocations a
-JOIN categories c ON c.id = a.category_id AND c.household_id = $2 AND c.deleted_at IS NULL
-WHERE a.household_id = $2 AND a.year_month = $3
+JOIN categories c ON c.id = a.category_id AND c.household_id = $3 AND c.deleted_at IS NULL
+WHERE a.household_id = $3 AND a.year_month = $4
   AND a.allocation IS NOT NULL
-  AND ($4::uuid IS NULL OR c.id = $4::uuid)
+  AND ($5::uuid IS NULL OR c.id = $5::uuid)
   AND NOT EXISTS (SELECT 1 FROM allocations e
                   WHERE e.household_id = c.household_id AND e.year_month = $1 AND e.category_id = c.id)
 FOR SHARE OF c
@@ -88,6 +88,7 @@ ON CONFLICT (household_id, year_month, category_id) DO NOTHING
 
 type CopyAllocationsForwardParams struct {
 	YearMonth   string
+	Now         pgtype.Timestamptz
 	HouseholdID pgtype.UUID
 	Source      string
 	CategoryID  pgtype.UUID
@@ -110,6 +111,7 @@ type CopyAllocationsForwardParams struct {
 func (q *Queries) CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error) {
 	result, err := q.db.Exec(ctx, copyAllocationsForward,
 		arg.YearMonth,
+		arg.Now,
 		arg.HouseholdID,
 		arg.Source,
 		arg.CategoryID,
@@ -121,15 +123,16 @@ func (q *Queries) CopyAllocationsForward(ctx context.Context, arg CopyAllocation
 }
 
 const copyMonthlyBudgetForward = `-- name: CopyMonthlyBudgetForward :execrows
-INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
-SELECT m.household_id, $1, m.monthly_budget
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
+SELECT m.household_id, $1, m.monthly_budget, $2::timestamptz
 FROM monthly_budgets m
-WHERE m.household_id = $2 AND m.year_month = $3
+WHERE m.household_id = $3 AND m.year_month = $4
 ON CONFLICT (household_id, year_month) DO NOTHING
 `
 
 type CopyMonthlyBudgetForwardParams struct {
 	YearMonth   string
+	Now         pgtype.Timestamptz
 	HouseholdID pgtype.UUID
 	Source      string
 }
@@ -139,7 +142,12 @@ type CopyMonthlyBudgetForwardParams struct {
 // the Period already holds a Monthly Budget (ON CONFLICT: a copy never
 // overwrites, and two requests that meet on a gap leave one row).
 func (q *Queries) CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyMonthlyBudgetForward, arg.YearMonth, arg.HouseholdID, arg.Source)
+	result, err := q.db.Exec(ctx, copyMonthlyBudgetForward,
+		arg.YearMonth,
+		arg.Now,
+		arg.HouseholdID,
+		arg.Source,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -277,8 +285,8 @@ func (q *Queries) HasMonthlyBudget(ctx context.Context, arg HasMonthlyBudgetPara
 }
 
 const insertBudget = `-- name: InsertBudget :one
-INSERT INTO budgets (household_id, year_month)
-VALUES ($1, $2)
+INSERT INTO budgets (household_id, year_month, created_at)
+VALUES ($1, $2, $3)
 ON CONFLICT (household_id, year_month) DO NOTHING
 RETURNING year_month
 `
@@ -286,6 +294,7 @@ RETURNING year_month
 type InsertBudgetParams struct {
 	HouseholdID pgtype.UUID
 	YearMonth   string
+	Now         pgtype.Timestamptz
 }
 
 // The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
@@ -299,25 +308,26 @@ type InsertBudgetParams struct {
 // transaction (see CopyMonthlyBudgetForward): a marker committed alone would be
 // a Period that looks materialised and is empty.
 func (q *Queries) InsertBudget(ctx context.Context, arg InsertBudgetParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertBudget, arg.HouseholdID, arg.YearMonth)
+	row := q.db.QueryRow(ctx, insertBudget, arg.HouseholdID, arg.YearMonth, arg.Now)
 	var year_month string
 	err := row.Scan(&year_month)
 	return year_month, err
 }
 
 const upsertAllocation = `-- name: UpsertAllocation :execrows
-INSERT INTO allocations (household_id, year_month, category_id, allocation)
-SELECT c.household_id, $1, c.id, $2
+INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
+SELECT c.household_id, $1, c.id, $2, $3::timestamptz
 FROM categories c
-WHERE c.id = $3 AND c.household_id = $4 AND c.deleted_at IS NULL
+WHERE c.id = $4 AND c.household_id = $5 AND c.deleted_at IS NULL
 FOR SHARE OF c
 ON CONFLICT (household_id, year_month, category_id)
-DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = now()
+DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertAllocationParams struct {
 	YearMonth   string
 	Allocation  decimal.NullDecimal
+	Now         pgtype.Timestamptz
 	CategoryID  pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -330,6 +340,7 @@ func (q *Queries) UpsertAllocation(ctx context.Context, arg UpsertAllocationPara
 	result, err := q.db.Exec(ctx, upsertAllocation,
 		arg.YearMonth,
 		arg.Allocation,
+		arg.Now,
 		arg.CategoryID,
 		arg.HouseholdID,
 	)
@@ -340,21 +351,27 @@ func (q *Queries) UpsertAllocation(ctx context.Context, arg UpsertAllocationPara
 }
 
 const upsertMonthlyBudget = `-- name: UpsertMonthlyBudget :exec
-INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
-VALUES ($1, $2, $3)
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (household_id, year_month)
-DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = now()
+DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertMonthlyBudgetParams struct {
 	HouseholdID   pgtype.UUID
 	YearMonth     string
 	MonthlyBudget decimal.Decimal
+	Now           pgtype.Timestamptz
 }
 
 // One statement per field, keyed by the Period, so two writers of different
 // fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
 func (q *Queries) UpsertMonthlyBudget(ctx context.Context, arg UpsertMonthlyBudgetParams) error {
-	_, err := q.db.Exec(ctx, upsertMonthlyBudget, arg.HouseholdID, arg.YearMonth, arg.MonthlyBudget)
+	_, err := q.db.Exec(ctx, upsertMonthlyBudget,
+		arg.HouseholdID,
+		arg.YearMonth,
+		arg.MonthlyBudget,
+		arg.Now,
+	)
 	return err
 }

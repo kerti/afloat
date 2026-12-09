@@ -33,7 +33,7 @@ func (h harness) seedMember(t *testing.T, householdID pgtype.UUID, email, passwo
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: id, PasswordHash: hash}); err != nil {
+	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: id, PasswordHash: hash, Now: pgtype.Timestamptz{Time: h.now(), Valid: true}}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}
 	return member{householdID: householdID, id: id, email: email, password: password}
@@ -247,9 +247,9 @@ func (b breakingQuerier) GetCredentialByUserID(ctx context.Context, id pgtype.UU
 	return b.Querier.GetCredentialByUserID(ctx, id)
 }
 
-func (b breakingQuerier) GetLoginBackoff(ctx context.Context, keys []string) (float64, error) {
+func (b breakingQuerier) GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Timestamptz, error) {
 	if b.failGetBackoff {
-		return 0, errOutage
+		return pgtype.Timestamptz{}, errOutage
 	}
 	return b.Querier.GetLoginBackoff(ctx, keys)
 }

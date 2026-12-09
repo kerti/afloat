@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -64,7 +66,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 	keys := registerBackoffKeys(ctx)
 	budget, hasBudget := handlerBudget(ctx)
 
-	if refused, err := h.registerThrottled(ctx, keys); err != nil || refused != nil {
+	if refused, err := h.registerThrottled(ctx, keys, h.now()); err != nil || refused != nil {
 		return throttledOrInternal(refused, err), nil
 	}
 
@@ -103,8 +105,9 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 	defer cancel()
 
 	// Read again under the permit: a burst from one address all passed the
-	// first read before any of them had been recorded.
-	if refused, err := h.registerThrottled(ctx, keys); err != nil || refused != nil {
+	// first read before any of them had been recorded. The clock is read again
+	// for it: the wait for the permit has passed.
+	if refused, err := h.registerThrottled(ctx, keys, h.now()); err != nil || refused != nil {
 		return throttledOrInternal(refused, err), nil
 	}
 
@@ -114,11 +117,14 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
 		return resp, nil
 	}
-	h.recordFailure(ctx, keys)
+	// Read once more, after the hash, and shared by what follows: the failure's
+	// window, the sweep and the handshake (created, swept and expiring by it).
+	now := h.now()
+	h.recordFailure(ctx, keys, now)
 	releasePermit()
-	h.sweepLoginAttempts(ctx)
+	h.sweepLoginAttempts(ctx, now)
 
-	cookie, err := h.openHandshake(ctx, email, userDisplayName, locale, hash)
+	cookie, err := h.openHandshake(ctx, email, userDisplayName, locale, hash, now)
 	if err != nil {
 		slog.Error("register: open handshake", "err", err)
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
@@ -146,8 +152,8 @@ func registerBackoffKeys(ctx context.Context) []string {
 
 // registerThrottled answers 429 while the backoff key is inside its window.
 // A read failure comes back as err.
-func (h *Handlers) registerThrottled(ctx context.Context, keys []string) (*api.LocalRegister429JSONResponse, error) {
-	wait, err := h.backoffRemaining(ctx, keys)
+func (h *Handlers) registerThrottled(ctx context.Context, keys []string, now time.Time) (*api.LocalRegister429JSONResponse, error) {
+	wait, err := h.backoffRemaining(ctx, keys, now)
 	if err != nil {
 		return nil, fmt.Errorf("read backoff: %w", err)
 	}
@@ -176,7 +182,7 @@ func throttledOrInternal(refused *api.LocalRegister429JSONResponse, err error) a
 // carries its token. The token is minted like a session's and only its hash is
 // stored, so a database leak does not yield a presentable handshake: the row
 // holds a password hash, and a leaked id would otherwise be enough to commit it.
-func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, locale, passwordHash string) (*http.Cookie, error) {
+func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, locale, passwordHash string, now time.Time) (*http.Cookie, error) {
 	token, err := NewOpaqueToken()
 	if err != nil {
 		return nil, err
@@ -185,7 +191,8 @@ func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, lo
 	// Swept on the way in, so the table is bounded by the registrations of one
 	// TTL rather than growing with every abandoned one. Best effort: an expired
 	// row is already invisible to every read, so a failed sweep costs nothing.
-	if err := h.q.DeleteExpiredOnboardingHandshakes(ctx); err != nil {
+	at := pgtype.Timestamptz{Time: now, Valid: true}
+	if err := h.q.DeleteExpiredOnboardingHandshakes(ctx, at); err != nil {
 		slog.Warn("register: sweep expired handshakes", "err", err)
 	}
 
@@ -195,7 +202,8 @@ func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, lo
 		UserDisplayName: userDisplayName,
 		Locale:          locale,
 		PasswordHash:    &passwordHash,
-		Ttl:             intervalFrom(onboardingHandshakeTTL),
+		Now:             at,
+		ExpiresAt:       pgtype.Timestamptz{Time: now.Add(onboardingHandshakeTTL), Valid: true},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create handshake: %w", err)

@@ -81,7 +81,10 @@ func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestOb
 		}, nil
 	}
 
-	at, household, err := LocateHousehold(ctx, h.q, h.now, user)
+	// The request's one clock (ADR 0006 R2): Today, and the instant a first read
+	// stamps what it materialises with.
+	now := h.now()
+	at, household, err := LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
 		slog.Error("get budget: resolve the period", "err", err)
 		return getInternalError(), nil
@@ -98,7 +101,7 @@ func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestOb
 	}
 
 	if where.Period.YearMonth == at.Period.YearMonth {
-		if err := EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, where.Period); err != nil {
+		if err := EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, where.Period, now); err != nil {
 			slog.Error("get budget: ensure the period", "err", err)
 			return getInternalError(), nil
 		}
@@ -183,7 +186,9 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		monthly = &d
 	}
 
-	at, household, err := LocateHousehold(ctx, h.q, h.now, user)
+	// The request's one clock (ADR 0006 R2): Today, and every instant written.
+	now := h.now()
+	at, household, err := LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
 		slog.Error("update budget: resolve the period", "err", err)
 		return updateInternalError(), nil
@@ -217,7 +222,7 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		if _, err := q.LockHouseholdShared(ctx, user.HouseholdID); err != nil {
 			return fmt.Errorf("lock household: %w", err)
 		}
-		at, household, err := LocateHousehold(ctx, q, h.now, user)
+		at, household, err := LocateHousehold(ctx, q, now, user)
 		if err != nil {
 			return err
 		}
@@ -225,7 +230,7 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		if err != nil {
 			return err
 		}
-		if err := Materialise(ctx, q, user.HouseholdID, where.Period); err != nil {
+		if err := Materialise(ctx, q, user.HouseholdID, where.Period, now); err != nil {
 			return err
 		}
 		if monthly != nil {
@@ -233,12 +238,13 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 				HouseholdID:   user.HouseholdID,
 				YearMonth:     where.Period.YearMonth,
 				MonthlyBudget: *monthly,
+				Now:           pgtype.Timestamptz{Time: now, Valid: true},
 			}); err != nil {
 				return fmt.Errorf("upsert monthly budget: %w", err)
 			}
 		}
 		for _, c := range changes {
-			if err := ChangeAllocation(ctx, q, user.HouseholdID, where, c.categoryID, c.amount); err != nil {
+			if err := ChangeAllocation(ctx, q, user.HouseholdID, where, c.categoryID, c.amount, now); err != nil {
 				return err
 			}
 		}
@@ -349,8 +355,10 @@ type Position struct {
 // Locate works out Today from the User's own time zone and the Household's
 // day_starts_at, and the Period it falls in from the Household's current
 // period_start_day. The only place a request's date is derived (BOOTSTRAP.md
-// §4): the client never sends one and never computes one.
-func Locate(ctx context.Context, q db.Querier, now func() time.Time, user db.User) (Position, error) {
+// §4): the client never sends one and never computes one. now is the request's
+// one instant, read once by the handler and passed here and to every statement
+// that sets one (ADR 0006 R2).
+func Locate(ctx context.Context, q db.Querier, now time.Time, user db.User) (Position, error) {
 	at, _, err := LocateHousehold(ctx, q, now, user)
 	return at, err
 }
@@ -359,7 +367,7 @@ func Locate(ctx context.Context, q db.Querier, now func() time.Time, user db.Use
 // caller that needs a setting of it (the reporting_currency, the
 // allowance_mode) takes it from the same read as the Position rather than
 // asking twice and finding two Households.
-func LocateHousehold(ctx context.Context, q db.Querier, now func() time.Time, user db.User) (Position, db.Household, error) {
+func LocateHousehold(ctx context.Context, q db.Querier, now time.Time, user db.User) (Position, db.Household, error) {
 	household, err := q.GetHouseholdByID(ctx, user.HouseholdID)
 	if err != nil {
 		return Position{}, db.Household{}, fmt.Errorf("look up household: %w", err)
@@ -373,7 +381,7 @@ func LocateHousehold(ctx context.Context, q db.Querier, now func() time.Time, us
 	}
 	dayStartsAt := time.Duration(household.DayStartsAt.Microseconds) * time.Microsecond
 
-	today := period.Today(now(), loc, dayStartsAt)
+	today := period.Today(now, loc, dayStartsAt)
 	p, err := period.Of(today, int(household.PeriodStartDay))
 	if err != nil {
 		return Position{}, db.Household{}, err
@@ -412,7 +420,7 @@ func inTxOn(ctx context.Context, b Beginner, fn func(q *db.Queries) error) error
 // (the dashboard's), so a Household that carried a Budget forward is never told
 // by one screen that it has none. The caller reads what it answers afterwards,
 // from a snapshot of its own.
-func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgtype.UUID, p period.Period) error {
+func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgtype.UUID, p period.Period, now time.Time) error {
 	exists, err := q.BudgetExists(ctx, db.BudgetExistsParams{HouseholdID: householdID, YearMonth: p.YearMonth})
 	if err != nil {
 		return fmt.Errorf("look up the period: %w", err)
@@ -422,7 +430,7 @@ func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgt
 	}
 	// Only the marker and its copy, committed together.
 	err = inTxOn(ctx, b, func(q *db.Queries) error {
-		return Materialise(ctx, q, householdID, p)
+		return Materialise(ctx, q, householdID, p, now)
 	})
 	if err != nil {
 		return fmt.Errorf("materialise the period: %w", err)
@@ -456,8 +464,9 @@ func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgt
 // The current Period's first read does not come here for a Period that has its
 // marker (EnsurePeriod looks at the marker alone, so a read never opens a write
 // transaction for a Household that carried nothing); a write to that Period does.
-func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period) error {
-	_, err := q.InsertBudget(ctx, db.InsertBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth})
+func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period, now time.Time) error {
+	at := pgtype.Timestamptz{Time: now, Valid: true}
+	_, err := q.InsertBudget(ctx, db.InsertBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth, Now: at})
 	switch {
 	case err == nil:
 	case errors.Is(err, pgx.ErrNoRows):
@@ -485,6 +494,7 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
 		Source:      source,
+		Now:         at,
 	}); err != nil {
 		return fmt.Errorf("copy monthly budget forward: %w", err)
 	}
@@ -492,6 +502,7 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
 		Source:      source,
+		Now:         at,
 	}); err != nil {
 		return fmt.Errorf("copy allocations forward: %w", err)
 	}
@@ -510,7 +521,7 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 // CopySource and CopyAllocationsForward, with the Category named. The caller
 // has materialised the Period in the same transaction (the allocations' foreign
 // key needs the marker) and holds the Category's row lock.
-func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period, categoryID pgtype.UUID) error {
+func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period, categoryID pgtype.UUID, now time.Time) error {
 	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth, CategoryID: categoryID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -523,6 +534,7 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 		YearMonth:   p.YearMonth,
 		Source:      source,
 		CategoryID:  categoryID,
+		Now:         pgtype.Timestamptz{Time: now, Valid: true},
 	}); err != nil {
 		return fmt.Errorf("carry the category forward: %w", err)
 	}
@@ -532,8 +544,8 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 // SetAllocation records a Category's allocation in the Period the writer is in,
 // which the caller has materialised in the same transaction: ChangeAllocation
 // for an amount.
-func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.Decimal) error {
-	return ChangeAllocation(ctx, q, householdID, at, categoryID, decimal.NullDecimal{Decimal: amount, Valid: true})
+func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.Decimal, now time.Time) error {
+	return ChangeAllocation(ctx, q, householdID, at, categoryID, decimal.NullDecimal{Decimal: amount, Valid: true}, now)
 }
 
 // ChangeAllocation records what a Category is planned at in the Period the
@@ -543,12 +555,13 @@ func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, 
 // land. The statement checks the Category
 // is the Household's own and live, and share-locks it; zero rows is a Category
 // that is not.
-func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.NullDecimal) error {
+func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.NullDecimal, now time.Time) error {
 	n, err := q.UpsertAllocation(ctx, db.UpsertAllocationParams{
 		HouseholdID: householdID,
 		YearMonth:   at.Period.YearMonth,
 		CategoryID:  categoryID,
 		Allocation:  amount,
+		Now:         pgtype.Timestamptz{Time: now, Valid: true},
 	})
 	if err != nil {
 		return fmt.Errorf("upsert allocation: %w", err)

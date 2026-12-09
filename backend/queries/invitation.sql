@@ -12,7 +12,7 @@ SELECT EXISTS (
 DELETE FROM invitations
 WHERE household_id = sqlc.arg(household_id)
   AND accepted_at IS NULL
-  AND expires_at <= now();
+  AND expires_at <= sqlc.arg(now);
 
 -- Replace on create: this Household's pending Invitation for the same address
 -- dies, so its link stops working. A joined one is history and stays.
@@ -22,15 +22,15 @@ WHERE household_id = sqlc.arg(household_id)
   AND invited_email = sqlc.arg(invited_email)
   AND accepted_at IS NULL;
 
--- The id is minted by the server (BOOTSTRAP.md §4), the expiry is the
--- database's now() plus the TTL, and the token itself never reaches this
+-- The id is minted by the server (BOOTSTRAP.md §4), the expiry is the caller's
+-- clock plus the TTL, worked out in Go, and the token itself never reaches this
 -- statement: only its hash does. RETURNING names the columns the wire carries,
 -- so the hash never comes back to the handler either.
 -- name: CreateInvitation :one
-INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at)
+INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at)
 VALUES (
     sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(invited_email),
-    sqlc.arg(token_hash), sqlc.arg(created_by), now() + sqlc.arg(ttl)::interval
+    sqlc.arg(token_hash), sqlc.arg(created_by), sqlc.arg(now), sqlc.arg(expires_at)
 )
 RETURNING id, invited_email, created_at, expires_at;
 
@@ -43,7 +43,7 @@ SELECT i.id, i.invited_email, i.created_at, i.expires_at
 FROM invitations i
 WHERE i.household_id = sqlc.arg(household_id)
   AND i.accepted_at IS NULL
-  AND i.expires_at > now()
+  AND i.expires_at > sqlc.arg(now)
   AND NOT EXISTS (
       SELECT 1 FROM users u
       WHERE lower(u.email) = lower(i.invited_email) AND u.deleted_at IS NULL
@@ -61,7 +61,7 @@ WHERE id = sqlc.arg(id)
 
 -- The cheap token check, and the lookup's whole answer: one indexed read (the
 -- token_hash UNIQUE index) of a live Invitation, with the Household's name and
--- the inviter's name the invitee's page shows. Liveness is the database's clock.
+-- the inviter's name the invitee's page shows. Liveness is the caller's clock.
 -- Advisory for a join: ConsumeInvitationByTokenHash decides.
 --
 -- TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
@@ -78,7 +78,7 @@ JOIN households h ON h.id = i.household_id
 JOIN users u ON u.id = i.created_by
 WHERE i.token_hash = sqlc.arg(token_hash)
   AND i.accepted_at IS NULL
-  AND i.expires_at > now()
+  AND i.expires_at > sqlc.arg(now)
   AND h.deleted_at IS NULL;
 
 -- The consume: single use, decided here and not by the cheap check. Zero rows is
@@ -91,10 +91,10 @@ WHERE i.token_hash = sqlc.arg(token_hash)
 -- unknown one (the cheap check refuses it too; this is the decider).
 -- name: ConsumeInvitationByTokenHash :one
 UPDATE invitations
-SET accepted_at = now()
+SET accepted_at = sqlc.arg(now)
 WHERE token_hash = sqlc.arg(token_hash)
   AND accepted_at IS NULL
-  AND expires_at > now()
+  AND expires_at > sqlc.arg(now)
   AND EXISTS (
       SELECT 1 FROM households h
       WHERE h.id = invitations.household_id AND h.deleted_at IS NULL
@@ -113,5 +113,5 @@ RETURNING id, household_id, invited_email, created_by;
 -- held in this; and GetLiveInvitationByTokenHash and
 -- ConsumeInvitationByTokenHash take a token and no Household, and return one.
 --
--- Every liveness test is on the database's own clock (BOOTSTRAP.md §5.1), never
--- one the application passes in.
+-- Every liveness test is against the instant the caller passes in, its one
+-- clock for the request (ADR 0006 R2); no statement here reads the database's.

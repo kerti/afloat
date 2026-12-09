@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -268,6 +269,9 @@ func TestARestoredExpenseIsAnOrdinaryOneAgain(t *testing.T) {
 	assertStatus(t, f.del(ctx, t, id), "204")
 	firstAt := f.deletedAt(t, id)
 	assertStatus(t, f.restore(ctx, t, id), "200")
+	// The instant is the application's clock (ADR 0006 R2), fixed here, so a
+	// second delete takes a later one only when the clock has moved.
+	*f.now = f.now.Add(time.Minute)
 
 	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id.Bytes, Body: &api.UpdateExpenseRequest{Description: valueOf("Dinner")}})
 	if err != nil {

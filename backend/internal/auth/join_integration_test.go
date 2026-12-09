@@ -791,7 +791,14 @@ func TestConsumeMatchesAnInvitationOnceAndNeverAfterItsExpiry(t *testing.T) {
 	ctx := context.Background()
 	q := f.h.tdb.Queries
 
-	row, err := q.ConsumeInvitationByTokenHash(ctx, auth.HashToken(tokenLive))
+	consume := func(token string) (db.ConsumeInvitationByTokenHashRow, error) {
+		return q.ConsumeInvitationByTokenHash(ctx, db.ConsumeInvitationByTokenHashParams{
+			TokenHash: auth.HashToken(token),
+			Now:       pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		})
+	}
+
+	row, err := consume(tokenLive)
 	if err != nil {
 		t.Fatalf("first consume: %v", err)
 	}
@@ -799,7 +806,7 @@ func TestConsumeMatchesAnInvitationOnceAndNeverAfterItsExpiry(t *testing.T) {
 		t.Errorf("consume returned %+v, want the Invitation's own id, Household, address and inviter", row)
 	}
 	for name, token := range map[string]string{"again": tokenLive, "expired": tokenExpired, "used": tokenUsed, "unknown": tokenUnknown} {
-		if _, err := q.ConsumeInvitationByTokenHash(ctx, auth.HashToken(token)); !errors.Is(err, pgx.ErrNoRows) {
+		if _, err := consume(token); !errors.Is(err, pgx.ErrNoRows) {
 			t.Errorf("consume of the %s token = %v, want no rows", name, err)
 		}
 	}

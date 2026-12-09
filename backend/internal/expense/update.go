@@ -68,6 +68,7 @@ func (h *Handlers) UpdateExpense(ctx context.Context, request api.UpdateExpenseR
 	}
 
 	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
 	var row db.Expense
 	err := h.inTx(ctx, func(q *db.Queries) error {
 		stored, err := q.GetLiveExpenseForUpdate(ctx, db.GetLiveExpenseForUpdateParams{ID: id, HouseholdID: user.HouseholdID})
@@ -85,7 +86,7 @@ func (h *Handlers) UpdateExpense(ctx context.Context, request api.UpdateExpenseR
 		}
 
 		params := edit.params
-		params.ID, params.HouseholdID = id, user.HouseholdID
+		params.ID, params.HouseholdID, params.Now = id, user.HouseholdID, now
 		row, err = q.UpdateExpense(ctx, params)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):

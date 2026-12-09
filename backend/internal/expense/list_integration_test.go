@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
-	"github.com/kerti/afloat/backend/internal/db"
 )
 
 // The list is newest first, keyset-paged, in the order #140 R7 declares:
@@ -99,6 +97,24 @@ func (f fixture) walk(ctx context.Context, t *testing.T, limit int) ([]uuid.UUID
 		all = append(all, ids(page)...)
 		if page.Next == nil {
 			return all, pages
+		}
+		if pages > 200 {
+			t.Fatal("paging does not end")
+		}
+		after = page.Next
+	}
+}
+
+// walkUncategorised is walk over the filtered list.
+func (f fixture) walkUncategorised(ctx context.Context, t *testing.T, limit int) []uuid.UUID {
+	t.Helper()
+	var all []uuid.UUID
+	var after *string
+	for pages := 1; ; pages++ {
+		page := f.listFiltered(ctx, t, &limit, after, ptr(true))
+		all = append(all, ids(page)...)
+		if page.Next == nil {
+			return all
 		}
 		if pages > 200 {
 			t.Fatal("paging does not end")
@@ -206,6 +222,13 @@ func TestTheOrderAndItsPageBoundariesAreTheFixtures(t *testing.T) {
 					t.Errorf("limit %d: pages gave\n%q\nwant\n%q", limit, named(got), sc.Order)
 				}
 			}
+			// The fixture's rows carry no Category, so the uncategorised list
+			// is the same walk through its own statement.
+			for limit := 1; limit <= len(sc.Order)+1; limit++ {
+				if got := f.walkUncategorised(ctx, t, limit); !slices.Equal(named(got), sc.Order) {
+					t.Errorf("uncategorised, limit %d: pages gave\n%q\nwant\n%q", limit, named(got), sc.Order)
+				}
+			}
 			for _, want := range sc.Pages {
 				var after *string
 				for i, wantPage := range want.Pages {
@@ -223,36 +246,74 @@ func TestTheOrderAndItsPageBoundariesAreTheFixtures(t *testing.T) {
 	}
 }
 
-// The red proof, kept: a cursor with no id tie-break skips every row equal to the
-// last one on the page. If this ever stops failing the paging, the id is no longer
-// what keeps a boundary exact and the keyset needs a rethink, not a quiet
-// deletion.
-var idTuple = regexp.MustCompile(`, \$(\d+)::uuid\)`)
-
-func TestWithoutTheIDTieBreakAPageBoundaryOnEqualKeysSkipsRows(t *testing.T) {
-	f := newFixtureWith(t, func(tx db.DBTX) db.DBTX {
-		return hooked{DBTX: tx, rewrite: func(sql string) string {
-			if !strings.Contains(sql, marker(listQuery)) {
-				return sql
-			}
-			if !strings.Contains(sql, "(k.time_key, e.captured_at, e.id)") || !idTuple.MatchString(sql) {
-				panic("the list's cursor comparison is no longer the shape the red proof rewrites")
-			}
-			param := idTuple.FindStringSubmatch(sql)[1]
-			sql = strings.Replace(sql, "(k.time_key, e.captured_at, e.id)", "(k.time_key, e.captured_at)", 1)
-			sql = idTuple.ReplaceAllString(sql, ")")
-			// The parameter must still be used, or Postgres cannot type it.
-			return strings.Replace(sql, "ORDER BY", "AND ($"+param+"::uuid IS NULL OR true)\nORDER BY", 1)
-		}}
-	})
+// The id is the last key of the order, so a page boundary on rows equal in every
+// other key is exact. This was a red proof that rewrote the statement's cursor
+// tuple to drop the id; the comparison is Go's now (list.go, compareRows), so the
+// property is asserted directly: six rows equal in every other key, walked at
+// every page size, come back all of them, each once, id descending. A comparison
+// that lost the id would skip every row equal to a page's last.
+func TestAPageBoundaryOnEqualKeysIsExactBecauseTheIDBreaksTheTie(t *testing.T) {
+	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
+	var want []uuid.UUID
+	for i := 6; i >= 1; i-- {
+		want = append(want, sid(i))
+	}
 	for i := 1; i <= 6; i++ {
 		f.insert(t, household, pocket, seed{id: sid(i), occurredOn: "2026-11-23", occurredTime: "10:00", capturedAt: "2026-11-23T05:00:00Z"})
 	}
+	for limit := 1; limit <= 7; limit++ {
+		if got, _ := f.walk(ctx, t, limit); !slices.Equal(got, want) {
+			t.Errorf("limit %d: walked %v, want %v", limit, got, want)
+		}
+	}
+}
 
-	got, _ := f.walk(ctx, t, 2)
-	if len(got) >= 6 {
-		t.Errorf("paging without the id tie-break read all %d rows; it was expected to skip the ones equal to a page's last", len(got))
+// A day holding more rows than the page limit is read whole and cut by Go: SQL
+// pages by days, never by rows (queries/expense.sql), so no limit can cut a day
+// in the middle of its order. Walked at every page size from 1 past the largest
+// day, over days of 2, 7 and 3 rows with a gap, the pages hold every row once in
+// the list's order, and the uncategorised list, which has its own statement, does
+// the same over the rows with no Category.
+func TestADayLargerThanThePageIsReadWholeAndCutByGo(t *testing.T) {
+	f := newFixture(t)
+	household, pocket, ctx := f.member(t, "Home", "a@example.com")
+	category := f.tdb.CreateCategory(t, household, "Food", "daily")
+
+	type day struct {
+		on   string
+		rows int
+	}
+	var all, bare []uuid.UUID
+	n := 0
+	// Oldest day first, so the expected order is the reverse of insertion within
+	// a day and the days are listed newest first below.
+	for _, d := range []day{{"2026-11-20", 3}, {"2026-11-22", 7}, {"2026-11-25", 2}} {
+		var dayIDs, dayBare []uuid.UUID
+		for i := 0; i < d.rows; i++ {
+			n++
+			s := seed{id: sid(n), occurredOn: d.on, capturedAt: fmt.Sprintf("%sT05:%02d:00Z", d.on, i)}
+			if i%2 == 0 {
+				s.category = category
+			} else {
+				dayBare = append(dayBare, s.id)
+			}
+			f.insert(t, household, pocket, s)
+			dayIDs = append(dayIDs, s.id)
+		}
+		slices.Reverse(dayIDs)
+		slices.Reverse(dayBare)
+		all = append(dayIDs, all...)
+		bare = append(dayBare, bare...)
+	}
+
+	for limit := 1; limit <= 13; limit++ {
+		if got, _ := f.walk(ctx, t, limit); !slices.Equal(got, all) {
+			t.Errorf("limit %d: walked\n%v\nwant\n%v", limit, got, all)
+		}
+		if got := f.walkUncategorised(ctx, t, limit); !slices.Equal(got, bare) {
+			t.Errorf("uncategorised, limit %d: walked\n%v\nwant\n%v", limit, got, bare)
+		}
 	}
 }
 

@@ -656,8 +656,9 @@ func TestTheGuardedTransactionRunsLockCountWriteInOrderScopedToTheHousehold(t *t
 			assertUpdated(t, f.update(ctx, t, id, ptr("  Renamed "), ptr(false)))
 		}, func(args []any) bool {
 			// UpdatePocketParams, in the order of the statement: the trimmed
-			// name, active = false (a value, not "absent"), the id, the Household.
-			if len(args) != 4 {
+			// name, active = false (a value, not "absent"), the clock's instant,
+			// the id, the Household.
+			if len(args) != 5 {
 				return false
 			}
 			name, okName := args[0].(*string)

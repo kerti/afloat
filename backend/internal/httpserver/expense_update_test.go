@@ -44,6 +44,7 @@ func newExpenseFixture(t *testing.T) expenseFixture {
 	const token = "a-session-token-for-the-expense-tests"
 	if _, err := tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID:        auth.HashToken(token),
+		Now:       pgtypeTimestamptz(time.Now()),
 		UserID:    userID,
 		ExpiresAt: pgtypeTimestamptz(time.Now().Add(24 * time.Hour)),
 	}); err != nil {

@@ -63,8 +63,8 @@ UPDATE users SET
                                   coalesce($3, time_zone),
                                   coalesce($4, appearance)
                               )
-                         THEN now() ELSE updated_at END
-WHERE id = $5 AND household_id = $6 AND deleted_at IS NULL
+                         THEN $5::timestamptz ELSE updated_at END
+WHERE id = $6 AND household_id = $7 AND deleted_at IS NULL
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
@@ -73,6 +73,7 @@ type UpdateUserParams struct {
 	Locale          *string
 	TimeZone        *string
 	Appearance      *string
+	Now             pgtype.Timestamptz
 	UserID          pgtype.UUID
 	HouseholdID     pgtype.UUID
 }
@@ -88,13 +89,14 @@ type UpdateUserParams struct {
 //
 // updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, updateUser,
 		arg.UserDisplayName,
 		arg.Locale,
 		arg.TimeZone,
 		arg.Appearance,
+		arg.Now,
 		arg.UserID,
 		arg.HouseholdID,
 	)
@@ -117,13 +119,14 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 const updateUserEmail = `-- name: UpdateUserEmail :one
 UPDATE users SET
     email      = $1,
-    updated_at = now()
-WHERE id = $2 AND household_id = $3 AND deleted_at IS NULL
+    updated_at = $2
+WHERE id = $3 AND household_id = $4 AND deleted_at IS NULL
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
 type UpdateUserEmailParams struct {
 	Email       string
+	Now         pgtype.Timestamptz
 	UserID      pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -132,7 +135,12 @@ type UpdateUserEmailParams struct {
 // only) is the race-free answer to "is it taken": a violation is EMAIL_TAKEN,
 // and there is no lookup beforehand for it to race (BOOTSTRAP.md §5.1.1).
 func (q *Queries) UpdateUserEmail(ctx context.Context, arg UpdateUserEmailParams) (User, error) {
-	row := q.db.QueryRow(ctx, updateUserEmail, arg.Email, arg.UserID, arg.HouseholdID)
+	row := q.db.QueryRow(ctx, updateUserEmail,
+		arg.Email,
+		arg.Now,
+		arg.UserID,
+		arg.HouseholdID,
+	)
 	var i User
 	err := row.Scan(
 		&i.ID,

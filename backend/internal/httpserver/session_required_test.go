@@ -206,7 +206,7 @@ func TestUnknownRoutesKeepTheirNotFoundAndMethodNotAllowed(t *testing.T) {
 // deadHandshake answers every handshake lookup as an unknown token.
 type deadHandshake struct{ db.Querier }
 
-func (deadHandshake) GetLiveOnboardingHandshake(context.Context, string) (db.OnboardingHandshake, error) {
+func (deadHandshake) GetLiveOnboardingHandshake(context.Context, db.GetLiveOnboardingHandshakeParams) (db.OnboardingHandshake, error) {
 	return db.OnboardingHandshake{}, pgx.ErrNoRows
 }
 
@@ -325,6 +325,7 @@ func TestSignedInMeIsStillServed(t *testing.T) {
 	const token = "a-session-token-for-the-signed-in-me-test"
 	if _, err := tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID:        auth.HashToken(token),
+		Now:       pgtypeTimestamptz(time.Now()),
 		UserID:    userID,
 		ExpiresAt: pgtypeTimestamptz(time.Now().Add(24 * time.Hour)),
 	}); err != nil {

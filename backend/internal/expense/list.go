@@ -2,14 +2,17 @@ package expense
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -42,13 +45,13 @@ var (
 // authenticated User's, taken from the context and never from the request, and
 // every SELECT filters on it in SQL.
 //
-// The order is declared in the statement (queries/expense.sql), with id as its
-// last key so a page boundary is exact over rows equal in every other. It is
-// keyset-paged: the cursor carries the last row's sort key, the computed
-// effective time included, because a page boundary that fell on a wrapped time
-// would otherwise repeat rows. A cursor is opaque to the client and is not
-// signed: it can only move the reader through their own Household's rows, since
-// every statement filters on household_id.
+// The order is Go's (compareRows), with id as its last key so a page boundary is
+// exact over rows equal in every other; the statements only choose which whole
+// days to read (queries/expense.sql). It is keyset-paged: the cursor carries the
+// last row's sort key, the computed effective time included, because a page
+// boundary that fell on a wrapped time would otherwise repeat rows. A cursor is
+// opaque to the client and is not signed: it can only move the reader through
+// their own Household's rows, since every statement filters on household_id.
 func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesRequestObject) (api.ListExpensesResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -78,24 +81,16 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 		return h.listBin(ctx, user, request.Params, limit)
 	}
 
-	params := db.ListExpensesParams{
-		TimeZone:    user.TimeZone,
-		HouseholdID: user.HouseholdID,
-		// One more than the page, so a last page is told from a full one.
-		PageSize: int32(limit + 1),
-	}
+	var after *cursor
 	if request.Params.After != nil {
 		c, err := decodeCursor(*request.Params.After)
 		if err != nil {
 			return listValidation("after", "invalid"), nil
 		}
-		params.AfterOccurredOn = pgtype.Date{Time: c.occurredOn.Time(), Valid: true}
-		params.AfterTimeKey = pgtype.Time{Microseconds: c.timeKey, Valid: true}
-		params.AfterCapturedAt = pgtype.Timestamptz{Time: time.UnixMicro(c.capturedAt).UTC(), Valid: true}
-		params.AfterID = pgtype.UUID{Bytes: c.id, Valid: true}
+		after = &c
 	}
 
-	rows, err := h.listRows(ctx, params, request.Params.Uncategorised != nil && *request.Params.Uncategorised)
+	rows, err := h.listRows(ctx, user, after, limit, request.Params.Uncategorised != nil && *request.Params.Uncategorised)
 	if err != nil {
 		logFailure("list expenses", err)
 		return api.ListExpenses500JSONResponse{
@@ -181,34 +176,142 @@ func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpenses
 // sorted by, which the cursor carries.
 type listRow struct {
 	expense db.Expense
-	timeKey pgtype.Time
+	// timeKey is the effective time, microseconds into the Period Day.
+	timeKey int64
 }
 
-// listRows runs the statement for the whole live list, or for the one with no
-// Category. They take the same arguments and answer the same columns; they are
-// two statements so the second names `category_id IS NULL` in its text and the
-// partial index can serve it (see ListUncategorisedExpenses).
-func (h *Handlers) listRows(ctx context.Context, params db.ListExpensesParams, uncategorised bool) ([]listRow, error) {
-	if uncategorised {
-		rows, err := h.q.ListUncategorisedExpenses(ctx, db.ListUncategorisedExpensesParams(params))
-		if err != nil {
-			return nil, err
-		}
-		out := make([]listRow, len(rows))
-		for i, r := range rows {
-			out[i] = listRow{expense: r.Expense, timeKey: r.TimeKey}
-		}
-		return out, nil
+// lastDay is a date past every Expense a Household can hold (the contract's
+// dates stop at 9999-12-31), standing for "no cursor" so that no statement
+// needs a NULL or an infinity for the top of the order.
+var lastDay = period.Date{Year: 9999, Month: time.December, Day: 31}
+
+// listRows is the page's rows, newest first, and at least limit+1 of them when
+// the Household holds that many beyond the cursor: the page, and the proof that
+// there is another.
+//
+// SQL reads whole days and Go does the rest. The statement names the newest
+// limit+2 days at or before the cursor's, among the Household's live rows (or
+// those with no Category, for the uncategorised list: two statements, so the
+// second names `category_id IS NULL` in its text and the partial index can
+// serve it), and answers every row of those days; a day is never cut to a row
+// limit, so what Go sorts is complete. Go then works out each row's effective
+// time (timeKey), sorts by (occurred_on, effective time, captured_at, id) and
+// drops what the cursor has already shown.
+//
+// limit+2 days are enough whatever the cursor leaves: every day named holds a
+// row, the cursor's own day may have none after it, and the page needs limit+1.
+// A day can hold more rows than the page: it is read whole, every time a page
+// starts in it, and Go cuts it at the limit; the cost of a page is the rows of
+// the days it reads, not the rows it shows.
+func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool) ([]listRow, error) {
+	startsAt, err := h.q.GetHouseholdDayStartsAt(ctx, user.HouseholdID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
 	}
-	rows, err := h.q.ListExpenses(ctx, params)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]listRow, len(rows))
-	for i, r := range rows {
-		out[i] = listRow{expense: r.Expense, timeKey: r.TimeKey}
+	if !startsAt.Valid {
+		return nil, errors.New("household has no day_starts_at")
 	}
-	return out, nil
+	dayStartsAt := time.Duration(startsAt.Microseconds) * time.Microsecond
+	loc, err := time.LoadLocation(user.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+
+	onOrBefore := lastDay
+	if after != nil {
+		onOrBefore = after.occurredOn
+	}
+	dayLimit := int32(limit + 2)
+
+	var expenses []db.Expense
+	if uncategorised {
+		expenses, err = h.q.ListUncategorisedExpenses(ctx, db.ListUncategorisedExpensesParams{
+			HouseholdID: user.HouseholdID,
+			OnOrBefore:  pgtype.Date{Time: onOrBefore.Time(), Valid: true},
+			DayLimit:    dayLimit,
+		})
+	} else {
+		expenses, err = h.q.ListExpenses(ctx, db.ListExpensesParams{
+			HouseholdID: user.HouseholdID,
+			OnOrBefore:  pgtype.Date{Time: onOrBefore.Time(), Valid: true},
+			DayLimit:    dayLimit,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	rows := make([]listRow, 0, len(expenses))
+	for _, e := range expenses {
+		row := listRow{expense: e, timeKey: timeKey(e, loc, dayStartsAt)}
+		if after == nil || row.follows(*after) {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortFunc(rows, func(a, b listRow) int { return -compareRows(a, b) })
+	return rows, nil
+}
+
+// timeKey is an Expense's effective time (#140 R7), computed on read and never
+// stored or shown, as microseconds into its Period Day:
+//  1. its occurred_time, when it has one;
+//  2. else, when it was captured on that same Period Day, the time of day it was
+//     captured at, on the wall clock of the caller's zone;
+//  3. else the start of the day.
+//
+// Every time is an offset into its Period Day, (t - day_starts_at) mod 24h, so
+// with a 04:00 start 01:30 sorts after 23:00. The Period Day of a capture is
+// period.Today's, the one rule for it (wall clock, never elapsed time, so a DST
+// jump cannot move where the day ends). contract/testdata/expense_order.json
+// pins every branch.
+func timeKey(e db.Expense, loc *time.Location, dayStartsAt time.Duration) int64 {
+	startsAt := dayStartsAt.Microseconds()
+	offset := func(t int64) int64 { return ((t-startsAt)%microsPerDay + microsPerDay) % microsPerDay }
+
+	if e.OccurredTime.Valid {
+		return offset(e.OccurredTime.Microseconds)
+	}
+	captured := e.CapturedAt.Time
+	if period.Today(captured, loc, dayStartsAt) != period.DateOf(e.OccurredOn.Time) {
+		return 0
+	}
+	h, m, sec := captured.In(loc).Clock()
+	return offset(int64(h)*int64(time.Hour/time.Microsecond) +
+		int64(m)*int64(time.Minute/time.Microsecond) +
+		int64(sec)*int64(time.Second/time.Microsecond) +
+		int64(captured.Nanosecond()/1000))
+}
+
+// compareRows orders two rows ascending by the list's sort key, (occurred_on,
+// effective time, captured_at, id), the page being read in its reverse.
+func compareRows(a, b listRow) int {
+	if c := period.DateOf(a.expense.OccurredOn.Time).Time().Compare(period.DateOf(b.expense.OccurredOn.Time).Time()); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.timeKey, b.timeKey); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.expense.CapturedAt.Time.UnixMicro(), b.expense.CapturedAt.Time.UnixMicro()); c != 0 {
+		return c
+	}
+	return bytes.Compare(a.expense.ID.Bytes[:], b.expense.ID.Bytes[:])
+}
+
+// follows reports whether the row is after the cursor in the list's order, the
+// newest first: its sort key is the lesser. The statement keeps no row of a
+// later day, so the date is only ever equal or less.
+func (r listRow) follows(c cursor) bool {
+	return compareRows(r, listRow{
+		expense: db.Expense{
+			OccurredOn: pgtype.Date{Time: c.occurredOn.Time(), Valid: true},
+			CapturedAt: pgtype.Timestamptz{Time: time.UnixMicro(c.capturedAt).UTC(), Valid: true},
+			ID:         pgtype.UUID{Bytes: c.id, Valid: true},
+		},
+		timeKey: c.timeKey,
+	}) < 0
 }
 
 func listValidation(field, rule string) api.ListExpensesResponseObject {
@@ -242,7 +345,7 @@ type wireCursor struct {
 
 func encodeCursor(row listRow) string {
 	on := period.DateOf(row.expense.OccurredOn.Time).String()
-	key := row.timeKey.Microseconds
+	key := row.timeKey
 	captured := row.expense.CapturedAt.Time.UnixMicro()
 	id := uuid.UUID(row.expense.ID.Bytes).String()
 	raw, err := json.Marshal(wireCursor{OccurredOn: &on, TimeKey: &key, CapturedAt: &captured, ID: &id})

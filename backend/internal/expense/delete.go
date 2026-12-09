@@ -38,6 +38,7 @@ func (h *Handlers) DeleteExpense(ctx context.Context, request api.DeleteExpenseR
 	n, err := h.q.SoftDeleteExpense(ctx, db.SoftDeleteExpenseParams{
 		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
 		HouseholdID: user.HouseholdID,
+		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
 	})
 	switch {
 	case err != nil:
@@ -93,6 +94,7 @@ func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpens
 	}
 
 	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
 	var row db.Expense
 	err := h.inTx(ctx, func(q *db.Queries) error {
 		stored, err := q.GetExpenseForUpdate(ctx, db.GetExpenseForUpdateParams{ID: id, HouseholdID: user.HouseholdID})
@@ -120,7 +122,7 @@ func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpens
 			}
 		}
 
-		row, err = q.RestoreExpense(ctx, db.RestoreExpenseParams{ID: id, HouseholdID: user.HouseholdID})
+		row, err = q.RestoreExpense(ctx, db.RestoreExpenseParams{ID: id, HouseholdID: user.HouseholdID, Now: now})
 		if err != nil {
 			// The row is locked and was read deleted a statement ago, so no
 			// row is not a race: a statement that disagrees with its own lock

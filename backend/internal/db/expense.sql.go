@@ -52,12 +52,12 @@ func (q *Queries) CountUncategorisedExpenses(ctx context.Context, householdID pg
 
 const createExpense = `-- name: CreateExpense :one
 INSERT INTO expenses (
-    id, household_id, occurred_on, occurred_time, amount, currency,
-    pocket_id, category_id, description, ownership, owner_user_id
+    id, household_id, occurred_on, occurred_time, captured_at, amount, currency,
+    pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4,
-    $5, $6, $7, $8,
-    $9, $10, $11
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9,
+    $10, $11, $12, $5, $5
 )
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
@@ -68,6 +68,7 @@ type CreateExpenseParams struct {
 	HouseholdID  pgtype.UUID
 	OccurredOn   pgtype.Date
 	OccurredTime pgtype.Time
+	Now          pgtype.Timestamptz
 	Amount       decimal.Decimal
 	Currency     string
 	PocketID     pgtype.UUID
@@ -83,13 +84,15 @@ type CreateExpenseParams struct {
 // locked before this statement, so no row here never means "a reference failed"
 // (#140 X4: an INSERT ... SELECT that checked its references would make
 // ErrNoRows mean two things). captured_at, created_at and updated_at are the
-// database's own clock. currency is the Household's, read under the lock above.
+// caller's clock, one value for the three (ADR 0006 R2). currency is the
+// Household's, read under the lock above.
 func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (Expense, error) {
 	row := q.db.QueryRow(ctx, createExpense,
 		arg.ID,
 		arg.HouseholdID,
 		arg.OccurredOn,
 		arg.OccurredTime,
+		arg.Now,
 		arg.Amount,
 		arg.Currency,
 		arg.PocketID,
@@ -169,6 +172,21 @@ func (q *Queries) GetExpenseForUpdate(ctx context.Context, arg GetExpenseForUpda
 		&i.DeletedAt,
 	)
 	return i, err
+}
+
+const getHouseholdDayStartsAt = `-- name: GetHouseholdDayStartsAt :one
+SELECT day_starts_at FROM households
+WHERE id = $1
+`
+
+// The Household's day_starts_at, which the list's effective time is an offset
+// from. Not filtered on deleted_at, as the join it replaces was not. The id is
+// the authenticated User's household_id, never the request's.
+func (q *Queries) GetHouseholdDayStartsAt(ctx context.Context, householdID pgtype.UUID) (pgtype.Time, error) {
+	row := q.db.QueryRow(ctx, getHouseholdDayStartsAt, householdID)
+	var day_starts_at pgtype.Time
+	err := row.Scan(&day_starts_at)
+	return day_starts_at, err
 }
 
 const getLiveExpense = `-- name: GetLiveExpense :one
@@ -394,103 +412,74 @@ func (q *Queries) ListDeletedExpenses(ctx context.Context, arg ListDeletedExpens
 }
 
 const listExpenses = `-- name: ListExpenses :many
-SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at, k.time_key::time AS time_key
-FROM expenses e
-JOIN households h ON h.id = e.household_id
-CROSS JOIN LATERAL (
-    SELECT CASE
-        WHEN e.occurred_time IS NOT NULL
-            THEN e.occurred_time - (h.day_starts_at - time '00:00')
-        WHEN ((e.captured_at AT TIME ZONE $1::text) - (h.day_starts_at - time '00:00'))::date = e.occurred_on
-            THEN (e.captured_at AT TIME ZONE $1::text)::time - (h.day_starts_at - time '00:00')
-        ELSE time '00:00'
-    END AS time_key
-) k
-WHERE e.household_id = $2
+SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at FROM expenses e
+WHERE e.household_id = $1
   AND e.deleted_at IS NULL
-  AND e.occurred_on <= coalesce($3::date, 'infinity'::date)
-  AND (
-        $3::date IS NULL
-        OR e.occurred_on < $3::date
-        OR (k.time_key, e.captured_at, e.id)
-           < ($4::time, $5::timestamptz, $6::uuid)
+  AND e.occurred_on IN (
+      SELECT d.occurred_on FROM expenses d
+      WHERE d.household_id = $1
+        AND d.deleted_at IS NULL
+        AND d.occurred_on <= $2
+      GROUP BY d.occurred_on
+      ORDER BY d.occurred_on DESC
+      LIMIT $3::int
   )
-ORDER BY e.occurred_on DESC, k.time_key DESC, e.captured_at DESC, e.id DESC
-LIMIT $7
+ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListExpensesParams struct {
-	TimeZone        string
-	HouseholdID     pgtype.UUID
-	AfterOccurredOn pgtype.Date
-	AfterTimeKey    pgtype.Time
-	AfterCapturedAt pgtype.Timestamptz
-	AfterID         pgtype.UUID
-	PageSize        int32
-}
-
-type ListExpensesRow struct {
-	Expense Expense
-	TimeKey pgtype.Time
+	HouseholdID pgtype.UUID
+	OnOrBefore  pgtype.Date
+	DayLimit    int32
 }
 
 // ---- the list --------------------------------------------------------------
 //
-// Newest first, keyset-paged (#140 R7). The order is declared here and never
-// left to the database: occurred_on DESC, then the effective time DESC, then
-// captured_at DESC, then id DESC, so a page boundary is exact.
+// Newest first, keyset-paged (#140 R7). The order is occurred_on DESC, then the
+// effective time DESC, then captured_at DESC, then id DESC, so a page boundary
+// is exact, and it is Go's to apply (expense/list.go, ADR 0006): the effective
+// time depends on the Household's mutable day_starts_at and the User's zone and
+// is computed there, with the period package, as every other Period Day figure
+// is. It is never stored, shown or indexed.
 //
-// The effective time (time_key) is computed on read and never stored or shown:
-//  1. occurred_time, when the Expense has one;
-//  2. else, when it was captured on that same Period Day, the time of day it
-//     was captured at, in the caller's time zone;
-//  3. else the start of the day.
+// What SQL does is page by WHOLE occurred_on days and nothing finer. It names
+// the newest day_limit days, at or before on_or_before, that hold a live row,
+// and answers every live row of them: a day is never cut to a row limit, so
+// Go always sorts a complete day. The caller asks for the page size plus two
+// days, which is enough whatever the cursor's day has left: each day named
+// holds at least one row, the cursor's day may have none after the cursor, and
+// a page needs one row more than it shows. The index
+// (household_id, occurred_on DESC, captured_at DESC, id DESC) WHERE
+// deleted_at IS NULL serves both the day lookup and the row read.
 //
-// Every time is an offset into its Period Day, (t - day_starts_at) mod 24h, so
-// with a 04:00 start 01:30 sorts after 23:00: time minus interval wraps. The
-// Period Day of a capture is its wall clock less day_starts_at, the date part,
-// which is period.Today's rule (wall clock, never elapsed time, so a DST jump
-// cannot move where the day ends).
-//
-// The cursor is the last row's (occurred_on, time_key, captured_at, id). The
-// occurred_on bound lets the index (household_id, occurred_on DESC, captured_at
-// DESC, id DESC) serve the page: Postgres sorts within a day (incremental sort),
-// since the key depends on mutable settings and is not indexed. page_size is
-// the page plus one, so the caller can tell a last page from a full one.
-func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]ListExpensesRow, error) {
-	rows, err := q.db.Query(ctx, listExpenses,
-		arg.TimeZone,
-		arg.HouseholdID,
-		arg.AfterOccurredOn,
-		arg.AfterTimeKey,
-		arg.AfterCapturedAt,
-		arg.AfterID,
-		arg.PageSize,
-	)
+// The cursor's date is on_or_before (the caller passes a date past every
+// Expense for a first page); the rows of that day already shown come back too,
+// and Go drops them by the cursor's tuple.
+func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error) {
+	rows, err := q.db.Query(ctx, listExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListExpensesRow{}
+	items := []Expense{}
 	for rows.Next() {
-		var i ListExpensesRow
+		var i Expense
 		if err := rows.Scan(
-			&i.Expense.ID,
-			&i.Expense.HouseholdID,
-			&i.Expense.OccurredOn,
-			&i.Expense.OccurredTime,
-			&i.Expense.CapturedAt,
-			&i.Expense.Amount,
-			&i.Expense.Currency,
-			&i.Expense.PocketID,
-			&i.Expense.CategoryID,
-			&i.Expense.Description,
-			&i.Expense.Ownership,
-			&i.Expense.OwnerUserID,
-			&i.Expense.CreatedAt,
-			&i.Expense.UpdatedAt,
-			&i.Expense.DeletedAt,
-			&i.TimeKey,
+			&i.ID,
+			&i.HouseholdID,
+			&i.OccurredOn,
+			&i.OccurredTime,
+			&i.CapturedAt,
+			&i.Amount,
+			&i.Currency,
+			&i.PocketID,
+			&i.CategoryID,
+			&i.Description,
+			&i.Ownership,
+			&i.OwnerUserID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -503,92 +492,66 @@ func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]L
 }
 
 const listUncategorisedExpenses = `-- name: ListUncategorisedExpenses :many
-SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at, k.time_key::time AS time_key
-FROM expenses e
-JOIN households h ON h.id = e.household_id
-CROSS JOIN LATERAL (
-    SELECT CASE
-        WHEN e.occurred_time IS NOT NULL
-            THEN e.occurred_time - (h.day_starts_at - time '00:00')
-        WHEN ((e.captured_at AT TIME ZONE $1::text) - (h.day_starts_at - time '00:00'))::date = e.occurred_on
-            THEN (e.captured_at AT TIME ZONE $1::text)::time - (h.day_starts_at - time '00:00')
-        ELSE time '00:00'
-    END AS time_key
-) k
-WHERE e.household_id = $2
+SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at FROM expenses e
+WHERE e.household_id = $1
   AND e.deleted_at IS NULL
   AND e.category_id IS NULL
-  AND e.occurred_on <= coalesce($3::date, 'infinity'::date)
-  AND (
-        $3::date IS NULL
-        OR e.occurred_on < $3::date
-        OR (k.time_key, e.captured_at, e.id)
-           < ($4::time, $5::timestamptz, $6::uuid)
+  AND e.occurred_on IN (
+      SELECT d.occurred_on FROM expenses d
+      WHERE d.household_id = $1
+        AND d.deleted_at IS NULL
+        AND d.category_id IS NULL
+        AND d.occurred_on <= $2
+      GROUP BY d.occurred_on
+      ORDER BY d.occurred_on DESC
+      LIMIT $3::int
   )
-ORDER BY e.occurred_on DESC, k.time_key DESC, e.captured_at DESC, e.id DESC
-LIMIT $7
+ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListUncategorisedExpensesParams struct {
-	TimeZone        string
-	HouseholdID     pgtype.UUID
-	AfterOccurredOn pgtype.Date
-	AfterTimeKey    pgtype.Time
-	AfterCapturedAt pgtype.Timestamptz
-	AfterID         pgtype.UUID
-	PageSize        int32
-}
-
-type ListUncategorisedExpensesRow struct {
-	Expense Expense
-	TimeKey pgtype.Time
+	HouseholdID pgtype.UUID
+	OnOrBefore  pgtype.Date
+	DayLimit    int32
 }
 
 // ---- the uncategorised list and its count -----------------------------------
 //
 // GET /expenses?uncategorised=true (#140 R8): ListExpenses with one more
-// predicate, `category_id IS NULL`, and everything else the same (the order, the
-// effective time and the keyset), so a cursor from either list resumes in the
-// other. A statement of its own and not a boolean argument on ListExpenses, on
-// purpose: the predicate has to be a literal in the text for the planner to
-// choose the partial index (household_id, occurred_on DESC, id DESC) WHERE
-// deleted_at IS NULL AND category_id IS NULL (expenses_household_uncategorised_idx),
-// which a prepared statement's generic plan, with the flag as a parameter, cannot
-// promise. Keep the two bodies in step.
-func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]ListUncategorisedExpensesRow, error) {
-	rows, err := q.db.Query(ctx, listUncategorisedExpenses,
-		arg.TimeZone,
-		arg.HouseholdID,
-		arg.AfterOccurredOn,
-		arg.AfterTimeKey,
-		arg.AfterCapturedAt,
-		arg.AfterID,
-		arg.PageSize,
-	)
+// predicate, `category_id IS NULL`, in the day lookup and in the row read, and
+// everything else the same (the whole days, the order Go applies, the keyset), so
+// a cursor from either list resumes in the other. A statement of its own and not
+// a boolean argument on ListExpenses, on purpose: the predicate has to be a
+// literal in the text for the planner to choose the partial index
+// (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
+// category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
+// statement's generic plan, with the flag as a parameter, cannot promise. Keep
+// the two bodies in step.
+func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error) {
+	rows, err := q.db.Query(ctx, listUncategorisedExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListUncategorisedExpensesRow{}
+	items := []Expense{}
 	for rows.Next() {
-		var i ListUncategorisedExpensesRow
+		var i Expense
 		if err := rows.Scan(
-			&i.Expense.ID,
-			&i.Expense.HouseholdID,
-			&i.Expense.OccurredOn,
-			&i.Expense.OccurredTime,
-			&i.Expense.CapturedAt,
-			&i.Expense.Amount,
-			&i.Expense.Currency,
-			&i.Expense.PocketID,
-			&i.Expense.CategoryID,
-			&i.Expense.Description,
-			&i.Expense.Ownership,
-			&i.Expense.OwnerUserID,
-			&i.Expense.CreatedAt,
-			&i.Expense.UpdatedAt,
-			&i.Expense.DeletedAt,
-			&i.TimeKey,
+			&i.ID,
+			&i.HouseholdID,
+			&i.OccurredOn,
+			&i.OccurredTime,
+			&i.CapturedAt,
+			&i.Amount,
+			&i.Currency,
+			&i.PocketID,
+			&i.CategoryID,
+			&i.Description,
+			&i.Ownership,
+			&i.OwnerUserID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -714,12 +677,13 @@ func (q *Queries) PocketHasExpenses(ctx context.Context, arg PocketHasExpensesPa
 const restoreExpense = `-- name: RestoreExpense :one
 UPDATE expenses SET
     deleted_at = NULL,
-    updated_at = now()
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NOT NULL
+    updated_at = $1
+WHERE id = $2 AND household_id = $3 AND deleted_at IS NOT NULL
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
 type RestoreExpenseParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -727,10 +691,10 @@ type RestoreExpenseParams struct {
 // The Undo of SoftDeleteExpense: clears deleted_at and returns the row, every
 // other column as it was. Called only for a row GetExpenseForUpdate found
 // deleted, with its references locked, so no row here would be a statement that
-// disagrees with its own lock. updated_at is the database's clock and moves
+// disagrees with its own lock. updated_at is the caller's clock and moves
 // because this statement did the work.
 func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, restoreExpense, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRow(ctx, restoreExpense, arg.Now, arg.ID, arg.HouseholdID)
 	var i Expense
 	err := row.Scan(
 		&i.ID,
@@ -755,12 +719,13 @@ func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) 
 const softDeleteExpense = `-- name: SoftDeleteExpense :execrows
 
 UPDATE expenses SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
-WHERE id = $1 AND household_id = $2
+    deleted_at = coalesce(deleted_at, $1::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
+WHERE id = $2 AND household_id = $3
 `
 
 type SoftDeleteExpenseParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -780,7 +745,7 @@ type SoftDeleteExpenseParams struct {
 // the row FOR NO KEY UPDATE; this UPDATE waits for it and then runs on the
 // row's new version, which is the delete the caller asked for.
 func (q *Queries) SoftDeleteExpense(ctx context.Context, arg SoftDeleteExpenseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeleteExpense, arg.ID, arg.HouseholdID)
+	result, err := q.db.Exec(ctx, softDeleteExpense, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
@@ -816,8 +781,8 @@ UPDATE expenses SET
                                   CASE WHEN $11::boolean
                                        THEN $12::uuid ELSE owner_user_id END
                               )
-                         THEN now() ELSE updated_at END
-WHERE id = $13 AND household_id = $14 AND deleted_at IS NULL
+                         THEN $13::timestamptz ELSE updated_at END
+WHERE id = $14 AND household_id = $15 AND deleted_at IS NULL
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
@@ -834,6 +799,7 @@ type UpdateExpenseParams struct {
 	Ownership       *string
 	SetOwnerUserID  bool
 	OwnerUserID     pgtype.UUID
+	Now             pgtype.Timestamptz
 	ID              pgtype.UUID
 	HouseholdID     pgtype.UUID
 }
@@ -862,6 +828,7 @@ func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (E
 		arg.Ownership,
 		arg.SetOwnerUserID,
 		arg.OwnerUserID,
+		arg.Now,
 		arg.ID,
 		arg.HouseholdID,
 	)

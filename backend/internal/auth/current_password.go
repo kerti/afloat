@@ -109,7 +109,7 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 	keys := currentPasswordKeys(userID)
 	budget, hasBudget := handlerBudget(ctx)
 
-	wait, err := h.backoffRemaining(ctx, keys)
+	wait, err := h.backoffRemaining(ctx, keys, h.now())
 	if err != nil {
 		logQueryError(op+": read backoff", err)
 		return nil, refusal{kind: refusedInternal}
@@ -140,7 +140,9 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 	ctx, cancel := afterPermit(ctx, budget, hasBudget)
 	proof := &passwordProof{h: h, ctx: ctx, hash: stored, keys: keys, releasePermit: releasePermit, cancel: cancel}
 
-	wait, err = h.backoffRemaining(ctx, keys)
+	// The clock is read again under the permit, as login's is (login.go): the
+	// wait for it has passed.
+	wait, err = h.backoffRemaining(ctx, keys, h.now())
 	if err != nil {
 		// Detached, so never a client leaving.
 		slog.Error(op+": read backoff", "err", err)
@@ -152,11 +154,13 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 		return nil, refusal{kind: refusedThrottled, retryAfter: retryAfterSeconds(wait)}
 	}
 	if !verifyHoldingPermit(password, stored) {
-		h.recordFailure(ctx, keys)
+		// Read after the hash, so the window starts when the failure is known.
+		now := h.now()
+		h.recordFailure(ctx, keys, now)
 		// Permit back first, then the sweep on the still-live ctx, then the
 		// cancel: the sweep never runs inside the permit window.
 		proof.release()
-		h.sweepLoginAttempts(ctx)
+		h.sweepLoginAttempts(ctx, now)
 		proof.close()
 		return nil, refusal{kind: refusedWrong}
 	}

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // Hooks for the auth_test integration tests. A _test.go file, so they are
@@ -92,6 +93,12 @@ func GiveBackArgonPermitsForTest(n int) {
 // that holds it to contract/testdata/login_backoff.json.
 func LoginRetentionMultipleForTest() int {
 	return loginRetentionMultiple
+}
+
+// RecordLoginFailureForTest records one failure on key at now, through the
+// transaction the login path uses, and reports what it returned.
+func (h *Handlers) RecordLoginFailureForTest(ctx context.Context, key string, now time.Time) error {
+	return h.recordLoginFailure(ctx, key, now)
 }
 
 // LoginSweepBatchForTest reports how many rows one sweep may delete.

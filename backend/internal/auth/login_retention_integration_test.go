@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -31,13 +33,15 @@ var keyKinds = []string{
 	"current-password:00000000-0000-0000-0000-000000000001",
 }
 
-// seedAttempt writes a row whose backoff ended endedAgo ago.
+// seedAttempt writes a row whose backoff ended endedAgo ago, by the
+// application's clock: the one the failure write and the sweep measure by.
 func (h harness) seedAttempt(t *testing.T, key string, failures int, endedAgo time.Duration) {
 	t.Helper()
+	ended := h.now().Add(-endedAgo)
 	if _, err := h.tdb.Pool.Exec(context.Background(), `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		VALUES ($1, $2, now() - make_interval(secs => $3), now() - make_interval(secs => $3))`,
-		key, failures, endedAgo.Seconds()); err != nil {
+		VALUES ($1, $2, $3, $3)`,
+		key, failures, ended); err != nil {
 		t.Fatalf("seed %s: %v", key, err)
 	}
 }
@@ -54,8 +58,8 @@ func (h harness) hasAttempt(t *testing.T, key string) bool {
 
 func (h harness) sweepParams() db.SweepLoginAttemptsParams {
 	return db.SweepLoginAttemptsParams{
-		Retention: interval(retentionOf()),
-		Batch:     int32(auth.LoginSweepBatchForTest()),
+		Cutoff: pgtype.Timestamptz{Time: h.now().Add(-retentionOf()), Valid: true},
+		Batch:  int32(auth.LoginSweepBatchForTest()),
 	}
 }
 
@@ -69,7 +73,7 @@ func TestAFailedLoginSweepsStaleRowsOfEveryKeyKind(t *testing.T) {
 	}
 	// Still inside its window: not ended at all.
 	if _, err := h.tdb.Pool.Exec(context.Background(), `
-		INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES ('ip:armed', 3, now() + interval '1 minute')`); err != nil {
+		INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES ('ip:armed', 3, $1)`, h.now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,12 +133,10 @@ func TestAStaleNullBackoffRowRestartsWhenItsOwnKeyIsWritten(t *testing.T) {
 	ctx := context.Background()
 	if _, err := h.tdb.Pool.Exec(ctx, `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		VALUES ('ip:null-own', 9, NULL, now() - make_interval(secs => $1))`, (retentionOf() + time.Minute).Seconds()); err != nil {
+		VALUES ('ip:null-own', 9, NULL, $1)`, h.now().Add(-(retentionOf() + time.Minute))); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.tdb.Queries.RecordLoginFailure(ctx, db.RecordLoginFailureParams{
-		Key: "ip:null-own", FirstBackoff: interval(testFirstBackoff), Retention: interval(retentionOf()), MaxBackoff: interval(testMaxBackoff),
-	}); err != nil {
+	if err := h.auth.RecordLoginFailureForTest(ctx, "ip:null-own", h.now()); err != nil {
 		t.Fatal(err)
 	}
 	if failures, _ := h.rowOf(t, "ip:null-own"); failures != 1 {
@@ -151,8 +153,8 @@ func TestSweepIsBounded(t *testing.T) {
 	total := 2*batch + 7
 	if _, err := h.tdb.Pool.Exec(ctx, `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		SELECT 'ip:backlog-' || n, 3, now() - make_interval(secs => $1), now()
-		FROM generate_series(1, $2) AS n`, (retentionOf() + time.Minute).Seconds(), total); err != nil {
+		SELECT 'ip:backlog-' || n, 3, $1::timestamptz, $2::timestamptz
+		FROM generate_series(1, $3) AS n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), total); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,8 +187,8 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 	const stale = 400
 	if _, err := h.tdb.Pool.Exec(ctx, `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		SELECT 'ip:stale-' || n, 3, now() - make_interval(secs => $1), now()
-		FROM generate_series(1, $2) AS n`, (retentionOf() + time.Minute).Seconds(), stale); err != nil {
+		SELECT 'ip:stale-' || n, 3, $1::timestamptz, $2::timestamptz
+		FROM generate_series(1, $3) AS n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), stale); err != nil {
 		t.Fatal(err)
 	}
 
@@ -207,9 +209,7 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 				if i%2 == 1 {
 					key = fmt.Sprintf("ip:live-%d", w)
 				}
-				if err := h.tdb.Queries.RecordLoginFailure(ctx, db.RecordLoginFailureParams{
-					Key: key, FirstBackoff: interval(testFirstBackoff), Retention: interval(retentionOf()), MaxBackoff: interval(testMaxBackoff),
-				}); err != nil {
+				if err := h.auth.RecordLoginFailureForTest(ctx, key, h.now()); err != nil {
 					mu.Lock()
 					errs = append(errs, fmt.Errorf("record %s: %w", key, err))
 					mu.Unlock()
@@ -245,8 +245,8 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 	}
 	var staleLeft int
 	if err := h.tdb.Pool.QueryRow(ctx, `
-		SELECT count(*) FROM login_attempts WHERE backoff_until < now() - make_interval(secs => $1)`,
-		retentionOf().Seconds()).Scan(&staleLeft); err != nil {
+		SELECT count(*) FROM login_attempts WHERE backoff_until < $1`,
+		h.now().Add(-retentionOf())).Scan(&staleLeft); err != nil {
 		t.Fatal(err)
 	}
 	if staleLeft != 0 {
@@ -261,5 +261,59 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 	}
 	if tooHigh != 0 {
 		t.Errorf("%d restarted keys were incremented from their stale count instead of restarting at 1", tooHigh)
+	}
+}
+
+// A sweep that waits on a stale row a concurrent failure is arming keeps the
+// row: the DELETE re-checks staleness against the version it waited for. With
+// the predicate only in the subselect, the subselect's snapshot still saw the
+// row stale and the armed failure was deleted (#249 review).
+func TestASweepKeepsARowAConcurrentFailureArmedWhileItWaited(t *testing.T) {
+	h := newHarness(t, time.Now)
+	ctx := context.Background()
+	const key = "ip:armed-mid-sweep"
+	h.seedAttempt(t, key, 4, retentionOf()+time.Minute)
+
+	tx, err := h.tdb.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE login_attempts SET failure_count = 1, backoff_until = $2, updated_at = $3 WHERE key = $1`,
+		key, h.now().Add(time.Minute), h.now()); err != nil {
+		t.Fatal(err)
+	}
+
+	swept := make(chan error, 1)
+	go func() {
+		_, err := h.tdb.Queries.SweepLoginAttempts(ctx, h.sweepParams())
+		swept <- err
+	}()
+
+	// Commit only once the sweep is blocked on the row lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if err := h.tdb.Pool.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			               WHERE wait_event_type = 'Lock' AND query LIKE '%DELETE FROM login_attempts%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep never waited on the row lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	if !h.hasAttempt(t, key) {
+		t.Fatal("the sweep deleted a row armed while it waited")
 	}
 }

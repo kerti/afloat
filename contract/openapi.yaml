@@ -2760,26 +2760,26 @@ components:
     MoneyInput:
       type: string
       description: |
-        A non-negative decimal sent as a string: at most 16 integer digits and
+        A non-negative decimal sent as a string: at most 12 integer digits and
         at most 4 decimals, no sign, no exponent, no separator and no
         whitespace. More than four decimals is refused and never rounded. The
         rule is the pattern, so a breach is `VALIDATION {rule: pattern}`; the
         answer carries the amount as a `Money`.
-      pattern: '^[0-9]{1,16}(\.[0-9]{1,4})?$'
+      pattern: '^[0-9]{1,12}(\.[0-9]{1,4})?$'
       example: '9000000'
 
     SignedMoneyInput:
       type: string
       description: |
         A `MoneyInput` with an optional leading minus: a decimal sent as a
-        string, at most 16 integer digits and at most 4 decimals, no exponent, no
+        string, at most 12 integer digits and at most 4 decimals, no exponent, no
         separator and no whitespace. More than four decimals is refused and never
         rounded; a JSON number is `INVALID_JSON_BODY`. A negative amount is a
         refund. **The pattern cannot say "not zero"** (the regexp engine has no
         lookahead), so `"0"`, `"0.0000"` and `"-0"` pass it and the handler
         refuses them: `VALIDATION {rule: nonzero}`. The answer carries the amount
         as a `Money`.
-      pattern: '^-?[0-9]{1,16}(\.[0-9]{1,4})?$'
+      pattern: '^-?[0-9]{1,12}(\.[0-9]{1,4})?$'
       example: '-25000'
 
     Ownership:
@@ -3007,7 +3007,7 @@ components:
         as a body that is not the declared shape instead of as the pattern (a
         test pins that the two stay equal). Everything `MoneyInput` says about
         the spelling applies.
-      pattern: '^[0-9]{1,16}(\.[0-9]{1,4})?$'
+      pattern: '^[0-9]{1,12}(\.[0-9]{1,4})?$'
       example: '3000000'
 
     BudgetPeriod:

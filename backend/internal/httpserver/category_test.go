@@ -204,7 +204,8 @@ func TestCreateCategoryRefusesEveryAllocationSpellingTheContractDoesNotAllow(t *
 			{"a trailing space", `"5 "`, validation},
 			{"a thousands separator", `"1,000"`, validation},
 			{"a decimal comma", `"1,5"`, validation},
-			{"17 integer digits", `"10000000000000000"`, validation},
+			{"13 integer digits", `"1000000000000"`, validation},
+			{"16 integer digits, once the widest", `"9999999999999999.9999"`, validation},
 			{"the empty string", `""`, validation},
 			{"a leading point", `".5"`, validation},
 			{"a trailing point", `"5."`, validation},
@@ -238,13 +239,13 @@ func TestCreateCategoryRefusesEveryAllocationSpellingTheContractDoesNotAllow(t *
 
 func TestCreateCategoryAcceptsEverySpellingTheContractAllows(t *testing.T) {
 	for in, want := range map[string]string{
-		"0":                     "0.0000",
-		"0.0001":                "0.0001",
-		"3000000":               "3000000.0000",
-		"3000000.5":             "3000000.5000",
-		"3000000.5000":          "3000000.5000",
-		"0000000000000001":      "1.0000",
-		"9999999999999999.9999": "9999999999999999.9999",
+		"0":                 "0.0000",
+		"0.0001":            "0.0001",
+		"3000000":           "3000000.0000",
+		"3000000.5":         "3000000.5000",
+		"3000000.5000":      "3000000.5000",
+		"000000000001":      "1.0000",
+		"999999999999.9999": "999999999999.9999",
 	} {
 		t.Run(in, func(t *testing.T) {
 			f := newBudgetFixture(t)

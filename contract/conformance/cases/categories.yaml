@@ -3404,7 +3404,7 @@
         rows:
           - {allocation: "3000000.5000"}
 
-- name: "categories money - an allocation of 0000000000000001 is accepted and stored as 1.0000"
+- name: "categories money - an allocation of 000000000001 is accepted and stored as 1.0000"
   issue: "130"
   given:
     - request:
@@ -3419,7 +3419,7 @@
     path: /categories
     headers:
       Content-Type: application/json
-    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"0000000000000001"}'
+    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"000000000001"}'
   expect:
     status: 201
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -3429,7 +3429,7 @@
         rows:
           - {allocation: "1.0000"}
 
-- name: "categories money - an allocation of 9999999999999999.9999 is accepted and stored as 9999999999999999.9999"
+- name: "categories money - an allocation of 999999999999.9999 is accepted and stored as 999999999999.9999"
   issue: "130"
   given:
     - request:
@@ -3444,7 +3444,7 @@
     path: /categories
     headers:
       Content-Type: application/json
-    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"9999999999999999.9999"}'
+    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"999999999999.9999"}'
   expect:
     status: 201
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -3452,7 +3452,7 @@
     rows:
       - sql: SELECT allocation::text AS allocation FROM allocations
         rows:
-          - {allocation: "9999999999999999.9999"}
+          - {allocation: "999999999999.9999"}
 
 - name: "categories - listing with no cookie is unauthorized"
   issue: "130"

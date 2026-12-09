@@ -168,7 +168,6 @@ Postgres describe it.*
 > **Pending (ADR 0006): what in this section changes with the engine, and when.** Everything below is
 > what ships today.
 >
-> - **Slice 2, on PostgreSQL:** the money *input* range is 12 integer digits, not 16 (*Money*, below; R1).
 > - **Slice 3, on PostgreSQL:** no query reads the database's clock, the application's is passed in
 >   (R2, §5.1); the Expense list's time key is computed in Go; the login backoff's arithmetic moves to Go.
 > - **Slice 4, the swap:** ids are `TEXT`, lowercase canonical (R3); money is an `INTEGER` scaled by
@@ -294,19 +293,21 @@ Postgres describe it.*
   between the two can leave it one off from the rows beside it, which the next read corrects. **Every query on a table that
   grows ships its plan in the PR that adds it** (`EXPLAIN ANALYZE` over a seeded throwaway database,
   in the PR body), not a plan-asserting test.
-- **Money:** *(Pending, ADR 0006 R1: from slice 4 an `INTEGER` scaled by 10^4, at most 12 integer
-  digits and 4 decimals, so `999,999,999,999.9999` is the largest; from slice 2 the input range below is
-  12 digits and not 16; the wire is otherwise unchanged. An output figure keeps 16 (P1).)*
+- **Money:** *(Pending, ADR 0006 R1: from slice 4 an `INTEGER` scaled by 10^4; the 12-digit range
+  below does not change with it, and the wire is otherwise unchanged.)*
   `DECIMAL(20,4)`, serialised as **strings** on the wire, at exactly the storage scale —
   4 decimal places, always, never trimmed and never exponent notation. `"25000000"` and `"2.5e7"` are
   both wrong for a `25000000.0000` row; `"25000000.0000"` is the only correct rendering. In Go, use
   `decimal.Decimal.StringFixed(4)`, not `.String()`, which strips trailing zeros. Worth an early
   conformance test.
-  **On the way in** an amount is a `MoneyInput` (#130, R11): an unsigned decimal **string**, at most 16
-  integer digits and 4 decimals, with no sign, exponent, separator or whitespace, enforced by the
-  contract's `pattern` (`VALIDATION {rule: pattern}`). More than 4 decimals is refused, **never
-  rounded**. A JSON number is `INVALID_JSON_BODY` (no scalar coercion). Out is a `Money`: the same
-  number at exactly four decimals, and negative only where it is a difference or a refund. **An
+  **On the way in** an amount is a `MoneyInput` (#130, R11): an unsigned decimal **string**, at most 12
+  integer digits and 4 decimals (the largest is `999,999,999,999.9999`), with no sign, exponent,
+  separator or whitespace, enforced by the contract's `pattern` (`VALIDATION {rule: pattern}`) and, under
+  it, by a `CHECK` on the absolute value of each of the four money columns (`<table>_<column>_within_range`).
+  More than 4 decimals is refused, **never rounded**. A JSON number is `INVALID_JSON_BODY` (no scalar coercion). Out is a `Money`: the same
+  number at exactly four decimals, and negative only where it is a difference or a refund. **The cap is
+  on what is stored and accepted** (ADR 0006 P1): a derived figure is a sum of capped amounts and can be
+  wider, so `Money` keeps 16 integer digits. **An
   Expense's amount is a `SignedMoneyInput`** (#140, R4): the same with an optional leading `-`, a
   negative one being a refund. The pattern cannot say "not zero" (no lookahead), so the handler
   refuses `"0"`, `"0.0000"` and `"-0"` as `VALIDATION {amount, nonzero}` (§5.2), `CHECK (amount <> 0)`

@@ -196,7 +196,7 @@ func TestPatchHouseholdRefusals(t *testing.T) {
 		{"name as a number", `{"household_display_name":5}`, "INVALID_JSON_BODY", nil},
 		{"unknown property", `{"nickname":"x"}`, "INVALID_JSON_BODY", nil},
 		// expected_monthly_income is a MoneyInput: its pattern is the whole rule
-		// (no sign, exponent, separator or whitespace; 16 integer digits, 4
+		// (no sign, exponent, separator or whitespace; 12 integer digits, 4
 		// decimals; more decimals is refused, never rounded).
 		{"income negative", `{"expected_monthly_income":"-1"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income negative zero", `{"expected_monthly_income":"-0"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
@@ -204,6 +204,7 @@ func TestPatchHouseholdRefusals(t *testing.T) {
 		{"income in scientific notation", `{"expected_monthly_income":"1e3"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income in upper-case scientific notation", `{"expected_monthly_income":"1.5E3"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income with five decimals", `{"expected_monthly_income":"1.00001"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
+		{"income with 13 integer digits", `{"expected_monthly_income":"1234567890123"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income with 17 integer digits", `{"expected_monthly_income":"12345678901234567"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income with a thousands separator", `{"expected_monthly_income":"1,000"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
 		{"income with a decimal comma", `{"expected_monthly_income":"1,5"}`, "VALIDATION", map[string]any{"field": "expected_monthly_income", "rule": "pattern"}},
@@ -478,7 +479,7 @@ func TestPatchHouseholdExpectedMonthlyIncome(t *testing.T) {
 		{"change", `{"expected_monthly_income":"30000000.25"}`, "30000000.2500"},
 		{"zero", `{"expected_monthly_income":"0"}`, "0.0000"},
 		{"four decimals", `{"expected_monthly_income":"0.0001"}`, "0.0001"},
-		{"widest", `{"expected_monthly_income":"9999999999999999.9999"}`, "9999999999999999.9999"},
+		{"widest", `{"expected_monthly_income":"999999999999.9999"}`, "999999999999.9999"},
 		{"clear", `{"expected_monthly_income":null}`, ""},
 		{"another field leaves the clear alone", `{"period_start_day":9}`, ""},
 		{"clear again", `{"expected_monthly_income":null}`, ""},

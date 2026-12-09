@@ -331,7 +331,8 @@ func TestPatchBudgetRefusesEveryAllocationShapeTheContractDoesNotAllow(t *testin
 		{"five decimals: refused, never rounded", item(`"1.00001"`), pattern("allocations.0.allocation")},
 		{"a thousands separator", item(`"1,000"`), pattern("allocations.0.allocation")},
 		{"a leading space", item(`" 5"`), pattern("allocations.0.allocation")},
-		{"17 integer digits", item(`"10000000000000000"`), pattern("allocations.0.allocation")},
+		{"13 integer digits", item(`"1000000000000"`), pattern("allocations.0.allocation")},
+		{"16 integer digits, once the widest", item(`"9999999999999999.9999"`), pattern("allocations.0.allocation")},
 		{"the empty string", item(`""`), pattern("allocations.0.allocation")},
 		{"a JSON number", item(`3000000`), invalid},
 		{"a boolean", item(`true`), invalid},
@@ -372,13 +373,13 @@ func TestPatchBudgetRefusesEveryAllocationShapeTheContractDoesNotAllow(t *testin
 
 func TestPatchBudgetAcceptsEveryAllocationSpellingTheContractAllows(t *testing.T) {
 	for allocation, want := range map[string]string{
-		`"0"`:                     "0.0000",
-		`"5"`:                     "5.0000",
-		`"5.5"`:                   "5.5000",
-		`"0.0001"`:                "0.0001",
-		`"1234567890123456"`:      "1234567890123456.0000",
-		`"0000000000000005"`:      "5.0000",
-		`"9999999999999999.9999"`: "9999999999999999.9999",
+		`"0"`:                 "0.0000",
+		`"5"`:                 "5.0000",
+		`"5.5"`:               "5.5000",
+		`"0.0001"`:            "0.0001",
+		`"123456789012"`:      "123456789012.0000",
+		`"000000000005"`:      "5.0000",
+		`"999999999999.9999"`: "999999999999.9999",
 	} {
 		f := newBudgetFixture(t)
 		f.createRent(t)

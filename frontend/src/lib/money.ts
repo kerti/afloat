@@ -167,7 +167,7 @@ export function canonicalMoney(value: string): string {
   return m[1] + stripLeadingZeros(m[2]!) + (frac ? "." + frac : "");
 }
 
-const MAX_INT_DIGITS = 16;
+const MAX_INT_DIGITS = 12;
 const MAX_DECIMALS = 4;
 
 function maxDecimals(currency: string): number {

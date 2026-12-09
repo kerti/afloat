@@ -153,8 +153,9 @@ func TestPatchBudgetRefusesEverySpellingTheContractDoesNotAllow(t *testing.T) {
 		{"a thousands separator", `{"monthly_budget":"1,000"}`, validation},
 		{"a decimal comma", `{"monthly_budget":"1,5"}`, validation},
 		{"an underscore", `{"monthly_budget":"1_000"}`, validation},
-		{"17 integer digits", `{"monthly_budget":"10000000000000000"}`, validation},
-		{"17 integer digits of zeros and a one", `{"monthly_budget":"00000000000000001"}`, validation},
+		{"13 integer digits", `{"monthly_budget":"1000000000000"}`, validation},
+		{"13 integer digits of zeros and a one", `{"monthly_budget":"0000000000001"}`, validation},
+		{"16 integer digits, once the widest", `{"monthly_budget":"9999999999999999.9999"}`, validation},
 		{"the empty string", `{"monthly_budget":""}`, validation},
 		{"a bare point", `{"monthly_budget":"."}`, validation},
 		{"a leading point", `{"monthly_budget":".5"}`, validation},
@@ -204,14 +205,14 @@ func TestPatchBudgetRefusesEverySpellingTheContractDoesNotAllow(t *testing.T) {
 
 func TestPatchBudgetAcceptsEverySpellingTheContractAllows(t *testing.T) {
 	for in, want := range map[string]string{
-		"0":                     "0.0000",
-		"0.0001":                "0.0001",
-		"9000000":               "9000000.0000",
-		"9000000.5":             "9000000.5000",
-		"9000000.5000":          "9000000.5000",
-		"0000000000000001":      "1.0000",
-		"9999999999999999":      "9999999999999999.0000",
-		"9999999999999999.9999": "9999999999999999.9999",
+		"0":                 "0.0000",
+		"0.0001":            "0.0001",
+		"9000000":           "9000000.0000",
+		"9000000.5":         "9000000.5000",
+		"9000000.5000":      "9000000.5000",
+		"000000000001":      "1.0000",
+		"999999999999":      "999999999999.0000",
+		"999999999999.9999": "999999999999.9999",
 	} {
 		t.Run(in, func(t *testing.T) {
 			f := newBudgetFixture(t)

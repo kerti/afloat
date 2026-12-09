@@ -191,7 +191,7 @@
       - sql: "SELECT id::text AS id, household_id::text AS household_id, amount::text AS amount, currency, pocket_id::text AS pocket_id, category_id::text AS category_id, description, ownership, owner_user_id::text AS owner_user_id, occurred_on::text AS occurred_on, to_char(occurred_time, 'HH24:MI') AS occurred_time, (captured_at IS NOT NULL) AS captured, (deleted_at IS NOT NULL) AS deleted FROM expenses ORDER BY id"
         rows: [{"id": "0192f0a0-0000-7000-8004-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "amount": "1.5000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "category_id": null, "description": null, "ownership": "joint", "owner_user_id": null, "occurred_on": "2026-11-20", "occurred_time": null, "captured": true, "deleted": false}]
 
-- name: "expenses - the amount 9999999999999999.9999 is stored and answered as 9999999999999999.9999"
+- name: "expenses - the amount 999999999999.9999 is stored and answered as 999999999999.9999"
   issue: "140"
   given:
     - sql: |
@@ -209,16 +209,16 @@
           ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily', true,  NULL,  '2026-01-04T00:00:00Z');
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"9999999999999999.9999\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\", \"occurred_on\": \"2026-11-20\"}"}
+  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"999999999999.9999\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\", \"occurred_on\": \"2026-11-20\"}"}
   expect:
     status: 201
-    body_json: {"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-20", "captured_at": "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>", "amount": "9999999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint"}
+    body_json: {"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-20", "captured_at": "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>", "amount": "999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint"}
     cookies: {}
     rows:
       - sql: "SELECT id::text AS id, household_id::text AS household_id, amount::text AS amount, currency, pocket_id::text AS pocket_id, category_id::text AS category_id, description, ownership, owner_user_id::text AS owner_user_id, occurred_on::text AS occurred_on, to_char(occurred_time, 'HH24:MI') AS occurred_time, (captured_at IS NOT NULL) AS captured, (deleted_at IS NOT NULL) AS deleted FROM expenses ORDER BY id"
-        rows: [{"id": "0192f0a0-0000-7000-8004-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "amount": "9999999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "category_id": null, "description": null, "ownership": "joint", "owner_user_id": null, "occurred_on": "2026-11-20", "occurred_time": null, "captured": true, "deleted": false}]
+        rows: [{"id": "0192f0a0-0000-7000-8004-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "amount": "999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "category_id": null, "description": null, "ownership": "joint", "owner_user_id": null, "occurred_on": "2026-11-20", "occurred_time": null, "captured": true, "deleted": false}]
 
-- name: "expenses - the amount -9999999999999999.9999 is stored and answered as -9999999999999999.9999"
+- name: "expenses - the amount -999999999999.9999 is stored and answered as -999999999999.9999"
   issue: "140"
   given:
     - sql: |
@@ -236,14 +236,14 @@
           ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily', true,  NULL,  '2026-01-04T00:00:00Z');
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"-9999999999999999.9999\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\", \"occurred_on\": \"2026-11-20\"}"}
+  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"-999999999999.9999\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\", \"occurred_on\": \"2026-11-20\"}"}
   expect:
     status: 201
-    body_json: {"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-20", "captured_at": "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>", "amount": "-9999999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint"}
+    body_json: {"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-20", "captured_at": "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z>", "amount": "-999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint"}
     cookies: {}
     rows:
       - sql: "SELECT id::text AS id, household_id::text AS household_id, amount::text AS amount, currency, pocket_id::text AS pocket_id, category_id::text AS category_id, description, ownership, owner_user_id::text AS owner_user_id, occurred_on::text AS occurred_on, to_char(occurred_time, 'HH24:MI') AS occurred_time, (captured_at IS NOT NULL) AS captured, (deleted_at IS NOT NULL) AS deleted FROM expenses ORDER BY id"
-        rows: [{"id": "0192f0a0-0000-7000-8004-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "amount": "-9999999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "category_id": null, "description": null, "ownership": "joint", "owner_user_id": null, "occurred_on": "2026-11-20", "occurred_time": null, "captured": true, "deleted": false}]
+        rows: [{"id": "0192f0a0-0000-7000-8004-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "amount": "-999999999999.9999", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "category_id": null, "description": null, "ownership": "joint", "owner_user_id": null, "occurred_on": "2026-11-20", "occurred_time": null, "captured": true, "deleted": false}]
 
 - name: "expenses - the amount 007 is stored and answered as 7.0000"
   issue: "140"
@@ -928,7 +928,7 @@
       - sql: "SELECT count(*)::int AS n FROM expenses"
         rows: [{"n": 0}]
 
-- name: "expenses - the amount \"12345678901234567\" breaks the money pattern"
+- name: "expenses - the amount \"1234567890123\" breaks the money pattern"
   issue: "140"
   given:
     - sql: |
@@ -946,7 +946,33 @@
           ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily', true,  NULL,  '2026-01-04T00:00:00Z');
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"12345678901234567\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\"}"}
+  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"1234567890123\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\"}"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "amount", "rule": "pattern"}}
+    cookies: {}
+    rows:
+      - sql: "SELECT count(*)::int AS n FROM expenses"
+        rows: [{"n": 0}]
+- name: "expenses - the amount \"-1234567890123\" breaks the money pattern"
+  issue: "140"
+  given:
+    - sql: |
+        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO users (id, household_id, email, user_display_name) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave');
+        INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true,  NULL,  '2026-01-01T00:00:00Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   false, NULL,  '2026-01-02T00:00:00Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay',  true,  now(), '2026-01-03T00:00:00Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true,  NULL,  '2026-01-04T00:00:00Z');
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily', true,  NULL,  '2026-01-01T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',    'daily', false, NULL,  '2026-01-02T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Typo',   'daily', true,  now(), '2026-01-03T00:00:00Z'),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily', true,  NULL,  '2026-01-04T00:00:00Z');
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\": \"0192f0a0-0000-7000-8004-000000000001\", \"amount\": \"-1234567890123\", \"pocket_id\": \"0192f0a0-0000-7000-8001-000000000001\"}"}
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "amount", "rule": "pattern"}}

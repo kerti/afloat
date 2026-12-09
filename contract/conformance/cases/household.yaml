@@ -874,7 +874,7 @@
     path: /household
     headers:
       Content-Type: application/json
-    body: '{"expected_monthly_income":"9999999999999999.9999"}'
+    body: '{"expected_monthly_income":"999999999999.9999"}'
   expect:
     status: 200
     body_json:
@@ -883,12 +883,12 @@
       reporting_currency: IDR
       period_start_day: 1
       day_starts_at: "04:00"
-      expected_monthly_income: "9999999999999999.9999"
+      expected_monthly_income: "999999999999.9999"
       allowance_mode: adaptive
     cookies: {}
     rows:
       - sql: SELECT expected_monthly_income::text AS income FROM households
-        rows: [{income: "9999999999999999.9999"}]
+        rows: [{income: "999999999999.9999"}]
 
 # null clears the figure: the column is NULL and the property is gone from the
 # answer, which is not the same as a property left out.
@@ -1128,7 +1128,7 @@
       - sql: SELECT expected_monthly_income::text AS income FROM households
         rows: [{income: null}]
 
-- name: household - an expected monthly income of 17 integer digits is a pattern failure
+- name: household - an expected monthly income of 13 integer digits is a pattern failure
   issue: "130"
   given: *signed-in
   request:
@@ -1136,7 +1136,7 @@
     path: /household
     headers:
       Content-Type: application/json
-    body: '{"expected_monthly_income":"12345678901234567"}'
+    body: '{"expected_monthly_income":"1234567890123"}'
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: expected_monthly_income, rule: pattern}}

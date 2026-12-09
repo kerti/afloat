@@ -1024,7 +1024,7 @@
     path: /budget
     headers:
       Content-Type: application/json
-    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000002","allocation":"0000000000000005"}]}'
+    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000002","allocation":"000000000005"}]}'
   expect:
     status: 200
     cookies: {}

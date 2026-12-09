@@ -1901,7 +1901,7 @@ export interface components {
          */
         Money: string;
         /**
-         * @description A non-negative decimal sent as a string: at most 16 integer digits and
+         * @description A non-negative decimal sent as a string: at most 12 integer digits and
          *     at most 4 decimals, no sign, no exponent, no separator and no
          *     whitespace. More than four decimals is refused and never rounded. The
          *     rule is the pattern, so a breach is `VALIDATION {rule: pattern}`; the
@@ -1911,7 +1911,7 @@ export interface components {
         MoneyInput: string;
         /**
          * @description A `MoneyInput` with an optional leading minus: a decimal sent as a
-         *     string, at most 16 integer digits and at most 4 decimals, no exponent, no
+         *     string, at most 12 integer digits and at most 4 decimals, no exponent, no
          *     separator and no whitespace. More than four decimals is refused and never
          *     rounded; a JSON number is `INVALID_JSON_BODY`. A negative amount is a
          *     refund. **The pattern cannot say "not zero"** (the regexp engine has no

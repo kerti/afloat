@@ -126,6 +126,8 @@ describe("parseMoney (strict paste)", () => {
     expect(parseMoney("1.234,50", "id-ID", "USD")).toBe("1234.5");
     expect(parseMoney(" 1,234.50 ", "en-GB", "USD")).toBe("1234.5");
     expect(parseMoney("007", "en-GB", "USD")).toBe("7");
+    // 12 integer digits is the most a MoneyInput takes (one more is refused below).
+    expect(parseMoney("999,999,999,999", "en-GB", "USD")).toBe("999999999999");
   });
 
   it("refuses anything else", () => {
@@ -139,7 +141,7 @@ describe("parseMoney (strict paste)", () => {
       "1.5.5",
       "12 345",
       "1,000.123",
-      "99999999999999999",
+      "9999999999999",
     ]) {
       expect(parseMoney(bad, "en-GB", "USD"), bad).toBeNull();
     }
@@ -190,7 +192,7 @@ describe("typeInto", () => {
     expect(typeInto("", "12ab", 4, "en-GB", "USD").draft).toBe("12");
     expect(typeInto("1.23", "1.234", 5, "en-GB", "USD").draft).toBe("1.23");
     expect(typeInto("12", "12.", 3, "en-GB", "IDR").draft).toBe("12");
-    expect(typeInto("", "9".repeat(17), 17, "en-GB", "IDR").draft).toBe("9".repeat(16));
+    expect(typeInto("", "9".repeat(13), 13, "en-GB", "IDR").draft).toBe("9".repeat(12));
   });
 
   it("collapses leading zeros and moves the caret with them", () => {

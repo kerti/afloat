@@ -102,6 +102,10 @@ func TestSchemaRefuses(t *testing.T) {
 			checkViolation, "households_reporting_currency_iso4217"},
 		{"negative expected income", `INSERT INTO households (id, household_display_name, expected_monthly_income) VALUES (gen_random_uuid(), 'x', -1)`,
 			checkViolation, "households_expected_monthly_income_non_negative"},
+		// One past the 12 integer digits Afloat stores (ADR 0006 R1): still inside
+		// DECIMAL(20,4), so the net CHECK is what refuses it.
+		{"expected income one past 12 integer digits", `INSERT INTO households (id, household_display_name, expected_monthly_income) VALUES (gen_random_uuid(), 'x', 1000000000000)`,
+			checkViolation, "households_expected_monthly_income_within_range"},
 		{"blank household_display_name", `INSERT INTO households (id, household_display_name) VALUES (gen_random_uuid(), '   ')`,
 			checkViolation, "households_household_display_name_not_blank"},
 		{"unknown allowance_mode", `INSERT INTO households (id, household_display_name, allowance_mode) VALUES (gen_random_uuid(), 'x', 'strict')`,
@@ -176,6 +180,9 @@ func TestSchemaRefuses(t *testing.T) {
 		{"a Monthly Budget past DECIMAL(20,4)", budgetInsert("2026-11") + `;
 			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 100000000000000000)`,
 			"22003", ""},
+		{"a Monthly Budget one past 12 integer digits", budgetInsert("2026-11") + `;
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 1000000000000)`,
+			checkViolation, "monthly_budgets_monthly_budget_within_range"},
 		{"blank category_display_name", `INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES (gen_random_uuid(), '` + hh + `', '   ', 'daily')`,
 			checkViolation, "categories_category_display_name_not_blank"},
 		{"an unknown bucket", categoryInsert(c1, hh, "Rent", "weekly"),
@@ -210,7 +217,13 @@ func TestSchemaRefuses(t *testing.T) {
 			uniqueViolation, "allocations_pkey"},
 		{"an allocation past DECIMAL(20,4)", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "100000000000000000"),
 			"22003", ""},
+		{"an allocation one past 12 integer digits", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1000000000000"),
+			checkViolation, "allocations_allocation_within_range"},
 		// Expenses (#140). Every refusal is named by SQLSTATE and constraint.
+		{"an amount one past 12 integer digits", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "1000000000000", "", ""),
+			checkViolation, "expenses_amount_within_range"},
+		{"a refund one past 12 integer digits", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "-1000000000000", "", ""),
+			checkViolation, "expenses_amount_within_range"},
 		{"a zero amount", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "0", "", ""),
 			checkViolation, "expenses_amount_nonzero"},
 		{"a zero amount written with decimals", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "0.0000", "", ""),
@@ -304,7 +317,7 @@ func TestSchemaAccepts(t *testing.T) {
 		{"a Monthly Budget of zero: a real answer", budgetInsert("2026-11") + `;
 			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 0)`},
 		{"the largest Monthly Budget the type holds", budgetInsert("2026-11") + `;
-			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 9999999999999999.9999)`},
+			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 999999999999.9999)`},
 		{"a Monthly Budget in each of two Periods", budgetInsert("2026-11") + `;` + budgetInsert("2026-12") + `;
 			INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('` + hh + `', '2026-11', 1), ('` + hh + `', '2026-12', 2)`},
 		{"the same Period for two Households", `INSERT INTO households (id, household_display_name) VALUES ('` + hhOther + `', 'Other');
@@ -316,7 +329,7 @@ func TestSchemaAccepts(t *testing.T) {
 		{"two soft-deleted Categories under one name", `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('` + c1 + `', '` + hh + `', 'Rent', 'daily', now()), ('` + c2 + `', '` + hh + `', 'Rent', 'daily', now())`},
 		{"an allocation of zero: how a retired Commitment is freed", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "0")},
 		{"a NULL allocation: none", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "NULL")},
-		{"the largest allocation the type holds", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "9999999999999999.9999")},
+		{"the largest allocation the type holds", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "999999999999.9999")},
 		{"an allocation for a Category with no Monthly Budget in the Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + budgetInsert("2026-11") + `;` + allocationInsert(hh, c1, "1")},
 		{"two Categories' allocations in one Period", categoryInsert(c1, hh, "Rent", "commitment") + `;` + categoryInsert(c2, hh, "Food", "daily") + `;` + budgetInsert("2026-11") + `;` +
 			allocationInsert(hh, c1, "1") + `;` + allocationInsert(hh, c2, "2")},
@@ -325,7 +338,8 @@ func TestSchemaAccepts(t *testing.T) {
 		{"an Expense with only what is required", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "25000", "", "")},
 		{"a negative amount: a refund with no recorded original", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "-25000", "", "")},
 		{"the smallest amount the type holds, either sign", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "0.0001", "", "") + `;` + expenseInsert(e2, hh, "-0.0001", "", "")},
-		{"the largest amount the type holds", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "9999999999999999.9999", "", "")},
+		{"the largest amount the type holds", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "999999999999.9999", "", "") + `;` + expenseInsert(e2, hh, "-999999999999.9999", "", "")},
+		{"the largest expected income the type holds", `INSERT INTO households (id, household_display_name, expected_monthly_income) VALUES (gen_random_uuid(), 'x', 999999999999.9999)`},
 		{"a null Category, time and description", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "1", ", category_id, occurred_time, description", ", NULL, NULL, NULL")},
 		{"an Expense with a Category, a time and a description", pocketInsert(p1, hh, "OVO") + `;` + categoryInsert(c1, hh, "Food", "daily") + `;` +
 			expenseInsert(e1, hh, "1", ", category_id, occurred_time, description", ", '"+c1+"', '19:05', 'Lunch'")},

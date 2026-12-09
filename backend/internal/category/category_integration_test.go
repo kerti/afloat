@@ -631,7 +631,7 @@ func TestTheAllocationIsStoredExactly(t *testing.T) {
 	_, ctx := f.member(t, "Home", "a@example.com")
 	for _, tc := range []struct{ in, want string }{
 		{"0", "0.0000"}, {"5", "5.0000"}, {"5.5", "5.5000"}, {"0.0001", "0.0001"},
-		{"9999999999999999.9999", "9999999999999999.9999"}, {"1000000", "1000000.0000"},
+		{"999999999999.9999", "999999999999.9999"}, {"1000000", "1000000.0000"},
 	} {
 		id := newID(t)
 		assertCreated(t, f.create(ctx, t, id, "C "+tc.in, api.Daily, ptr(tc.in)))

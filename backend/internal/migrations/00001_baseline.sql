@@ -13,7 +13,7 @@
 --   * Primary keys are UUIDv7 and CLIENT-generated, so no column carries a
 --     DEFAULT. A server-side gen_random_uuid() would be a v4 and would let a
 --     missing client id pass silently.
---   * Money is DECIMAL(20,4).
+--   * Money is DECIMAL(20,4), at most 12 integer digits (ADR 0006 R1).
 --   * Soft delete on Household-scoped domain data. Instance-local auth state
 --     (credentials, sessions, onboarding_handshakes, invitations,
 --     login_attempts) hard-deletes:
@@ -61,7 +61,11 @@ CREATE TABLE households (
         CHECK (allowance_mode IN ('adaptive', 'fixed')),
     -- Zero income is a real answer; negative is not.
     CONSTRAINT households_expected_monthly_income_non_negative
-        CHECK (expected_monthly_income IS NULL OR expected_monthly_income >= 0)
+        CHECK (expected_monthly_income IS NULL OR expected_monthly_income >= 0),
+    -- The most Afloat accepts and stores is 12 integer digits and 4 decimals
+    -- (ADR 0006 R1); the contract's input patterns say the same above this net.
+    CONSTRAINT households_expected_monthly_income_within_range
+        CHECK (abs(expected_monthly_income) <= 999999999999.9999)
 );
 
 -- ---------------------------------------------------------------------------
@@ -364,7 +368,9 @@ CREATE TABLE monthly_budgets (
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
     -- A plan is not a refund: zero is a real answer, negative is not.
     CONSTRAINT monthly_budgets_monthly_budget_non_negative
-        CHECK (monthly_budget >= 0)
+        CHECK (monthly_budget >= 0),
+    CONSTRAINT monthly_budgets_monthly_budget_within_range
+        CHECK (abs(monthly_budget) <= 999999999999.9999)
 );
 
 -- What a Category is planned at: one row per Period and Category, overwritten by
@@ -382,7 +388,9 @@ CREATE TABLE allocations (
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
     FOREIGN KEY (household_id, category_id) REFERENCES categories (household_id, id),
     CONSTRAINT allocations_allocation_non_negative
-        CHECK (allocation IS NULL OR allocation >= 0)
+        CHECK (allocation IS NULL OR allocation >= 0),
+    CONSTRAINT allocations_allocation_within_range
+        CHECK (abs(allocation) <= 999999999999.9999)
 );
 
 -- ---------------------------------------------------------------------------
@@ -430,6 +438,8 @@ CREATE TABLE expenses (
     FOREIGN KEY (household_id, owner_user_id) REFERENCES users      (household_id, id),
     CONSTRAINT expenses_amount_nonzero
         CHECK (amount <> 0),
+    CONSTRAINT expenses_amount_within_range
+        CHECK (abs(amount) <= 999999999999.9999),
     CONSTRAINT expenses_currency_iso4217
         CHECK (currency ~ '^[A-Z]{3}$'),
     CONSTRAINT expenses_description_not_blank

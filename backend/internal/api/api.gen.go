@@ -658,7 +658,7 @@ type CreateCategoryRequest struct {
 // CreateExpenseRequest defines model for CreateExpenseRequest.
 type CreateExpenseRequest struct {
 	// Amount A `MoneyInput` with an optional leading minus: a decimal sent as a
-	// string, at most 16 integer digits and at most 4 decimals, no exponent, no
+	// string, at most 12 integer digits and at most 4 decimals, no exponent, no
 	// separator and no whitespace. More than four decimals is refused and never
 	// rounded; a JSON number is `INVALID_JSON_BODY`. A negative amount is a
 	// refund. **The pattern cannot say "not zero"** (the regexp engine has no
@@ -1271,7 +1271,7 @@ type Me struct {
 // Example: 9000000.0000
 type Money = string
 
-// MoneyInput A non-negative decimal sent as a string: at most 16 integer digits and
+// MoneyInput A non-negative decimal sent as a string: at most 12 integer digits and
 // at most 4 decimals, no sign, no exponent, no separator and no
 // whitespace. More than four decimals is refused and never rounded. The
 // rule is the pattern, so a breach is `VALIDATION {rule: pattern}`; the
@@ -1467,7 +1467,7 @@ type PocketList struct {
 }
 
 // SignedMoneyInput A `MoneyInput` with an optional leading minus: a decimal sent as a
-// string, at most 16 integer digits and at most 4 decimals, no exponent, no
+// string, at most 12 integer digits and at most 4 decimals, no exponent, no
 // separator and no whitespace. More than four decimals is refused and never
 // rounded; a JSON number is `INVALID_JSON_BODY`. A negative amount is a
 // refund. **The pattern cannot say "not zero"** (the regexp engine has no
@@ -1616,7 +1616,7 @@ type UpdateBudgetRequest struct {
 	// listed is untouched, and `[]` is a no-op.
 	Allocations *[]AllocationChange `json:"allocations,omitempty"`
 
-	// MonthlyBudget A non-negative decimal sent as a string: at most 16 integer digits and
+	// MonthlyBudget A non-negative decimal sent as a string: at most 12 integer digits and
 	// at most 4 decimals, no sign, no exponent, no separator and no
 	// whitespace. More than four decimals is refused and never rounded. The
 	// rule is the pattern, so a breach is `VALIDATION {rule: pattern}`; the
@@ -1645,7 +1645,7 @@ type UpdateCategoryRequest struct {
 // `null` clears them; `null` is not accepted for any other property.
 type UpdateExpenseRequest struct {
 	// Amount A `MoneyInput` with an optional leading minus: a decimal sent as a
-	// string, at most 16 integer digits and at most 4 decimals, no exponent, no
+	// string, at most 12 integer digits and at most 4 decimals, no exponent, no
 	// separator and no whitespace. More than four decimals is refused and never
 	// rounded; a JSON number is `INVALID_JSON_BODY`. A negative amount is a
 	// refund. **The pattern cannot say "not zero"** (the regexp engine has no

@@ -130,11 +130,20 @@
     },
     {
       "name": "The largest amount the type holds, allocated in full, leaves a Daily Pool of zero",
-      "monthly_budget": "9999999999999999.9999",
+      "monthly_budget": "999999999999.9999",
       "categories": [
-        {"name": "Rent", "bucket": "commitment", "allocation": "9999999999999999.9999", "active": true, "deleted": false}
+        {"name": "Rent", "bucket": "commitment", "allocation": "999999999999.9999", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "9999999999999999.9999", "daily_pool": "0.0000", "unallocated": "0.0000", "allocations": [{"category": "Rent", "allocation": "9999999999999999.9999"}]}
+      "expected": {"commitments_budget": "999999999999.9999", "daily_pool": "0.0000", "unallocated": "0.0000", "allocations": [{"category": "Rent", "allocation": "999999999999.9999"}]}
+    },
+    {
+      "name": "Derived figures are not capped: two Commitments at the largest amount sum past 12 integer digits",
+      "monthly_budget": "999999999999.9999",
+      "categories": [
+        {"name": "Rent", "bucket": "commitment", "allocation": "999999999999.9999", "active": true, "deleted": false},
+        {"name": "Insurance", "bucket": "commitment", "allocation": "999999999999.9999", "active": true, "deleted": false}
+      ],
+      "expected": {"commitments_budget": "1999999999999.9998", "daily_pool": "-999999999999.9999", "unallocated": "-999999999999.9999", "allocations": [{"category": "Rent", "allocation": "999999999999.9999"}, {"category": "Insurance", "allocation": "999999999999.9999"}]}
     },
     {
       "name": "No Monthly Budget yet: the Commitments Budget is there, the Daily Pool and Unallocated are omitted",

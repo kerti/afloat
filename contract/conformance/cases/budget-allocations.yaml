@@ -662,6 +662,25 @@
       - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS monthly_rows, (SELECT count(*) FROM allocations)::int AS allocations
         rows: [{"budgets": 1, "monthly_rows": 1, "allocations": 2}]
 
+- name: "budget allocations - 13 integer digits are refused"
+  issue: "130"
+  given: *planned
+  request:
+    method: PATCH
+    path: /budget
+    headers:
+      Content-Type: application/json
+    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000001","allocation":"1000000000000"}]}'
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "allocations.0.allocation", "rule": "pattern"}}
+    cookies: {}
+    rows:
+      - sql: SELECT category_id::text AS category_id, year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM') AS in_period, allocation::text AS amount FROM allocations ORDER BY category_id
+        rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "in_period": true, "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "in_period": true, "amount": "2000000.0000"}]
+      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS monthly_rows, (SELECT count(*) FROM allocations)::int AS allocations
+        rows: [{"budgets": 1, "monthly_rows": 1, "allocations": 2}]
+
 
 - name: "budget allocations - the empty string is refused"
   issue: "130"
@@ -988,13 +1007,13 @@
     path: /budget
     headers:
       Content-Type: application/json
-    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000002","allocation":"9999999999999999.9999"}]}'
+    body: '{"allocations":[{"category_id":"0192f0a0-0000-7000-8003-000000000002","allocation":"999999999999.9999"}]}'
   expect:
     status: 200
     cookies: {}
     rows:
       - sql: SELECT allocation::text AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000002'
-        rows: [{"amount": "9999999999999999.9999"}]
+        rows: [{"amount": "999999999999.9999"}]
 
 
 - name: "budget allocations - leading zeros are the same number"

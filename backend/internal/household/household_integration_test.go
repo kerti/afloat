@@ -266,7 +266,7 @@ func TestExpectedMonthlyIncomeIsSetChangedAndCleared(t *testing.T) {
 		{"change", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("30000000.5")}, "30000000.5000", "30000000.5000"},
 		{"zero is a real answer", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("0")}, "0.0000", "0.0000"},
 		{"four decimals kept exactly", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("0.0001")}, "0.0001", "0.0001"},
-		{"sixteen integer digits", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("9999999999999999.9999")}, "9999999999999999.9999", "9999999999999999.9999"},
+		{"twelve integer digits", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("999999999999.9999")}, "999999999999.9999", "999999999999.9999"},
 		{"clear", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: clearIncome()}, "", ""},
 		{"clear when already none", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: clearIncome()}, "", ""},
 		{"set again after a clear", api.UpdateHouseholdRequest{ExpectedMonthlyIncome: income("1")}, "1.0000", "1.0000"},

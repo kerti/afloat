@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -35,20 +36,27 @@ const householdIDKey = "pockets_household_id_id_key"
 
 // Handlers implements the Pocket half of api.StrictServerInterface.
 type Handlers struct {
-	q  db.Querier
-	tx auth.Beginner
+	q   db.Querier
+	tx  auth.Beginner
+	now func() time.Time
 }
 
 // Deps. Beginner is for the two writers that can take a Pocket out of the
 // active set (DeletePocket, and UpdatePocket with active = false), which run in
-// a transaction under the Household's row lock.
+// a transaction under the Household's row lock. Now is the clock every instant a
+// write sets comes from (ADR 0006 R2); nil means time.Now, and a test pins one.
 type Deps struct {
 	Querier  db.Querier
 	Beginner auth.Beginner
+	Now      func() time.Time
 }
 
 func New(d Deps) *Handlers {
-	return &Handlers{q: d.Querier, tx: d.Beginner}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
 // ListPockets answers every Pocket of the caller's Household that is not
@@ -146,6 +154,7 @@ func (h *Handlers) CreatePocket(ctx context.Context, request api.CreatePocketReq
 		ID:                id,
 		HouseholdID:       user.HouseholdID,
 		PocketDisplayName: name,
+		Now:               pgtype.Timestamptz{Time: h.now(), Valid: true},
 	})
 	switch {
 	case err == nil:
@@ -235,6 +244,7 @@ func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketReq
 		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
 		HouseholdID: user.HouseholdID,
 		Active:      body.Active,
+		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
 	}
 	if body.PocketDisplayName != nil {
 		name, rule := auth.CheckPocketDisplayName(*body.PocketDisplayName)
@@ -339,6 +349,7 @@ func (h *Handlers) DeletePocket(ctx context.Context, request api.DeletePocketReq
 	}
 
 	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
 	err := h.removeFromActive(ctx, user, id, func(q *db.Queries) error {
 		used, err := q.PocketHasExpenses(ctx, db.PocketHasExpensesParams{HouseholdID: user.HouseholdID, PocketID: id})
 		if err != nil {
@@ -347,7 +358,7 @@ func (h *Handlers) DeletePocket(ctx context.Context, request api.DeletePocketReq
 		if used {
 			return errPocketInUse
 		}
-		n, err := q.SoftDeletePocket(ctx, db.SoftDeletePocketParams{ID: id, HouseholdID: user.HouseholdID})
+		n, err := q.SoftDeletePocket(ctx, db.SoftDeletePocketParams{ID: id, HouseholdID: user.HouseholdID, Now: now})
 		if err != nil {
 			return opaque("delete", err)
 		}
@@ -495,6 +506,7 @@ func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketR
 	row, err := h.q.RestorePocket(ctx, db.RestorePocketParams{
 		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
 		HouseholdID: user.HouseholdID,
+		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
 	})
 	switch {
 	case err == nil:

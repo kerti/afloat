@@ -40,8 +40,8 @@ func (q *Queries) CategoryHeldElsewhere(ctx context.Context, arg CategoryHeldEls
 }
 
 const createCategory = `-- name: CreateCategory :one
-INSERT INTO categories (id, household_id, category_display_name, bucket)
-VALUES ($1, $2, $3, $4)
+INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $5)
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
@@ -51,6 +51,7 @@ type CreateCategoryParams struct {
 	HouseholdID         pgtype.UUID
 	CategoryDisplayName string
 	Bucket              string
+	Now                 pgtype.Timestamptz
 }
 
 // ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
@@ -62,6 +63,7 @@ func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) 
 		arg.HouseholdID,
 		arg.CategoryDisplayName,
 		arg.Bucket,
+		arg.Now,
 	)
 	var i Category
 	err := row.Scan(
@@ -181,12 +183,13 @@ func (q *Queries) LockCategory(ctx context.Context, arg LockCategoryParams) (pgt
 const restoreCategory = `-- name: RestoreCategory :one
 UPDATE categories SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN now() ELSE updated_at END
-WHERE id = $1 AND household_id = $2
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz ELSE updated_at END
+WHERE id = $2 AND household_id = $3
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type RestoreCategoryParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -200,7 +203,7 @@ type RestoreCategoryParams struct {
 // allocation: the handler carries the Category forward after it, in the same
 // transaction (budget.CarryCategoryForward).
 func (q *Queries) RestoreCategory(ctx context.Context, arg RestoreCategoryParams) (Category, error) {
-	row := q.db.QueryRow(ctx, restoreCategory, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRow(ctx, restoreCategory, arg.Now, arg.ID, arg.HouseholdID)
 	var i Category
 	err := row.Scan(
 		&i.ID,
@@ -217,12 +220,13 @@ func (q *Queries) RestoreCategory(ctx context.Context, arg RestoreCategoryParams
 
 const softDeleteCategory = `-- name: SoftDeleteCategory :execrows
 UPDATE categories SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
-WHERE id = $1 AND household_id = $2
+    deleted_at = coalesce(deleted_at, $1::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
+WHERE id = $2 AND household_id = $3
 `
 
 type SoftDeleteCategoryParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -233,7 +237,7 @@ type SoftDeleteCategoryParams struct {
 // allocation: a delete drops the Category out of every figure because reads join
 // live Categories, and a restore brings the figures back exactly.
 func (q *Queries) SoftDeleteCategory(ctx context.Context, arg SoftDeleteCategoryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeleteCategory, arg.ID, arg.HouseholdID)
+	result, err := q.db.Exec(ctx, softDeleteCategory, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
@@ -249,14 +253,15 @@ UPDATE categories SET
                                           coalesce($1, category_display_name),
                                           coalesce($2, active)
                                       )
-                                 THEN now() ELSE updated_at END
-WHERE id = $3 AND household_id = $4 AND deleted_at IS NULL
+                                 THEN $3::timestamptz ELSE updated_at END
+WHERE id = $4 AND household_id = $5 AND deleted_at IS NULL
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type UpdateCategoryParams struct {
 	CategoryDisplayName *string
 	Active              *bool
+	Now                 pgtype.Timestamptz
 	ID                  pgtype.UUID
 	HouseholdID         pgtype.UUID
 }
@@ -272,11 +277,12 @@ type UpdateCategoryParams struct {
 //
 // updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error) {
 	row := q.db.QueryRow(ctx, updateCategory,
 		arg.CategoryDisplayName,
 		arg.Active,
+		arg.Now,
 		arg.ID,
 		arg.HouseholdID,
 	)

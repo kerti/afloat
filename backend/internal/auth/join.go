@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -34,7 +35,10 @@ func invitationGone() api.ConflictJSONResponse {
 // nothing here costs Argon2. The token arrives in a body and is never logged,
 // nor is the body.
 func (h *Handlers) LookupInvitation(ctx context.Context, request api.LookupInvitationRequestObject) (api.LookupInvitationResponseObject, error) {
-	row, err := h.q.GetLiveInvitationByTokenHash(ctx, HashToken(request.Body.Token))
+	row, err := h.q.GetLiveInvitationByTokenHash(ctx, db.GetLiveInvitationByTokenHashParams{
+		TokenHash: HashToken(request.Body.Token),
+		Now:       pgtype.Timestamptz{Time: h.now(), Valid: true},
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return api.LookupInvitation409JSONResponse{ConflictJSONResponse: invitationGone()}, nil
@@ -65,7 +69,10 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	body := request.Body
 
 	// Advisory: the consume in the transaction decides.
-	invitation, err := h.q.GetLiveInvitationByTokenHash(ctx, HashToken(body.Token))
+	invitation, err := h.q.GetLiveInvitationByTokenHash(ctx, db.GetLiveInvitationByTokenHashParams{
+		TokenHash: HashToken(body.Token),
+		Now:       pgtype.Timestamptz{Time: h.now(), Valid: true},
+	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return api.LocalJoin409JSONResponse{ConflictJSONResponse: invitationGone()}, nil
@@ -100,7 +107,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	keys := registerBackoffKeys(ctx)
 	budget, hasBudget := handlerBudget(ctx)
 
-	if refused, err := h.joinThrottled(ctx, keys); err != nil || refused != nil {
+	if refused, err := h.joinThrottled(ctx, keys, h.now()); err != nil || refused != nil {
 		return joinThrottledOrInternal(refused, err), nil
 	}
 
@@ -134,8 +141,9 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	defer cancel()
 
 	// Read again under the permit: a burst from one address all passed the
-	// first read before any of them had been recorded.
-	if refused, err := h.joinThrottled(ctx, keys); err != nil || refused != nil {
+	// first read before any of them had been recorded. The clock is read again
+	// for it: the wait for the permit has passed.
+	if refused, err := h.joinThrottled(ctx, keys, h.now()); err != nil || refused != nil {
 		return joinThrottledOrInternal(refused, err), nil
 	}
 
@@ -144,11 +152,15 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 		slog.Error("join: hash password", "err", err)
 		return internalError[api.LocalJoinResponseObject]()
 	}
-	h.recordFailure(ctx, keys)
+	// Read once more, after the hash, and shared by everything below: the
+	// failure's window, the sweep, the consume (an Invitation that lapsed while
+	// the hash ran is not consumed), the account and the session.
+	now := h.now()
+	h.recordFailure(ctx, keys, now)
 	releasePermit()
-	h.sweepLoginAttempts(ctx)
+	h.sweepLoginAttempts(ctx, now)
 
-	userID, err := h.join(ctx, body.Token, userDisplayName, locale, hash)
+	userID, err := h.join(ctx, body.Token, userDisplayName, locale, hash, now)
 	switch {
 	case errors.Is(err, errInvitationGone):
 		return api.LocalJoin409JSONResponse{ConflictJSONResponse: invitationGone()}, nil
@@ -165,7 +177,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 
 	// Only after the commit: a session issued inside the transaction would
 	// outlive its rollback.
-	cookie, err := h.IssueSession(ctx, userID, userAgentFrom(ctx))
+	cookie, err := h.issueSession(ctx, h.q, userID, userAgentFrom(ctx), now)
 	if err != nil {
 		// The account exists and the Invitation is spent, so there is nothing to
 		// retry here: the person signs in with the password they just chose.
@@ -187,7 +199,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 // replace-on-create that reaches the row second waits, then finds it consumed
 // (and deletes nothing) or gone (and the consume finds zero rows). Neither side
 // takes a second lock the other holds, so there is no order to deadlock on.
-func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, passwordHash string) (pgtype.UUID, error) {
+func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, passwordHash string, now time.Time) (pgtype.UUID, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("begin: %w", err)
@@ -197,7 +209,11 @@ func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, pas
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := db.New(tx)
 
-	consumed, err := q.ConsumeInvitationByTokenHash(ctx, HashToken(token))
+	at := pgtype.Timestamptz{Time: now, Valid: true}
+	consumed, err := q.ConsumeInvitationByTokenHash(ctx, db.ConsumeInvitationByTokenHashParams{
+		TokenHash: HashToken(token),
+		Now:       at,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pgtype.UUID{}, errInvitationGone
 	}
@@ -215,11 +231,12 @@ func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, pas
 		Email:           consumed.InvitedEmail,
 		UserDisplayName: userDisplayName,
 		Locale:          locale,
+		Now:             at,
 	}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create user: %w", err)
 	}
 	// A plain insert, never an upsert: a join never overwrites a credential.
-	if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: passwordHash}); err != nil {
+	if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: passwordHash, Now: at}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create credential: %w", err)
 	}
 
@@ -231,8 +248,8 @@ func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, pas
 
 // joinThrottled answers 429 while registration's per-IP key is inside its
 // window. A read failure comes back as err.
-func (h *Handlers) joinThrottled(ctx context.Context, keys []string) (*api.LocalJoin429JSONResponse, error) {
-	wait, err := h.backoffRemaining(ctx, keys)
+func (h *Handlers) joinThrottled(ctx context.Context, keys []string, now time.Time) (*api.LocalJoin429JSONResponse, error) {
+	wait, err := h.backoffRemaining(ctx, keys, now)
 	if err != nil {
 		return nil, fmt.Errorf("read backoff: %w", err)
 	}

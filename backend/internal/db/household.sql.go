@@ -32,8 +32,8 @@ UPDATE households SET
                                             THEN $6::numeric(20,4)
                                             ELSE expected_monthly_income END
                                    )
-                              THEN now() ELSE updated_at END
-WHERE id = $7 AND deleted_at IS NULL
+                              THEN $7::timestamptz ELSE updated_at END
+WHERE id = $8 AND deleted_at IS NULL
 RETURNING id, household_display_name, reporting_currency, period_start_day, day_starts_at, expected_monthly_income, allowance_mode, created_at, updated_at, deleted_at
 `
 
@@ -44,6 +44,7 @@ type UpdateHouseholdParams struct {
 	AllowanceMode            *string
 	SetExpectedMonthlyIncome bool
 	ExpectedMonthlyIncome    decimal.NullDecimal
+	Now                      pgtype.Timestamptz
 	HouseholdID              pgtype.UUID
 }
 
@@ -63,7 +64,7 @@ type UpdateHouseholdParams struct {
 //
 // updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateHousehold(ctx context.Context, arg UpdateHouseholdParams) (Household, error) {
 	row := q.db.QueryRow(ctx, updateHousehold,
 		arg.HouseholdDisplayName,
@@ -72,6 +73,7 @@ func (q *Queries) UpdateHousehold(ctx context.Context, arg UpdateHouseholdParams
 		arg.AllowanceMode,
 		arg.SetExpectedMonthlyIncome,
 		arg.ExpectedMonthlyIncome,
+		arg.Now,
 		arg.HouseholdID,
 	)
 	var i Household

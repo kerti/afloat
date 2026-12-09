@@ -10,7 +10,7 @@
 --
 -- updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 -- as in UpdateExpense), so a {} or a resend of the stored values is a no-op
--- (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+-- (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 -- name: UpdateUser :one
 UPDATE users SET
     user_display_name = coalesce(sqlc.narg(user_display_name), user_display_name),
@@ -24,7 +24,7 @@ UPDATE users SET
                                   coalesce(sqlc.narg(time_zone), time_zone),
                                   coalesce(sqlc.narg(appearance), appearance)
                               )
-                         THEN now() ELSE updated_at END
+                         THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(user_id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
@@ -34,7 +34,7 @@ RETURNING *;
 -- name: UpdateUserEmail :one
 UPDATE users SET
     email      = sqlc.arg(email),
-    updated_at = now()
+    updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(user_id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 

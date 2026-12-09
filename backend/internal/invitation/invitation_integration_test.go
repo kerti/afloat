@@ -778,11 +778,11 @@ func (q failingQuerier) LiveUserHoldsEmail(ctx context.Context, email string) (b
 	return q.Querier.LiveUserHoldsEmail(ctx, email)
 }
 
-func (q failingQuerier) ListPendingInvitations(ctx context.Context, id pgtype.UUID) ([]db.ListPendingInvitationsRow, error) {
+func (q failingQuerier) ListPendingInvitations(ctx context.Context, arg db.ListPendingInvitationsParams) ([]db.ListPendingInvitationsRow, error) {
 	if q.failList {
 		return nil, errDown
 	}
-	return q.Querier.ListPendingInvitations(ctx, id)
+	return q.Querier.ListPendingInvitations(ctx, arg)
 }
 
 func (q failingQuerier) RevokeInvitation(ctx context.Context, arg db.RevokeInvitationParams) (int64, error) {

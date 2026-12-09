@@ -1250,11 +1250,11 @@ func TestLocateHouseholdAnswersLocatesPositionAndTheHouseholdRowItRead(t *testin
 		t.Fatal("no User in the context")
 	}
 
-	plain, err := budget.Locate(context.Background(), f.tdb.Queries, f.clock.now, user)
+	plain, err := budget.Locate(context.Background(), f.tdb.Queries, f.clock.now(), user)
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
-	at, household, err := budget.LocateHousehold(context.Background(), f.tdb.Queries, f.clock.now, user)
+	at, household, err := budget.LocateHousehold(context.Background(), f.tdb.Queries, f.clock.now(), user)
 	if err != nil {
 		t.Fatalf("LocateHousehold: %v", err)
 	}
@@ -1277,13 +1277,13 @@ func TestEnsurePeriodMaterialisesOnceAndThenFindsIt(t *testing.T) {
 	f := newFixture(t)
 	householdID, userID, _ := f.member(t, "Home", "a@example.com")
 	user, _ := auth.UserFromContext(f.ctxOf(t, userID))
-	at, err := budget.Locate(context.Background(), f.tdb.Queries, f.clock.now, user)
+	at, err := budget.Locate(context.Background(), f.tdb.Queries, f.clock.now(), user)
 	if err != nil {
 		t.Fatalf("Locate: %v", err)
 	}
 
 	for i := range 2 {
-		if err := budget.EnsurePeriod(context.Background(), f.tdb.Queries, f.begins, householdID, at.Period); err != nil {
+		if err := budget.EnsurePeriod(context.Background(), f.tdb.Queries, f.begins, householdID, at.Period, f.clock.now()); err != nil {
 			t.Fatalf("EnsurePeriod #%d: %v", i+1, err)
 		}
 		if want := 1; f.begins.count() != want {
@@ -1294,10 +1294,10 @@ func TestEnsurePeriodMaterialisesOnceAndThenFindsIt(t *testing.T) {
 		t.Errorf("budgets = %q, want the one marker", labels)
 	}
 
-	if err := budget.EnsurePeriod(context.Background(), f.tdb.Queries, breakingBeginner{Beginner: f.tdb.Pool, failBegin: true}, householdID, mustWindow(t, "2026-12")); !errors.Is(err, errBoom) {
+	if err := budget.EnsurePeriod(context.Background(), f.tdb.Queries, breakingBeginner{Beginner: f.tdb.Pool, failBegin: true}, householdID, mustWindow(t, "2026-12"), f.clock.now()); !errors.Is(err, errBoom) {
 		t.Errorf("EnsurePeriod with a failing transaction = %v, want it wrapping the failure", err)
 	}
-	if err := budget.EnsurePeriod(context.Background(), failingExists{f.tdb.Queries}, f.tdb.Pool, householdID, at.Period); !errors.Is(err, errBoom) {
+	if err := budget.EnsurePeriod(context.Background(), failingExists{f.tdb.Queries}, f.tdb.Pool, householdID, at.Period, f.clock.now()); !errors.Is(err, errBoom) {
 		t.Errorf("EnsurePeriod with a failing look-up = %v, want it wrapping the failure", err)
 	}
 }

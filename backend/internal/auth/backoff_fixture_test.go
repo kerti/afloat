@@ -11,11 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
-	"github.com/kerti/afloat/backend/internal/db"
 )
 
 // The login backoff as pinned by contract/testdata/login_backoff.json (issues
@@ -70,22 +67,17 @@ func loadBackoffFixture(t *testing.T) (backoffFixture, time.Duration, time.Durat
 	return fx, first, maxBackoff
 }
 
-func interval(d time.Duration) pgtype.Interval {
-	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
-}
+// fixedNow is the clock the fixture tests run on: the application's clock is
+// passed in (ADR 0006 R2), so a test pins an instant and states every other as
+// an offset from it, where it used to lean on the database's now().
+var fixedNow = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
-// recordFailure drives the query itself, with the fixture's parameters.
-func (fx backoffFixture) recordFailure(t *testing.T, h harness, key string) {
+// recordFailure drives the failure write itself (auth/backoff.go) at now, with
+// the harness's parameters, which the tests below hold to the fixture's.
+func (fx backoffFixture) recordFailure(t *testing.T, h harness, key string, now time.Time) {
 	t.Helper()
-	first, _ := time.ParseDuration(fx.Parameters.FirstBackoff)
-	maxBackoff, _ := time.ParseDuration(fx.Parameters.MaxBackoff)
-	if err := h.tdb.Queries.RecordLoginFailure(context.Background(), db.RecordLoginFailureParams{
-		Key:          key,
-		FirstBackoff: interval(first),
-		Retention:    interval(time.Duration(fx.Retention.Multiple) * maxBackoff),
-		MaxBackoff:   interval(maxBackoff),
-	}); err != nil {
-		t.Fatalf("RecordLoginFailure(%s): %v", key, err)
+	if err := h.auth.RecordLoginFailureForTest(context.Background(), key, now); err != nil {
+		t.Fatalf("recordLoginFailure(%s): %v", key, err)
 	}
 }
 
@@ -112,15 +104,15 @@ func (h harness) rowOf(t *testing.T, key string) (failures int, window float64) 
 	return failures, window
 }
 
-// The curve is the SQL (queries/auth.sql, RecordLoginFailure), so the query is
-// what gets driven, with the fixture's parameters: end to end, the second
-// failure would be answered 429 by the window the first one set.
+// The curve is Go's (auth/backoff.go), so the failure write is what gets driven,
+// with the fixture's parameters: end to end, the second failure would be
+// answered 429 by the window the first one set.
 func TestBackoffCurveMatchesTheSharedFixture(t *testing.T) {
 	fx, first, maxBackoff := loadBackoffFixture(t)
 	if first != testFirstBackoff || maxBackoff != testMaxBackoff {
 		t.Fatalf("the harness runs at %s/%s, the fixture at %s/%s", testFirstBackoff, testMaxBackoff, first, maxBackoff)
 	}
-	h := newHarness(t, time.Now)
+	h := newHarness(t, func() time.Time { return fixedNow })
 	const key = "email:curve@example.com"
 
 	recorded := 0
@@ -129,7 +121,7 @@ func TestBackoffCurveMatchesTheSharedFixture(t *testing.T) {
 			t.Fatalf("curve rows must ascend: %d after %d", step.Failures, recorded)
 		}
 		for ; recorded < step.Failures; recorded++ {
-			fx.recordFailure(t, h, key)
+			fx.recordFailure(t, h, key, fixedNow)
 		}
 		failures, window := h.rowOf(t, key)
 		if failures != step.Failures || window != step.BackoffSeconds {
@@ -156,16 +148,17 @@ func TestBackoffRetentionMatchesTheSharedFixture(t *testing.T) {
 				t.Fatalf("the fixture contradicts itself: %ds after the backoff ended with a %s retention, restarting=%v",
 					c.SecondsSinceBackoffEnded, retention, c.FailuresAfter == 1)
 			}
-			h := newHarness(t, time.Now)
+			h := newHarness(t, func() time.Time { return fixedNow })
+			ended := fixedNow.Add(-time.Duration(c.SecondsSinceBackoffEnded) * time.Second)
 			// Every key kind, because the rule is the table's, not a key's.
 			for _, key := range []string{"email:a@example.com", "ip:203.0.113.7", "register-ip:203.0.113.7", "current-password:00000000-0000-0000-0000-000000000001"} {
 				if _, err := h.tdb.Pool.Exec(context.Background(), `
 					INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-					VALUES ($1, $2, now() - make_interval(secs => $3), now() - make_interval(secs => $3))`,
-					key, c.FailuresBefore, c.SecondsSinceBackoffEnded); err != nil {
+					VALUES ($1, $2, $3, $3)`,
+					key, c.FailuresBefore, ended); err != nil {
 					t.Fatalf("seed %s: %v", key, err)
 				}
-				fx.recordFailure(t, h, key)
+				fx.recordFailure(t, h, key, fixedNow)
 				failures, window := h.rowOf(t, key)
 				if want := fx.curveWindow(t, c.FailuresAfter); failures != c.FailuresAfter || window != want {
 					t.Errorf("%s: count %d, window %gs; want count %d, window %gs", key, failures, window, c.FailuresAfter, want)

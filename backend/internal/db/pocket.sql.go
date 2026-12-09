@@ -12,8 +12,8 @@ import (
 )
 
 const createPocket = `-- name: CreatePocket :one
-INSERT INTO pockets (id, household_id, pocket_display_name)
-VALUES ($1, $2, $3)
+INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $4)
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
@@ -22,13 +22,19 @@ type CreatePocketParams struct {
 	ID                pgtype.UUID
 	HouseholdID       pgtype.UUID
 	PocketDisplayName string
+	Now               pgtype.Timestamptz
 }
 
 // ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 // row is the id already being held (see GetLivePocket). A name clash is not
 // arbitrated and still raises 23505 on pockets_household_name_idx.
 func (q *Queries) CreatePocket(ctx context.Context, arg CreatePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, createPocket, arg.ID, arg.HouseholdID, arg.PocketDisplayName)
+	row := q.db.QueryRow(ctx, createPocket,
+		arg.ID,
+		arg.HouseholdID,
+		arg.PocketDisplayName,
+		arg.Now,
+	)
 	var i Pocket
 	err := row.Scan(
 		&i.ID,
@@ -198,12 +204,13 @@ func (q *Queries) OtherActivePocketExists(ctx context.Context, arg OtherActivePo
 const restorePocket = `-- name: RestorePocket :one
 UPDATE pockets SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN now() ELSE updated_at END
-WHERE id = $1 AND household_id = $2
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz ELSE updated_at END
+WHERE id = $2 AND household_id = $3
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
 type RestorePocketParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -217,7 +224,7 @@ type RestorePocketParams struct {
 // lookup, decides it, so two concurrent restores into one name cannot both
 // win and cannot 500.
 func (q *Queries) RestorePocket(ctx context.Context, arg RestorePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, restorePocket, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRow(ctx, restorePocket, arg.Now, arg.ID, arg.HouseholdID)
 	var i Pocket
 	err := row.Scan(
 		&i.ID,
@@ -233,12 +240,13 @@ func (q *Queries) RestorePocket(ctx context.Context, arg RestorePocketParams) (P
 
 const softDeletePocket = `-- name: SoftDeletePocket :execrows
 UPDATE pockets SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
-WHERE id = $1 AND household_id = $2
+    deleted_at = coalesce(deleted_at, $1::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
+WHERE id = $2 AND household_id = $3
 `
 
 type SoftDeletePocketParams struct {
+	Now         pgtype.Timestamptz
 	ID          pgtype.UUID
 	HouseholdID pgtype.UUID
 }
@@ -263,7 +271,7 @@ type SoftDeletePocketParams struct {
 // first (expense.sql), so an Expense that committed before the delete's guard is
 // seen by it, and one that comes after finds the Pocket deleted and is refused.
 func (q *Queries) SoftDeletePocket(ctx context.Context, arg SoftDeletePocketParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeletePocket, arg.ID, arg.HouseholdID)
+	result, err := q.db.Exec(ctx, softDeletePocket, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
@@ -279,14 +287,15 @@ UPDATE pockets SET
                                         coalesce($1, pocket_display_name),
                                         coalesce($2, active)
                                     )
-                               THEN now() ELSE updated_at END
-WHERE id = $3 AND household_id = $4 AND deleted_at IS NULL
+                               THEN $3::timestamptz ELSE updated_at END
+WHERE id = $4 AND household_id = $5 AND deleted_at IS NULL
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
 type UpdatePocketParams struct {
 	PocketDisplayName *string
 	Active            *bool
+	Now               pgtype.Timestamptz
 	ID                pgtype.UUID
 	HouseholdID       pgtype.UUID
 }
@@ -301,11 +310,12 @@ type UpdatePocketParams struct {
 //
 // updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdatePocket(ctx context.Context, arg UpdatePocketParams) (Pocket, error) {
 	row := q.db.QueryRow(ctx, updatePocket,
 		arg.PocketDisplayName,
 		arg.Active,
+		arg.Now,
 		arg.ID,
 		arg.HouseholdID,
 	)

@@ -39,7 +39,7 @@ type Querier interface {
 	// The commit's claim. Run inside the founding transaction: a second concurrent
 	// commit on the same handshake blocks on this row's lock until the first
 	// commits, then finds it gone and gets no row, so only one of them can found.
-	ClaimOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)
+	ClaimOnboardingHandshake(ctx context.Context, arg ClaimOnboardingHandshakeParams) (OnboardingHandshake, error)
 	ClearLoginAttempts(ctx context.Context, keys []string) error
 	// The consume: single use, decided here and not by the cheap check. Zero rows is
 	// a concurrent join, a revoke or the clock having won. Run inside the join's
@@ -49,7 +49,7 @@ type Querier interface {
 	// row names, which is the only Household the join may create a User in. An
 	// Invitation into a soft-deleted Household is not consumed, the same as an
 	// unknown one (the cheap check refuses it too; this is the decider).
-	ConsumeInvitationByTokenHash(ctx context.Context, tokenHash string) (ConsumeInvitationByTokenHashRow, error)
+	ConsumeInvitationByTokenHash(ctx context.Context, arg ConsumeInvitationByTokenHashParams) (ConsumeInvitationByTokenHashRow, error)
 	// Carries every allocation from the source into the Period being materialised,
 	// as it stands: only the non-null ones (a Category whose allocation is "none" has
 	// nothing to carry), and only Categories that
@@ -106,23 +106,23 @@ type Querier interface {
 	// locked before this statement, so no row here never means "a reference failed"
 	// (#140 X4: an INSERT ... SELECT that checked its references would make
 	// ErrNoRows mean two things). captured_at, created_at and updated_at are the
-	// database's own clock. currency is the Household's, read under the lock above.
+	// caller's clock, one value for the three (ADR 0006 R2). currency is the
+	// Household's, read under the lock above.
 	CreateExpense(ctx context.Context, arg CreateExpenseParams) (Expense, error)
 	// Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md §4): founding is
 	// an online auth flow, not an offline-capable write. Defaults the schema owns
 	// (currency, period start, time zone) are left to it.
 	CreateHousehold(ctx context.Context, arg CreateHouseholdParams) (Household, error)
-	// The id is minted by the server (BOOTSTRAP.md §4), the expiry is the
-	// database's now() plus the TTL, and the token itself never reaches this
+	// The id is minted by the server (BOOTSTRAP.md §4), the expiry is the caller's
+	// clock plus the TTL, worked out in Go, and the token itself never reaches this
 	// statement: only its hash does. RETURNING names the columns the wire carries,
 	// so the hash never comes back to the handler either.
 	CreateInvitation(ctx context.Context, arg CreateInvitationParams) (CreateInvitationRow, error)
 	// Onboarding handshakes (BOOTSTRAP.md §5.1): the gap between registering a
 	// credential and having an account. Instance-local auth state, so it
 	// hard-deletes. id is the SHA-256 of the cookie's token, like sessions.id.
-	// The expiry is the database's own now() plus the TTL, and every read below
-	// tests it against the same clock (BOOTSTRAP.md §5.1: an instant the database
-	// evaluates comes from the database).
+	// The expiry is the caller's clock plus the TTL, worked out in Go, and every
+	// read below tests it against the same clock (ADR 0006 R2).
 	CreateOnboardingHandshake(ctx context.Context, arg CreateOnboardingHandshakeParams) (OnboardingHandshake, error)
 	// ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 	// row is the id already being held (see GetLivePocket). A name clash is not
@@ -137,8 +137,8 @@ type Querier interface {
 	CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error)
 	// The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error)
-	DeleteExpiredOnboardingHandshakes(ctx context.Context) error
-	DeleteExpiredSessions(ctx context.Context) error
+	DeleteExpiredOnboardingHandshakes(ctx context.Context, now pgtype.Timestamptz) error
+	DeleteExpiredSessions(ctx context.Context, now pgtype.Timestamptz) error
 	// Replace on create: this Household's pending Invitation for the same address
 	// dies, so its link stops working. A joined one is history and stays.
 	DeletePendingInvitationsForEmail(ctx context.Context, arg DeletePendingInvitationsForEmailParams) error
@@ -171,6 +171,10 @@ type Querier interface {
 	// else an Expense row is read by (it has no foreign keys pointing at it).
 	GetExpenseForUpdate(ctx context.Context, arg GetExpenseForUpdateParams) (Expense, error)
 	GetHouseholdByID(ctx context.Context, id pgtype.UUID) (Household, error)
+	// The Household's day_starts_at, which the list's effective time is an offset
+	// from. Not filtered on deleted_at, as the join it replaces was not. The id is
+	// the authenticated User's household_id, never the request's.
+	GetHouseholdDayStartsAt(ctx context.Context, householdID pgtype.UUID) (pgtype.Time, error)
 	// The read-back of a create that found its id taken: a replay when the row is
 	// the caller's own live Category, and no row for anything else (another
 	// Household's, or a deleted one).
@@ -215,7 +219,7 @@ type Querier interface {
 	GetLiveExpenseForUpdate(ctx context.Context, arg GetLiveExpenseForUpdateParams) (Expense, error)
 	// The cheap token check, and the lookup's whole answer: one indexed read (the
 	// token_hash UNIQUE index) of a live Invitation, with the Household's name and
-	// the inviter's name the invitee's page shows. Liveness is the database's clock.
+	// the inviter's name the invitee's page shows. Liveness is the caller's clock.
 	// Advisory for a join: ConsumeInvitationByTokenHash decides.
 	//
 	// TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
@@ -223,10 +227,10 @@ type Querier interface {
 	// Household is read from the row and is never one the request supplied. The
 	// inviter's name is read whether or not that User has since been soft-deleted,
 	// but an Invitation into a soft-deleted Household is not live (ruled).
-	GetLiveInvitationByTokenHash(ctx context.Context, tokenHash string) (GetLiveInvitationByTokenHashRow, error)
+	GetLiveInvitationByTokenHash(ctx context.Context, arg GetLiveInvitationByTokenHashParams) (GetLiveInvitationByTokenHashRow, error)
 	// A read, not a claim: it lets a request be refused (400, 403) without
 	// spending the handshake. The commit's own claim is ClaimOnboardingHandshake.
-	GetLiveOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error)
+	GetLiveOnboardingHandshake(ctx context.Context, arg GetLiveOnboardingHandshakeParams) (OnboardingHandshake, error)
 	// The read-back of a create that found its id taken: a replay when the row is
 	// the caller's own live Pocket, and no row for anything else (another
 	// Household's, or a deleted one).
@@ -236,18 +240,19 @@ type Querier interface {
 	//
 	// Both lifetimes are enforced here rather than in Go, so a caller cannot forget
 	// one: expires_at is the sliding window, created_at the absolute cap that stops
-	// a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1).
+	// a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1). Both are
+	// compared with instants the caller computed from its one clock: now, and
+	// created_after, which is now less the absolute lifetime (ADR 0006 R2).
 	GetLiveSession(ctx context.Context, arg GetLiveSessionParams) (Session, error)
 	// Login backoff lives in the database, not process memory, so it survives a
 	// restart and is shared by every process serving the instance (BOOTSTRAP.md
 	// §5.1).
 	//
-	// Returns the remaining seconds, computed by the database's own clock, not a
-	// raw timestamp for Go to subtract against its own clock: any instant the
-	// database also evaluates (here, backoff_until > now()) comes from the
-	// database (BOOTSTRAP.md §5.1, #25). Coalesced to 0 so "no active backoff"
-	// (the aggregate over zero matching rows) is a plain zero, not a NULL scan.
-	GetLoginBackoff(ctx context.Context, keys []string) (float64, error)
+	// The latest backoff_until among the keys, or no row when none of them has one.
+	// Go subtracts its own clock from it, the one clock that also wrote the window
+	// (ADR 0006 R2): a window is "active" when this is after now, and the seconds
+	// left are the difference, both worked out in the caller (auth/backoff.go).
+	GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Timestamptz, error)
 	// Authentication queries. Instance-local auth state hard-deletes: revocation IS
 	// the row delete (BOOTSTRAP.md §4).
 	// Email is the handle, never the identity. Matched case-insensitively against
@@ -272,6 +277,11 @@ type Querier interface {
 	// transaction (see CopyMonthlyBudgetForward): a marker committed alone would be
 	// a Period that looks materialised and is empty.
 	InsertBudget(ctx context.Context, arg InsertBudgetParams) (string, error)
+	// A key's first failure. ON CONFLICT DO NOTHING, so that two first failures on
+	// one key do not fail one of them with a unique violation: the loser gets no row
+	// back, once the winner has committed, and re-reads the row under its lock
+	// (recordFailureTx). Rows written: 1 for the winner, 0 for the loser.
+	InsertLoginAttempt(ctx context.Context, arg InsertLoginAttemptParams) (int64, error)
 	// ---- the default Pocket ----------------------------------------------------
 	// The Pocket capture offers first (#140 R3): that of the Household's most recent
 	// live Expense by captured_at whose Pocket is active and live. Derived on read;
@@ -305,32 +315,32 @@ type Querier interface {
 	ListDeletedExpenses(ctx context.Context, arg ListDeletedExpensesParams) ([]Expense, error)
 	// ---- the list --------------------------------------------------------------
 	//
-	// Newest first, keyset-paged (#140 R7). The order is declared here and never
-	// left to the database: occurred_on DESC, then the effective time DESC, then
-	// captured_at DESC, then id DESC, so a page boundary is exact.
+	// Newest first, keyset-paged (#140 R7). The order is occurred_on DESC, then the
+	// effective time DESC, then captured_at DESC, then id DESC, so a page boundary
+	// is exact, and it is Go's to apply (expense/list.go, ADR 0006): the effective
+	// time depends on the Household's mutable day_starts_at and the User's zone and
+	// is computed there, with the period package, as every other Period Day figure
+	// is. It is never stored, shown or indexed.
 	//
-	// The effective time (time_key) is computed on read and never stored or shown:
-	//   1. occurred_time, when the Expense has one;
-	//   2. else, when it was captured on that same Period Day, the time of day it
-	//      was captured at, in the caller's time zone;
-	//   3. else the start of the day.
-	// Every time is an offset into its Period Day, (t - day_starts_at) mod 24h, so
-	// with a 04:00 start 01:30 sorts after 23:00: time minus interval wraps. The
-	// Period Day of a capture is its wall clock less day_starts_at, the date part,
-	// which is period.Today's rule (wall clock, never elapsed time, so a DST jump
-	// cannot move where the day ends).
+	// What SQL does is page by WHOLE occurred_on days and nothing finer. It names
+	// the newest day_limit days, at or before on_or_before, that hold a live row,
+	// and answers every live row of them: a day is never cut to a row limit, so
+	// Go always sorts a complete day. The caller asks for the page size plus two
+	// days, which is enough whatever the cursor's day has left: each day named
+	// holds at least one row, the cursor's day may have none after the cursor, and
+	// a page needs one row more than it shows. The index
+	// (household_id, occurred_on DESC, captured_at DESC, id DESC) WHERE
+	// deleted_at IS NULL serves both the day lookup and the row read.
 	//
-	// The cursor is the last row's (occurred_on, time_key, captured_at, id). The
-	// occurred_on bound lets the index (household_id, occurred_on DESC, captured_at
-	// DESC, id DESC) serve the page: Postgres sorts within a day (incremental sort),
-	// since the key depends on mutable settings and is not indexed. page_size is
-	// the page plus one, so the caller can tell a last page from a full one.
-	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]ListExpensesRow, error)
+	// The cursor's date is on_or_before (the caller passes a date past every
+	// Expense for a first page); the rows of that day already shown come back too,
+	// and Go drops them by the cursor's tuple.
+	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error)
 	// What is pending: unjoined, unexpired, and for an address no live User holds
 	// now (a link whose address has since joined another way is not an offer any
 	// more). created_at then id: independent of the database's collation. Selects
 	// neither token_hash nor created_by, so neither can reach the wire.
-	ListPendingInvitations(ctx context.Context, householdID pgtype.UUID) ([]ListPendingInvitationsRow, error)
+	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]ListPendingInvitationsRow, error)
 	// Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md §4).
@@ -341,15 +351,16 @@ type Querier interface {
 	// ---- the uncategorised list and its count -----------------------------------
 	//
 	// GET /expenses?uncategorised=true (#140 R8): ListExpenses with one more
-	// predicate, `category_id IS NULL`, and everything else the same (the order, the
-	// effective time and the keyset), so a cursor from either list resumes in the
-	// other. A statement of its own and not a boolean argument on ListExpenses, on
-	// purpose: the predicate has to be a literal in the text for the planner to
-	// choose the partial index (household_id, occurred_on DESC, id DESC) WHERE
-	// deleted_at IS NULL AND category_id IS NULL (expenses_household_uncategorised_idx),
-	// which a prepared statement's generic plan, with the flag as a parameter, cannot
-	// promise. Keep the two bodies in step.
-	ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]ListUncategorisedExpensesRow, error)
+	// predicate, `category_id IS NULL`, in the day lookup and in the row read, and
+	// everything else the same (the whole days, the order Go applies, the keyset), so
+	// a cursor from either list resumes in the other. A statement of its own and not
+	// a boolean argument on ListExpenses, on purpose: the predicate has to be a
+	// literal in the text for the planner to choose the partial index
+	// (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
+	// category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
+	// statement's generic plan, with the flag as a parameter, cannot promise. Keep
+	// the two bodies in step.
+	ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error)
 	// The Household's live Users, oldest first (GET /users). The Household is the
 	// authenticated User's, never the request's; users_household_id_idx serves the
 	// filter. created_at then id: independent of the database's collation, and a
@@ -409,6 +420,11 @@ type Querier interface {
 	LockLivePocketShared(ctx context.Context, arg LockLivePocketSharedParams) (bool, error)
 	// The same for the User an Expense is attributed to (ownership).
 	LockLiveUserShared(ctx context.Context, arg LockLiveUserSharedParams) (pgtype.UUID, error)
+	// The row of one key, locked for the read-modify-write of a failure
+	// (auth/backoff.go, recordFailureTx). The lock is what makes concurrent
+	// failures on one key count N: each waits here for the one before it, and then
+	// reads the count that one wrote. No row is a key's first failure.
+	LockLoginAttempt(ctx context.Context, key string) (LoginAttempt, error)
 	// The Pocket's own row lock, after LockHousehold, and what the writer decides
 	// on: deleted or live, active or not. FOR NO KEY UPDATE for the reason given on
 	// LockHousehold. Another Household's or an unknown id is
@@ -458,18 +474,6 @@ type Querier interface {
 	// Does any Expense, live or deleted, reference the Pocket? POCKET_IN_USE.
 	// Served by (household_id, pocket_id).
 	PocketHasExpenses(ctx context.Context, arg PocketHasExpensesParams) (bool, error)
-	// Records one failure on a key, and restarts the count of a key that has had a
-	// quiet gap (BOOTSTRAP.md §5.1.1, #110). "Stale" is: its backoff ended more
-	// than `retention` ago (the caller passes a multiple of LOGIN_MAX_BACKOFF), or,
-	// for a row with no backoff_until, it was last touched that long ago.
-	//
-	// The key being written is restarted HERE, not by SweepLoginAttempts, and that
-	// is the point of the statement's shape: a DELETE of the stale row and this
-	// INSERT ... ON CONFLICT in one statement do not see each other, so the upsert
-	// would still find the old row and increment it. A stale row's count is 1 again
-	// and its window is the curve's first row.
-	//
-	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) error
 	// The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
 	// returns the row, active as it was. Idempotent (a live Category is a row and
 	// comes back unchanged). Another Household's or an unknown id is no row.
@@ -482,7 +486,7 @@ type Querier interface {
 	// The Undo of SoftDeleteExpense: clears deleted_at and returns the row, every
 	// other column as it was. Called only for a row GetExpenseForUpdate found
 	// deleted, with its references locked, so no row here would be a statement that
-	// disagrees with its own lock. updated_at is the database's clock and moves
+	// disagrees with its own lock. updated_at is the caller's clock and moves
 	// because this statement did the work.
 	RestoreExpense(ctx context.Context, arg RestoreExpenseParams) (Expense, error)
 	// The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
@@ -547,17 +551,23 @@ type Querier interface {
 	SwapCredentialPasswordHash(ctx context.Context, arg SwapCredentialPasswordHashParams) (int64, error)
 	// The sweep: this Household's Invitations that lapsed unjoined. A joined row is
 	// kept (accepted_at is the record that it was used).
-	SweepExpiredInvitations(ctx context.Context, householdID pgtype.UUID) error
-	// The sweep: deletes the rows whose backoff ended more than `retention` ago,
-	// for every key kind (ip:, email:, register-ip:, current-password:), so the
-	// table does not grow for the life of the instance and register's count decays
-	// (BOOTSTRAP.md §5.1.1, #110). It runs on the write path, after a failure is
-	// recorded and the Argon2 permit is given back (PRD Q-09: no scheduler).
-	// Bounded: at most `batch` rows, taken FOR UPDATE SKIP LOCKED, so one request
-	// never holds a long lock, two sweeps never wait on each other, and a
-	// concurrent upsert of a key being swept waits for one short delete, not a
-	// cycle. Every row written has a backoff_until, so the predicate is served by
-	// the partial index login_attempts_backoff_until_idx.
+	SweepExpiredInvitations(ctx context.Context, arg SweepExpiredInvitationsParams) error
+	// The sweep: deletes the rows whose backoff ended before `cutoff`, which is
+	// the caller's now less the retention, for every key kind (ip:, email:,
+	// register-ip:, current-password:), so the table does not grow for the life of
+	// the instance and register's count decays (BOOTSTRAP.md §5.1.1, #110). It runs
+	// on the write path, after a failure is recorded and the Argon2 permit is given
+	// back (PRD Q-09: no scheduler).
+	// Bounded: at most `batch` rows, so one request never holds a long lock. The
+	// subselect's ORDER BY chooses which rows, not the order they are locked in
+	// (that is the plan's). Two sweeps cannot deadlock on it all the same: a stale
+	// row is never updated in place (an update makes it live), so they meet the
+	// rows in one heap order, and a failure write holds one row at a time. The
+	// outer predicate repeats the subselect's on purpose: after waiting on a row a
+	// concurrent failure has just armed, it is re-checked against the new version
+	// and the row is kept, where the subselect's snapshot alone would delete it.
+	// Every row written has a backoff_until, so the predicate is served by the
+	// partial index login_attempts_backoff_until_idx.
 	SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error)
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
 	// Rename and/or (de)activate, merge-style, in one statement so a rename and a
@@ -571,7 +581,7 @@ type Querier interface {
 	//
 	// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 	// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-	// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+	// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)
 	// Merge semantics: a NULL argument leaves a column alone (coalesce) where the
 	// column cannot be cleared, and a column that can (occurred_time, category_id,
@@ -600,8 +610,12 @@ type Querier interface {
 	//
 	// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 	// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-	// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+	// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 	UpdateHousehold(ctx context.Context, arg UpdateHouseholdParams) (Household, error)
+	// The next count and window of a key whose row is locked. The arithmetic is Go's
+	// (auth/backoff.go), held to contract/testdata/login_backoff.json: this only
+	// writes what it worked out.
+	UpdateLoginAttempt(ctx context.Context, arg UpdateLoginAttemptParams) error
 	// Merge semantics (BOOTSTRAP.md §4): a NULL argument leaves its column alone,
 	// in one statement, so a rename and a deactivation sent by two writers both
 	// land. Both arguments are sqlc.narg so that a false for active is a value
@@ -612,7 +626,7 @@ type Querier interface {
 	//
 	// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 	// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-	// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+	// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 	UpdatePocket(ctx context.Context, arg UpdatePocketParams) (Pocket, error)
 	// User settings (PRD S4). A User changes only their own row, so every statement
 	// here filters on BOTH ids in SQL: users is Household-scoped, and a query that
@@ -625,7 +639,7 @@ type Querier interface {
 	//
 	// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 	// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-	// (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+	// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
 	// The sign-in handle. The unique index users_email_idx (lower(email), live rows
 	// only) is the race-free answer to "is it taken": a violation is EMAIL_TAKEN,

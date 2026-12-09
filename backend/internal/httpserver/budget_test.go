@@ -38,6 +38,7 @@ func newBudgetFixture(t *testing.T) budgetFixture {
 	const token = "a-session-token-for-the-budget-tests"
 	if _, err := tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID:        auth.HashToken(token),
+		Now:       pgtypeTimestamptz(time.Now()),
 		UserID:    userID,
 		ExpiresAt: pgtypeTimestamptz(time.Now().Add(24 * time.Hour)),
 	}); err != nil {

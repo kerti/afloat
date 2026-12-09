@@ -89,9 +89,9 @@ func formatDayStartsAt(t pgtype.Time) string {
 // the User's own time zone, less one day while that clock still reads earlier
 // than the Household's day_starts_at. The same period.Today every handler that
 // dates a request uses, so the answer and a date resolved by the server agree.
-// The only error is a time zone the server cannot load, which the writes that
-// set one refuse.
-func (h *Handlers) meResponse(user db.User, household db.Household) (api.Me, error) {
+// now is the request's one instant. The only error is a time zone the server
+// cannot load, which the writes that set one refuse.
+func (h *Handlers) meResponse(user db.User, household db.Household, now time.Time) (api.Me, error) {
 	loc, err := time.LoadLocation(user.TimeZone)
 	if err != nil {
 		return api.Me{}, fmt.Errorf("load time zone: %w", err)
@@ -100,7 +100,7 @@ func (h *Handlers) meResponse(user db.User, household db.Household) (api.Me, err
 	if household.DayStartsAt.Valid {
 		dayStartsAt = time.Duration(household.DayStartsAt.Microseconds) * time.Microsecond
 	}
-	today := period.Today(h.now(), loc, dayStartsAt)
+	today := period.Today(now, loc, dayStartsAt)
 	return api.Me{
 		Id:              openapi_types.UUID(user.ID.Bytes),
 		Email:           user.Email,

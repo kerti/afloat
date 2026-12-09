@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -97,6 +98,9 @@ func TestEachFieldUpdatesAndAPartialBodyLeavesTheOtherTheBucketAndCreatedAtAlone
 	updated0 = f.scalar(t, `SELECT updated_at::text FROM categories WHERE id = $1`, id)
 	created0 = f.scalar(t, `SELECT created_at::text FROM categories WHERE id = $1`, id)
 
+	// The application's clock is fixed in this fixture: an update stamps a later
+	// updated_at only once it has moved.
+	f.advance(time.Minute)
 	got := assertUpdated(t, f.update(ctx, t, id, ptr("  Housing "), nil))
 	if got.CategoryDisplayName != "Housing" || !got.Active || got.Id != id || got.Bucket != api.Commitment {
 		t.Errorf("rename = %+v, want Housing, still active, still a Commitment", got)

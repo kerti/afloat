@@ -42,7 +42,7 @@ func (h *Handlers) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.Get
 		return internalError[api.GetMeResponseObject]()
 	}
 
-	me, err := h.meResponse(user, household)
+	me, err := h.meResponse(user, household, h.now())
 	if err != nil {
 		slog.Error("me: work out today", "err", err)
 		return internalError[api.GetMeResponseObject]()

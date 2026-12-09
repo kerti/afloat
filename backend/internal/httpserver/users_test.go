@@ -106,6 +106,7 @@ func TestListUsersAnswersOnlyTheCallersHousehold(t *testing.T) {
 	otherUser := f.addUser(t, other, "z@example.com", "Zed", "2020-01-03T00:00:00Z")
 	if _, err := f.tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID:        auth.HashToken(token),
+		Now:       pgtypeTimestamptz(time.Now()),
 		UserID:    otherUser,
 		ExpiresAt: pgtypeTimestamptz(time.Now().Add(24 * time.Hour)),
 	}); err != nil {

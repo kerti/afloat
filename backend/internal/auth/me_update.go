@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/httperr"
@@ -48,7 +50,13 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 		}, nil
 	}
 
-	params := db.UpdateUserParams{UserID: user.ID, HouseholdID: user.HouseholdID, TimeZone: body.TimeZone}
+	now := h.now()
+	params := db.UpdateUserParams{
+		UserID:      user.ID,
+		HouseholdID: user.HouseholdID,
+		TimeZone:    body.TimeZone,
+		Now:         pgtype.Timestamptz{Time: now, Valid: true},
+	}
 	if body.Locale != nil {
 		locale := string(*body.Locale)
 		params.Locale = &locale
@@ -101,7 +109,7 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 		}
 		return internalError[api.UpdateMeResponseObject]()
 	}
-	me, err := h.meResponse(row, household)
+	me, err := h.meResponse(row, household, now)
 	if err != nil {
 		slog.Error("update me: work out today", "err", err)
 		return internalError[api.UpdateMeResponseObject]()

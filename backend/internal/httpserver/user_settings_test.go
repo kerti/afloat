@@ -44,7 +44,7 @@ func newSettingsFixture(t *testing.T) settingsFixture {
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: userID, PasswordHash: hash}); err != nil {
+	if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: userID, PasswordHash: hash, Now: pgtypeTimestamptz(time.Now())}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}
 	f := settingsFixture{tdb: tdb, userID: userID}
@@ -74,6 +74,7 @@ func (f settingsFixture) openSession(t *testing.T, token string, expires time.Ti
 	t.Helper()
 	if _, err := f.tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID: auth.HashToken(token), UserID: f.userID, ExpiresAt: pgtypeTimestamptz(expires),
+		Now: pgtypeTimestamptz(time.Now()),
 	}); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}

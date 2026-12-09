@@ -31,6 +31,7 @@ func (h harness) seedCredentialedUser(t *testing.T, email string) (pgtype.UUID, 
 	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 		UserID:       userID,
 		PasswordHash: hash,
+		Now:          pgtype.Timestamptz{Time: h.now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}
@@ -215,12 +216,13 @@ func TestSuccessfulLoginClearsBackoff(t *testing.T) {
 	}
 }
 
-// The backoff window is measured against the database's clock end to end: the
-// remaining time the query returns, not a subtraction against the app's own
-// clock. A fixed app clock running two hours ahead of the container must
-// neither shorten Retry-After to something untruthful nor, worse, let the
-// skew push the computed remainder negative and silently let the request
-// through while the database still considers the window active (#25).
+// The backoff window is measured against the application's clock end to end
+// (ADR 0006 R2: no database clock in a query), so the remaining time is a
+// subtraction of two instants of the same clock. An app clock running two hours
+// ahead of the container must neither shorten Retry-After to something
+// untruthful nor let the skew push the remainder negative and silently let the
+// request through while the window is still open (#25). The window is dated by
+// the app's clock, as the failure write dates it.
 func TestBackoffRemainderIsTrueUnderAppClockSkew(t *testing.T) {
 	skewed := func() time.Time { return time.Now().Add(2 * time.Hour) }
 	h := newHarness(t, skewed)
@@ -231,24 +233,23 @@ func TestBackoffRemainderIsTrueUnderAppClockSkew(t *testing.T) {
 	// runtime so the assertion below cannot race the real 1s default.
 	h.login(ctx, t, "a@example.com", "wrong")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = now() + interval '2 minutes'`); err != nil {
+		`UPDATE login_attempts SET backoff_until = $1`, h.now().Add(2*time.Minute)); err != nil {
 		t.Fatalf("widen backoff: %v", err)
 	}
 
 	resp := h.login(ctx, t, "a@example.com", goodPassword)
 	got, is := resp.(api.LocalLogin429JSONResponse)
 	if !is {
-		t.Fatalf("response under a +2h app clock = %T, want 429 (the DB still considers the window active)", resp)
+		t.Fatalf("response under a +2h app clock = %T, want 429 (the window is still open by the app's clock)", resp)
 	}
 	if got.Headers.RetryAfter == nil {
 		t.Fatal("Retry-After is nil")
 	}
-	// ~120s, computed by the database's own clock. A wide but bounded band:
-	// tight enough to catch the app-clock-subtraction bug (which would report
-	// a Retry-After hours off, or let the request through instead of 429ing),
-	// loose enough not to flake on the DB round trip.
+	// ~120s by the app's clock. A wide but bounded band: tight enough to catch a
+	// mix of two clocks (a Retry-After hours off, or the request let through
+	// instead of 429ing), loose enough not to flake on the round trip.
 	if ra := *got.Headers.RetryAfter; ra < 90 || ra > 130 {
-		t.Errorf("Retry-After = %d, want close to 120 (the DB-measured remainder, unaffected by the app clock's 2h skew)", ra)
+		t.Errorf("Retry-After = %d, want close to 120 (the app-clock remainder, unaffected by its 2h skew from the database)", ra)
 	}
 }
 

@@ -22,8 +22,8 @@ SELECT EXISTS (
 -- transaction (see CopyMonthlyBudgetForward): a marker committed alone would be
 -- a Period that looks materialised and is empty.
 -- name: InsertBudget :one
-INSERT INTO budgets (household_id, year_month)
-VALUES (sqlc.arg(household_id), sqlc.arg(year_month))
+INSERT INTO budgets (household_id, year_month, created_at)
+VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(now))
 ON CONFLICT (household_id, year_month) DO NOTHING
 RETURNING year_month;
 
@@ -64,8 +64,8 @@ HAVING count(*) > 0;
 -- the Period already holds a Monthly Budget (ON CONFLICT: a copy never
 -- overwrites, and two requests that meet on a gap leave one row).
 -- name: CopyMonthlyBudgetForward :execrows
-INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
-SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
+SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget, sqlc.arg(now)::timestamptz
 FROM monthly_budgets m
 WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source)
 ON CONFLICT (household_id, year_month) DO NOTHING;
@@ -85,8 +85,8 @@ ON CONFLICT (household_id, year_month) DO NOTHING;
 -- CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
 -- the same row, so the second writes nothing and fails nothing.
 -- name: CopyAllocationsForward :execrows
-INSERT INTO allocations (household_id, year_month, category_id, allocation)
-SELECT c.household_id, sqlc.arg(year_month), c.id, a.allocation
+INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
+SELECT c.household_id, sqlc.arg(year_month), c.id, a.allocation, sqlc.arg(now)::timestamptz
 FROM allocations a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 WHERE a.household_id = sqlc.arg(household_id) AND a.year_month = sqlc.arg(source)
@@ -114,13 +114,13 @@ ORDER BY c.created_at, c.id;
 -- Category must be the Household's own and live, checked and share-locked in the
 -- same statement: zero rows means it is not.
 -- name: UpsertAllocation :execrows
-INSERT INTO allocations (household_id, year_month, category_id, allocation)
-SELECT c.household_id, sqlc.arg(year_month), c.id, sqlc.narg(allocation)
+INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
+SELECT c.household_id, sqlc.arg(year_month), c.id, sqlc.narg(allocation), sqlc.arg(now)::timestamptz
 FROM categories c
 WHERE c.id = sqlc.arg(category_id) AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 FOR SHARE OF c
 ON CONFLICT (household_id, year_month, category_id)
-DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = now();
+DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at;
 
 -- The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 -- name: CurrentMonthlyBudget :one
@@ -139,10 +139,10 @@ SELECT EXISTS (
 -- One statement per field, keyed by the Period, so two writers of different
 -- fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
 -- name: UpsertMonthlyBudget :exec
-INSERT INTO monthly_budgets (household_id, year_month, monthly_budget)
-VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget))
+INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
+VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget), sqlc.arg(now))
 ON CONFLICT (household_id, year_month)
-DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = now();
+DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = EXCLUDED.updated_at;
 
 -- The Periods that hold a Monthly Budget, oldest first (#172): what makes a
 -- Period selectable, on Home and in the Budget (the first of them is the

@@ -51,33 +51,38 @@ func HashToken(plaintext string) string {
 // on the login 204, so the generated strict response carries it and the handler
 // never touches a ResponseWriter.
 func (h *Handlers) IssueSession(ctx context.Context, userID pgtype.UUID, userAgent string) (*http.Cookie, error) {
-	token, expiresAt, err := h.createSession(ctx, userID, userAgent)
+	return h.issueSession(ctx, h.q, userID, userAgent, h.now())
+}
+
+// issueSession is IssueSession at an instant the caller read, through q: the
+// session's created_at, last_seen_at and expiry, and the cookie's Max-Age, are
+// all that one instant.
+func (h *Handlers) issueSession(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string, now time.Time) (*http.Cookie, error) {
+	token, expiresAt, err := h.createSessionWith(ctx, q, userID, userAgent, now)
 	if err != nil {
 		return nil, err
 	}
-	return h.sessionCookie(token, expiresAt), nil
+	return h.sessionCookie(token, expiresAt, now), nil
 }
 
-// createSession stores a session and returns its plaintext token and expiry,
-// for a caller that builds the cookie itself where it writes it.
-func (h *Handlers) createSession(ctx context.Context, userID pgtype.UUID, userAgent string) (string, time.Time, error) {
-	return h.createSessionWith(ctx, h.q, userID, userAgent)
-}
-
-// createSessionWith is createSession through q, so a caller inside a
-// transaction mints the session in it: a password change revokes every session
-// and mints the caller's new one atomically (change_password.go), and a session
-// inserted on the pool would survive a rollback of the revocation beside it.
-func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string) (string, time.Time, error) {
+// createSessionWith stores a session and returns its plaintext token and
+// expiry, for a caller that builds the cookie itself where it writes it. It
+// goes through q, so a caller inside a transaction mints the session in it: a
+// password change revokes every session and mints the caller's new one
+// atomically (change_password.go), and a session inserted on the pool would
+// survive a rollback of the revocation beside it. now is the caller's instant:
+// the session is created and last seen by it and expires a TTL after it.
+func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string, now time.Time) (string, time.Time, error) {
 	token, err := NewOpaqueToken()
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	expiresAt := h.now().Add(h.sessionTTL)
+	expiresAt := now.Add(h.sessionTTL)
 
 	if _, err := q.CreateSession(ctx, db.CreateSessionParams{
 		ID:        HashToken(token),
 		UserID:    userID,
+		Now:       pgtype.Timestamptz{Time: now, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
 		UserAgent: nullString(userAgent),
 	}); err != nil {
@@ -86,20 +91,20 @@ func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID p
 	return token, expiresAt, nil
 }
 
-func (h *Handlers) setSessionCookie(w http.ResponseWriter, token string, expires time.Time) {
-	http.SetCookie(w, h.sessionCookie(token, expires))
+func (h *Handlers) setSessionCookie(w http.ResponseWriter, token string, expires, now time.Time) {
+	http.SetCookie(w, h.sessionCookie(token, expires, now))
 }
 
-func (h *Handlers) sessionCookie(token string, expires time.Time) *http.Cookie {
+func (h *Handlers) sessionCookie(token string, expires, now time.Time) *http.Cookie {
 	// Max-Age alongside Expires, not instead of it. Max-Age is the one a
 	// browser prefers, which makes it the one that matters on a client with a
 	// skewed clock, and Expires covers a client that ignores it. Rounded up, so a sub-second remainder never truncates to 0 and
 	// turns a fresh session into a session cookie.
 	//
-	// Measured against h.now(), not time.Now(): expires was computed from the
-	// same seam, so time.Until here would subtract a fake clock from a real one
-	// and hand a test a Max-Age with no relationship to the TTL it set.
-	maxAge := max(int(math.Ceil(expires.Sub(h.now()).Seconds())), 1)
+	// Measured against now, the instant expires was computed from, not
+	// time.Until: that would subtract a fake clock from a real one and hand a
+	// test a Max-Age with no relationship to the TTL it set.
+	maxAge := max(int(math.Ceil(expires.Sub(now).Seconds())), 1)
 	return &http.Cookie{
 		Name:  SessionCookieName,
 		Value: token,
@@ -158,12 +163,18 @@ func (h *Handlers) SessionMiddleware(next http.Handler) http.Handler {
 		ctx := r.Context()
 		hashed := HashToken(cookie.Value)
 
+		// The request's one clock: the lookup and the touch below are measured
+		// by it (ADR 0006 R2).
+		now := h.now()
+
 		// Both lifetimes are enforced in SQL: the sliding window, and the
 		// absolute cap measured from created_at that stops a stolen cookie
-		// living forever on repeated use.
+		// living forever on repeated use. Both are compared with instants
+		// worked out here, from the one clock.
 		session, err := h.q.GetLiveSession(ctx, db.GetLiveSessionParams{
-			ID:          hashed,
-			MaxLifetime: intervalFrom(h.sessionMaxLifetime),
+			ID:           hashed,
+			Now:          pgtype.Timestamptz{Time: now, Valid: true},
+			CreatedAfter: pgtype.Timestamptz{Time: now.Add(-h.sessionMaxLifetime), Valid: true},
 		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -196,7 +207,7 @@ func (h *Handlers) SessionMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		h.touchIfStale(ctx, w, session, cookie.Value)
+		h.touchIfStale(ctx, w, session, cookie.Value, now)
 		next.ServeHTTP(w, r.WithContext(WithUser(ctx, user)))
 	})
 }
@@ -207,15 +218,16 @@ func (h *Handlers) SessionMiddleware(next http.Handler) http.Handler {
 // Balances writes on every authenticated request, which makes every GET a write
 // on the one table read by every request. The observable behaviour is the same
 // and the write volume is a fraction of it (BOOTSTRAP.md §5.1).
-func (h *Handlers) touchIfStale(ctx context.Context, w http.ResponseWriter, session db.Session, token string) {
-	remaining := time.Until(session.ExpiresAt.Time)
+func (h *Handlers) touchIfStale(ctx context.Context, w http.ResponseWriter, session db.Session, token string, now time.Time) {
+	remaining := session.ExpiresAt.Time.Sub(now)
 	if remaining > h.sessionTTL/2 {
 		return
 	}
 
-	newExpiry := h.now().Add(h.sessionTTL)
+	newExpiry := now.Add(h.sessionTTL)
 	if err := h.q.TouchSession(ctx, db.TouchSessionParams{
 		ID:        session.ID,
+		Now:       pgtype.Timestamptz{Time: now, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: newExpiry, Valid: true},
 	}); err != nil {
 		// A failed refresh is not worth failing the request: the session is
@@ -225,7 +237,7 @@ func (h *Handlers) touchIfStale(ctx context.Context, w http.ResponseWriter, sess
 	}
 	// The cookie must keep the PLAINTEXT the client presented. Writing the
 	// hashed id here would mean the next request's hash never matches this row.
-	h.setSessionCookie(w, token, newExpiry)
+	h.setSessionCookie(w, token, newExpiry, now)
 }
 
 func nullString(s string) *string {
@@ -233,11 +245,4 @@ func nullString(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// intervalFrom converts a duration to a Postgres interval. Microseconds only —
-// months and days are calendar-relative and would make the absolute session cap
-// depend on which month it is.
-func intervalFrom(d time.Duration) pgtype.Interval {
-	return pgtype.Interval{Microseconds: d.Microseconds(), Valid: true}
 }

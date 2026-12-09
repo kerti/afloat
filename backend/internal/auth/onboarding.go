@@ -76,12 +76,15 @@ type handshakeLookup struct {
 // lookupHandshake resolves the presented cookie. Only pgx.ErrNoRows means the
 // handshake is dead; any other failure is an outage and is returned, so the
 // caller answers 500 and leaves the cookie alone (#27's rule for sessions).
-func (h *Handlers) lookupHandshake(ctx context.Context) (handshakeLookup, error) {
+func (h *Handlers) lookupHandshake(ctx context.Context, now time.Time) (handshakeLookup, error) {
 	token := onboardingTokenFrom(ctx)
 	if token == "" {
 		return handshakeLookup{}, nil
 	}
-	row, err := h.q.GetLiveOnboardingHandshake(ctx, HashToken(token))
+	row, err := h.q.GetLiveOnboardingHandshake(ctx, db.GetLiveOnboardingHandshakeParams{
+		ID:  HashToken(token),
+		Now: pgtype.Timestamptz{Time: now, Valid: true},
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return handshakeLookup{presented: true}, nil
 	}
@@ -105,7 +108,7 @@ func (h *Handlers) onboardingUnauthorized(presented bool) api.OnboardingUnauthor
 // GetOnboardingOptions is what the gate offers the holder of a handshake. The
 // handshake cookie is the credential; no session is involved.
 func (h *Handlers) GetOnboardingOptions(ctx context.Context, _ api.GetOnboardingOptionsRequestObject) (api.GetOnboardingOptionsResponseObject, error) {
-	hs, err := h.lookupHandshake(ctx)
+	hs, err := h.lookupHandshake(ctx, h.now())
 	if err != nil {
 		logQueryError("onboarding options", err)
 		return internalError[api.GetOnboardingOptionsResponseObject]()
@@ -139,7 +142,10 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 	budget, hasBudget := handlerBudget(ctx)
 	body := request.Body
 
-	hs, err := h.lookupHandshake(ctx)
+	// The request's one clock: the lookup, the claim, every row the founding
+	// writes and the session are all measured and stamped by it (ADR 0006 R2).
+	now := h.now()
+	hs, err := h.lookupHandshake(ctx, now)
 	if err != nil {
 		logQueryError("onboarding choice", err)
 		return internalError[api.CommitOnboardingChoiceResponseObject]()
@@ -178,7 +184,7 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 	ctx, cancel := afterPermit(ctx, budget, hasBudget)
 	defer cancel()
 
-	userID, err := h.found(ctx, onboardingTokenFrom(ctx), householdName, pocketName)
+	userID, err := h.found(ctx, onboardingTokenFrom(ctx), householdName, pocketName, now)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		// Claimed by a concurrent commit, or expired since the read above.
@@ -196,21 +202,21 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 		return internalError[api.CommitOnboardingChoiceResponseObject]()
 	}
 
-	token, expiresAt, err := h.createSession(ctx, userID, userAgentFrom(ctx))
+	token, expiresAt, err := h.createSessionWith(ctx, h.q, userID, userAgentFrom(ctx), now)
 	if err != nil {
 		// The account exists and the handshake is spent, so there is nothing to
 		// retry here: the person signs in with the password they just chose.
 		slog.Error("onboarding choice: issue session", "err", err)
 		return internalError[api.CommitOnboardingChoiceResponseObject]()
 	}
-	return commitSucceeded{h: h, token: token, expires: expiresAt}, nil
+	return commitSucceeded{h: h, token: token, expires: expiresAt, now: now}, nil
 }
 
 // found runs the whole commit in one transaction and returns the new User's id.
 // pgx.ErrNoRows means the handshake was not there to claim. The Household, the
 // User and the first Pocket all take server-minted ids: the founding exception
 // to client-generated keys (BOOTSTRAP.md §4).
-func (h *Handlers) found(ctx context.Context, token, householdName, pocketName string) (pgtype.UUID, error) {
+func (h *Handlers) found(ctx context.Context, token, householdName, pocketName string, now time.Time) (pgtype.UUID, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return pgtype.UUID{}, fmt.Errorf("begin: %w", err)
@@ -220,7 +226,8 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := db.New(tx)
 
-	hs, err := q.ClaimOnboardingHandshake(ctx, HashToken(token))
+	at := pgtype.Timestamptz{Time: now, Valid: true}
+	hs, err := q.ClaimOnboardingHandshake(ctx, db.ClaimOnboardingHandshakeParams{ID: HashToken(token), Now: at})
 	if err != nil {
 		return pgtype.UUID{}, err
 	}
@@ -238,7 +245,7 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 		return pgtype.UUID{}, err
 	}
 
-	if _, err := q.CreateHousehold(ctx, db.CreateHouseholdParams{ID: householdID, HouseholdDisplayName: householdName}); err != nil {
+	if _, err := q.CreateHousehold(ctx, db.CreateHouseholdParams{ID: householdID, HouseholdDisplayName: householdName, Now: at}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create household: %w", err)
 	}
 	if _, err := q.CreateUser(ctx, db.CreateUserParams{
@@ -247,12 +254,13 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 		Email:           hs.Email,
 		UserDisplayName: hs.UserDisplayName,
 		Locale:          hs.Locale,
+		Now:             at,
 	}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create user: %w", err)
 	}
 	// Nullable for a Google handshake, which has no password to carry over.
 	if hs.PasswordHash != nil {
-		if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: *hs.PasswordHash}); err != nil {
+		if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: *hs.PasswordHash, Now: at}); err != nil {
 			return pgtype.UUID{}, fmt.Errorf("create credential: %w", err)
 		}
 	}
@@ -265,6 +273,7 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 		ID:                pocketID,
 		HouseholdID:       householdID,
 		PocketDisplayName: pocketName,
+		Now:               at,
 	}); err != nil {
 		return pgtype.UUID{}, fmt.Errorf("create pocket: %v", err)
 	}
@@ -316,10 +325,13 @@ type commitSucceeded struct {
 	h       *Handlers
 	token   string
 	expires time.Time
+	// now is the instant the expiry was computed from, so Max-Age is measured
+	// by the same clock.
+	now time.Time
 }
 
 func (r commitSucceeded) VisitCommitOnboardingChoiceResponse(w http.ResponseWriter) error {
-	http.SetCookie(w, r.h.sessionCookie(r.token, r.expires))
+	http.SetCookie(w, r.h.sessionCookie(r.token, r.expires, r.now))
 	http.SetCookie(w, r.h.ClearedOnboardingCookie())
 	w.WriteHeader(http.StatusNoContent)
 	return nil

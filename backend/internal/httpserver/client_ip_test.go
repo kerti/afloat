@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/clientip"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -25,11 +27,11 @@ type keySpy struct {
 	keys *[][]string
 }
 
-func (s keySpy) GetLoginBackoff(_ context.Context, keys []string) (float64, error) {
+func (s keySpy) GetLoginBackoff(_ context.Context, keys []string) (pgtype.Timestamptz, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	*s.keys = append(*s.keys, slices.Clone(keys))
-	return 30, nil
+	return pgtype.Timestamptz{Time: time.Now().Add(30 * time.Second), Valid: true}, nil
 }
 
 // clientKeys runs requests through the real server, trusting proxies, and

@@ -40,7 +40,7 @@ func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID pgt
 	if !ok {
 		t.Fatal("no User in the context")
 	}
-	at, err := budget.Locate(ctx, f.tdb.Queries, f.clock.now, user)
+	at, err := budget.Locate(ctx, f.tdb.Queries, f.clock.now(), user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +50,10 @@ func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID pgt
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.New(tx)
-	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period); err != nil {
+	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, f.clock.now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, categoryID, decimal.RequireFromString(amount)); err != nil {
+	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, categoryID, decimal.RequireFromString(amount), f.clock.now()); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -522,7 +522,7 @@ func TestCarryCategoryForwardUsesTheNearestPeriodThatHeldTheCategoryItself(t *te
 		defer func() { _ = tx.Rollback(ctx) }()
 		q := db.New(tx)
 		f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12') ON CONFLICT DO NOTHING`, householdID)
-		if err := budget.CarryCategoryForward(ctx, q, householdID, p, id); err != nil {
+		if err := budget.CarryCategoryForward(ctx, q, householdID, p, id, f.clock.now()); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(ctx); err != nil {

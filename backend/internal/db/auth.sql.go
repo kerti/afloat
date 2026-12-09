@@ -13,15 +13,20 @@ import (
 
 const claimOnboardingHandshake = `-- name: ClaimOnboardingHandshake :one
 DELETE FROM onboarding_handshakes
-WHERE id = $1 AND expires_at > now()
+WHERE id = $1 AND expires_at > $2
 RETURNING id, email, user_display_name, locale, password_hash, created_at, expires_at
 `
+
+type ClaimOnboardingHandshakeParams struct {
+	ID  string
+	Now pgtype.Timestamptz
+}
 
 // The commit's claim. Run inside the founding transaction: a second concurrent
 // commit on the same handshake blocks on this row's lock until the first
 // commits, then finds it gone and gets no row, so only one of them can found.
-func (q *Queries) ClaimOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error) {
-	row := q.db.QueryRow(ctx, claimOnboardingHandshake, id)
+func (q *Queries) ClaimOnboardingHandshake(ctx context.Context, arg ClaimOnboardingHandshakeParams) (OnboardingHandshake, error) {
+	row := q.db.QueryRow(ctx, claimOnboardingHandshake, arg.ID, arg.Now)
 	var i OnboardingHandshake
 	err := row.Scan(
 		&i.ID,
@@ -45,37 +50,39 @@ func (q *Queries) ClearLoginAttempts(ctx context.Context, keys []string) error {
 }
 
 const createCredential = `-- name: CreateCredential :exec
-INSERT INTO credentials (user_id, password_hash)
-VALUES ($1, $2)
+INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
+VALUES ($1, $2, $3, $3)
 `
 
 type CreateCredentialParams struct {
 	UserID       pgtype.UUID
 	PasswordHash string
+	Now          pgtype.Timestamptz
 }
 
 // Plain INSERT, not UpsertCredential: a founding never overwrites one.
 func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialParams) error {
-	_, err := q.db.Exec(ctx, createCredential, arg.UserID, arg.PasswordHash)
+	_, err := q.db.Exec(ctx, createCredential, arg.UserID, arg.PasswordHash, arg.Now)
 	return err
 }
 
 const createHousehold = `-- name: CreateHousehold :one
-INSERT INTO households (id, household_display_name)
-VALUES ($1, $2)
+INSERT INTO households (id, household_display_name, created_at, updated_at)
+VALUES ($1, $2, $3, $3)
 RETURNING id, household_display_name, reporting_currency, period_start_day, day_starts_at, expected_monthly_income, allowance_mode, created_at, updated_at, deleted_at
 `
 
 type CreateHouseholdParams struct {
 	ID                   pgtype.UUID
 	HouseholdDisplayName string
+	Now                  pgtype.Timestamptz
 }
 
 // Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md §4): founding is
 // an online auth flow, not an offline-capable write. Defaults the schema owns
 // (currency, period start, time zone) are left to it.
 func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams) (Household, error) {
-	row := q.db.QueryRow(ctx, createHousehold, arg.ID, arg.HouseholdDisplayName)
+	row := q.db.QueryRow(ctx, createHousehold, arg.ID, arg.HouseholdDisplayName, arg.Now)
 	var i Household
 	err := row.Scan(
 		&i.ID,
@@ -94,10 +101,10 @@ func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams
 
 const createOnboardingHandshake = `-- name: CreateOnboardingHandshake :one
 
-INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
+INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, created_at, expires_at)
 VALUES (
     $1, $2, $3, $4,
-    $5, now() + $6::interval
+    $5, $6, $7
 )
 RETURNING id, email, user_display_name, locale, password_hash, created_at, expires_at
 `
@@ -108,15 +115,15 @@ type CreateOnboardingHandshakeParams struct {
 	UserDisplayName string
 	Locale          string
 	PasswordHash    *string
-	Ttl             pgtype.Interval
+	Now             pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
 }
 
 // Onboarding handshakes (BOOTSTRAP.md §5.1): the gap between registering a
 // credential and having an account. Instance-local auth state, so it
 // hard-deletes. id is the SHA-256 of the cookie's token, like sessions.id.
-// The expiry is the database's own now() plus the TTL, and every read below
-// tests it against the same clock (BOOTSTRAP.md §5.1: an instant the database
-// evaluates comes from the database).
+// The expiry is the caller's clock plus the TTL, worked out in Go, and every
+// read below tests it against the same clock (ADR 0006 R2).
 func (q *Queries) CreateOnboardingHandshake(ctx context.Context, arg CreateOnboardingHandshakeParams) (OnboardingHandshake, error) {
 	row := q.db.QueryRow(ctx, createOnboardingHandshake,
 		arg.ID,
@@ -124,7 +131,8 @@ func (q *Queries) CreateOnboardingHandshake(ctx context.Context, arg CreateOnboa
 		arg.UserDisplayName,
 		arg.Locale,
 		arg.PasswordHash,
-		arg.Ttl,
+		arg.Now,
+		arg.ExpiresAt,
 	)
 	var i OnboardingHandshake
 	err := row.Scan(
@@ -140,14 +148,15 @@ func (q *Queries) CreateOnboardingHandshake(ctx context.Context, arg CreateOnboa
 }
 
 const createSession = `-- name: CreateSession :one
-INSERT INTO sessions (id, user_id, expires_at, user_agent)
-VALUES ($1, $2, $3, $4)
+INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, user_agent)
+VALUES ($1, $2, $3, $4, $3, $5)
 RETURNING id, user_id, created_at, expires_at, last_seen_at, user_agent
 `
 
 type CreateSessionParams struct {
 	ID        string
 	UserID    pgtype.UUID
+	Now       pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
 	UserAgent *string
 }
@@ -156,6 +165,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	row := q.db.QueryRow(ctx, createSession,
 		arg.ID,
 		arg.UserID,
+		arg.Now,
 		arg.ExpiresAt,
 		arg.UserAgent,
 	)
@@ -172,8 +182,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (id, household_id, email, user_display_name, locale)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO users (id, household_id, email, user_display_name, locale, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6)
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
@@ -183,6 +193,7 @@ type CreateUserParams struct {
 	Email           string
 	UserDisplayName string
 	Locale          string
+	Now             pgtype.Timestamptz
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
@@ -192,6 +203,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		arg.Email,
 		arg.UserDisplayName,
 		arg.Locale,
+		arg.Now,
 	)
 	var i User
 	err := row.Scan(
@@ -210,20 +222,20 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 }
 
 const deleteExpiredOnboardingHandshakes = `-- name: DeleteExpiredOnboardingHandshakes :exec
-DELETE FROM onboarding_handshakes WHERE expires_at <= now()
+DELETE FROM onboarding_handshakes WHERE expires_at <= $1
 `
 
-func (q *Queries) DeleteExpiredOnboardingHandshakes(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredOnboardingHandshakes)
+func (q *Queries) DeleteExpiredOnboardingHandshakes(ctx context.Context, now pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, deleteExpiredOnboardingHandshakes, now)
 	return err
 }
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
-DELETE FROM sessions WHERE expires_at <= now()
+DELETE FROM sessions WHERE expires_at <= $1
 `
 
-func (q *Queries) DeleteExpiredSessions(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, deleteExpiredSessions)
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, now pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, deleteExpiredSessions, now)
 	return err
 }
 
@@ -293,13 +305,18 @@ func (q *Queries) GetHouseholdByID(ctx context.Context, id pgtype.UUID) (Househo
 
 const getLiveOnboardingHandshake = `-- name: GetLiveOnboardingHandshake :one
 SELECT id, email, user_display_name, locale, password_hash, created_at, expires_at FROM onboarding_handshakes
-WHERE id = $1 AND expires_at > now()
+WHERE id = $1 AND expires_at > $2
 `
+
+type GetLiveOnboardingHandshakeParams struct {
+	ID  string
+	Now pgtype.Timestamptz
+}
 
 // A read, not a claim: it lets a request be refused (400, 403) without
 // spending the handshake. The commit's own claim is ClaimOnboardingHandshake.
-func (q *Queries) GetLiveOnboardingHandshake(ctx context.Context, id string) (OnboardingHandshake, error) {
-	row := q.db.QueryRow(ctx, getLiveOnboardingHandshake, id)
+func (q *Queries) GetLiveOnboardingHandshake(ctx context.Context, arg GetLiveOnboardingHandshakeParams) (OnboardingHandshake, error) {
+	row := q.db.QueryRow(ctx, getLiveOnboardingHandshake, arg.ID, arg.Now)
 	var i OnboardingHandshake
 	err := row.Scan(
 		&i.ID,
@@ -316,13 +333,14 @@ func (q *Queries) GetLiveOnboardingHandshake(ctx context.Context, id string) (On
 const getLiveSession = `-- name: GetLiveSession :one
 SELECT id, user_id, created_at, expires_at, last_seen_at, user_agent FROM sessions
 WHERE id = $1
-  AND expires_at > now()
-  AND created_at > now() - $2::interval
+  AND expires_at > $2
+  AND created_at > $3
 `
 
 type GetLiveSessionParams struct {
-	ID          string
-	MaxLifetime pgtype.Interval
+	ID           string
+	Now          pgtype.Timestamptz
+	CreatedAfter pgtype.Timestamptz
 }
 
 // sessions.id is the SHA-256 of the bearer token, never the token. Callers hash
@@ -330,9 +348,11 @@ type GetLiveSessionParams struct {
 //
 // Both lifetimes are enforced here rather than in Go, so a caller cannot forget
 // one: expires_at is the sliding window, created_at the absolute cap that stops
-// a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1).
+// a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1). Both are
+// compared with instants the caller computed from its one clock: now, and
+// created_after, which is now less the absolute lifetime (ADR 0006 R2).
 func (q *Queries) GetLiveSession(ctx context.Context, arg GetLiveSessionParams) (Session, error) {
-	row := q.db.QueryRow(ctx, getLiveSession, arg.ID, arg.MaxLifetime)
+	row := q.db.QueryRow(ctx, getLiveSession, arg.ID, arg.Now, arg.CreatedAfter)
 	var i Session
 	err := row.Scan(
 		&i.ID,
@@ -346,25 +366,26 @@ func (q *Queries) GetLiveSession(ctx context.Context, arg GetLiveSessionParams) 
 }
 
 const getLoginBackoff = `-- name: GetLoginBackoff :one
-SELECT coalesce(extract(epoch FROM (max(backoff_until) - now())), 0)::float8 AS remaining_seconds
+SELECT backoff_until
 FROM login_attempts
-WHERE key = ANY($1::text[]) AND backoff_until > now()
+WHERE key = ANY($1::text[]) AND backoff_until IS NOT NULL
+ORDER BY backoff_until DESC
+LIMIT 1
 `
 
 // Login backoff lives in the database, not process memory, so it survives a
 // restart and is shared by every process serving the instance (BOOTSTRAP.md
 // §5.1).
 //
-// Returns the remaining seconds, computed by the database's own clock, not a
-// raw timestamp for Go to subtract against its own clock: any instant the
-// database also evaluates (here, backoff_until > now()) comes from the
-// database (BOOTSTRAP.md §5.1, #25). Coalesced to 0 so "no active backoff"
-// (the aggregate over zero matching rows) is a plain zero, not a NULL scan.
-func (q *Queries) GetLoginBackoff(ctx context.Context, keys []string) (float64, error) {
+// The latest backoff_until among the keys, or no row when none of them has one.
+// Go subtracts its own clock from it, the one clock that also wrote the window
+// (ADR 0006 R2): a window is "active" when this is after now, and the seconds
+// left are the difference, both worked out in the caller (auth/backoff.go).
+func (q *Queries) GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Timestamptz, error) {
 	row := q.db.QueryRow(ctx, getLoginBackoff, keys)
-	var remaining_seconds float64
-	err := row.Scan(&remaining_seconds)
-	return remaining_seconds, err
+	var backoff_until pgtype.Timestamptz
+	err := row.Scan(&backoff_until)
+	return backoff_until, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
@@ -419,73 +440,62 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	return i, err
 }
 
-const recordLoginFailure = `-- name: RecordLoginFailure :exec
-INSERT INTO login_attempts (key, failure_count, backoff_until)
-VALUES ($1, 1, now() + $2::interval)
-ON CONFLICT (key) DO UPDATE SET
-    failure_count = CASE
-        WHEN coalesce(login_attempts.backoff_until, login_attempts.updated_at)
-             < now() - $3::interval
-        THEN 1
-        ELSE login_attempts.failure_count + 1
-    END,
-    -- Exponential, capped: 2^n seconds from the first failure, never longer
-    -- than the cap. Backoff, never a hard lockout. The exponent stops one past
-    -- the first doubling that reaches the cap: unclamped, the product
-    -- overflows interval at failure 45 at 1s, the statement fails, the row
-    -- stops updating and its key is never throttled again. n is the count
-    -- before this failure, which a stale row has forgotten.
-    backoff_until = now() + least(
-        $2::interval * pow(2, least(
-            CASE
-                WHEN coalesce(login_attempts.backoff_until, login_attempts.updated_at)
-                     < now() - $3::interval
-                THEN 0
-                ELSE login_attempts.failure_count
-            END,
-            ceil(log(2, extract(epoch FROM $4::interval)
-                / extract(epoch FROM $2::interval)))::int + 1
-        )),
-        $4::interval
-    ),
-    updated_at = now()
+const insertLoginAttempt = `-- name: InsertLoginAttempt :execrows
+INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
+VALUES ($1, 1, $2, $3)
+ON CONFLICT (key) DO NOTHING
 `
 
-type RecordLoginFailureParams struct {
+type InsertLoginAttemptParams struct {
 	Key          string
-	FirstBackoff pgtype.Interval
-	Retention    pgtype.Interval
-	MaxBackoff   pgtype.Interval
+	BackoffUntil pgtype.Timestamptz
+	Now          pgtype.Timestamptz
 }
 
-// Records one failure on a key, and restarts the count of a key that has had a
-// quiet gap (BOOTSTRAP.md §5.1.1, #110). "Stale" is: its backoff ended more
-// than `retention` ago (the caller passes a multiple of LOGIN_MAX_BACKOFF), or,
-// for a row with no backoff_until, it was last touched that long ago.
-//
-// The key being written is restarted HERE, not by SweepLoginAttempts, and that
-// is the point of the statement's shape: a DELETE of the stale row and this
-// INSERT ... ON CONFLICT in one statement do not see each other, so the upsert
-// would still find the old row and increment it. A stale row's count is 1 again
-// and its window is the curve's first row.
-func (q *Queries) RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) error {
-	_, err := q.db.Exec(ctx, recordLoginFailure,
-		arg.Key,
-		arg.FirstBackoff,
-		arg.Retention,
-		arg.MaxBackoff,
+// A key's first failure. ON CONFLICT DO NOTHING, so that two first failures on
+// one key do not fail one of them with a unique violation: the loser gets no row
+// back, once the winner has committed, and re-reads the row under its lock
+// (recordFailureTx). Rows written: 1 for the winner, 0 for the loser.
+func (q *Queries) InsertLoginAttempt(ctx context.Context, arg InsertLoginAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertLoginAttempt, arg.Key, arg.BackoffUntil, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const lockLoginAttempt = `-- name: LockLoginAttempt :one
+SELECT key, failure_count, backoff_until, updated_at
+FROM login_attempts
+WHERE key = $1
+FOR UPDATE
+`
+
+// The row of one key, locked for the read-modify-write of a failure
+// (auth/backoff.go, recordFailureTx). The lock is what makes concurrent
+// failures on one key count N: each waits here for the one before it, and then
+// reads the count that one wrote. No row is a key's first failure.
+func (q *Queries) LockLoginAttempt(ctx context.Context, key string) (LoginAttempt, error) {
+	row := q.db.QueryRow(ctx, lockLoginAttempt, key)
+	var i LoginAttempt
+	err := row.Scan(
+		&i.Key,
+		&i.FailureCount,
+		&i.BackoffUntil,
+		&i.UpdatedAt,
 	)
-	return err
+	return i, err
 }
 
 const swapCredentialPasswordHash = `-- name: SwapCredentialPasswordHash :execrows
 UPDATE credentials
-SET password_hash = $1, updated_at = now()
-WHERE user_id = $2 AND password_hash = $3
+SET password_hash = $1, updated_at = $2
+WHERE user_id = $3 AND password_hash = $4
 `
 
 type SwapCredentialPasswordHashParams struct {
 	NewPasswordHash      string
+	Now                  pgtype.Timestamptz
 	UserID               pgtype.UUID
 	VerifiedPasswordHash string
 }
@@ -496,7 +506,12 @@ type SwapCredentialPasswordHashParams struct {
 // same form cannot both win, and the loser's session revocation never runs.
 // Not UpsertCredential, which would let both through.
 func (q *Queries) SwapCredentialPasswordHash(ctx context.Context, arg SwapCredentialPasswordHashParams) (int64, error) {
-	result, err := q.db.Exec(ctx, swapCredentialPasswordHash, arg.NewPasswordHash, arg.UserID, arg.VerifiedPasswordHash)
+	result, err := q.db.Exec(ctx, swapCredentialPasswordHash,
+		arg.NewPasswordHash,
+		arg.Now,
+		arg.UserID,
+		arg.VerifiedPasswordHash,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -505,31 +520,38 @@ func (q *Queries) SwapCredentialPasswordHash(ctx context.Context, arg SwapCreden
 
 const sweepLoginAttempts = `-- name: SweepLoginAttempts :execrows
 DELETE FROM login_attempts
-WHERE key IN (
-    SELECT key FROM login_attempts
-    WHERE backoff_until < now() - $1::interval
+WHERE login_attempts.backoff_until < $1
+  AND login_attempts.key IN (
+    SELECT la.key FROM login_attempts la
+    WHERE la.backoff_until < $1
+    ORDER BY la.key
     LIMIT $2::int
-    FOR UPDATE SKIP LOCKED
 )
 `
 
 type SweepLoginAttemptsParams struct {
-	Retention pgtype.Interval
-	Batch     int32
+	Cutoff pgtype.Timestamptz
+	Batch  int32
 }
 
-// The sweep: deletes the rows whose backoff ended more than `retention` ago,
-// for every key kind (ip:, email:, register-ip:, current-password:), so the
-// table does not grow for the life of the instance and register's count decays
-// (BOOTSTRAP.md §5.1.1, #110). It runs on the write path, after a failure is
-// recorded and the Argon2 permit is given back (PRD Q-09: no scheduler).
-// Bounded: at most `batch` rows, taken FOR UPDATE SKIP LOCKED, so one request
-// never holds a long lock, two sweeps never wait on each other, and a
-// concurrent upsert of a key being swept waits for one short delete, not a
-// cycle. Every row written has a backoff_until, so the predicate is served by
-// the partial index login_attempts_backoff_until_idx.
+// The sweep: deletes the rows whose backoff ended before `cutoff`, which is
+// the caller's now less the retention, for every key kind (ip:, email:,
+// register-ip:, current-password:), so the table does not grow for the life of
+// the instance and register's count decays (BOOTSTRAP.md §5.1.1, #110). It runs
+// on the write path, after a failure is recorded and the Argon2 permit is given
+// back (PRD Q-09: no scheduler).
+// Bounded: at most `batch` rows, so one request never holds a long lock. The
+// subselect's ORDER BY chooses which rows, not the order they are locked in
+// (that is the plan's). Two sweeps cannot deadlock on it all the same: a stale
+// row is never updated in place (an update makes it live), so they meet the
+// rows in one heap order, and a failure write holds one row at a time. The
+// outer predicate repeats the subselect's on purpose: after waiting on a row a
+// concurrent failure has just armed, it is re-checked against the new version
+// and the row is kept, where the subselect's snapshot alone would delete it.
+// Every row written has a backoff_until, so the predicate is served by the
+// partial index login_attempts_backoff_until_idx.
 func (q *Queries) SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, sweepLoginAttempts, arg.Retention, arg.Batch)
+	result, err := q.db.Exec(ctx, sweepLoginAttempts, arg.Cutoff, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
@@ -537,33 +559,63 @@ func (q *Queries) SweepLoginAttempts(ctx context.Context, arg SweepLoginAttempts
 }
 
 const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = now(), expires_at = $2
-WHERE id = $1
+UPDATE sessions SET last_seen_at = $1, expires_at = $2
+WHERE id = $3
 `
 
 type TouchSessionParams struct {
-	ID        string
+	Now       pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
+	ID        string
 }
 
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
-	_, err := q.db.Exec(ctx, touchSession, arg.ID, arg.ExpiresAt)
+	_, err := q.db.Exec(ctx, touchSession, arg.Now, arg.ExpiresAt, arg.ID)
+	return err
+}
+
+const updateLoginAttempt = `-- name: UpdateLoginAttempt :exec
+UPDATE login_attempts
+SET failure_count = $1,
+    backoff_until = $2,
+    updated_at    = $3
+WHERE key = $4
+`
+
+type UpdateLoginAttemptParams struct {
+	FailureCount int32
+	BackoffUntil pgtype.Timestamptz
+	Now          pgtype.Timestamptz
+	Key          string
+}
+
+// The next count and window of a key whose row is locked. The arithmetic is Go's
+// (auth/backoff.go), held to contract/testdata/login_backoff.json: this only
+// writes what it worked out.
+func (q *Queries) UpdateLoginAttempt(ctx context.Context, arg UpdateLoginAttemptParams) error {
+	_, err := q.db.Exec(ctx, updateLoginAttempt,
+		arg.FailureCount,
+		arg.BackoffUntil,
+		arg.Now,
+		arg.Key,
+	)
 	return err
 }
 
 const upsertCredential = `-- name: UpsertCredential :exec
-INSERT INTO credentials (user_id, password_hash)
-VALUES ($1, $2)
+INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
+VALUES ($1, $2, $3, $3)
 ON CONFLICT (user_id) DO UPDATE
-SET password_hash = EXCLUDED.password_hash, updated_at = now()
+SET password_hash = EXCLUDED.password_hash, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertCredentialParams struct {
 	UserID       pgtype.UUID
 	PasswordHash string
+	Now          pgtype.Timestamptz
 }
 
 func (q *Queries) UpsertCredential(ctx context.Context, arg UpsertCredentialParams) error {
-	_, err := q.db.Exec(ctx, upsertCredential, arg.UserID, arg.PasswordHash)
+	_, err := q.db.Exec(ctx, upsertCredential, arg.UserID, arg.PasswordHash, arg.Now)
 	return err
 }

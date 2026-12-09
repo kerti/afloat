@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
 
@@ -24,20 +26,27 @@ import (
 
 // Handlers implements the Household half of api.StrictServerInterface.
 type Handlers struct {
-	q  db.Querier
-	tx auth.Beginner
+	q   db.Querier
+	tx  auth.Beginner
+	now func() time.Time
 }
 
 // Deps. Beginner is for the one write that is guarded, a change of
 // reporting_currency, which runs in a transaction under the Household's row
-// lock (CURRENCY_LOCKED).
+// lock (CURRENCY_LOCKED). Now is the clock updated_at comes from (ADR 0006 R2);
+// nil means time.Now, and a test pins an instant.
 type Deps struct {
 	Querier  db.Querier
 	Beginner auth.Beginner
+	Now      func() time.Time
 }
 
 func New(d Deps) *Handlers {
-	return &Handlers{q: d.Querier, tx: d.Beginner}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
 // ListUsers answers the caller's Household's live Users, oldest first (PRD S2).
@@ -112,6 +121,7 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 	params := db.UpdateHouseholdParams{
 		HouseholdID:       user.HouseholdID,
 		ReportingCurrency: body.ReportingCurrency,
+		Now:               pgtype.Timestamptz{Time: h.now(), Valid: true},
 	}
 	if body.PeriodStartDay != nil {
 		day := int32(*body.PeriodStartDay)

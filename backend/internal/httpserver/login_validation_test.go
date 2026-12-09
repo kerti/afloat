@@ -17,6 +17,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -428,8 +429,8 @@ type emailLookupSpy struct {
 	called *bool
 }
 
-func (emailLookupSpy) GetLoginBackoff(context.Context, []string) (float64, error) {
-	return 0, pgx.ErrNoRows
+func (emailLookupSpy) GetLoginBackoff(context.Context, []string) (pgtype.Timestamptz, error) {
+	return pgtype.Timestamptz{}, pgx.ErrNoRows
 }
 
 func (s emailLookupSpy) GetUserByEmail(context.Context, string) (db.User, error) {
@@ -539,6 +540,7 @@ func TestLoginOverHTTPTrimsAPaddedEmailAndSucceeds(t *testing.T) {
 	if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 		UserID:       userID,
 		PasswordHash: hash,
+		Now:          pgtypeTimestamptz(time.Now()),
 	}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}

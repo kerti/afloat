@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
 )
@@ -65,11 +67,15 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 	// The write and the Household read the answer needs are one transaction, on
 	// the proof's context, so a 500 from here changes nothing: the address is
 	// never moved under a caller who was told it failed.
+	// Read after the proof, whose permit may have cost a wait: the update and
+	// the answer's Today share this instant.
+	now := h.now()
 	row, household, err := h.updateUserAndReadHousehold(proof.ctx, func(q *db.Queries) (db.User, error) {
 		return q.UpdateUserEmail(proof.ctx, db.UpdateUserEmailParams{
 			Email:       email,
 			UserID:      user.ID,
 			HouseholdID: user.HouseholdID,
+			Now:         pgtype.Timestamptz{Time: now, Valid: true},
 		})
 	})
 	switch {
@@ -87,7 +93,7 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 		logQueryError("change email", err)
 		return internalError[api.ChangeLocalEmailResponseObject]()
 	}
-	me, err := h.meResponse(row, household)
+	me, err := h.meResponse(row, household, now)
 	if err != nil {
 		slog.Error("change email: work out today", "err", err)
 		return internalError[api.ChangeLocalEmailResponseObject]()

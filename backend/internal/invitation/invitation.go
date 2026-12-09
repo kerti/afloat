@@ -28,26 +28,31 @@ import (
 )
 
 // ttl is how long an Invitation lives (BOOTSTRAP.md §5.1.2): fixed, not an
-// environment variable. It is added to the database's now() in SQL, and every
-// liveness test is made there too, so the application's clock never decides
-// whether a link works.
+// environment variable. It is added to the request's instant in Go, and every
+// liveness test is made against that one clock (ADR 0006 R2).
 const ttl = 72 * time.Hour
 
 // Handlers implements the Invitation half of api.StrictServerInterface.
 type Handlers struct {
-	q  db.Querier
-	tx auth.Beginner
+	q   db.Querier
+	tx  auth.Beginner
+	now func() time.Time
 }
 
 // Deps. Beginner is for the create, whose sweep, replace and insert are one
-// transaction.
+// transaction. Now is the clock; nil means time.Now, and a test pins an instant.
 type Deps struct {
 	Querier  db.Querier
 	Beginner auth.Beginner
+	Now      func() time.Time
 }
 
 func New(d Deps) *Handlers {
-	return &Handlers{q: d.Querier, tx: d.Beginner}
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
 // ListInvitations answers the caller's Household's pending Invitations, oldest
@@ -66,7 +71,10 @@ func (h *Handlers) ListInvitations(ctx context.Context, _ api.ListInvitationsReq
 		}, nil
 	}
 
-	rows, err := h.q.ListPendingInvitations(ctx, user.HouseholdID)
+	rows, err := h.q.ListPendingInvitations(ctx, db.ListPendingInvitationsParams{
+		HouseholdID: user.HouseholdID,
+		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+	})
 	if err != nil {
 		slog.Error("list invitations", "err", err)
 		return api.ListInvitations500JSONResponse{
@@ -137,13 +145,17 @@ func (h *Handlers) CreateInvitation(ctx context.Context, request api.CreateInvit
 		return createInternalError(), nil
 	}
 
+	// The request's one clock: the sweep, the row's created_at and its expiry,
+	// a TTL on, are all this instant.
+	now := h.now()
 	row, err := h.store(ctx, db.CreateInvitationParams{
 		ID:           id,
 		HouseholdID:  user.HouseholdID,
 		InvitedEmail: email,
 		TokenHash:    auth.HashToken(token),
 		CreatedBy:    user.ID,
-		Ttl:          pgtype.Interval{Microseconds: ttl.Microseconds(), Valid: true},
+		Now:          pgtype.Timestamptz{Time: now, Valid: true},
+		ExpiresAt:    pgtype.Timestamptz{Time: now.Add(ttl), Valid: true},
 	})
 	if err != nil {
 		slog.Error("create invitation", "err", err)
@@ -169,7 +181,10 @@ func (h *Handlers) store(ctx context.Context, params db.CreateInvitationParams) 
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := db.New(tx)
 
-	if err := q.SweepExpiredInvitations(ctx, params.HouseholdID); err != nil {
+	if err := q.SweepExpiredInvitations(ctx, db.SweepExpiredInvitationsParams{
+		HouseholdID: params.HouseholdID,
+		Now:         params.Now,
+	}); err != nil {
 		return db.CreateInvitationRow{}, fmt.Errorf("sweep: %w", err)
 	}
 	if err := q.DeletePendingInvitationsForEmail(ctx, db.DeletePendingInvitationsForEmailParams{

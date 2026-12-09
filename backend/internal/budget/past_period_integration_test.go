@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -221,6 +222,10 @@ func TestAHouseholdWithNoBudgetCanNameOnlyTheCurrentPeriod(t *testing.T) {
 func TestAPastEditOverwritesThatPeriodsRowsAndNothingCascades(t *testing.T) {
 	f := newFixture(t)
 	h := f.seedPast(t)
+	// The seed's updated_at is the column's DEFAULT now(), the database's clock;
+	// the edit is stamped by the application's, fixed in this fixture. Dating the
+	// seed an hour before it puts both on the one clock.
+	f.exec(t, `UPDATE monthly_budgets SET updated_at = $2 WHERE household_id = $1 AND year_month = '2026-10'`, h.id, f.clock.now().Add(-time.Hour))
 	var updatedBefore pgtype.Timestamptz
 	if err := f.tdb.Pool.QueryRow(context.Background(),
 		`SELECT updated_at FROM monthly_budgets WHERE household_id = $1 AND year_month = '2026-10'`, h.id).Scan(&updatedBefore); err != nil {
@@ -493,7 +498,7 @@ func TestNamedRefusesWhatTheListWouldNotOffer(t *testing.T) {
 	if !ok {
 		t.Fatal("no User")
 	}
-	at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now, user)
+	at, household, err := budget.LocateHousehold(h.ctx, f.tdb.Queries, f.clock.now(), user)
 	if err != nil {
 		t.Fatal(err)
 	}

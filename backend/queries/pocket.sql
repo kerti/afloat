@@ -14,8 +14,8 @@ ORDER BY created_at, id;
 -- row is the id already being held (see GetLivePocket). A name clash is not
 -- arbitrated and still raises 23505 on pockets_household_name_idx.
 -- name: CreatePocket :one
-INSERT INTO pockets (id, household_id, pocket_display_name)
-VALUES (sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(pocket_display_name))
+INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at)
+VALUES (sqlc.arg(id), sqlc.arg(household_id), sqlc.arg(pocket_display_name), sqlc.arg(now), sqlc.arg(now))
 ON CONFLICT (id) DO NOTHING
 RETURNING *;
 
@@ -36,7 +36,7 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at
 --
 -- updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
 -- as in UpdateExpense), so a {} or a resend of the stored values is a no-op
--- (BOOTSTRAP.md §4), and from the database's own clock (BOOTSTRAP.md §5.1).
+-- (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
 -- name: UpdatePocket :one
 UPDATE pockets SET
     pocket_display_name = coalesce(sqlc.narg(pocket_display_name), pocket_display_name),
@@ -46,7 +46,7 @@ UPDATE pockets SET
                                         coalesce(sqlc.narg(pocket_display_name), pocket_display_name),
                                         coalesce(sqlc.narg(active), active)
                                     )
-                               THEN now() ELSE updated_at END
+                               THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
@@ -71,8 +71,8 @@ RETURNING *;
 -- seen by it, and one that comes after finds the Pocket deleted and is refused.
 -- name: SoftDeletePocket :execrows
 UPDATE pockets SET
-    deleted_at = coalesce(deleted_at, now()),
-    updated_at = CASE WHEN deleted_at IS NULL THEN now() ELSE updated_at END
+    deleted_at = coalesce(deleted_at, sqlc.arg(now)::timestamptz),
+    updated_at = CASE WHEN deleted_at IS NULL THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 
 -- The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
@@ -86,7 +86,7 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 -- name: RestorePocket :one
 UPDATE pockets SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN now() ELSE updated_at END
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN sqlc.arg(now)::timestamptz ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id)
 RETURNING *;
 

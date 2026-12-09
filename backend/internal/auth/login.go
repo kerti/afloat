@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -45,7 +46,7 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 
 	// Read once before queueing, so a throttled caller is answered without
 	// waiting for a permit. checkPassword reads it again under the permit.
-	if refused := h.throttled(ctx, keys); refused != nil {
+	if refused := h.throttled(ctx, keys, h.now()); refused != nil {
 		return refused, nil
 	}
 
@@ -90,9 +91,14 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 	if refused != nil {
 		return refused, nil
 	}
+	// The clock is read again here, not carried from the top: the permit's wait
+	// and the hash have passed since, and a failure's window starts when it is
+	// known (checkPassword read it at the same point to write it). Everything
+	// from here to the session shares this one instant.
+	now := h.now()
 	if !ok {
 		// A failure was just recorded; sweep outside the Argon2 permit.
-		h.sweepLoginAttempts(ctx)
+		h.sweepLoginAttempts(ctx, now)
 		return invalidCredentials()
 	}
 
@@ -102,7 +108,7 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 		slog.Warn("login: clear attempts", "err", err)
 	}
 
-	cookie, err := h.IssueSession(ctx, user.ID, userAgentFrom(ctx))
+	cookie, err := h.issueSession(ctx, h.q, user.ID, userAgentFrom(ctx), now)
 	if err != nil {
 		slog.Error("login: issue session", "err", err)
 		return internalError[api.LocalLoginResponseObject]()
@@ -118,8 +124,8 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 
 // throttled answers 429 while a backoff key is inside its window, or 500 if
 // the backoff cannot be read; nil lets the login go ahead.
-func (h *Handlers) throttled(ctx context.Context, keys []string) api.LocalLoginResponseObject {
-	wait, err := h.backoffRemaining(ctx, keys)
+func (h *Handlers) throttled(ctx context.Context, keys []string, now time.Time) api.LocalLoginResponseObject {
+	wait, err := h.backoffRemaining(ctx, keys, now)
 	if err != nil {
 		logQueryError("login: read backoff", err)
 		resp, _ := internalError[api.LocalLoginResponseObject]()
@@ -194,11 +200,11 @@ func (h *Handlers) resolve(ctx context.Context, email string) (db.User, string, 
 // failure throttles the next. At most the cap's worth of callers are checked
 // at once, so a burst gets that many guesses, not the whole queue.
 func (h *Handlers) checkPassword(ctx context.Context, keys []string, password, phc string) (refused api.LocalLoginResponseObject, ok bool) {
-	if refused := h.throttled(ctx, keys); refused != nil {
+	if refused := h.throttled(ctx, keys, h.now()); refused != nil {
 		return refused, false
 	}
 	if !verifyHoldingPermit(password, phc) {
-		h.recordFailure(ctx, keys)
+		h.recordFailure(ctx, keys, h.now())
 		return nil, false
 	}
 	return nil, true
@@ -225,24 +231,24 @@ func afterPermit(ctx context.Context, budget time.Duration, hasBudget bool) (con
 	return context.WithTimeout(ctx, budget)
 }
 
-// backoffRemaining reads the remaining backoff as seconds the database itself
-// computed (query: GetLoginBackoff), never subtracting against h.now(). The
-// window's start (backoff_until) and its end (the database's now()) must come
-// from the same clock, or app/DB skew makes Retry-After lie and, if the app
-// clock leads, can let the throttle silently stop applying near the end of a
-// window (#25).
-func (h *Handlers) backoffRemaining(ctx context.Context, keys []string) (time.Duration, error) {
-	remainingSeconds, err := h.q.GetLoginBackoff(ctx, keys)
+// backoffRemaining is how long the longest window among keys still has to run
+// at now: the latest backoff_until (query: GetLoginBackoff) less now, or zero
+// when there is none or it is not after now. Both ends are Go's clock: the
+// window was written from it and is measured against it, here, in one place
+// (ADR 0006 R2; this is the boundary #25 once had to move into SQL, when the
+// database had a clock of its own).
+func (h *Handlers) backoffRemaining(ctx context.Context, keys []string, now time.Time) (time.Duration, error) {
+	until, err := h.q.GetLoginBackoff(ctx, keys)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil
 		}
 		return 0, err
 	}
-	if remainingSeconds <= 0 {
+	if !until.Valid {
 		return 0, nil
 	}
-	return time.Duration(remainingSeconds * float64(time.Second)), nil
+	return max(until.Time.Sub(now), 0), nil
 }
 
 // loginRetentionMultiple is how many LOGIN_MAX_BACKOFFs a key's backoff must
@@ -266,31 +272,26 @@ const loginSweepBatch = 100
 // error (#32 item 3). Registration records its attempts here too, under its
 // own key (register.go).
 //
-// The keys written here are not left to the sweep: the upsert restarts a stale
-// row's count itself (queries/auth.sql, RecordLoginFailure). The sweep of
-// OTHER rows is sweepLoginAttempts, which every caller runs after it has given
-// the Argon2 permit back, so a delete never lengthens the permit's window.
-func (h *Handlers) recordFailure(ctx context.Context, keys []string) {
-	retention := intervalFrom(loginRetentionMultiple * h.maxBackoff)
+// The keys written here are not left to the sweep: recordLoginFailure restarts a
+// stale row's count itself (backoff.go). The sweep of OTHER rows is
+// sweepLoginAttempts, which every caller runs after it has given the Argon2
+// permit back, so a delete never lengthens the permit's window.
+func (h *Handlers) recordFailure(ctx context.Context, keys []string, now time.Time) {
 	for _, key := range keys {
-		if err := h.q.RecordLoginFailure(ctx, db.RecordLoginFailureParams{
-			Key:          key,
-			FirstBackoff: intervalFrom(h.firstBackoff),
-			Retention:    retention,
-			MaxBackoff:   intervalFrom(h.maxBackoff),
-		}); err != nil {
+		if err := h.recordLoginFailure(ctx, key, now); err != nil {
 			slog.Error("record backoff failure", "key", key, "err", err)
 		}
 	}
 }
 
 // sweepLoginAttempts deletes the rows, of any key kind, whose backoff ended
-// more than the retention ago (BOOTSTRAP.md §5.1.1, #110). Opportunistic on
-// the write path, after a failure was recorded and the Argon2 permit released.
-func (h *Handlers) sweepLoginAttempts(ctx context.Context) {
+// more than the retention before now (BOOTSTRAP.md §5.1.1, #110). Opportunistic
+// on the write path, after a failure was recorded and the Argon2 permit
+// released.
+func (h *Handlers) sweepLoginAttempts(ctx context.Context, now time.Time) {
 	if _, err := h.q.SweepLoginAttempts(ctx, db.SweepLoginAttemptsParams{
-		Retention: intervalFrom(loginRetentionMultiple * h.maxBackoff),
-		Batch:     loginSweepBatch,
+		Cutoff: pgtype.Timestamptz{Time: now.Add(-loginRetentionMultiple * h.maxBackoff), Valid: true},
+		Batch:  loginSweepBatch,
 	}); err != nil {
 		// A stale row left behind costs nothing but space, and the next failure
 		// sweeps again.

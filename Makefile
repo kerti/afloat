@@ -1,5 +1,5 @@
-.PHONY: help setup hooks-install claude-install doctor start-task check test-migrations test-pg18 \
-        db-up db-down db-reset gen-oapi gen-sqlc gen-ts gen check-go conformance lint-install \
+.PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
+        db-reset gen-oapi gen-sqlc gen-ts gen check-go conformance lint-install \
         frontend-install frontend-dev frontend-build check-frontend image
 
 # `make` with no target prints help.
@@ -26,9 +26,7 @@ help:
 	@echo "  doctor                  report what's installed and what's missing"
 	@echo ""
 	@echo "Database:"
-	@echo "  db-up                   start Postgres"
-	@echo "  db-down                 stop Postgres, keeping its data"
-	@echo "  db-reset                destroy and recreate the database from scratch"
+	@echo "  db-reset                delete the development database file (DATABASE_PATH); the next start recreates it"
 	@echo ""
 	@echo "Workflow:"
 	@echo "  start-task              before new work: clean tree + GitHub access, then main fast-forwarded"
@@ -36,13 +34,12 @@ help:
 	@echo "  gen-oapi                regenerate Go server interfaces from contract/openapi.yaml"
 	@echo "  gen-sqlc                regenerate typed queries from the migrations + backend/queries"
 	@echo "  gen-ts                  regenerate frontend/src/api/schema.gen.ts from contract/openapi.yaml"
-	@echo "  test-migrations         goose up, in-place edit and down against a throwaway Postgres"
-	@echo "  test-pg18               the schema check's tests on PostgreSQL 18 (make check runs them on 19)"
+	@echo "  test-migrations         goose up, in-place edit and down against a throwaway SQLite file"
 	@echo "  check                   pre-push gate: pass/fail per surface"
 	@echo "  check-go                lint and test the Go backend"
 	@echo "  check-frontend          typecheck, lint, format-check, test and build the frontend"
 	@echo "  image                   build the container image as afloat:local"
-	@echo "  conformance             boot the backend and run the conformance suite against it"
+	@echo "  conformance             boot the backend and run the conformance suite against it (a file of its own)"
 	@echo "  lint-install            install the pinned golangci-lint (the version CI uses)"
 	@echo ""
 	@echo "Frontend:"
@@ -107,7 +104,8 @@ doctor:
 	  v=$$(node --version); want=$$(cat .nvmrc); \
 	  case "$$v" in v$$want.*) echo "$$v";; *) echo "$$v - .nvmrc pins $$want (nvm use)";; esac; \
 	else echo "MISSING (Node $$(cat .nvmrc))"; fi
-	@printf '%-16s' 'docker';       command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo 'ok' || echo 'MISSING (docker compose)'
+	@printf '%-16s' 'docker';       command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && echo 'ok' || echo 'MISSING (only make image needs it)'
+	@printf '%-16s' 'sqlite3';      command -v sqlite3 >/dev/null 2>&1 && echo 'ok' || echo 'MISSING (only make test-migrations needs it)'
 	@printf '%-16s' 'golangci-lint'; command -v golangci-lint >/dev/null 2>&1 && echo 'ok' || echo 'MISSING (brew install golangci-lint)'
 	@printf '%-16s' 'jq';           command -v jq     >/dev/null 2>&1 && echo 'ok'                   || echo 'MISSING (Claude Code hooks need it)'
 	@printf '%-16s' 'claude';       command -v claude >/dev/null 2>&1 && echo 'ok'                   || echo 'not on PATH (install separately; the Makefile cannot)'
@@ -135,46 +133,33 @@ gen-ts:
 
 gen: gen-oapi gen-sqlc gen-ts
 
-# Schema behaviour against a real Postgres, applied through goose: defaults,
-# CHECKs, the soft-delete aware indexes, cascade behaviour, the §7.1 in-place
-# edit hazard, and that Down drops what Up created. Needs docker; not part of
-# check for that reason.
+# The migrations, applied through the goose CLI to a throwaway SQLite file:
+# Up applies, the §7.1 in-place edit hazard, and Down drops what Up created.
+# The schema's own behaviour (defaults, CHECKs, the soft-delete aware indexes,
+# foreign keys, cascades) is Go, in backend/internal/migrations/schema_test.go,
+# which `make check` runs. Needs go and the sqlite3 shell, no docker; it is not
+# part of check because CI runs it as a job of its own.
 test-migrations:
 	@./scripts/test-migrations.sh
 
-# The boot-time schema check (docs/adr/go/0005) has to hold on every Postgres
-# Afloat supports (18 and 19), and `make check` runs the suite on the default
-# one, 19. This runs the packages that carry the check's tests, and the
-# schema's own rules, on 18 as well: the test container's image is a parameter
-# (backend/internal/testutil). Needs docker; CI runs it as the schema-pg18 job.
-# -p 1: one test binary at a time, each with a container of its own.
-test-pg18:
-	@cd backend && AFLOAT_TEST_PG_IMAGE=postgres:18-alpine go test -p 1 -race \
-	  ./internal/postgres/... ./internal/migrations/... ./cmd/...
-
 # ---- database --------------------------------------------------------------
-# One Postgres instance, one database (BOOTSTRAP.md §3).
-db-up:
-	@docker compose -f docker-compose.dev.yml up -d
-	@printf 'waiting for postgres'
-	@for i in $$(seq 1 60); do \
-	  if [ "$$(docker inspect -f '{{.State.Health.Status}}' afloat-postgres-1 2>/dev/null)" = healthy ]; then \
-	    echo ' ok'; exit 0; fi; \
-	  printf '.'; sleep 1; \
-	done; echo ' TIMED OUT'; docker compose -f docker-compose.dev.yml logs --tail=20 postgres; exit 1
-
-db-down:
-	@docker compose -f docker-compose.dev.yml down
-	@echo 'ok postgres stopped (data kept - use db-reset to destroy it)'
-
+# The database is one SQLite file the app owns (docs/adr/go/0006), at
+# DATABASE_PATH. There is nothing to start.
+#
 # The other half of the in-place migration policy (BOOTSTRAP.md §7.1). Editing
 # an applied migration in place leaves goose silently skipping it, so the edit
-# is only safe paired with throwing the database away. This is that command,
-# and the reason the policy is safe to follow.
+# is only safe paired with throwing the database away; the boot-time schema check
+# refuses to start against one that differs. This is that command. It deletes
+# the file and its -wal and -shm, and the next start migrates a fresh one.
+# DATABASE_PATH is read from the environment or, failing that, from .env, and
+# there is no default: the image's /data/afloat.db is not a path to guess at.
+# A relative path is the server's, which runs from backend/ (README).
 db-reset:
-	@docker compose -f docker-compose.dev.yml down -v
-	@$(MAKE) --no-print-directory db-up
-	@echo 'ok database recreated empty - re-run your migrations'
+	@path="$${DATABASE_PATH:-$$(sed -n 's/^DATABASE_PATH=//p' .env 2>/dev/null | tail -1)}"; \
+	if [ -z "$$path" ]; then echo 'FAIL DATABASE_PATH is not set - export it or put it in .env (see .env.example)'; exit 1; fi; \
+	case "$$path" in /*) ;; *) path="backend/$$path" ;; esac; \
+	rm -f -- "$$path" "$$path-wal" "$$path-shm"; \
+	echo "ok removed $$path - the next start creates and migrates a fresh one"
 
 # ---- workflow --------------------------------------------------------------
 # Pre-push gate: .claude/hooks/pre-push-gate.sh runs this before every
@@ -237,10 +222,11 @@ check-frontend:
 	@cd frontend && npm run -s build -- --logLevel warn
 
 # Boot the backend from source and run the black-box conformance suite against
-# it (issue #28). Needs docker and live servers, and is deliberately NOT part of
-# check: that gate is the pre-push one and stays fast. check compiles this
-# module and validates the case files; only this target runs the suite against
-# live servers.
+# it (issue #28). Needs live servers and a build, and no docker: the three
+# servers share a SQLite file in a temporary directory of the run's own, so it
+# empties nothing of a developer's. Deliberately NOT part of check: that gate is
+# the pre-push one and stays fast. check compiles this module and validates the
+# case files; only this target runs the suite against live servers.
 conformance:
 	@./scripts/conformance.sh
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -24,7 +24,7 @@ import (
 type expenseFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	cookie      string
 }
 
@@ -61,8 +61,8 @@ func newExpenseFixture(t *testing.T) expenseFixture {
 		HandlerTimeout: testHandlerTimeout,
 	})
 	f := expenseFixture{tdb: tdb, srv: srv, householdID: householdID, cookie: auth.SessionCookieName + "=" + token}
-	f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ($1, $2, 'Cash'), ($3, $2, 'Wallet')`, pocketOne, householdID, pocketTwo)
-	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ($1, $2, 'Food', 'daily')`, categoryV7, householdID)
+	f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, 'Cash', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z'), (?3, ?2, 'Wallet', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, pocketOne, householdID, pocketTwo)
+	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?2, 'Food', 'daily', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, categoryV7, householdID)
 	return f
 }
 
@@ -100,7 +100,7 @@ func (f expenseFixture) rows(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(e)::text, E'\n' ORDER BY id), '') FROM expenses e`).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(e.j, char(10) ORDER BY id), '') FROM expenses_j e`).Scan(&s); err != nil {
 		t.Fatalf("read expenses: %v", err)
 	}
 	return s
@@ -217,7 +217,7 @@ func TestPatchingAnExpenseThatIsNotTheCallersIsOne404ThroughTheRouter(t *testing
 	if rec := f.post(expenseBody(expenseV7, "25000")); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d", rec.Code)
 	}
-	f.exec(t, `UPDATE expenses SET deleted_at = now() WHERE id = $1`, expenseV7)
+	f.exec(t, `UPDATE expenses SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, expenseV7)
 	before := f.rows(t)
 
 	for _, b := range []string{`{}`, `{"amount":"1"}`, `{"category_id":null}`, `{"pocket_id":"` + pocketTwo + `"}`} {

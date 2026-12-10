@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/budget"
@@ -25,7 +25,7 @@ import (
 type budgetFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	cookie      string
 }
 
@@ -89,8 +89,8 @@ func (f budgetFixture) written(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (SELECT coalesce(string_agg(to_jsonb(b)::text, ';'), '') FROM budgets b) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(m)::text, ';'), '') FROM monthly_budgets m)`).Scan(&s); err != nil {
+		`SELECT (SELECT coalesce(group_concat(b.j, ';'), '') FROM budgets_j b) || '|' ||
+		        (SELECT coalesce(group_concat(m.j, ';'), '') FROM monthly_budgets_j m)`).Scan(&s); err != nil {
 		t.Fatalf("read budgets: %v", err)
 	}
 	return s
@@ -252,7 +252,7 @@ func TestHeadBudgetAnswersLikeGetAndMaterialises(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 		t.Errorf("HEAD = %d with %d body bytes, want 200 with none", rec.Code, rec.Body.Len())
 	}
-	if after := f.written(t); !strings.Contains(after, `"year_month": "2026-11"`) {
+	if after := f.written(t); !strings.Contains(after, `"year_month":"2026-11"`) {
 		t.Errorf("HEAD did not materialise the Period: %q", after)
 	}
 }
@@ -314,8 +314,8 @@ func TestBudgetServesOnlyGetHeadAndPatch(t *testing.T) {
 func (f budgetFixture) seedAugustAndOctober(t *testing.T) {
 	t.Helper()
 	for _, sql := range []string{
-		`INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`,
-		`INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 4000000), ($1, '2026-10', 6000000)`,
+		`INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`,
+		`INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-08', money(4000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`,
 	} {
 		if _, err := f.tdb.Pool.Exec(context.Background(), sql, f.householdID); err != nil {
 			t.Fatal(err)
@@ -406,7 +406,7 @@ func TestBudgetNamingAnotherPeriodNeverWritesOnGetOrHead(t *testing.T) {
 	if rec := f.do(http.MethodHead, ""); rec.Code != http.StatusOK {
 		t.Fatalf("HEAD of the current Period = %d", rec.Code)
 	}
-	if got := f.written(t); !strings.Contains(got, `"year_month": "2026-11"`) || strings.Contains(got, `"year_month": "2026-09"`) {
+	if got := f.written(t); !strings.Contains(got, `"year_month":"2026-11"`) || strings.Contains(got, `"year_month":"2026-09"`) {
 		t.Errorf("the current Period's first read made 2026-11 and no gap: %q", got)
 	}
 }

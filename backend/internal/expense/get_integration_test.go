@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/testutil"
@@ -16,9 +15,9 @@ import (
 // shape of the id is the binder's and is proven through the router
 // (internal/httpserver) and the conformance suite.
 
-func (f fixture) get(ctx context.Context, t *testing.T, id pgtype.UUID) api.GetExpenseResponseObject {
+func (f fixture) get(ctx context.Context, t *testing.T, id uuid.UUID) api.GetExpenseResponseObject {
 	t.Helper()
-	resp, err := f.handlers.GetExpense(ctx, api.GetExpenseRequestObject{Id: id.Bytes})
+	resp, err := f.handlers.GetExpense(ctx, api.GetExpenseRequestObject{Id: id})
 	if err != nil {
 		t.Fatalf("GetExpense returned an error: %v", err)
 	}
@@ -55,7 +54,7 @@ func TestGetOmitsWhatIsEmptyAndKeepsARefundsSign(t *testing.T) {
 	req.OccurredOn = ptr("2026-11-20")
 	created := assertCreated(t, f.create(ctx, t, req))
 
-	resp := f.get(ctx, t, pgtype.UUID{Bytes: created.Id, Valid: true})
+	resp := f.get(ctx, t, created.Id)
 	assertStatus(t, resp, "200")
 	got := wire(t, resp)
 	for _, absent := range []string{"occurred_time", "category_id", "description", "owner_user_id", "deleted_at"} {
@@ -83,7 +82,7 @@ func TestGetOfAnIdThatIsNotTheCallersLiveExpenseIsOne404(t *testing.T) {
 	before := f.rows(t)
 
 	var answers []string
-	for name, id := range map[string]pgtype.UUID{"unknown": testutil.NewUUID(t), "foreign": theirs, "deleted": deleted} {
+	for name, id := range map[string]uuid.UUID{"unknown": testutil.NewUUID(t), "foreign": theirs, "deleted": deleted} {
 		resp := f.get(ctx, t, id)
 		if status(resp) != "NOT_FOUND" {
 			t.Errorf("%s: answered %s, want NOT_FOUND", name, status(resp))
@@ -109,7 +108,7 @@ func TestGetOfAnIdThatIsNotTheCallersLiveExpenseIsOne404(t *testing.T) {
 func TestGetSeesAnEditAndNotASoftDelete(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 
 	assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("52000"), Description: nullOf[string]()}))
 	got := api.Expense(f.get(ctx, t, id).(api.GetExpense200JSONResponse))

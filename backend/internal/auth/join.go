@@ -2,22 +2,25 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // errInvitationGone is the join transaction's own answer for an Invitation
 // that was not there to consume: a concurrent join, a revoke or the clock won.
-// A sentinel rather than pgx.ErrNoRows, so no other query's miss in the same
+// A sentinel rather than sql.ErrNoRows, so no other query's miss in the same
 // transaction can be read as this one.
 var errInvitationGone = errors.New("invitation no longer valid")
 
@@ -37,10 +40,10 @@ func invitationGone() api.ConflictJSONResponse {
 func (h *Handlers) LookupInvitation(ctx context.Context, request api.LookupInvitationRequestObject) (api.LookupInvitationResponseObject, error) {
 	row, err := h.q.GetLiveInvitationByTokenHash(ctx, db.GetLiveInvitationByTokenHashParams{
 		TokenHash: HashToken(request.Body.Token),
-		Now:       pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:       sqlite.Instant{Time: h.now(), Valid: true},
 	})
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		return api.LookupInvitation409JSONResponse{ConflictJSONResponse: invitationGone()}, nil
 	case err != nil:
 		logQueryError("lookup invitation", err)
@@ -71,10 +74,10 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	// Advisory: the consume in the transaction decides.
 	invitation, err := h.q.GetLiveInvitationByTokenHash(ctx, db.GetLiveInvitationByTokenHashParams{
 		TokenHash: HashToken(body.Token),
-		Now:       pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:       sqlite.Instant{Time: h.now(), Valid: true},
 	})
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		return api.LocalJoin409JSONResponse{ConflictJSONResponse: invitationGone()}, nil
 	case err != nil:
 		logQueryError("join: check invitation", err)
@@ -124,9 +127,9 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 
 	if err := acquireArgonPermit(ctx); err != nil {
 		if errors.Is(err, context.Canceled) {
-			slog.Warn("join: client left while waiting for an argon2 permit", "err", err)
+			slog.Warn("join: client left while waiting for an argon2 permit", sqlite.ErrAttr(err))
 		} else {
-			slog.Error("join: wait for argon2 permit", "err", err)
+			slog.Error("join: wait for argon2 permit", sqlite.ErrAttr(err))
 		}
 		return internalError[api.LocalJoinResponseObject]()
 	}
@@ -149,7 +152,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 
 	hash, err := hashHoldingPermit(body.Password)
 	if err != nil {
-		slog.Error("join: hash password", "err", err)
+		slog.Error("join: hash password", sqlite.ErrAttr(err))
 		return internalError[api.LocalJoinResponseObject]()
 	}
 	// Read once more, after the hash, and shared by everything below: the
@@ -171,7 +174,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.EMAILTAKEN},
 		}, nil
 	case err != nil:
-		slog.Error("join: create account", "err", err)
+		slog.Error("join: create account", sqlite.ErrAttr(err))
 		return internalError[api.LocalJoinResponseObject]()
 	}
 
@@ -181,7 +184,7 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 	if err != nil {
 		// The account exists and the Invitation is spent, so there is nothing to
 		// retry here: the person signs in with the password they just chose.
-		slog.Error("join: issue session", "err", err)
+		slog.Error("join: issue session", sqlite.ErrAttr(err))
 		return internalError[api.LocalJoinResponseObject]()
 	}
 	setCookie := cookie.String()
@@ -195,35 +198,47 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 // Household and address are the consumed row's, and nothing else's: the request
 // supplied neither. The id is server-minted (BOOTSTRAP.md §4).
 //
-// The consume comes first and takes the Invitation row's lock, so a revoke or a
-// replace-on-create that reaches the row second waits, then finds it consumed
-// (and deletes nothing) or gone (and the consume finds zero rows). Neither side
-// takes a second lock the other holds, so there is no order to deadlock on.
-func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, passwordHash string, now time.Time) (pgtype.UUID, error) {
+// The consume comes first, and the whole join is one write transaction, so a
+// revoke or a replace-on-create that reaches the row second waits at its own
+// BEGIN, then finds it consumed (and deletes nothing) or gone (and the consume
+// finds zero rows).
+func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, passwordHash string, now time.Time) (uuid.UUID, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("begin: %w", err)
+		return uuid.UUID{}, fmt.Errorf("begin: %w", err)
 	}
+	ctx = txguard.Mark(ctx)
 	// A no-op after Commit. Every other return rolls back, the consume
 	// included, so a failed join leaves the Invitation pending.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
-	at := pgtype.Timestamptz{Time: now, Valid: true}
+	at := sqlite.Instant{Time: now, Valid: true}
 	consumed, err := q.ConsumeInvitationByTokenHash(ctx, db.ConsumeInvitationByTokenHashParams{
 		TokenHash: HashToken(token),
 		Now:       at,
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return pgtype.UUID{}, errInvitationGone
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.UUID{}, errInvitationGone
 	}
 	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("consume invitation: %w", err)
+		return uuid.UUID{}, fmt.Errorf("consume invitation: %w", err)
+	}
+
+	// The address is checked here, in the transaction, where nothing can take it
+	// before the insert. Taken since the invitation was made (the rollback puts
+	// accepted_at back), it is EMAIL_TAKEN.
+	held, err := q.LiveUserHoldsEmail(ctx, consumed.InvitedEmail)
+	if err != nil {
+		return uuid.UUID{}, fmt.Errorf("check email: %w", err)
+	}
+	if held {
+		return uuid.UUID{}, errEmailTaken
 	}
 
 	userID, err := NewUUIDv7()
 	if err != nil {
-		return pgtype.UUID{}, err
+		return uuid.UUID{}, err
 	}
 	if _, err := q.CreateUser(ctx, db.CreateUserParams{
 		ID:              userID,
@@ -233,15 +248,15 @@ func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, pas
 		Locale:          locale,
 		Now:             at,
 	}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("create user: %w", err)
+		return uuid.UUID{}, fmt.Errorf("create user: %w", err)
 	}
 	// A plain insert, never an upsert: a join never overwrites a credential.
 	if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: passwordHash, Now: at}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("create credential: %w", err)
+		return uuid.UUID{}, fmt.Errorf("create credential: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("commit: %w", err)
+	if err := tx.Commit(); err != nil {
+		return uuid.UUID{}, fmt.Errorf("commit: %w", err)
 	}
 	return userID, nil
 }

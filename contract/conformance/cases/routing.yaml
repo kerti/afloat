@@ -32,7 +32,7 @@
         same_site: Lax
         expires: max-age
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 - name: routing - a percent-encoded path on a GET
@@ -61,7 +61,7 @@
         Content-Type: application/json
       body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 - name: routing - a path parameter is a path that does not exist
@@ -203,7 +203,7 @@
         same_site: Lax
         expires: past
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 # Signed in, too: /me reads no body. Go's spec validator read it anyway,
@@ -257,5 +257,5 @@
     status: 400
     body_json: {code: INVALID_JSON_BODY}
     rows:
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]

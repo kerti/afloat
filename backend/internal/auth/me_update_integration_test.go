@@ -72,7 +72,7 @@ func TestUpdateMeAppearanceLandsInTheRowAndOnlyMovesWithItsOwnPatch(t *testing.T
 	stored := func() string {
 		t.Helper()
 		var got string
-		if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT appearance FROM users WHERE id = $1`, m.id).Scan(&got); err != nil {
+		if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT appearance FROM users WHERE id = ?1`, m.id).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		return got
@@ -112,7 +112,7 @@ func TestUpdateMeAppearanceDoesNotReachAHouseholdMember(t *testing.T) {
 	shared := h.tdb.CreateHousehold(t, "Shared")
 	actor := h.seedMember(t, shared, "actor@example.com", goodPassword)
 	sibling := h.seedMember(t, shared, "sibling@example.com", goodPassword)
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET appearance = 'light' WHERE id = $1`, sibling.id); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET appearance = 'light' WHERE id = ?1`, sibling.id); err != nil {
 		t.Fatal(err)
 	}
 	before := h.userRow(t, sibling.id)
@@ -123,7 +123,7 @@ func TestUpdateMeAppearanceDoesNotReachAHouseholdMember(t *testing.T) {
 		t.Errorf("the sibling's row changed:\nbefore %s\nafter  %s", before, after)
 	}
 	var theirs string
-	if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT appearance FROM users WHERE id = $1`, sibling.id).Scan(&theirs); err != nil || theirs != "light" {
+	if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT appearance FROM users WHERE id = ?1`, sibling.id).Scan(&theirs); err != nil || theirs != "light" {
 		t.Errorf("sibling appearance = %q (%v), want light", theirs, err)
 	}
 }
@@ -135,7 +135,7 @@ func TestUpdateMeAPartialBodyLeavesTheRestAlone(t *testing.T) {
 	m := h.seedMemberAlone(t, "a@example.com")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
 		`UPDATE users SET locale = 'id-ID', time_zone = 'Asia/Makassar',
-		   created_at = now() - interval '10 days', updated_at = now() - interval '10 days' WHERE id = $1`, m.id); err != nil {
+		   created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days') WHERE id = ?1`, m.id); err != nil {
 		t.Fatal(err)
 	}
 	ctx := h.ctx(t, m, "198.51.100.1")
@@ -145,9 +145,9 @@ func TestUpdateMeAPartialBodyLeavesTheRestAlone(t *testing.T) {
 
 	var same bool
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (to_jsonb(u) - 'updated_at' - 'user_display_name') = ($2::jsonb - 'updated_at' - 'user_display_name')
-		        AND u.updated_at > now() - interval '1 minute' AND u.user_display_name = 'Renamed'
-		 FROM users u WHERE id = $1`, m.id, before).Scan(&same); err != nil || !same {
+		`SELECT json_remove(u.j, '$.updated_at', '$.user_display_name') = json_remove(?2, '$.updated_at', '$.user_display_name')
+		        AND u.updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute') AND u.user_display_name = 'Renamed'
+		 FROM users_j u WHERE id = ?1`, m.id, before).Scan(&same); err != nil || !same {
 		t.Errorf("a partial PATCH changed a column it should not have, or did not move updated_at (%v)\nbefore %s\nafter  %s", err, before, h.userRow(t, m.id))
 	}
 }
@@ -165,7 +165,7 @@ func TestUpdateMeAnEmptyBodyChangesNothing(t *testing.T) {
 	}
 	var same bool
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (to_jsonb(u) - 'updated_at') = ($2::jsonb - 'updated_at') FROM users u WHERE id = $1`, m.id, before).Scan(&same); err != nil || !same {
+		`SELECT json_remove(u.j, '$.updated_at') = json_remove(?2, '$.updated_at') FROM users_j u WHERE id = ?1`, m.id, before).Scan(&same); err != nil || !same {
 		t.Errorf("a no-op PATCH changed a column other than updated_at (%v)", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestUpdateMeAnswersFromTheRowItWrote(t *testing.T) {
 	m := h.seedMemberAlone(t, "a@example.com")
 	ctx := h.ctx(t, m, "198.51.100.1") // the User as read now: time_zone Asia/Jakarta
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET time_zone = 'Asia/Makassar' WHERE id = $1`, m.id); err != nil {
+		`UPDATE users SET time_zone = 'Asia/Makassar' WHERE id = ?1`, m.id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -405,7 +405,7 @@ func TestUpdateMeASoftDeletedUserIsNeitherUpdatedNorRevived(t *testing.T) {
 	h := newHarness(t, time.Now)
 	m := h.seedMemberAlone(t, "a@example.com")
 	ctx := h.ctx(t, m, "198.51.100.1")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id = $1`, m.id); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, m.id); err != nil {
 		t.Fatal(err)
 	}
 	before := h.userRow(t, m.id)
@@ -435,7 +435,7 @@ func TestUpdateMeConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 		// was lost shows as the reset value.
 		resetLocale := []string{"en-GB", "id-ID"}[round%2]
 		if _, err := h.tdb.Pool.Exec(context.Background(),
-			`UPDATE users SET user_display_name = 'reset', locale = $2, time_zone = 'Asia/Jakarta' WHERE id = $1`, m.id, resetLocale); err != nil {
+			`UPDATE users SET user_display_name = 'reset', locale = ?2, time_zone = 'Asia/Jakarta' WHERE id = ?1`, m.id, resetLocale); err != nil {
 			t.Fatal(err)
 		}
 		// The locale PATCH must differ from the reset to be seen.
@@ -466,7 +466,7 @@ func TestUpdateMeConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 
 		var gotName, gotLocale, gotZone string
 		if err := h.tdb.Pool.QueryRow(context.Background(),
-			`SELECT user_display_name, locale, time_zone FROM users WHERE id = $1`, m.id).Scan(&gotName, &gotLocale, &gotZone); err != nil {
+			`SELECT user_display_name, locale, time_zone FROM users WHERE id = ?1`, m.id).Scan(&gotName, &gotLocale, &gotZone); err != nil {
 			t.Fatal(err)
 		}
 		if gotName != name || gotLocale != string(locale) || gotZone != zone {

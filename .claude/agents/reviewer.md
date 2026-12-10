@@ -11,7 +11,7 @@ Review the diff against `main`. You report; you never fix.
 
 Work the checklist and skip loudly anything the diff doesn't touch:
 
-- Money is `DECIMAL(20,4)` end to end, serialised as a string on the wire — never a bare JSON number.
+- Money is an integer scaled by 10^4 in storage (at most 12 integer digits), serialised as a string at four decimals on the wire — never a bare JSON number, a float, `REAL` or `TEXT`.
 - Primary keys are client-generated UUIDv7; create is idempotent on the id.
 - `household_id` is filtered in SQL on every Household-scoped query, not only in middleware.
 - Soft delete only — no hard-delete path added.

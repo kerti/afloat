@@ -8,40 +8,40 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	decimal "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const budgetExists = `-- name: BudgetExists :one
 
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM budgets
-    WHERE household_id = $1 AND year_month = $2
-)
+    WHERE household_id = ?1 AND year_month = ?2
+) AS BOOLEAN) AS present
 `
 
 type BudgetExistsParams struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
 }
 
 // Budgets (PRD S9, S12, S13). Tenant-scoped in SQL: every statement filters on
 // the authenticated User's household_id, never anything the request supplied
-// (BOOTSTRAP.md §4). year_month is the Budget Period's label, derived by the
+// (BOOTSTRAP.md section 4). year_month is the Budget Period's label, derived by the
 // period package from the User's Today; nothing here works out a date.
 // Whether the Period has been materialised. A request that finds it writes
 // nothing, so only the first request after a boundary pays for the copy.
 func (q *Queries) BudgetExists(ctx context.Context, arg BudgetExistsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, budgetExists, arg.HouseholdID, arg.YearMonth)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, budgetExists, arg.HouseholdID, arg.YearMonth)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
 }
 
 const budgetedPeriods = `-- name: BudgetedPeriods :many
 SELECT m.year_month
 FROM monthly_budgets m
-WHERE m.household_id = $1
+WHERE m.household_id = ?1
 ORDER BY m.year_month
 `
 
@@ -52,8 +52,8 @@ ORDER BY m.year_month
 // Household's first read, which carries nothing, and an allocation without a
 // Monthly Budget is a gap. Labels sort as dates (YYYY-MM). household_id in SQL
 // like every statement in this file, so another Household's Periods are never listed.
-func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) ([]string, error) {
-	rows, err := q.db.Query(ctx, budgetedPeriods, householdID)
+func (q *Queries) BudgetedPeriods(ctx context.Context, householdID uuid.UUID) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, budgetedPeriods, householdID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +66,9 @@ func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) 
 		}
 		items = append(items, year_month)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -74,32 +77,31 @@ func (q *Queries) BudgetedPeriods(ctx context.Context, householdID pgtype.UUID) 
 
 const copyAllocationsForward = `-- name: CopyAllocationsForward :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
-SELECT c.household_id, $1, c.id, a.allocation, $2::timestamptz
+SELECT c.household_id, ?1, c.id, a.allocation, CAST(?2 AS TEXT_INSTANT)
 FROM allocations a
-JOIN categories c ON c.id = a.category_id AND c.household_id = $3 AND c.deleted_at IS NULL
-WHERE a.household_id = $3 AND a.year_month = $4
+JOIN categories c ON c.id = a.category_id AND c.household_id = ?3 AND c.deleted_at IS NULL
+WHERE a.household_id = ?3 AND a.year_month = ?4
   AND a.allocation IS NOT NULL
-  AND ($5::uuid IS NULL OR c.id = $5::uuid)
+  AND (CAST(?5 AS TEXT_NULLUUID) IS NULL OR c.id = CAST(?5 AS TEXT_NULLUUID))
   AND NOT EXISTS (SELECT 1 FROM allocations e
-                  WHERE e.household_id = c.household_id AND e.year_month = $1 AND e.category_id = c.id)
-FOR SHARE OF c
+                  WHERE e.household_id = c.household_id AND e.year_month = ?1 AND e.category_id = c.id)
 ON CONFLICT (household_id, year_month, category_id) DO NOTHING
 `
 
 type CopyAllocationsForwardParams struct {
 	YearMonth   string
-	Now         pgtype.Timestamptz
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	HouseholdID uuid.UUID
 	Source      string
-	CategoryID  pgtype.UUID
+	CategoryID  uuid.NullUUID
 }
 
 // Carries every allocation from the source into the Period being materialised,
 // as it stands: only the non-null ones (a Category whose allocation is "none" has
 // nothing to carry), and only Categories that
 // are not deleted, inactive ones included, so deactivating changes no figure
-// (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
-// FOR UPDATE on the row) and this copy cannot both succeed against one Category.
+// (#130 C8). A delete of a Category and this copy cannot interleave: both run in
+// a write transaction, and the one writer serialises them.
 //
 // With a category_id it carries that Category alone, which is what a restore does
 // (the source then comes from CopySource with the same category_id): the same
@@ -109,7 +111,7 @@ type CopyAllocationsForwardParams struct {
 // CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
 // the same row, so the second writes nothing and fails nothing.
 func (q *Queries) CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyAllocationsForward,
+	result, err := q.db.ExecContext(ctx, copyAllocationsForward,
 		arg.YearMonth,
 		arg.Now,
 		arg.HouseholdID,
@@ -119,21 +121,21 @@ func (q *Queries) CopyAllocationsForward(ctx context.Context, arg CopyAllocation
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const copyMonthlyBudgetForward = `-- name: CopyMonthlyBudgetForward :execrows
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
-SELECT m.household_id, $1, m.monthly_budget, $2::timestamptz
+SELECT m.household_id, ?1, m.monthly_budget, CAST(?2 AS TEXT_INSTANT)
 FROM monthly_budgets m
-WHERE m.household_id = $3 AND m.year_month = $4
+WHERE m.household_id = ?3 AND m.year_month = ?4
 ON CONFLICT (household_id, year_month) DO NOTHING
 `
 
 type CopyMonthlyBudgetForwardParams struct {
 	YearMonth   string
-	Now         pgtype.Timestamptz
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	HouseholdID uuid.UUID
 	Source      string
 }
 
@@ -142,7 +144,7 @@ type CopyMonthlyBudgetForwardParams struct {
 // the Period already holds a Monthly Budget (ON CONFLICT: a copy never
 // overwrites, and two requests that meet on a gap leave one row).
 func (q *Queries) CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyBudgetForwardParams) (int64, error) {
-	result, err := q.db.Exec(ctx, copyMonthlyBudgetForward,
+	result, err := q.db.ExecContext(ctx, copyMonthlyBudgetForward,
 		arg.YearMonth,
 		arg.Now,
 		arg.HouseholdID,
@@ -151,27 +153,29 @@ func (q *Queries) CopyMonthlyBudgetForward(ctx context.Context, arg CopyMonthlyB
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const copySource = `-- name: CopySource :one
-SELECT coalesce(max(b.year_month) FILTER (WHERE b.year_month < $1),
-                min(b.year_month) FILTER (WHERE b.year_month > $1))::text AS year_month
+SELECT b.year_month
 FROM budgets b
-WHERE b.household_id = $2 AND b.year_month <> $1
-  AND CASE WHEN $3::uuid IS NULL
+WHERE b.household_id = ?1 AND b.year_month <> ?2
+  AND CASE WHEN CAST(?3 AS TEXT_NULLUUID) IS NULL
         THEN (EXISTS (SELECT 1 FROM monthly_budgets m WHERE m.household_id = b.household_id AND m.year_month = b.year_month)
            OR EXISTS (SELECT 1 FROM allocations x WHERE x.household_id = b.household_id AND x.year_month = b.year_month))
         ELSE EXISTS (SELECT 1 FROM allocations x WHERE x.household_id = b.household_id AND x.year_month = b.year_month
-                       AND x.category_id = $3::uuid)
+                       AND x.category_id = CAST(?3 AS TEXT_NULLUUID))
       END
-HAVING count(*) > 0
+ORDER BY (b.year_month < ?2) DESC,
+         CASE WHEN b.year_month < ?2 THEN b.year_month END DESC,
+         b.year_month ASC
+LIMIT 1
 `
 
 type CopySourceParams struct {
+	HouseholdID uuid.UUID
 	YearMonth   string
-	HouseholdID pgtype.UUID
-	CategoryID  pgtype.UUID
+	CategoryID  uuid.NullUUID
 }
 
 // Where a Period being materialised copies from (PRD S12): the nearest EARLIER
@@ -190,11 +194,15 @@ type CopySourceParams struct {
 // never held the Category (it was deleted there), and "as if it was never deleted"
 // is the Period that did.
 //
+// The ORDER BY is the whole choice: earlier Periods first (the comparison is 1),
+// the nearest of them (the greatest label), and with none earlier the nearest
+// later (the least). No row is a Period with no source.
+//
 // This is the ONE statement that chooses a source, for the Monthly Budget and the
 // allocations alike, whole Period or one Category. A standing default (Q-17) or an
 // annual plan (Q-20) would be consulted here, first, and no stored row would change.
 func (q *Queries) CopySource(ctx context.Context, arg CopySourceParams) (string, error) {
-	row := q.db.QueryRow(ctx, copySource, arg.YearMonth, arg.HouseholdID, arg.CategoryID)
+	row := q.db.QueryRowContext(ctx, copySource, arg.HouseholdID, arg.YearMonth, arg.CategoryID)
 	var year_month string
 	err := row.Scan(&year_month)
 	return year_month, err
@@ -203,21 +211,21 @@ func (q *Queries) CopySource(ctx context.Context, arg CopySourceParams) (string,
 const currentAllocations = `-- name: CurrentAllocations :many
 SELECT c.id AS category_id, c.bucket, a.allocation
 FROM allocations a
-JOIN categories c ON c.id = a.category_id AND c.household_id = $1 AND c.deleted_at IS NULL
-WHERE a.household_id = $1 AND a.year_month = $2
+JOIN categories c ON c.id = a.category_id AND c.household_id = ?1 AND c.deleted_at IS NULL
+WHERE a.household_id = ?1 AND a.year_month = ?2
   AND a.allocation IS NOT NULL
 ORDER BY c.created_at, c.id
 `
 
 type CurrentAllocationsParams struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
 }
 
 type CurrentAllocationsRow struct {
-	CategoryID pgtype.UUID
+	CategoryID uuid.UUID
 	Bucket     string
-	Allocation decimal.NullDecimal
+	Allocation sqlite.Money
 }
 
 // The Period's allocations, for the Categories that are live, active or
@@ -225,7 +233,7 @@ type CurrentAllocationsRow struct {
 // because the figures sum by it. The order follows the Category list's, so the
 // wire is stable.
 func (q *Queries) CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error) {
-	rows, err := q.db.Query(ctx, currentAllocations, arg.HouseholdID, arg.YearMonth)
+	rows, err := q.db.QueryContext(ctx, currentAllocations, arg.HouseholdID, arg.YearMonth)
 	if err != nil {
 		return nil, err
 	}
@@ -238,6 +246,9 @@ func (q *Queries) CurrentAllocations(ctx context.Context, arg CurrentAllocations
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -247,68 +258,67 @@ func (q *Queries) CurrentAllocations(ctx context.Context, arg CurrentAllocations
 const currentMonthlyBudget = `-- name: CurrentMonthlyBudget :one
 SELECT monthly_budget
 FROM monthly_budgets
-WHERE household_id = $1 AND year_month = $2
+WHERE household_id = ?1 AND year_month = ?2
 `
 
 type CurrentMonthlyBudgetParams struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
 }
 
 // The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
-func (q *Queries) CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (decimal.Decimal, error) {
-	row := q.db.QueryRow(ctx, currentMonthlyBudget, arg.HouseholdID, arg.YearMonth)
-	var monthly_budget decimal.Decimal
+func (q *Queries) CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (sqlite.Money, error) {
+	row := q.db.QueryRowContext(ctx, currentMonthlyBudget, arg.HouseholdID, arg.YearMonth)
+	var monthly_budget sqlite.Money
 	err := row.Scan(&monthly_budget)
 	return monthly_budget, err
 }
 
 const hasMonthlyBudget = `-- name: HasMonthlyBudget :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM monthly_budgets
-    WHERE household_id = $1 AND year_month = $2
-)
+    WHERE household_id = ?1 AND year_month = ?2
+) AS BOOLEAN) AS present
 `
 
 type HasMonthlyBudgetParams struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
 }
 
 // Whether the Period holds a Monthly Budget: what makes it a gap when it does
 // not, and so whether Materialise copies into a Period whose marker exists.
 func (q *Queries) HasMonthlyBudget(ctx context.Context, arg HasMonthlyBudgetParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasMonthlyBudget, arg.HouseholdID, arg.YearMonth)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, hasMonthlyBudget, arg.HouseholdID, arg.YearMonth)
+	var present bool
+	err := row.Scan(&present)
+	return present, err
 }
 
 const insertBudget = `-- name: InsertBudget :one
 INSERT INTO budgets (household_id, year_month, created_at)
-VALUES ($1, $2, $3)
+VALUES (?1, ?2, ?3)
 ON CONFLICT (household_id, year_month) DO NOTHING
 RETURNING year_month
 `
 
 type InsertBudgetParams struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
-	Now         pgtype.Timestamptz
+	Now         sqlite.Instant
 }
 
 // The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
 // INSERT: a row back means THIS request is the materialiser and copies; no row
 // means another request is or was (or the Period was a gap with only its
 // marker), and this one copies only if the Period still holds no Monthly Budget
-// (Materialise), over nothing it holds. Two
-// concurrent first reads queue on the primary key's index entry, the second
-// resumes only once the first has committed or rolled back, and a rollback
-// makes the second the materialiser. The marker and its copy are one
-// transaction (see CopyMonthlyBudgetForward): a marker committed alone would be
-// a Period that looks materialised and is empty.
+// (Materialise), over nothing it holds. Two concurrent first reads are
+// serialised by the one writer: the second runs only once the first has
+// committed or rolled back, and a rollback makes the second the materialiser.
+// The marker and its copy are one transaction (see CopyMonthlyBudgetForward): a
+// marker committed alone would be a Period that looks materialised and is empty.
 func (q *Queries) InsertBudget(ctx context.Context, arg InsertBudgetParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertBudget, arg.HouseholdID, arg.YearMonth, arg.Now)
+	row := q.db.QueryRowContext(ctx, insertBudget, arg.HouseholdID, arg.YearMonth, arg.Now)
 	var year_month string
 	err := row.Scan(&year_month)
 	return year_month, err
@@ -316,28 +326,27 @@ func (q *Queries) InsertBudget(ctx context.Context, arg InsertBudgetParams) (str
 
 const upsertAllocation = `-- name: UpsertAllocation :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
-SELECT c.household_id, $1, c.id, $2, $3::timestamptz
+SELECT c.household_id, ?1, c.id, CAST(?2 AS INTEGER_MONEY), CAST(?3 AS TEXT_INSTANT)
 FROM categories c
-WHERE c.id = $4 AND c.household_id = $5 AND c.deleted_at IS NULL
-FOR SHARE OF c
+WHERE c.id = ?4 AND c.household_id = ?5 AND c.deleted_at IS NULL
 ON CONFLICT (household_id, year_month, category_id)
 DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertAllocationParams struct {
 	YearMonth   string
-	Allocation  decimal.NullDecimal
-	Now         pgtype.Timestamptz
-	CategoryID  pgtype.UUID
-	HouseholdID pgtype.UUID
+	Allocation  sqlite.Money
+	Now         sqlite.Instant
+	CategoryID  uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // One statement per field, keyed by Period and Category, so two writers of
 // different Categories both land and a second change overwrites the first. The
-// Category must be the Household's own and live, checked and share-locked in the
+// Category must be the Household's own and live, checked in the
 // same statement: zero rows means it is not.
 func (q *Queries) UpsertAllocation(ctx context.Context, arg UpsertAllocationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, upsertAllocation,
+	result, err := q.db.ExecContext(ctx, upsertAllocation,
 		arg.YearMonth,
 		arg.Allocation,
 		arg.Now,
@@ -347,27 +356,27 @@ func (q *Queries) UpsertAllocation(ctx context.Context, arg UpsertAllocationPara
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const upsertMonthlyBudget = `-- name: UpsertMonthlyBudget :exec
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
-VALUES ($1, $2, $3, $4)
+VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT (household_id, year_month)
 DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertMonthlyBudgetParams struct {
-	HouseholdID   pgtype.UUID
+	HouseholdID   uuid.UUID
 	YearMonth     string
-	MonthlyBudget decimal.Decimal
-	Now           pgtype.Timestamptz
+	MonthlyBudget sqlite.Money
+	Now           sqlite.Instant
 }
 
 // One statement per field, keyed by the Period, so two writers of different
-// fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
+// fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
 func (q *Queries) UpsertMonthlyBudget(ctx context.Context, arg UpsertMonthlyBudgetParams) error {
-	_, err := q.db.Exec(ctx, upsertMonthlyBudget,
+	_, err := q.db.ExecContext(ctx, upsertMonthlyBudget,
 		arg.HouseholdID,
 		arg.YearMonth,
 		arg.MonthlyBudget,

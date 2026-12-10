@@ -97,7 +97,7 @@ func found(t *testing.T, h harness, i int, input string) (stored, rule string) {
 			t.Fatalf("founding: status %d (%s)", rec.Code, rec.Body.String())
 		}
 		if err := h.tdb.Pool.QueryRow(context.Background(),
-			`SELECT household_display_name FROM households h JOIN users u ON u.household_id = h.id WHERE u.email = $1`,
+			`SELECT household_display_name FROM households h JOIN users u ON u.household_id = h.id WHERE u.email = ?1`,
 			fmt.Sprintf("founder%d@example.com", i)).Scan(&stored); err != nil {
 			t.Fatalf("read founded household: %v", err)
 		}
@@ -121,7 +121,7 @@ func foundPocket(t *testing.T, h harness, i int, input string) (stored, rule str
 			t.Fatalf("founding: status %d (%s)", rec.Code, rec.Body.String())
 		}
 		if err := h.tdb.Pool.QueryRow(context.Background(),
-			`SELECT p.pocket_display_name FROM pockets p JOIN users u ON u.household_id = p.household_id WHERE u.email = $1`,
+			`SELECT p.pocket_display_name FROM pockets p JOIN users u ON u.household_id = p.household_id WHERE u.email = ?1`,
 			email).Scan(&stored); err != nil {
 			t.Fatalf("read founded pocket: %v", err)
 		}

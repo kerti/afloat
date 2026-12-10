@@ -20,7 +20,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: csrf - same-site is not same-origin, and is blocked
@@ -36,7 +36,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: csrf - same-origin login passes
@@ -60,7 +60,7 @@
         same_site: Lax
         expires: max-age
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 # A user typing the URL, or a bookmark.
@@ -78,7 +78,7 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 # Sec-Fetch-Site wins where both are sent: a browser that sends it knows.
@@ -97,7 +97,7 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 - name: csrf - a foreign Origin with no Sec-Fetch-Site is blocked
@@ -114,7 +114,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: csrf - a matching Origin with no Sec-Fetch-Site passes
@@ -132,7 +132,7 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 # Logout is a POST too: a cross-site page must not be able to sign a user out.
@@ -155,7 +155,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 1}]
 
 # Every case above is a POST. The guard covers every non-safe method, so PATCH
@@ -234,7 +234,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM pockets
+      - sql: SELECT count(*) AS n FROM pockets
         rows: [{n: 0}]
 
 - name: csrf - a foreign Origin on a pocket create is blocked
@@ -259,7 +259,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM pockets
+      - sql: SELECT count(*) AS n FROM pockets
         rows: [{n: 0}]
 
 # PATCH /pockets/{id} (#121): a cross-site page must not be able to rename or
@@ -268,7 +268,7 @@
 - name: csrf - cross-site pocket update is blocked and the Pocket is unchanged
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -289,7 +289,7 @@
     cookies: {}
     rows:
       - sql: SELECT pocket_display_name AS name, active FROM pockets
-        rows: [{name: OVO, active: true}]
+        rows: [{name: OVO, active: 1}]
 
 - name: csrf - a foreign Origin on a pocket update with a malformed id is blocked before the binder
   issue: "121"
@@ -321,7 +321,7 @@
 - name: csrf - cross-site pocket delete is blocked and the Pocket is not deleted
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -339,14 +339,14 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: OVO, active: true, deleted: false, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: OVO, active: 1, deleted: 0, untouched: 1}]
 
 
 - name: csrf - a foreign Origin on a pocket delete is blocked and the Pocket is not deleted
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -365,14 +365,14 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: OVO, active: true, deleted: false, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: OVO, active: 1, deleted: 0, untouched: 1}]
 
 
 - name: csrf - same-site is not same-origin on a pocket delete, and is blocked
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -390,14 +390,14 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: OVO, active: true, deleted: false, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: OVO, active: 1, deleted: 0, untouched: 1}]
 
 
 - name: csrf - a same-origin pocket delete passes
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'), ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'), ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -416,12 +416,12 @@
     cookies: {}
     rows:
       - sql: SELECT pocket_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM pockets ORDER BY pocket_display_name
-        rows: [{name: Keeper, deleted: false}, {name: OVO, deleted: true}]
+        rows: [{name: Keeper, deleted: 0}, {name: OVO, deleted: 1}]
 
 - name: csrf - a foreign Origin on a pocket delete with a malformed id is blocked before the binder
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -443,7 +443,7 @@
 - name: csrf - a cross-site pocket delete with no session is blocked, not unauthorized
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
   request:
     method: DELETE
     path: /pockets/0192f0a0-0000-7000-8001-000000000001
@@ -454,8 +454,8 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: OVO, active: true, deleted: false, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: OVO, active: 1, deleted: 0, untouched: 1}]
 
 
 # Restore is a POST on a Pocket: the same guard, and a deleted Pocket stays
@@ -463,7 +463,7 @@
 - name: csrf - cross-site pocket restore is blocked and the Pocket stays deleted
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -481,14 +481,14 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: Gopay, active: true, deleted: true, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: Gopay, active: 1, deleted: 1, untouched: 1}]
 
 
 - name: csrf - a foreign Origin on a pocket restore is blocked and the Pocket stays deleted
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -507,8 +507,8 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM pockets
-        rows: [{name: Gopay, active: true, deleted: true, untouched: true}]
+      - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM pockets
+        rows: [{name: Gopay, active: 1, deleted: 1, untouched: 1}]
 
 
 - name: csrf - a safe method is never blocked
@@ -548,8 +548,8 @@
     cookies: {}
     rows:
       - sql: SELECT (password_hash = '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{seeded: true}]
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+        rows: [{seeded: 1}]
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 1, attempts: 0}]
 
 - name: csrf - a foreign Origin on change-password is blocked
@@ -575,7 +575,7 @@
     cookies: {}
     rows:
       - sql: SELECT (password_hash = '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{seeded: true}]
+        rows: [{seeded: 1}]
 
 - name: csrf - cross-site change-email is blocked and the address is unchanged
   issue: "119"
@@ -651,7 +651,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: csrf - a foreign Origin on a budget patch is blocked
@@ -676,7 +676,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: csrf - a cross-site category create is blocked and writes nothing
@@ -701,7 +701,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 - name: csrf - a foreign Origin on a category create is blocked and writes nothing
@@ -726,7 +726,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 # PATCH /categories/{id} and the allocations of PATCH /budget (#130, PR 3): a
@@ -735,7 +735,7 @@
 - name: csrf - a cross-site category patch is blocked and changes nothing
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -756,12 +756,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{name: Rent, active: true}]
+        rows: [{name: Rent, active: 1}]
 
 - name: csrf - a foreign Origin on a category patch is blocked and changes nothing
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -782,12 +782,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{name: Rent, active: true}]
+        rows: [{name: Rent, active: 1}]
 
 - name: csrf - a cross-site budget patch carrying allocations is blocked and writes nothing
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -807,7 +807,7 @@
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 0, allocations: 0}]
 
 # DELETE and restore of a Category (#130, PR 4): a cross-site page must not be able
@@ -818,7 +818,7 @@
 - name: csrf - a cross-site category delete is blocked and the Category is not deleted
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -837,12 +837,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: false}]
+        rows: [{name: Rent, active: 1, deleted: 0}]
 
 - name: csrf - a foreign Origin on a category delete is blocked and the Category is not deleted
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -861,12 +861,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: false}]
+        rows: [{name: Rent, active: 1, deleted: 0}]
 
 - name: csrf - a foreign Origin on a category delete with a malformed id is blocked before the binder
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -885,12 +885,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: false}]
+        rows: [{name: Rent, active: 1, deleted: 0}]
 
 - name: csrf - a cross-site category restore is blocked and the Category stays deleted
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', now())
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -909,12 +909,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: csrf - a foreign Origin on a category restore is blocked and the Category stays deleted
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', now())
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -933,12 +933,12 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: csrf - a cross-site category delete with no session is blocked, not unauthorized
   issue: "130"
   given:
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: DELETE
     path: /categories/0192f0a0-0000-7000-8003-000000000001
@@ -950,7 +950,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: false}]
+        rows: [{name: Rent, active: 1, deleted: 0}]
 
 # POST /expenses (#140): a cross-site page must not be able to record spending,
 # and a refused request writes nothing.
@@ -959,7 +959,7 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, "body": "{\"id\":\"0192f0a0-0000-7000-8004-000000000001\",\"amount\":\"1\",\"pocket_id\":\"0192f0a0-0000-7000-8001-000000000001\"}"}
@@ -968,14 +968,14 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT count(*)::int AS n FROM expenses"
+      - sql: "SELECT count(*) AS n FROM expenses"
         rows: [{"n": 0}]
 
 - name: "csrf - a foreign Origin on an expense create is blocked"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "POST", "path": "/expenses", "headers": {"Content-Type": "application/json", "Origin": "http://evil.example"}, "body": "{\"id\":\"0192f0a0-0000-7000-8004-000000000001\",\"amount\":\"1\",\"pocket_id\":\"0192f0a0-0000-7000-8001-000000000001\"}"}
@@ -984,7 +984,7 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT count(*)::int AS n FROM expenses"
+      - sql: "SELECT count(*) AS n FROM expenses"
         rows: [{"n": 0}]
 
 # PATCH /expenses/{id} (#140, PR 3b): a cross-site page must not be able to
@@ -994,8 +994,8 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PATCH", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}, "body": "{\"amount\":\"1\"}"}
@@ -1004,15 +1004,15 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT amount::text AS amount, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"amount": "25000.0000", "untouched": true}]
+      - sql: "SELECT moneystr(amount) AS amount, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"amount": "25000.0000", "untouched": 1}]
 
 - name: "csrf - a foreign Origin on an expense update is blocked"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PATCH", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Content-Type": "application/json", "Origin": "http://evil.example"}, "body": "{\"amount\":\"1\"}"}
@@ -1021,8 +1021,8 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT amount::text AS amount, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"amount": "25000.0000", "untouched": true}]
+      - sql: "SELECT moneystr(amount) AS amount, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"amount": "25000.0000", "untouched": 1}]
 
 # DELETE /expenses/{id} and POST /expenses/{id}/restore (#140, PR 5): a cross-site
 # page must not be able to delete spending or bring it back, and a refused request
@@ -1032,8 +1032,8 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "DELETE", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Sec-Fetch-Site": "cross-site"}}
@@ -1042,15 +1042,15 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": false, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 0, "untouched": 1}]
 
 - name: "csrf - cross-site expense restore is blocked and nothing is written"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "POST", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Sec-Fetch-Site": "cross-site"}}
@@ -1059,15 +1059,15 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]
 
 - name: "csrf - a foreign Origin on an expense delete is blocked"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "DELETE", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Origin": "http://evil.example"}}
@@ -1076,15 +1076,15 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": false, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 0, "untouched": 1}]
 
 - name: "csrf - a foreign Origin on an expense restore is blocked"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "POST", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Origin": "http://evil.example"}}
@@ -1093,5 +1093,5 @@
     body_json: {"code": "CROSS_SITE_REQUEST_BLOCKED"}
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]

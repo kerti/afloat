@@ -18,26 +18,25 @@
 # Tokens are 43 repeated letters (a to g for 1 to 7), hashed in SQL the way the
 # server hashes: SHA-256, hex.
 #
-# Under an outage the session itself cannot be read, which the session middleware
-# answers 500 with the cookie left alone (#27); it never reaches the handler,
-# whose own 500s the backend's suite covers. The three 500 cases below are that.
+# A database that fails is not a case here: backend/internal/httpserver/outage_test.go
+# holds the route to its 500 with the cookie left alone (#27), for every route.
 
 - name: invitations - the list is the pending ones only, oldest first, and never a token
   issue: "202"
   given:
     - &seed
       sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO users (id, household_id, email, user_display_name) VALUES
-          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at, accepted_at) VALUES
-          ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'pending@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', encode(sha256('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00Z', '2000-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', encode(sha256('ccccccccccccccccccccccccccccccccccccccccccc'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00Z', '2999-01-01T00:00:00Z', '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', encode(sha256('ddddddddddddddddddddddddddddddddddddddddddd'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8000-000000000002', 'theirs@example.com', encode(sha256('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-06T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8000-000000000002', 'pending@example.com', encode(sha256('fffffffffffffffffffffffffffffffffffffffffff'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-07T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000007', '0192f0a0-0000-7000-8000-000000000001', 'earlier@example.com', encode(sha256('ggggggggggggggggggggggggggggggggggggggggggg'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2025-12-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL)
+          ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'pending@example.com', sha256hex('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', sha256hex('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00.000Z', '2000-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', sha256hex('ccccccccccccccccccccccccccccccccccccccccccc'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00.000Z', '2999-01-01T00:00:00.000Z', '2026-01-04T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', sha256hex('ddddddddddddddddddddddddddddddddddddddddddd'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8000-000000000002', 'theirs@example.com', sha256hex('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-06T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8000-000000000002', 'pending@example.com', sha256hex('fffffffffffffffffffffffffffffffffffffffffff'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-07T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8002-000000000007', '0192f0a0-0000-7000-8000-000000000001', 'earlier@example.com', sha256hex('ggggggggggggggggggggggggggggggggggggggggggg'), '0192f0a0-0000-7000-8000-0000000000a1', '2025-12-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL)
     - &login
       request:
         method: POST
@@ -113,9 +112,9 @@
       token: "<re:[A-Za-z0-9_-]{43}>"
     cookies: {}
     rows:
-      - sql: SELECT invited_email AS email, household_id::text AS household_id, created_by::text AS created_by, (expires_at - created_at = interval '72 hours') AS seventy_two_hours, (length(token_hash) = 64 AND token_hash ~ '^[0-9a-f]+$') AS hashed, (accepted_at IS NULL) AS unjoined FROM invitations
+      - sql: SELECT invited_email AS email, household_id, created_by, (unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec') = 72 * 3600) AS seventy_two_hours, (length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*') AS hashed, (accepted_at IS NULL) AS unjoined FROM invitations
         rows:
-          - {email: new.person@example.com, household_id: 0192f0a0-0000-7000-8000-000000000001, created_by: 0192f0a0-0000-7000-8000-0000000000a1, seventy_two_hours: true, hashed: true, unjoined: true}
+          - {email: new.person@example.com, household_id: 0192f0a0-0000-7000-8000-000000000001, created_by: 0192f0a0-0000-7000-8000-0000000000a1, seventy_two_hours: 1, hashed: 1, unjoined: 1}
 
 
 - name: invitations - creating for an address replaces this Household's pending row, sweeps its expired ones, and touches no one else's
@@ -135,14 +134,14 @@
       invitation.invited_email: pending@example.com
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id IN ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8002-000000000007') ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id IN ('0192f0a0-0000-7000-8002-000000000001', '0192f0a0-0000-7000-8002-000000000002', '0192f0a0-0000-7000-8002-000000000003', '0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8002-000000000007') ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false}
-      - sql: SELECT count(*)::int AS n FROM invitations WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' AND invited_email = 'pending@example.com'
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0}
+      - sql: SELECT count(*) AS n FROM invitations WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' AND invited_email = 'pending@example.com'
         rows: [{n: 1}]
 
 
@@ -179,15 +178,15 @@
     body_json: {code: EMAIL_TAKEN}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - the address in any case or padding is EMAIL_TAKEN, and nothing is written or swept
@@ -206,15 +205,15 @@
     body_json: {code: EMAIL_TAKEN}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - another Household's User's address is EMAIL_TAKEN, and nothing is written or swept
@@ -233,15 +232,15 @@
     body_json: {code: EMAIL_TAKEN}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - create refuses a missing address
@@ -260,7 +259,7 @@
     body_json: {code: VALIDATION, args: {field: invited_email, rule: required}}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -280,7 +279,7 @@
     body_json: {code: VALIDATION, args: {field: invited_email, rule: email}}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -300,7 +299,7 @@
     body_json: {code: VALIDATION, args: {field: invited_email, rule: email}}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -320,7 +319,7 @@
     body_json: {code: VALIDATION, args: {field: invited_email, rule: max}}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -340,7 +339,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -360,7 +359,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -380,7 +379,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 7}]
 
 
@@ -397,7 +396,7 @@
     body_json: {code: UNAUTHORIZED}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM invitations
+      - sql: SELECT count(*) AS n FROM invitations
         rows: [{n: 0}]
 
 
@@ -414,14 +413,14 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - revoke of an expired unjoined row the list no longer shows is 204 and deletes it
@@ -437,14 +436,14 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - a second revoke of the same id is 404 NOT_FOUND
@@ -464,14 +463,14 @@
     body_json: {code: NOT_FOUND}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - revoke of an unknown id is 404 NOT_FOUND and deletes nothing
@@ -487,15 +486,15 @@
     body_json: {code: NOT_FOUND}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - revoke of another Household's id is 404 NOT_FOUND and deletes nothing
@@ -511,15 +510,15 @@
     body_json: {code: NOT_FOUND}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - revoke of a joined id is 404 NOT_FOUND and deletes nothing
@@ -535,15 +534,15 @@
     body_json: {code: NOT_FOUND}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > now()) AS live FROM invitations ORDER BY id
+      - sql: SELECT id, household_id, invited_email AS email, (accepted_at IS NOT NULL) AS accepted, (expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS live FROM invitations ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: false, live: false}
-          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: true, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: false, live: true}
-          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: false, live: true}
+          - {id: 0192f0a0-0000-7000-8002-000000000001, household_id: 0192f0a0-0000-7000-8000-000000000001, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000002, household_id: 0192f0a0-0000-7000-8000-000000000001, email: expired@example.com, accepted: 0, live: 0}
+          - {id: 0192f0a0-0000-7000-8002-000000000003, household_id: 0192f0a0-0000-7000-8000-000000000001, email: accepted@example.com, accepted: 1, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000004, household_id: 0192f0a0-0000-7000-8000-000000000001, email: bob@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000005, household_id: 0192f0a0-0000-7000-8000-000000000002, email: theirs@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000006, household_id: 0192f0a0-0000-7000-8000-000000000002, email: pending@example.com, accepted: 0, live: 1}
+          - {id: 0192f0a0-0000-7000-8002-000000000007, household_id: 0192f0a0-0000-7000-8000-000000000001, email: earlier@example.com, accepted: 0, live: 1}
 
 
 - name: invitations - revoke of a malformed id is 400, before the lookup
@@ -570,46 +569,7 @@
     cookies: {}
 
 
-- name: invitations - create under an outage is 500 INTERNAL
-  issue: "202"
-  given:
-    - *login
-    - outage: true
-  request:
-    method: POST
-    path: /invitations
-    headers:
-      Content-Type: application/json
-    body: '{"invited_email":"new@example.com"}'
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
 
 
-- name: invitations - list under an outage is 500 INTERNAL
-  issue: "202"
-  given:
-    - *login
-    - outage: true
-  request:
-    method: GET
-    path: /invitations
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
 
 
-- name: invitations - revoke under an outage is 500 INTERNAL
-  issue: "202"
-  given:
-    - *login
-    - outage: true
-  request:
-    method: DELETE
-    path: /invitations/0192f0a0-0000-7000-8002-000000000001
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}

@@ -6,6 +6,8 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
 )
@@ -53,7 +55,7 @@ func (h *Handlers) LocalEnabled() bool { return h.localEnabled }
 // wrong in the same shape whether or not it is well.
 func (h *Handlers) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (api.GetHealthResponseObject, error) {
 	if _, err := h.q.Ping(ctx); err != nil {
-		slog.Error("health: database unreachable", "err", err)
+		slog.Error("health: database unreachable", sqlite.ErrAttr(err))
 		return api.GetHealth503JSONResponse{
 			Status:  api.Degraded,
 			Version: &h.version,

@@ -12,11 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kerti/afloat/backend/internal/api"
-	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // UpdateCategory against a real Postgres, no t.Parallel (ADR-0004): the table of
@@ -95,8 +94,8 @@ func TestEachFieldUpdatesAndAPartialBodyLeavesTheOtherTheBucketAndCreatedAtAlone
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
 	var updated0, created0 string
-	updated0 = f.scalar(t, `SELECT updated_at::text FROM categories WHERE id = $1`, id)
-	created0 = f.scalar(t, `SELECT created_at::text FROM categories WHERE id = $1`, id)
+	updated0 = f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id)
+	created0 = f.scalar(t, `SELECT created_at FROM categories WHERE id = ?1`, id)
 
 	// The application's clock is fixed in this fixture: an update stamps a later
 	// updated_at only once it has moved.
@@ -118,10 +117,10 @@ func TestEachFieldUpdatesAndAPartialBodyLeavesTheOtherTheBucketAndCreatedAtAlone
 		t.Errorf("both = %+v, want Home inactive", got)
 	}
 
-	if created := f.scalar(t, `SELECT created_at::text FROM categories WHERE id = $1`, id); created != created0 {
+	if created := f.scalar(t, `SELECT created_at FROM categories WHERE id = ?1`, id); created != created0 {
 		t.Error("created_at changed")
 	}
-	if updated := f.scalar(t, `SELECT updated_at::text FROM categories WHERE id = $1`, id); updated == updated0 {
+	if updated := f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id); updated == updated0 {
 		t.Errorf("updated_at = %v, want it moved", updated)
 	}
 }
@@ -135,7 +134,7 @@ func TestADeactivationLandsAndIsNotMistakenForAbsent(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, id, "Food", api.Daily, nil))
 
 	assertUpdated(t, f.update(ctx, t, id, nil, ptr(false)))
-	if f.scalar(t, `SELECT active::text FROM categories WHERE id = $1`, id) != "false" {
+	if f.scalar(t, `SELECT active FROM categories WHERE id = ?1`, id) != "0" {
 		t.Fatal("active = true after {\"active\": false}")
 	}
 	if got := assertUpdated(t, f.update(ctx, t, id, nil, ptr(false))); got.Active {
@@ -243,8 +242,8 @@ func TestRenameIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, inactive, "Fun", api.Daily, nil))
 	assertCreated(t, f.create(ctx, t, deleted, "Cash", api.Daily, nil))
 	assertCreated(t, f.create(foreign, t, newID(t), "Theirs", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, inactive)
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, inactive)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 	before := f.row(t, mine)
 
 	t.Run("another live Category's name, in the other bucket, another case and padded", func(t *testing.T) {
@@ -286,8 +285,8 @@ func TestUnknownForeignAndDeletedIdsAreOneNotFound(t *testing.T) {
 	assertCreated(t, f.create(bob, t, theirs, "Rent", api.Commitment, ptr("3000000")))
 	assertCreated(t, f.create(bob, t, theirsInactive, "Fun", api.Daily, nil))
 	assertCreated(t, f.create(alice, t, mineDeleted, "Gone", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, theirsInactive)
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, mineDeleted)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, theirsInactive)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, mineDeleted)
 	snapshot := func() []string {
 		return []string{f.row(t, theirs), f.row(t, theirsInactive), f.row(t, mineDeleted), f.allocationRows(t)}
 	}
@@ -409,9 +408,9 @@ func TestConcurrentPatchesOfDifferentFieldsBothLand(t *testing.T) {
 		if results[0] != "200" || results[1] != "200" {
 			t.Fatalf("round %d: statuses = %v, want 200 and 200", round, results)
 		}
-		name := f.scalar(t, `SELECT category_display_name FROM categories WHERE id = $1`, id)
-		active := f.scalar(t, `SELECT active::text FROM categories WHERE id = $1`, id)
-		if name != renamed || active != "false" {
+		name := f.scalar(t, `SELECT category_display_name FROM categories WHERE id = ?1`, id)
+		active := f.scalar(t, `SELECT active FROM categories WHERE id = ?1`, id)
+		if name != renamed || active != "0" {
 			t.Fatalf("round %d: row = %q active=%v, want %q inactive: a write was lost", round, name, active, renamed)
 		}
 	}
@@ -446,65 +445,68 @@ func TestConcurrentRenamesIntoOneNameAnswerOneUpdateAndOneNameTaken(t *testing.T
 
 // ---- failure ---------------------------------------------------------------
 
-type updateBreakable struct {
-	db.Querier
-	update func(context.Context, db.UpdateCategoryParams) (db.Category, error)
+func (f fixture) existing(_ context.Context, t *testing.T, name string) uuid.UUID {
+	t.Helper()
+	id := newID(t)
+	f.exec(t, seedCategory, id, name, testutil.Stamp)
+	return id
 }
 
-func (b updateBreakable) UpdateCategory(ctx context.Context, p db.UpdateCategoryParams) (db.Category, error) {
-	return b.update(ctx, p)
-}
-
-func TestAnUpdateErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
+// An update that fails for any reason but the Category not being there or its
+// name being held is a 500: an outage, or a unique violation the pre-check did
+// not see (the constraint is the backstop, and logs only its code).
+func TestAnUpdateErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		err  error
+		tx   testutil.HookTx
 		want string
 	}{
-		{"an outage", errOutage, "500"},
-		{"a 23505 on another index", &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}, "500"},
-		{"a 23505 on the primary key", &pgconn.PgError{Code: "23505", ConstraintName: "categories_pkey"}, "500"},
-		{"a 23505 on the name index", &pgconn.PgError{Code: "23505", ConstraintName: "categories_household_name_idx"}, "409 NAME_TAKEN"},
-		{"ErrNoRows", pgx.ErrNoRows, "404 NOT_FOUND"},
-		{"ErrNoRows wrapped", fmt.Errorf("scan: %w", pgx.ErrNoRows), "404 NOT_FOUND"},
+		{"an outage", testutil.HookTx{FailOn: marker("UpdateCategory")}, "500"},
+		{"an outage at the state read", testutil.HookTx{FailOn: marker("GetCategoryState")}, "500"},
+		{"an outage at the name check", testutil.HookTx{FailOn: marker("CategoryNameHeld")}, "500"},
+		{"a unique violation on the name index", testutil.HookTx{Before: conflictBefore("UpdateCategory", "Food")}, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return updateBreakable{Querier: q, update: func(context.Context, db.UpdateCategoryParams) (db.Category, error) {
-					return db.Category{}, tc.err
-				}}
-			}, nil)
+			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("Food"), nil), tc.want)
+			id := f.existing(ctx, t, "Cash")
+			assertUpdateStatus(t, f.update(ctx, t, id, ptr("Food"), nil), tc.want)
 		})
 	}
+	t.Run("no such Category", func(t *testing.T) {
+		f := newFixtureHooked(t, nil, testutil.HookTx{})
+		_, ctx := f.member(t, "Home", "a@example.com")
+		assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("Food"), nil), "404 NOT_FOUND")
+	})
 }
 
 // What reaches the statement is the User's Household and the request's id,
 // trimmed name and active, and nothing else.
 func TestTheStatementCarriesTheSessionsHouseholdAndTheTrimmedName(t *testing.T) {
-	var got db.UpdateCategoryParams
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return updateBreakable{Querier: q, update: func(_ context.Context, p db.UpdateCategoryParams) (db.Category, error) {
-			got = p
-			return db.Category{}, pgx.ErrNoRows
-		}}
-	}, nil)
+	var got []any
+	f := newFixtureHooked(t, nil, testutil.HookTx{Before: func(_ txguard.Tx, query string, args []any) {
+		if strings.Contains(query, marker("UpdateCategory")) {
+			got = args
+		}
+	}})
 	householdID, ctx := f.member(t, "Home", "a@example.com")
-	id := newID(t)
+	id := f.existing(ctx, t, "Cash")
 	f.update(ctx, t, id, ptr("  Food "), ptr(false))
 
-	if got.HouseholdID != householdID {
-		t.Errorf("household_id = %v, want the caller's %v", got.HouseholdID, householdID)
+	var hasHousehold, hasID, hasName, hasInactive bool
+	for _, a := range got {
+		switch v := a.(type) {
+		case uuid.UUID:
+			hasHousehold = hasHousehold || v == householdID
+			hasID = hasID || v == id
+		case *string:
+			hasName = hasName || (v != nil && *v == "Food")
+		case *bool:
+			hasInactive = hasInactive || (v != nil && !*v)
+		}
 	}
-	if got.ID.Bytes != id {
-		t.Errorf("id = %v, want %v", got.ID.Bytes, id)
-	}
-	if got.CategoryDisplayName == nil || *got.CategoryDisplayName != "Food" {
-		t.Errorf("name = %v, want the trimmed Food", got.CategoryDisplayName)
-	}
-	if got.Active == nil || *got.Active {
-		t.Errorf("active = %v, want a pointer to false", got.Active)
+	if !hasHousehold || !hasID || !hasName || !hasInactive {
+		t.Errorf("args = %v, want the caller's household, the id, the trimmed Food and active = false", got)
 	}
 }
 
@@ -515,13 +517,10 @@ func TestAnUpdateFailureLogsNoCategoryName(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return updateBreakable{Querier: q, update: func(context.Context, db.UpdateCategoryParams) (db.Category, error) {
-			return db.Category{}, errOutage
-		}}
-	}, nil)
+	f := newFixtureHooked(t, nil, testutil.HookTx{FailOn: marker("UpdateCategory")})
 	_, ctx := f.member(t, "Home", "a@example.com")
-	assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("Secret Savings Name"), nil), "500")
+	id := f.existing(ctx, t, "Cash")
+	assertUpdateStatus(t, f.update(ctx, t, id, ptr("Secret Savings Name"), nil), "500")
 
 	if buf.Len() == 0 {
 		t.Fatal("nothing was logged; the 500 should leave a trace")

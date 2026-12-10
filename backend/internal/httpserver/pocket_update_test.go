@@ -35,7 +35,7 @@ func (f pocketFixture) patch(id, body string, mutate ...func(*http.Request)) *ht
 func (f pocketFixture) seed(t *testing.T, id, name string) {
 	t.Helper()
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ($1, $2, $3)`, id, f.householdID, name); err != nil {
+		`INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, id, f.householdID, name); err != nil {
 		t.Fatalf("seed pocket: %v", err)
 	}
 }
@@ -45,7 +45,7 @@ func (f pocketFixture) row(t *testing.T, id string) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(p)::text FROM pockets p WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT p.j FROM pockets_j p WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return s
@@ -118,7 +118,7 @@ func TestUpdatePocketRenameAgainstTheNameRule(t *testing.T) {
 		t.Errorf("a name held by an inactive Pocket = %d, want 409", rec.Code)
 	}
 	// A deleted Pocket releases its name.
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE pockets SET deleted_at = now() WHERE id = $1`, pocketV7b); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, pocketV7b); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if rec := f.patch(pocketV7, `{"pocket_display_name":"gopay"}`); rec.Code != http.StatusOK {
@@ -195,11 +195,11 @@ func TestUpdatePocketNotFoundIsOneAnswer(t *testing.T) {
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Theirs")
 	var theirs string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id::text FROM pockets WHERE household_id = $1`, other).Scan(&theirs); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM pockets WHERE household_id = ?1`, other).Scan(&theirs); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	f.seed(t, pocketV7, "Gone")
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE pockets SET deleted_at = now() WHERE id = $1`, pocketV7); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, pocketV7); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	theirsBefore, deletedBefore := f.row(t, theirs), f.row(t, pocketV7)
@@ -350,7 +350,7 @@ func TestUpdatePocketTenancyThroughTheRouter(t *testing.T) {
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Theirs")
 	var theirs string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id::text FROM pockets WHERE household_id = $1`, other).Scan(&theirs); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM pockets WHERE household_id = ?1`, other).Scan(&theirs); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	before := f.row(t, theirs)

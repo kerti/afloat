@@ -21,12 +21,12 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -42,23 +42,23 @@
     body_json: {code: LAST_POCKET}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - deactivating the last active Pocket is LAST_POCKET and changes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -77,23 +77,23 @@
     body_json: {code: LAST_POCKET}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - a rename beside the deactivation is refused with it"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -112,23 +112,23 @@
     body_json: {code: LAST_POCKET}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - an inactive Pocket can be deleted, whatever is left"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -144,23 +144,23 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: true, untouched: false}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 1, untouched: 0}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - a repeat delete of a deleted Pocket is 204 and changes nothing, even one that was active"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -176,23 +176,23 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - deactivating an inactive Pocket is a 200 no-op"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -211,23 +211,23 @@
     body_json: {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Dana, active: false}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - renaming and reactivating the last active Pocket are not refused"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -246,23 +246,23 @@
     body_json: {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: Wallet, active: true}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: Wallet, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: false}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: Wallet, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 0}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - validation comes before the guard"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -281,23 +281,23 @@
     body_json: {code: VALIDATION, args: {field: pocket_display_name, rule: required}}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - a deleted Pocket answers 404 to a deactivation, not LAST_POCKET"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -316,23 +316,23 @@
     body_json: {code: NOT_FOUND}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - another Household's only Pocket is NOT_FOUND to a delete, as an unknown id is"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -351,23 +351,23 @@
       path: /pockets/0192f0a0-0000-7000-8001-0000000000ff
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - another Household's only Pocket is NOT_FOUND to a deactivation, as an unknown id is"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -392,20 +392,20 @@
       body: '{"active":false}'
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: true}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 1}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - the second of two active Pockets is the last once the first is deleted"
   issue: "140"
   given:
     - sql: |
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -425,18 +425,18 @@
     body_json: {code: LAST_POCKET}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: false}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 0}
 
 - name: "pocket last - the second of two active Pockets is the last once the first is deactivated"
   issue: "140"
   given:
     - sql: |
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -462,18 +462,18 @@
     body_json: {code: LAST_POCKET}
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
-          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: false}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
+          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 0}
 
 - name: "pocket last - two active Pockets: one may be deleted"
   issue: "140"
   given:
     - sql: |
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -489,21 +489,21 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: false}
-          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 0}
+          - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
 
 - name: "pocket last - restoring an active Pocket lets the other be deleted"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
         INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00Z', '2026-01-03T00:00:00Z', '2026-01-05T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00Z', '2026-01-05T00:00:00Z')
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',   true,  NULL,                   '2026-01-01T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',  false, NULL,                   '2026-01-02T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gopay', true,  '2026-01-05T00:00:00.000Z', '2026-01-03T00:00:00.000Z', '2026-01-05T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL,                   '2026-01-09T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -523,9 +523,9 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: SELECT pocket_display_name AS name, household_id::text AS household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00Z') AS untouched FROM pockets ORDER BY id
+      - sql: SELECT pocket_display_name AS name, household_id, active, (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
         rows:
-          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: true, untouched: false}
-          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: false, deleted: false, untouched: true}
-          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: true, deleted: false, untouched: false}
-          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: true, deleted: false, untouched: true}
+          - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 0}
+          - {name: Dana, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 0, deleted: 0, untouched: 1}
+          - {name: Gopay, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 0}
+          - {name: Theirs, household_id: 0192f0a0-0000-7000-8000-000000000002, active: 1, deleted: 0, untouched: 1}

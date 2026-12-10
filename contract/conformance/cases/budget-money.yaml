@@ -32,7 +32,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with exponent notation, upper case is refused"
@@ -49,7 +49,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a negative is refused"
@@ -66,7 +66,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a negative zero is refused"
@@ -83,7 +83,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a plus sign is refused"
@@ -100,7 +100,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with five decimals, never rounded is refused"
@@ -117,7 +117,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with five decimals that would round up is refused"
@@ -134,7 +134,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a leading space is refused"
@@ -151,7 +151,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a trailing space is refused"
@@ -168,7 +168,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a thousands separator is refused"
@@ -185,7 +185,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a decimal comma is refused"
@@ -202,7 +202,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with an underscore is refused"
@@ -219,7 +219,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with 13 integer digits is refused"
@@ -236,7 +236,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with the empty string is refused"
@@ -253,7 +253,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a leading point is refused"
@@ -270,7 +270,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a trailing point is refused"
@@ -287,7 +287,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with hexadecimal is refused"
@@ -304,7 +304,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with NaN is refused"
@@ -321,7 +321,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a currency symbol is refused"
@@ -338,7 +338,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with Arabic-Indic digits is refused"
@@ -355,7 +355,7 @@
     body_json: {code: VALIDATION, args: {field: monthly_budget, rule: pattern}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a JSON number is refused"
@@ -372,7 +372,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a JSON number with a fraction is refused"
@@ -389,7 +389,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a JSON number in exponent notation is refused"
@@ -406,7 +406,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with null, since a Monthly Budget cannot be cleared is refused"
@@ -423,7 +423,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a boolean is refused"
@@ -440,7 +440,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with an unknown property is refused"
@@ -457,7 +457,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - allocations sent as a map keyed by Category id, not a list, are refused"
@@ -474,7 +474,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - a PATCH with a figure the client may not set is refused"
@@ -491,7 +491,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: "budget money - 0 is answered and stored as 0.0000"
@@ -517,7 +517,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "0.0000"}]
 
 - name: "budget money - 1.5 is answered and stored as 1.5000"
@@ -543,7 +543,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "1.5000"}]
 
 - name: "budget money - 0.0001 is answered and stored as 0.0001"
@@ -569,7 +569,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "0.0001"}]
 
 - name: "budget money - 12.30 is answered and stored as 12.3000"
@@ -595,7 +595,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "12.3000"}]
 
 - name: "budget money - 000000000007 is answered and stored as 7.0000"
@@ -621,7 +621,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "7.0000"}]
 
 - name: "budget money - 999999999999.9999 is answered and stored as 999999999999.9999"
@@ -647,7 +647,7 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "999999999999.9999"}]
 
 - name: "budget money - 900719925474.0993 is answered and stored as 900719925474.0993"
@@ -673,5 +673,5 @@
       commitments_budget: "0.0000"
     cookies: {}
     rows:
-      - sql: SELECT monthly_budget::text AS amount FROM monthly_budgets
+      - sql: SELECT moneystr(monthly_budget) AS amount FROM monthly_budgets
         rows: [{amount: "900719925474.0993"}]

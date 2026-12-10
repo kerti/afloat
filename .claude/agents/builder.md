@@ -26,7 +26,7 @@ with its Uruni (else Balances) precedent. Don't build it.
 
 Stop outright for anything touching scope, `VISION.md` or the PRD.
 
-- **The rules in `CLAUDE.md` bind you** — string-serialised `DECIMAL(20,4)` money, client-generated
+- **The rules in `CLAUDE.md` bind you** — string-serialised money (an integer scaled by 10^4), client-generated
   UUIDv7 ids with idempotent create, `household_id` filtered in SQL, soft delete only, error codes not
   messages, `en-GB`/`id-ID` copy from centralized strings.
 - **Touching `contract/openapi.yaml` means regenerating** the Go server interfaces and the TypeScript

@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -40,8 +42,7 @@ func (h harness) seedHandshake(t *testing.T, ip, email string) (context.Context,
 	t.Helper()
 	token := strings.Repeat("h", 43)
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
-		 VALUES ($1, $2, 'A', 'en-GB', NULL, now() + interval '15 minutes')`,
+		`INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at, created_at) VALUES (?1, ?2, 'A', 'en-GB', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), '2026-11-23T00:00:00.000Z')`,
 		auth.HashToken(token), email); err != nil {
 		t.Fatalf("seed handshake: %v", err)
 	}
@@ -160,7 +161,7 @@ func TestOnboardingOptionsReportFoundingClosed(t *testing.T) {
 func TestOnboardingOptionsWithoutALiveHandshakeIs401(t *testing.T) {
 	h := newHarness(t, time.Now)
 	ctx, token := h.atTheGate(t, "198.51.100.52", "a@example.com")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second'`); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = '2000-01-01T00:00:00.000Z'`); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
 	_ = token
@@ -236,13 +237,13 @@ func TestCommitFoundsTheHouseholdAndIssuesTheSession(t *testing.T) {
 	}
 
 	var (
-		householdID, userID pgtype.UUID
+		householdID, userID uuid.UUID
 		hhName, currency    string
 		email, name, locale string
 		zone                string
-		credUser            pgtype.UUID
+		credUser            uuid.UUID
 		credHash            string
-		sessionUser         pgtype.UUID
+		sessionUser         uuid.UUID
 	)
 	if err := h.tdb.Pool.QueryRow(context.Background(), `
 		SELECT h.id, h.household_display_name, h.reporting_currency, u.id, u.email, u.user_display_name, u.locale, u.time_zone,
@@ -250,7 +251,7 @@ func TestCommitFoundsTheHouseholdAndIssuesTheSession(t *testing.T) {
 		FROM households h
 		JOIN users u ON u.household_id = h.id
 		JOIN credentials c ON c.user_id = u.id
-		JOIN sessions s ON s.id = $1`, auth.HashToken(session.Value)).
+		JOIN sessions s ON s.id = ?1`, auth.HashToken(session.Value)).
 		Scan(&householdID, &hhName, &currency, &userID, &email, &name, &locale, &zone, &credUser, &credHash, &sessionUser); err != nil {
 		t.Fatalf("read the founded account: %v", err)
 	}
@@ -271,16 +272,16 @@ func TestCommitFoundsTheHouseholdAndIssuesTheSession(t *testing.T) {
 	}
 
 	// The server mints both ids, and they are UUIDv7 (BOOTSTRAP.md §4).
-	for name, id := range map[string]pgtype.UUID{"household": householdID, "user": userID} {
-		if v := id.Bytes[6] >> 4; v != 7 {
-			t.Errorf("%s id %x is version %d, want 7", name, id.Bytes, v)
+	for name, id := range map[string]uuid.UUID{"household": householdID, "user": userID} {
+		if v := id[6] >> 4; v != 7 {
+			t.Errorf("%s id %x is version %d, want 7", name, id, v)
 		}
 	}
 
 	// The first Pocket (#140 R2): one, in the new Household, active, named as
 	// sent but trimmed, with a server-minted UUIDv7 of its own.
 	var (
-		pocketID, pocketHousehold pgtype.UUID
+		pocketID, pocketHousehold uuid.UUID
 		pocketName                string
 		pocketActive              bool
 		pocketDeleted             bool
@@ -291,10 +292,10 @@ func TestCommitFoundsTheHouseholdAndIssuesTheSession(t *testing.T) {
 		t.Fatalf("read the founded Pocket (want exactly one): %v", err)
 	}
 	if pocketHousehold != householdID || pocketName != "Cash" || !pocketActive || pocketDeleted {
-		t.Errorf("pocket = household %x %q active=%v deleted=%v, want the new Household's, \"Cash\", active, live", pocketHousehold.Bytes, pocketName, pocketActive, pocketDeleted)
+		t.Errorf("pocket = household %x %q active=%v deleted=%v, want the new Household's, \"Cash\", active, live", pocketHousehold, pocketName, pocketActive, pocketDeleted)
 	}
-	if v := pocketID.Bytes[6] >> 4; v != 7 || pocketID == householdID || pocketID == userID {
-		t.Errorf("pocket id %x is version %d (or reuses another id), want its own UUIDv7", pocketID.Bytes, v)
+	if v := pocketID[6] >> 4; v != 7 || pocketID == householdID || pocketID == userID {
+		t.Errorf("pocket id %x is version %d (or reuses another id), want its own UUIDv7", pocketID, v)
 	}
 
 	// The handshake is spent: the same cookie is now a stale one.
@@ -437,7 +438,7 @@ func TestCommitWhileFoundingIsDisabledIs403AndSpendsNothing(t *testing.T) {
 func TestCommitWithoutALiveHandshakeIs401(t *testing.T) {
 	h := newHarness(t, time.Now)
 	ctx, _ := h.atTheGate(t, "198.51.100.64", "a@example.com")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second'`); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = '2000-01-01T00:00:00.000Z'`); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
 
@@ -464,14 +465,14 @@ func TestCommitWithoutALiveHandshakeIs401(t *testing.T) {
 func TestAnExpiredHandshakeCannotBeClaimed(t *testing.T) {
 	h := newHarness(t, time.Now)
 	_, token := h.atTheGate(t, "198.51.100.67", "a@example.com")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second'`); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE onboarding_handshakes SET expires_at = '2000-01-01T00:00:00.000Z'`); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
 
 	if _, err := h.tdb.Queries.ClaimOnboardingHandshake(context.Background(), db.ClaimOnboardingHandshakeParams{
 		ID:  auth.HashToken(token),
-		Now: pgtype.Timestamptz{Time: time.Now(), Valid: true},
-	}); !errors.Is(err, pgx.ErrNoRows) {
+		Now: sqlite.Instant{Time: time.Now(), Valid: true},
+	}); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("claiming an expired handshake = %v, want no rows", err)
 	}
 	if got := h.foundingTables(t); got != "0/0/0/0/1" {

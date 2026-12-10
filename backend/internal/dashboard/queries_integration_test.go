@@ -2,39 +2,38 @@ package dashboard_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
-func pgd(t *testing.T, s string) pgtype.Date {
+func pgd(t *testing.T, s string) string {
 	t.Helper()
-	d, err := period.ParseDate(s)
-	if err != nil {
+	if _, err := period.ParseDate(s); err != nil {
 		t.Fatal(err)
 	}
-	return pgtype.Date{Time: d.Time(), Valid: true}
+	return s
 }
 
-func (f fixture) expense(t *testing.T, householdID, pocketID pgtype.UUID, category pgtype.UUID, occurredOn, amount string) {
+func (f fixture) expense(t *testing.T, householdID, pocketID uuid.UUID, category uuid.UUID, occurredOn, amount string) {
 	t.Helper()
 	var c any
-	if category.Valid {
+	if category != uuid.Nil {
 		c = category
 	}
-	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id)
-		VALUES ($1, $2, $3::date, $4::numeric, 'IDR', $5, $6)`, testutil.NewUUID(t), householdID, occurredOn, amount, pocketID, c)
+	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, captured_at, created_at, updated_at) VALUES (?1, ?2, ?3, money(?4), 'IDR', ?5, ?6, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, testutil.NewUUID(t), householdID, occurredOn, amount, pocketID, c)
 }
 
 // PeriodSpend answers one row per Period Day, Category and Pocket, summed, with
@@ -50,7 +49,7 @@ func TestPeriodSpendGroupsByDayCategoryAndPocketAndReadsOnlyItsOwnHousehold(t *t
 	theirWallet := f.tdb.CreatePocket(t, theirs, "Wallet")
 	food, rent := f.tdb.CreateCategory(t, mine, "Food", "daily"), f.tdb.CreateCategory(t, mine, "Rent", "commitment")
 	theirFood := f.tdb.CreateCategory(t, theirs, "Food", "daily")
-	none := pgtype.UUID{}
+	none := uuid.UUID{}
 
 	f.expense(t, mine, myWallet, food, "2026-11-03", "1000")
 	f.expense(t, mine, myWallet, food, "2026-11-03", "2500") // one row with the one before
@@ -61,7 +60,7 @@ func TestPeriodSpendGroupsByDayCategoryAndPocketAndReadsOnlyItsOwnHousehold(t *t
 	f.expense(t, mine, myWallet, food, "2026-12-01", "9")    // outside the window
 	f.expense(t, theirs, theirWallet, theirFood, "2026-11-03", "99999")
 	f.expense(t, theirs, theirWallet, none, "2026-11-04", "99999")
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, myCard)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, myCard)
 
 	rows, err := f.tdb.Queries.PeriodSpend(context.Background(), db.PeriodSpendParams{
 		HouseholdID: mine, StartsOn: pgd(t, "2026-11-01"), EndsOn: pgd(t, "2026-11-30"),
@@ -81,7 +80,7 @@ func TestPeriodSpendGroupsByDayCategoryAndPocketAndReadsOnlyItsOwnHousehold(t *t
 		if r.CategoryDisplayName != nil {
 			name = *r.CategoryDisplayName
 		}
-		got = append(got, row{period.DateOf(r.OccurredOn.Time).String(), r.Bucket, r.PocketDisplayName, r.Amount.StringFixed(4), name, r.PocketActive})
+		got = append(got, row{r.OccurredOn, r.Bucket, r.PocketDisplayName, r.Amount.Decimal.StringFixed(4), name, r.PocketActive})
 	}
 	// The order is the statement's own (day, then Category with none first, then
 	// Pocket id), so a test asserts the part it promises and sorts the rest.
@@ -111,10 +110,10 @@ func TestPeriodSpendWindowIsInclusiveAndSkipsTheDeleted(t *testing.T) {
 	mine, _ := f.member(t, "Mine", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, mine, "Wallet")
 	for _, d := range []string{"2026-10-31", "2026-11-01", "2026-11-30", "2026-12-01"} {
-		f.expense(t, mine, wallet, pgtype.UUID{}, d, "1")
+		f.expense(t, mine, wallet, uuid.UUID{}, d, "1")
 	}
-	f.exec(t, `UPDATE expenses SET deleted_at = now() WHERE household_id = $1 AND occurred_on = '2026-11-30'`, mine)
-	f.expense(t, mine, wallet, pgtype.UUID{}, "2026-11-30", "10")
+	f.exec(t, `UPDATE expenses SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE household_id = ?1 AND occurred_on = '2026-11-30'`, mine)
+	f.expense(t, mine, wallet, uuid.UUID{}, "2026-11-30", "10")
 
 	rows, err := f.tdb.Queries.PeriodSpend(context.Background(), db.PeriodSpendParams{
 		HouseholdID: mine, StartsOn: pgd(t, "2026-11-01"), EndsOn: pgd(t, "2026-11-30"),
@@ -124,7 +123,7 @@ func TestPeriodSpendWindowIsInclusiveAndSkipsTheDeleted(t *testing.T) {
 	}
 	var days []string
 	for _, r := range rows {
-		days = append(days, period.DateOf(r.OccurredOn.Time).String()+"="+r.Amount.StringFixed(0))
+		days = append(days, r.OccurredOn+"="+r.Amount.Decimal.StringFixed(0))
 	}
 	if got := strings.Join(days, " "); got != "2026-11-01=1 2026-11-30=10" {
 		t.Errorf("rows = %s, want the first and last days, live, and nothing outside", got)
@@ -137,13 +136,13 @@ func TestCurrentMonthlyBudgetIsThePeriodsOwnRow(t *testing.T) {
 	f := newFixture(t)
 	mine, _ := f.member(t, "Mine", "a@example.com")
 	theirs, _ := f.member(t, "Theirs", "b@example.com")
-	for _, h := range []pgtype.UUID{mine, theirs} {
+	for _, h := range []uuid.UUID{mine, theirs} {
 		for _, ym := range []string{"2026-10", "2026-11"} {
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z')`, h, ym)
 		}
 	}
-	ins := func(h pgtype.UUID, ym, amount string) {
-		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, $3::numeric)`, h, ym, amount)
+	ins := func(h uuid.UUID, ym, amount string) {
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, ?2, money(?3), '2026-11-23T00:00:00.000Z')`, h, ym, amount)
 	}
 	ins(mine, "2026-11", "7500000")
 	ins(mine, "2026-10", "1")   // another Period
@@ -153,12 +152,12 @@ func TestCurrentMonthlyBudgetIsThePeriodsOwnRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CurrentMonthlyBudget: %v", err)
 	}
-	if got.StringFixed(0) != "7500000" {
-		t.Errorf("the Monthly Budget in force = %s, want 7500000: this Household's, this Period's", got)
+	if got.Decimal.StringFixed(0) != "7500000" {
+		t.Errorf("the Monthly Budget in force = %s, want 7500000: this Household's, this Period's", got.Decimal)
 	}
 
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, mine)
-	if _, err := f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-12"}); !errors.Is(err, pgx.ErrNoRows) {
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-12', '2026-11-23T00:00:00.000Z')`, mine)
+	if _, err := f.tdb.Queries.CurrentMonthlyBudget(context.Background(), db.CurrentMonthlyBudgetParams{HouseholdID: mine, YearMonth: "2026-12"}); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("a Period with no Monthly Budget answered %v, want no rows", err)
 	}
 }
@@ -173,13 +172,13 @@ func TestCurrentAllocationsAreEachCategorysRowInThePeriod(t *testing.T) {
 	food, rent, snacks := f.tdb.CreateCategory(t, mine, "Food", "daily"), f.tdb.CreateCategory(t, mine, "Rent", "commitment"), f.tdb.CreateCategory(t, mine, "Snacks", "daily")
 	gone := f.tdb.CreateCategory(t, mine, "Gone", "daily")
 	theirRent := f.tdb.CreateCategory(t, theirs, "Rent", "commitment")
-	for _, h := range []pgtype.UUID{mine, theirs} {
+	for _, h := range []uuid.UUID{mine, theirs} {
 		for _, ym := range []string{"2026-10", "2026-11"} {
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, h, ym)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z')`, h, ym)
 		}
 	}
-	ins := func(h pgtype.UUID, ym string, c pgtype.UUID, amount any) {
-		f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, $2, $3, $4::numeric)`, h, ym, c, amount)
+	ins := func(h uuid.UUID, ym string, c uuid.UUID, amount any) {
+		f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, ?2, ?3, money(?4), '2026-11-23T00:00:00.000Z')`, h, ym, c, amount)
 	}
 	ins(mine, "2026-11", rent, "2500000")
 	ins(mine, "2026-11", food, "1500000")
@@ -187,7 +186,7 @@ func TestCurrentAllocationsAreEachCategorysRowInThePeriod(t *testing.T) {
 	ins(mine, "2026-11", gone, "7")
 	ins(mine, "2026-10", rent, "1")        // another Period
 	ins(theirs, "2026-11", theirRent, "5") // another Household
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 
 	rows, err := f.tdb.Queries.CurrentAllocations(context.Background(), db.CurrentAllocationsParams{HouseholdID: mine, YearMonth: "2026-11"})
 	if err != nil {
@@ -211,7 +210,7 @@ func TestCurrentAllocationsAreEachCategorysRowInThePeriod(t *testing.T) {
 
 func rowOf(t *testing.T, day, bucket, amount string) db.PeriodSpendRow {
 	t.Helper()
-	return db.PeriodSpendRow{OccurredOn: pgd(t, day), Bucket: bucket, Amount: decimal.RequireFromString(amount)}
+	return db.PeriodSpendRow{OccurredOn: pgd(t, day), Bucket: bucket, Amount: sqlite.NewMoney(decimal.RequireFromString(amount))}
 }
 
 func positionOf(t *testing.T, today string) budget.Position {

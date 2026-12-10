@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -24,7 +24,7 @@ import (
 type householdFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	cookie      string
 }
 
@@ -79,7 +79,7 @@ func (f householdFixture) snapshot(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(h)::text FROM households h WHERE id = $1`, f.householdID).Scan(&s); err != nil {
+		`SELECT h.j FROM households_j h WHERE id = ?1`, f.householdID).Scan(&s); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 	return s
@@ -291,7 +291,7 @@ func TestPatchHouseholdNameLengthIsCountedAfterTheTrim(t *testing.T) {
 	}
 	var stored string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT household_display_name FROM households WHERE id = $1`, f.householdID).Scan(&stored); err != nil {
+		`SELECT household_display_name FROM households WHERE id = ?1`, f.householdID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if stored != name {
@@ -308,7 +308,7 @@ func TestPatchHouseholdKeepsFormatCharactersInAVisibleName(t *testing.T) {
 	}
 	var stored string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT household_display_name FROM households WHERE id = $1`, f.householdID).Scan(&stored); err != nil {
+		`SELECT household_display_name FROM households WHERE id = ?1`, f.householdID).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	if stored != "Dewi \u202e Putri\u200b" {
@@ -340,7 +340,7 @@ func TestPatchHouseholdWithNoSessionIsUnauthorized(t *testing.T) {
 
 func TestPatchHouseholdWithAnExpiredSessionIsUnauthorized(t *testing.T) {
 	f := newHouseholdFixture(t)
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE sessions SET expires_at = now() - interval '1 minute'`); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z'`); err != nil {
 		t.Fatal(err)
 	}
 	before := f.snapshot(t)

@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -61,7 +63,7 @@ func newFixtureWith(t *testing.T, wrap func(db.Querier) db.Querier) fixture {
 
 // member creates a Household with one User and returns the context of a request
 // that User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
@@ -92,11 +94,11 @@ func (f fixture) ok(ctx context.Context, t *testing.T, body api.UpdateHouseholdR
 }
 
 // row is the Household's whole row as JSON: every column, byte for byte.
-func (f fixture) row(t *testing.T, id pgtype.UUID) string {
+func (f fixture) row(t *testing.T, id uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(h)::text FROM households h WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT h.j FROM households_j h WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read household: %v", err)
 	}
 	return s
@@ -182,8 +184,8 @@ func TestAPartialBodyLeavesTheRestAlone(t *testing.T) {
 	id, ctx := f.member(t, "Home", "a@example.com")
 	if _, err := f.tdb.Pool.Exec(context.Background(),
 		`UPDATE households SET reporting_currency = 'EUR', period_start_day = 7, day_starts_at = '05:30',
-		   allowance_mode = 'fixed', expected_monthly_income = 1234.5600,
-		   created_at = now() - interval '10 days', updated_at = now() - interval '10 days' WHERE id = $1`, id); err != nil {
+		   allowance_mode = 'fixed', expected_monthly_income = money(1234.5600),
+		   created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 days') WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,15 +193,14 @@ func TestAPartialBodyLeavesTheRestAlone(t *testing.T) {
 		Name, Currency, DayStartsAt, Mode string
 		Day                               int
 		Income                            string
-		Created, Updated                  time.Time
-		Deleted                           *time.Time
+		Created, Updated, Deleted         sqlite.Instant
 	}
 	read := func() (c cols) {
 		t.Helper()
 		if err := f.tdb.Pool.QueryRow(context.Background(), `
-			SELECT household_display_name, reporting_currency, period_start_day, day_starts_at::text, allowance_mode,
-			       expected_monthly_income::text, created_at, updated_at, deleted_at
-			FROM households WHERE id = $1`, id).
+			SELECT household_display_name, reporting_currency, period_start_day, day_starts_at, allowance_mode,
+			       moneystr(expected_monthly_income), created_at, updated_at, deleted_at
+			FROM households WHERE id = ?1`, id).
 			Scan(&c.Name, &c.Currency, &c.Day, &c.DayStartsAt, &c.Mode, &c.Income, &c.Created, &c.Updated, &c.Deleted); err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +217,7 @@ func TestAPartialBodyLeavesTheRestAlone(t *testing.T) {
 	if after != want {
 		t.Errorf("row = %+v, want %+v", after, want)
 	}
-	if !after.Updated.After(before.Updated) {
+	if !after.Updated.Time.After(before.Updated.Time) {
 		t.Errorf("updated_at = %v, want later than %v: the baseline has no trigger, so the query sets it", after.Updated, before.Updated)
 	}
 	if got.ReportingCurrency != "EUR" || got.PeriodStartDay != 7 || got.DayStartsAt != "05:30" || got.AllowanceMode != api.Fixed {
@@ -233,11 +234,11 @@ func income(s string) nullable.Nullable[string] { return nullable.NewNullableWit
 func clearIncome() nullable.Nullable[string] { return nullable.NewNullNullable[string]() }
 
 // storedIncome is the column as the database holds it, "" for NULL.
-func (f fixture) storedIncome(t *testing.T, id pgtype.UUID) string {
+func (f fixture) storedIncome(t *testing.T, id uuid.UUID) string {
 	t.Helper()
 	var s *string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT expected_monthly_income::text FROM households WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT moneystr(expected_monthly_income) FROM households WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatal(err)
 	}
 	if s == nil {
@@ -370,7 +371,7 @@ func TestAnIncomeBesideARefusedFieldWritesNothing(t *testing.T) {
 func TestFixedAllowanceModeRoundTrips(t *testing.T) {
 	f := newFixture(t)
 	id, ctx := f.member(t, "Home", "a@example.com")
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE households SET allowance_mode = 'fixed' WHERE id = $1`, id); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE households SET allowance_mode = 'fixed' WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.ok(ctx, t, api.UpdateHouseholdRequest{}).AllowanceMode; got != api.Fixed {
@@ -391,7 +392,7 @@ func TestAllowanceModeIsSetAndSetBack(t *testing.T) {
 		t.Helper()
 		var mode string
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT allowance_mode FROM households WHERE id = $1`, id).Scan(&mode); err != nil {
+			`SELECT allowance_mode FROM households WHERE id = ?1`, id).Scan(&mode); err != nil {
 			t.Fatal(err)
 		}
 		return mode
@@ -457,7 +458,7 @@ func TestAnEmptyBodyChangesNothing(t *testing.T) {
 	// Only updated_at may move; compare everything else.
 	var same bool
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(h) - 'updated_at' = $2::jsonb - 'updated_at' FROM households h WHERE id = $1`, id, before).Scan(&same); err != nil || !same {
+		`SELECT json_remove(h.j, '$.updated_at') = json_remove(?2, '$.updated_at') FROM households_j h WHERE id = ?1`, id, before).Scan(&same); err != nil || !same {
 		t.Errorf("a no-op PATCH changed a column other than updated_at (%v)", err)
 	}
 }
@@ -549,7 +550,7 @@ func TestFoundingAndEditingAgreeOnEveryName(t *testing.T) {
 			const token = "a-handshake-token-for-the-name-rule-test"
 			if _, err := f.tdb.Queries.CreateOnboardingHandshake(context.Background(), db.CreateOnboardingHandshakeParams{
 				ID: auth.HashToken(token), Email: "new@example.com", UserDisplayName: "New", Locale: "en-GB",
-				Now: pgtype.Timestamptz{Time: time.Now(), Valid: true}, ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+				Now: sqlite.Instant{Time: time.Now(), Valid: true}, ExpiresAt: sqlite.Instant{Time: time.Now().Add(time.Hour), Valid: true},
 			}); err != nil {
 				t.Fatalf("open handshake: %v", err)
 			}
@@ -683,7 +684,7 @@ func TestADatabaseFailureIsInternalAndWritesNothing(t *testing.T) {
 func TestASoftDeletedHouseholdIsNeitherUpdatedNorRevived(t *testing.T) {
 	f := newFixture(t)
 	id, ctx := f.member(t, "Home", "a@example.com")
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = now() WHERE id = $1`, id); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 	before := f.row(t, id)
@@ -703,7 +704,7 @@ func TestAPatchNeverTouchesAnotherHousehold(t *testing.T) {
 	_, ours := f.member(t, "Ours", "ours@example.com")
 	theirs, _ := f.member(t, "Theirs", "theirs@example.com")
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE households SET expected_monthly_income = 5000.0000, allowance_mode = 'fixed' WHERE id = $1`, theirs); err != nil {
+		`UPDATE households SET expected_monthly_income = money(5000.0000), allowance_mode = 'fixed' WHERE id = ?1`, theirs); err != nil {
 		t.Fatal(err)
 	}
 	before := f.row(t, theirs)
@@ -742,7 +743,7 @@ func TestConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 		day := round%27 + 2
 		if _, err := f.tdb.Pool.Exec(context.Background(),
 			`UPDATE households SET household_display_name = 'reset', reporting_currency = 'IDR', period_start_day = 1,
-			   expected_monthly_income = 1 WHERE id = $1`, id); err != nil {
+			   expected_monthly_income = 1 WHERE id = ?1`, id); err != nil {
 			t.Fatal(err)
 		}
 
@@ -778,7 +779,7 @@ func TestConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 		var gotName, gotCurrency string
 		var gotDay int
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT household_display_name, reporting_currency, period_start_day FROM households WHERE id = $1`, id).Scan(&gotName, &gotCurrency, &gotDay); err != nil {
+			`SELECT household_display_name, reporting_currency, period_start_day FROM households WHERE id = ?1`, id).Scan(&gotName, &gotCurrency, &gotDay); err != nil {
 			t.Fatal(err)
 		}
 		if gotName != name || gotCurrency != currency || gotDay != day {

@@ -8,20 +8,21 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kerti/afloat/backend/internal/category"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/oapi-codegen/nullable"
-	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
-	"github.com/kerti/afloat/backend/internal/period"
 )
 
 // DeleteCategory and RestoreCategory against a real Postgres, no t.Parallel
@@ -121,7 +122,7 @@ func wireOfRestore(t *testing.T, resp api.RestoreCategoryResponseObject) (int, s
 
 func (f fixture) isDeleted(t *testing.T, id uuid.UUID) bool {
 	t.Helper()
-	return f.scalar(t, `SELECT (deleted_at IS NOT NULL)::text FROM categories WHERE id = $1`, id) == "true"
+	return f.scalar(t, `SELECT (deleted_at IS NOT NULL) FROM categories WHERE id = ?1`, id) == "1"
 }
 
 func (f fixture) setBudget(ctx context.Context, t *testing.T, changes ...api.AllocationChange) api.Budget {
@@ -203,7 +204,7 @@ func TestDeleteRestoreDeleteSetsANewInstant(t *testing.T) {
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Food", api.Daily, nil))
 	assertDeleted(t, f.del(ctx, t, id))
-	first := f.scalar(t, `SELECT deleted_at::text FROM categories WHERE id = $1`, id)
+	first := f.scalar(t, `SELECT deleted_at FROM categories WHERE id = ?1`, id)
 	assertRestored(t, f.restore(ctx, t, id))
 	if f.isDeleted(t, id) {
 		t.Fatal("still deleted after a restore")
@@ -212,7 +213,7 @@ func TestDeleteRestoreDeleteSetsANewInstant(t *testing.T) {
 	// fixture: time passes only once the clock moves.
 	f.advance(time.Minute)
 	assertDeleted(t, f.del(ctx, t, id))
-	if second := f.scalar(t, `SELECT deleted_at::text FROM categories WHERE id = $1`, id); second == first {
+	if second := f.scalar(t, `SELECT deleted_at FROM categories WHERE id = ?1`, id); second == first {
 		t.Error("the second delete kept the first one's instant")
 	}
 }
@@ -366,7 +367,7 @@ func TestOnlyANonNullAmountInAnotherPeriodBlocks(t *testing.T) {
 	f.setBudget(ctx, t, api.AllocationChange{CategoryId: onlyNone, Allocation: nullable.NewNullNullable[string]()})
 	f.setClock(t, "2026-10-12T10:00:00+07:00")
 	f.setBudget(ctx, t, api.AllocationChange{CategoryId: clearedLater, Allocation: nullable.NewNullNullable[string]()})
-	if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE category_id = $1 AND allocation IS NULL`, onlyNone); got != "1" {
+	if got := f.scalar(t, `SELECT count(*) FROM allocations WHERE category_id = ?1 AND allocation IS NULL`, onlyNone); got != "1" {
 		t.Fatalf("setup: the None row is missing (%s)", got)
 	}
 
@@ -595,7 +596,7 @@ func TestARestoredDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testin
 	if v := f.allocations(t); !strings.HasSuffix(v, want) {
 		t.Errorf("allocations = %q, want November to end %q: Cleared stays none and Never has none", v, want)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE year_month = '2026-11'`); got != "2" {
+	if got := f.scalar(t, `SELECT count(*) FROM allocations WHERE year_month = '2026-11'`); got != "2" {
 		t.Errorf("November rows = %s, want 2", got)
 	}
 }
@@ -686,58 +687,37 @@ func TestARestoreRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *te
 			t.Fatalf("round %d: statuses = %v, want two 200s", round, results)
 		}
 		ym := next.Format("2006-01")
-		if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE category_id = $1 AND year_month = $2`, rent, ym); got != "1" {
+		if got := f.scalar(t, `SELECT count(*) FROM allocations WHERE category_id = ?1 AND year_month = ?2`, rent, ym); got != "1" {
 			t.Fatalf("round %d: allocation rows for the restored Category in %s = %s, want exactly 1", round, ym, got)
 		}
 	}
 }
 
-// The copy meeting a row another transaction is inserting at that moment writes
-// nothing and fails nothing: ON CONFLICT DO NOTHING on the natural key. The
-// copy's NOT EXISTS cannot see an uncommitted row, so it is the conflict clause
-// that decides; without it this is a 23505 and a 500 for a request that did
-// nothing wrong.
-func TestTheCopyMeetingAConcurrentInsertOfTheSameRowWritesNothingAndFailsNothing(t *testing.T) {
+// The copy meeting a row that is already there writes nothing and fails nothing:
+// ON CONFLICT DO NOTHING on the natural key, a backstop beside the copy's NOT
+// EXISTS. (With one writer no row can appear between the two; the clause is what
+// keeps a copy that meets one from being a 500 for a request that did nothing
+// wrong.)
+func TestTheCopyMeetingARowAlreadyThereWritesNothingAndFailsNothing(t *testing.T) {
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
 	rent := newID(t)
 	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-11', ?2, money(9), '2026-11-23T00:00:00.000Z')`, householdID, rent)
 
-	bg := context.Background()
-	tx, err := f.tdb.Pool.Begin(bg)
-	if err != nil {
-		t.Fatal(err)
+	n, err := f.tdb.Queries.CopyAllocationsForward(context.Background(), db.CopyAllocationsForwardParams{
+		HouseholdID: householdID,
+		YearMonth:   "2026-11",
+		Source:      "2026-10",
+		Now:         sqlite.NewInstant(decemberNoon),
+	})
+	if err != nil || n != 0 {
+		t.Errorf("copy = %d rows, %v; want 0 rows and no error", n, err)
 	}
-	defer func() { _ = tx.Rollback(bg) }()
-	if _, err := tx.Exec(bg, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, 9)`, householdID, rent); err != nil {
-		t.Fatal(err)
-	}
-
-	type result struct {
-		n   int64
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		n, err := f.tdb.Queries.CopyAllocationsForward(bg, db.CopyAllocationsForwardParams{
-			HouseholdID: householdID,
-			YearMonth:   "2026-11",
-			Source:      "2026-10",
-			Now:         pgtype.Timestamptz{Time: decemberNoon, Valid: true},
-		})
-		done <- result{n, err}
-	}()
-	f.waitForALockWait(t)
-	if err := tx.Commit(bg); err != nil {
-		t.Fatal(err)
-	}
-	if got := <-done; got.err != nil || got.n != 0 {
-		t.Errorf("copy = %d rows, %v; want 0 rows and no error", got.n, got.err)
-	}
-	if got := f.scalar(t, `SELECT string_agg(allocation::text, ',') FROM allocations WHERE year_month = '2026-11'`); got != "9.0000" {
-		t.Errorf("November = %s, want the other transaction's row only", got)
+	if got := f.scalar(t, `SELECT group_concat(moneystr(allocation), ',') FROM allocations WHERE year_month = '2026-11'`); got != "9.0000" {
+		t.Errorf("November = %s, want the row that was there", got)
 	}
 }
 
@@ -758,8 +738,8 @@ func TestTheCopyWritesNothingForACategoryThatAlreadyHasARowInThePeriod(t *testin
 			f.setClock(t, "2026-10-10T10:00:00+07:00")
 			rent := newID(t)
 			assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, $3)`, householdID, rent, tc.row)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-11', ?2, money(?3), '2026-11-23T00:00:00.000Z')`, householdID, rent, tc.row)
 
 			n, err := f.tdb.Queries.CopyAllocationsForward(context.Background(), db.CopyAllocationsForwardParams{
 				HouseholdID: householdID,
@@ -774,7 +754,7 @@ func TestTheCopyWritesNothingForACategoryThatAlreadyHasARowInThePeriod(t *testin
 			}
 			var got *string
 			if err := f.tdb.Pool.QueryRow(context.Background(),
-				`SELECT allocation::text FROM allocations WHERE household_id = $1 AND year_month = '2026-11' AND category_id = $2`,
+				`SELECT moneystr(allocation) FROM allocations WHERE household_id = ?1 AND year_month = '2026-11' AND category_id = ?2`,
 				householdID, rent).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
@@ -821,7 +801,7 @@ func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
 }
 
 // The Household is the session's, in every statement of the delete's
-// transaction: the lock, the guard (the allocations it reads are the
+// transaction: the state read, the guard (the allocations it reads are the
 // Household's), and the soft delete, each carrying the path's id.
 func TestTheDeleteStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T) {
 	var seen []recorded
@@ -833,30 +813,30 @@ func TestTheDeleteStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T)
 
 	assertDeleted(t, f.del(ctx, t, id))
 
-	want := map[string]bool{"FOR UPDATE": false, "year_month <>": false, "SET\n    deleted_at": false}
+	want := map[string]bool{marker("GetCategoryState"): false, marker("CategoryHeldElsewhere"): false, marker("SoftDeleteCategory"): false}
 	for _, r := range seen {
-		for marker := range want {
-			if !strings.Contains(r.sql, marker) {
+		for mk := range want {
+			if !strings.Contains(r.sql, mk) {
 				continue
 			}
-			want[marker] = true
+			want[mk] = true
 			var hasHousehold, hasID bool
 			for _, a := range r.args {
 				if a == householdID {
 					hasHousehold = true
 				}
-				if p, ok := a.(pgtype.UUID); ok && p.Bytes == id {
+				if p, ok := a.(uuid.UUID); ok && p == id {
 					hasID = true
 				}
 			}
 			if !hasHousehold || !hasID {
-				t.Errorf("the statement with %q carried household=%v id=%v: %v", marker, hasHousehold, hasID, r.args)
+				t.Errorf("the statement with %q carried household=%v id=%v: %v", mk, hasHousehold, hasID, r.args)
 			}
 		}
 	}
-	for marker, ok := range want {
+	for mk, ok := range want {
 		if !ok {
-			t.Errorf("no statement with %q ran", marker)
+			t.Errorf("no statement with %q ran", mk)
 		}
 	}
 }
@@ -886,85 +866,31 @@ func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
 
 // ---- failure ----------------------------------------------------------------
 
-type recorded struct {
-	sql  string
-	args []any
-}
-
-type recordingTx struct {
-	pgx.Tx
-	seen *[]recorded
-}
-
-func (tx recordingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	*tx.seen = append(*tx.seen, recorded{sql, args})
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func (tx recordingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	*tx.seen = append(*tx.seen, recorded{sql, args})
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-func (tx recordingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	*tx.seen = append(*tx.seen, recorded{sql, args})
-	return tx.Tx.Query(ctx, sql, args...)
-}
-
-type recordingBeginner struct {
-	budget.Beginner
-	seen *[]recorded
-}
-
-func (b recordingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return recordingTx{Tx: tx, seen: b.seen}, nil
-}
-
-// zeroRowsTx answers that the soft delete touched no row.
-type zeroRowsTx struct{ pgx.Tx }
-
-func (tx zeroRowsTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if strings.Contains(sql, "SET\n    deleted_at") {
-		return pgconn.NewCommandTag("UPDATE 0"), nil
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-type zeroRowsBeginner struct{ budget.Beginner }
-
-func (b zeroRowsBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return zeroRowsTx{tx}, nil
-}
-
 // A failure at any step of the delete's transaction is a 500, never a 404 or a
-// refusal, changes nothing, and logs no name. The 404 is the lock finding no
-// row, and only that.
+// refusal, changes nothing, and logs no name. The 404 is the state read finding
+// no row, and only that.
 func TestAFailureAnywhereInTheDeleteTransactionIsA500AndChangesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		brk  breakingBeginner
 	}{
 		{"begin", breakingBeginner{failBegin: true}},
-		{"the lock", breakingBeginner{failOn: "FOR UPDATE"}},
-		{"the Household lookup", breakingBeginner{failOn: "FROM households"}},
-		{"the guard", breakingBeginner{failOn: "year_month <>"}},
-		{"the delete", breakingBeginner{failOn: "SET\n    deleted_at"}},
+		{"the state read", breakingBeginner{failOn: marker("GetCategoryState")}},
+		{"the Household lookup", breakingBeginner{failOn: marker("GetHouseholdByID")}},
+		{"the guard", breakingBeginner{failOn: marker("CategoryHeldElsewhere")}},
+		{"the expense check", breakingBeginner{failOn: marker("CategoryHasExpenses")}},
+		{"the delete", breakingBeginner{failOn: marker("SoftDeleteCategory")}},
 		{"commit", breakingBeginner{failCommit: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			brk := tc.brk
+			armed := false
+			brk.armed = &armed
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })
 			_, ctx := f.member(t, "Home", "a@example.com")
 			id := newID(t)
 			assertCreated(t, f.create(ctx, t, id, "Secret Food Name", api.Daily, nil))
+			armed = true
 			before := f.row(t, id)
 			var buf bytes.Buffer
 			previous := slog.Default()
@@ -1019,62 +945,37 @@ func TestAnUnknownTimeZoneIsA500ForADeleteOfALiveCategoryOnly(t *testing.T) {
 	assertDeleted(t, f.del(ctx, t, gone))
 }
 
-// errTx fails the statement that contains `on`, with err.
-type errTx struct {
-	pgx.Tx
-	on  string
-	err error
-}
-
-type errRowWith struct{ err error }
-
-func (r errRowWith) Scan(...any) error { return r.err }
-
-func (tx errTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, tx.on) {
-		return errRowWith{tx.err}
-	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-type errBeginner struct {
-	budget.Beginner
-	on  string
-	err error
-}
-
-func (b errBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return errTx{Tx: tx, on: b.on, err: b.err}, nil
-}
-
-func TestARestoreErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
+// A restore that fails for any reason but the Category not being there or its
+// name being held is a 500: an outage at any step, or a unique violation the
+// pre-check did not see (the constraint is the backstop and logs only its code).
+func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		on   string
-		err  error
-		want string
+		name    string
+		tx      testutil.HookTx
+		unknown bool
+		holder  bool // a live Category already holds the deleted one's name
+		want    string
 	}{
-		{"an outage", "deleted_at = NULL", errOutage, "500"},
-		{"a 23505 on another index", "deleted_at = NULL", &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}, "500"},
-		{"a 23505 on the primary key", "deleted_at = NULL", &pgconn.PgError{Code: "23505", ConstraintName: "categories_pkey"}, "500"},
-		{"a 23505 on the name index", "deleted_at = NULL", &pgconn.PgError{Code: "23505", ConstraintName: "categories_household_name_idx"}, "409 NAME_TAKEN"},
-		{"ErrNoRows from the update", "deleted_at = NULL", pgx.ErrNoRows, "404 NOT_FOUND"},
-		{"ErrNoRows from the lock", "FOR UPDATE", pgx.ErrNoRows, "404 NOT_FOUND"},
-		{"ErrNoRows from the lock, wrapped", "FOR UPDATE", fmt.Errorf("scan: %w", pgx.ErrNoRows), "404 NOT_FOUND"},
-		{"an outage at the lock", "FOR UPDATE", errOutage, "500"},
-		{"a 23505 on the name index at the lock", "FOR UPDATE", &pgconn.PgError{Code: "23505", ConstraintName: "categories_household_name_idx"}, "500"},
+		{"an outage at the update", testutil.HookTx{FailOn: marker("RestoreCategory")}, false, false, "500"},
+		{"an outage at the state read", testutil.HookTx{FailOn: marker("GetCategoryState")}, false, false, "500"},
+		{"an outage at the name read", testutil.HookTx{FailOn: marker("GetCategoryName")}, false, false, "500"},
+		{"an outage at the name check", testutil.HookTx{FailOn: marker("CategoryNameHeld")}, false, false, "500"},
+		{"a unique violation on the name index", testutil.HookTx{Before: conflictBefore("RestoreCategory", "Gone")}, false, false, "500"},
+		{"another live Category holds the name", testutil.HookTx{}, false, true, "409 NAME_TAKEN"},
+		{"no such Category", testutil.HookTx{}, true, false, "404 NOT_FOUND"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { return errBeginner{Beginner: b, on: tc.on, err: tc.err} })
+			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
 			slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 			// A Category to find, deleted, so every statement of the restore is reached.
 			id := newID(t)
-			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ($1, (SELECT id FROM households LIMIT 1), 'Gone', 'daily', now())`, id)
+			if !tc.unknown {
+				f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES (?1, (SELECT id FROM households LIMIT 1), 'Gone', 'daily', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, id)
+			}
+			if tc.holder {
+				f.exec(t, seedCategory, newID(t), "Gone", testutil.Stamp)
+			}
 			if got := restoreStatus(f.restore(ctx, t, id)); got != tc.want {
 				t.Errorf("RestoreCategory = %s, want %s", got, tc.want)
 			}
@@ -1091,12 +992,15 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 		materialised bool
 	}{
 		{"begin", breakingBeginner{failBegin: true}, false},
-		{"the Household lookup", breakingBeginner{failOn: "FROM households"}, false},
-		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}, false},
-		{"the Period's source choice", breakingBeginner{failOn: "FROM budgets b"}, false},
-		{"the Period's copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}, false},
-		{"the Category's source choice", breakingBeginner{failOn: "x.category_id = $"}, true},
-		{"the Category's copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}, true},
+		{"the state read", breakingBeginner{failOn: marker("GetCategoryState")}, false},
+		{"the name check", breakingBeginner{failOn: marker("CategoryNameHeld")}, false},
+		{"the update", breakingBeginner{failOn: marker("RestoreCategory")}, false},
+		{"the Household lookup", breakingBeginner{failOn: marker("GetHouseholdByID")}, false},
+		{"the marker", breakingBeginner{failOn: marker("InsertBudget")}, false},
+		{"the Period's source choice", breakingBeginner{failOn: marker("CopySource")}, false},
+		{"the Period's copy", breakingBeginner{failOn: marker("CopyAllocationsForward")}, false},
+		{"the Category's source choice", breakingBeginner{failOn: marker("CopySource")}, true},
+		{"the Category's copy", breakingBeginner{failOn: marker("CopyAllocationsForward")}, true},
 		{"commit", breakingBeginner{failCommit: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1105,11 +1009,11 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 			householdID, ctx := f.member(t, "Home", "a@example.com")
 			f.setClock(t, "2026-11-10T10:00:00+07:00")
 			rent := newID(t)
-			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ($1, $2, 'Secret Rent Name', 'commitment', now())`, rent, householdID)
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 424242)`, householdID, rent)
+			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES (?1, ?2, 'Secret Rent Name', 'commitment', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, rent, householdID)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-10', ?2, money(424242), '2026-11-23T00:00:00.000Z')`, householdID, rent)
 			if tc.materialised {
-				f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+				f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
 			}
 			rows, markers, row := f.allocationRows(t), f.markers(t), f.row(t, rent)
 			var buf bytes.Buffer
@@ -1168,30 +1072,30 @@ func TestTheRestoreStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T
 
 	assertRestored(t, f.restore(ctx, t, id))
 
-	want := map[string]bool{"FOR UPDATE": false, "deleted_at = NULL": false, "INSERT INTO allocations": false}
+	want := map[string]bool{marker("GetCategoryState"): false, marker("RestoreCategory"): false, marker("CopyAllocationsForward"): false}
 	for _, r := range seen {
-		for marker := range want {
-			if !strings.Contains(r.sql, marker) {
+		for mk := range want {
+			if !strings.Contains(r.sql, mk) {
 				continue
 			}
-			want[marker] = true
+			want[mk] = true
 			var hasHousehold, hasID bool
 			for _, a := range r.args {
 				if a == householdID {
 					hasHousehold = true
 				}
-				if p, ok := a.(pgtype.UUID); ok && p.Bytes == id {
+				if p, ok := a.(uuid.UUID); ok && p == id {
 					hasID = true
 				}
 			}
-			if !hasHousehold || (marker != "INSERT INTO allocations" && !hasID) {
-				t.Errorf("the statement with %q carried household=%v id=%v: %v", marker, hasHousehold, hasID, r.args)
+			if !hasHousehold || (mk != marker("CopyAllocationsForward") && !hasID) {
+				t.Errorf("the statement with %q carried household=%v id=%v: %v", mk, hasHousehold, hasID, r.args)
 			}
 		}
 	}
-	for marker, ok := range want {
+	for mk, ok := range want {
 		if !ok {
-			t.Errorf("no statement with %q ran", marker)
+			t.Errorf("no statement with %q ran", mk)
 		}
 	}
 }
@@ -1259,94 +1163,57 @@ func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 
 // ---- the in-use race ----------------------------------------------------------
 //
-// #130 C8, proven red first. The rule: a deleted Category never holds an
-// allocation in a Period other than the one it was deleted in. What can break it
-// is a writer that puts an allocation in ANOTHER Period while the delete runs:
-// the first read of the next Period carrying the Category forward, or a write
-// from a User whose Today is already in the next Period (two time zones, or
-// the delete a minute before a boundary the reader has crossed). The deleter's
-// check sees only what has committed, so the write has to be ordered against the
-// delete by a lock, not by luck.
+// #130 C8. The rule: a deleted Category never holds an allocation in a Period
+// other than the one it was deleted in. What can break it is a writer that puts
+// an allocation in ANOTHER Period while the delete runs: the first read of the
+// next Period carrying the Category forward, or a write from a User whose Today
+// is already in the next Period (two time zones, or the delete a minute before a
+// boundary the reader has crossed). The delete's guard sees only what has
+// committed, so the write has to be ordered against the delete.
 //
-// Each scenario holds the writer's transaction open, starts the delete, waits
-// until Postgres says the delete is blocked on a lock, and only then commits the
-// writer. The same scenario is run against a single `UPDATE ... WHERE NOT
-// EXISTS`, the obvious statement, to show that it does not hold: it is the
-// reason the handler takes the lock first and checks in a later statement.
+// Under ADR 0006 that is the write transaction: BEGIN IMMEDIATE takes the one
+// writer's lock, so the guard's read and the delete's write are one step no
+// other writer can enter. Each scenario holds the delete's transaction open
+// between its guard and its write, by a Beginner wrapper, until the writer has
+// finished too (or 500ms pass); with the lock the writer cannot start, the wait
+// times out, and the outcome is one order or the other, never both. In the
+// unserialised variant the writer is started only once the guard has passed. The same
+// scenario is run against a delete whose statements are not one transaction
+// (each autocommits), to show the invariant breaks without it.
 
-// waitForALockWait returns once some backend is waiting for a lock.
-func (f fixture) waitForALockWait(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := f.tdb.Pool.QueryRow(context.Background(), `
-			SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).Scan(&n); err != nil {
-			t.Fatalf("pg_stat_activity: %v", err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("no backend ever waited for a lock: the delete did not block on the writer")
-}
-
-// decemberNoon is the instant the writers above stamp what they write with: the
-// tests are about locks, and no row's timestamp is read.
+// decemberNoon is the instant the writers below run at: the delete's clock is in
+// November, the writers' in December.
 var decemberNoon = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
-func decemberPosition(t *testing.T) budget.Position {
-	t.Helper()
-	today, err := period.ParseDate("2026-12-01")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := period.Of(today, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return budget.Position{Today: today, Period: p}
-}
-
-// A writer is something that puts an allocation for Rent in December inside a
-// transaction it has not committed yet.
+// A writer is something that puts an allocation for Rent in December.
 type writer struct {
-	name  string
-	write func(t *testing.T, f fixture, tx pgx.Tx, householdID, rent pgtype.UUID)
+	name string
+	run  func(t *testing.T, december *budget.Handlers, ctx context.Context, rent uuid.UUID)
 }
 
 var writers = []writer{
 	{
-		// A first read of December by a User already in it: the copy takes
-		// FOR SHARE on the Categories it carries.
+		// A first read of December by a User already in it: the Period is
+		// materialised and the Categories carried forward.
 		"the carry-forward of a first read",
-		func(t *testing.T, _ fixture, tx pgx.Tx, householdID, _ pgtype.UUID) {
-			if err := budget.Materialise(context.Background(), db.New(tx), householdID, decemberPosition(t).Period, decemberNoon); err != nil {
-				t.Fatalf("materialise: %v", err)
+		func(t *testing.T, december *budget.Handlers, ctx context.Context, _ uuid.UUID) {
+			if _, err := december.GetBudget(ctx, api.GetBudgetRequestObject{}); err != nil {
+				t.Errorf("GetBudget: %v", err)
 			}
 		},
 	},
 	{
-		// A PATCH /budget by a User already in December, on a Period that was
-		// already materialised without the Category.
+		// A PATCH /budget by a User already in December.
 		"an allocation write",
-		func(t *testing.T, f fixture, tx pgx.Tx, householdID, rent pgtype.UUID) {
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, householdID)
-			if err := budget.SetAllocation(context.Background(), db.New(tx), householdID, decemberPosition(t), rent, decimal.RequireFromString("5"), decemberNoon); err != nil {
-				t.Fatalf("set allocation: %v", err)
+		func(t *testing.T, december *budget.Handlers, ctx context.Context, rent uuid.UUID) {
+			if _, err := december.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
+				Allocations: &[]api.AllocationChange{{CategoryId: rent, Allocation: amount(ptr("5"))}},
+			}}); err != nil {
+				t.Errorf("UpdateBudget: %v", err)
 			}
 		},
 	},
 }
-
-// naiveDelete is the obvious statement: the guard inside the UPDATE's WHERE.
-const naiveDelete = `
-	UPDATE categories SET deleted_at = coalesce(deleted_at, now()), updated_at = now()
-	WHERE id = $1 AND household_id = $2
-	  AND NOT EXISTS (SELECT 1 FROM allocations a
-	                  WHERE a.household_id = $2 AND a.category_id = $1 AND a.year_month <> $3 AND a.allocation IS NOT NULL)`
 
 type raceOutcome struct {
 	status       string // the deleter's answer
@@ -1357,55 +1224,52 @@ type raceOutcome struct {
 func (o raceOutcome) broken() bool { return o.deleted && o.decemberRows > 0 }
 
 // runInUseRace: November holds Rent's only allocation (so a delete in November
-// is allowed), a December writer holds its allocation uncommitted, and the
-// delete, issued by a User in November, blocks behind it.
-func (f fixture) runInUseRace(t *testing.T, w writer, naive bool) raceOutcome {
+// is allowed), and the delete, issued by a User in November, races a writer in
+// December. The delete is held after its guard until the writer has finished.
+func (f fixture) runInUseRace(t *testing.T, w writer, unserialised bool) raceOutcome {
 	t.Helper()
-	householdID, ctx := f.member(t, "Home", "a@example.com")
+	_, ctx := f.member(t, "Home", "a@example.com")
 	rent := newID(t)
 	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
-	rentID := pgtype.UUID{Bytes: rent, Valid: true}
 
-	bg := context.Background()
-	tx, err := f.tdb.Pool.Begin(bg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(bg) }()
-	w.write(t, f, tx, householdID, rentID)
+	m := testutil.NewMeet(2)
+	guardPassed := make(chan struct{})
+	var once sync.Once
+	deleter := category.New(category.Deps{
+		Querier: f.tdb.Queries,
+		Now:     f.clock,
+		Beginner: testutil.HookBeginner{Inner: f.tdb.Pool, Raw: f.tdb.DB, Unserialised: unserialised, Tx: testutil.HookTx{
+			Before: func(_ txguard.Tx, query string, _ []any) {
+				if strings.Contains(query, marker("SoftDeleteCategory")) {
+					once.Do(func() { close(guardPassed) })
+					m.Arrive()
+				}
+			},
+		}},
+	})
+	december := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: func() time.Time { return decemberNoon }})
 
-	done := make(chan string, 1)
-	go func() {
-		if naive {
-			tag, err := f.tdb.Pool.Exec(bg, naiveDelete, rentID, householdID, "2026-11")
-			switch {
-			case err != nil:
-				done <- "error " + err.Error()
-			case tag.RowsAffected() == 1:
-				done <- "204"
-			default:
-				done <- "409 CATEGORY_IN_USE"
+	statuses := race(2, func(i int) string {
+		if i == 0 {
+			resp, err := deleter.DeleteCategory(ctx, api.DeleteCategoryRequestObject{Id: rent})
+			if err != nil {
+				return "error " + err.Error()
 			}
-			return
+			return deleteStatus(resp)
 		}
-		resp, err := f.handlers.DeleteCategory(ctx, api.DeleteCategoryRequestObject{Id: rent})
-		if err != nil {
-			done <- "error " + err.Error()
-			return
+		if unserialised {
+			// Ordered by the test: the writer runs between the guard and the write.
+			<-guardPassed
 		}
-		done <- deleteStatus(resp)
-	}()
-
-	f.waitForALockWait(t)
-	if err := tx.Commit(bg); err != nil {
-		t.Fatalf("commit the writer: %v", err)
-	}
-	status := <-done
+		w.run(t, december, ctx, rent)
+		m.Arrive()
+		return "writer"
+	})
 
 	return raceOutcome{
-		status:       status,
+		status:       statuses[0],
 		deleted:      f.isDeleted(t, rent),
-		decemberRows: f.count2(t, `SELECT count(*) FROM allocations WHERE category_id = $1 AND year_month = '2026-12'`, rent),
+		decemberRows: f.count2(t, `SELECT count(*) FROM allocations WHERE category_id = ?1 AND year_month = '2026-12'`, rent),
 	}
 }
 
@@ -1418,106 +1282,80 @@ func (f fixture) count2(t *testing.T, sql string, args ...any) int {
 	return n
 }
 
-// The delete waits for the writer, then sees its allocation and refuses; the
-// Category is not deleted and December keeps its row.
-func TestADeleteRacingAnAllocationWriteForAnotherPeriodIsRefused(t *testing.T) {
+// Whichever of the delete and the writer takes the lock first, the other sees
+// it: either the delete is refused (December holds an allocation) or the writer
+// finds the Category not live and writes nothing. Never both.
+func TestADeleteRacingAnAllocationWriteForAnotherPeriodNeverLeavesBoth(t *testing.T) {
 	for _, w := range writers {
 		t.Run(w.name, func(t *testing.T) {
-			f := newFixture(t)
-			got := f.runInUseRace(t, w, false)
-			if got.status != "409 CATEGORY_IN_USE" || got.deleted || got.decemberRows != 1 {
-				t.Errorf("outcome = %+v, want 409 CATEGORY_IN_USE, not deleted, December's allocation kept", got)
-			}
-			if got.broken() {
-				t.Error("a deleted Category holds an allocation in another Period")
+			for round := range 3 {
+				f := newFixture(t)
+				got := f.runInUseRace(t, w, false)
+				if got.broken() {
+					t.Fatalf("round %d: a deleted Category holds an allocation in another Period: %+v", round, got)
+				}
+				if got.status != "204" && got.status != "409 CATEGORY_IN_USE" {
+					t.Errorf("round %d: the delete answered %q, want 204 or 409 CATEGORY_IN_USE", round, got.status)
+				}
+				if (got.status == "204") != got.deleted {
+					t.Errorf("round %d: the delete answered %q but deleted = %v", round, got.status, got.deleted)
+				}
 			}
 		})
 	}
 }
 
-// The red proof: the same scenarios against `UPDATE ... WHERE NOT EXISTS` leave
-// a deleted Category holding December's allocation. That the UPDATE waits for
-// the writer's lock and then proceeds on a check made before it waited is the
-// whole reason for the lock-then-check order; if this ever starts passing as
-// "refused", Postgres changed and the handler's two steps are worth a rethink,
-// not a quiet deletion.
-func TestASingleUpdateWithTheGuardInItsWhereLosesTheRace(t *testing.T) {
+// The red proof, kept: the same scenarios against a delete whose guard and write
+// are separate autocommitted statements leave a deleted Category holding
+// December's allocation. If this ever stops failing the guard, the transaction is
+// no longer what holds the rule and the handler needs a rethink, not a quiet
+// deletion.
+func TestADeleteWithoutATransactionLosesTheRace(t *testing.T) {
 	for _, w := range writers {
 		t.Run(w.name, func(t *testing.T) {
 			f := newFixture(t)
 			got := f.runInUseRace(t, w, true)
 			if !got.broken() {
-				t.Errorf("outcome = %+v: the single statement was expected to delete a Category that December holds an allocation for", got)
+				t.Errorf("outcome = %+v: the unserialised delete was expected to delete a Category that December holds an allocation for", got)
 			}
 		})
 	}
 }
 
-// The other order: the delete holds the row, and a writer that arrives while it
-// does is refused by the same lock, so nothing is added to a deleted Category.
-// The delete's two statements are held open by hand.
-func TestAnAllocationWriteRacingADeleteIsRefusedOrNotCopied(t *testing.T) {
+// After a committed delete a writer adds nothing to the deleted Category: a
+// first read of December carries every other Category forward but not it, and an
+// allocation write for it is refused as not live.
+func TestAWriterAfterTheDeleteAddsNothingToTheDeletedCategory(t *testing.T) {
 	t.Run("the carry-forward of a first read copies nothing", func(t *testing.T) {
 		f := newFixture(t)
-		householdID, ctx := f.member(t, "Home", "a@example.com")
+		_, ctx := f.member(t, "Home", "a@example.com")
 		rent, food := newID(t), newID(t)
 		assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
 		assertCreated(t, f.create(ctx, t, food, "Food", api.Daily, ptr("1000")))
+		assertDeleted(t, f.del(ctx, t, rent))
 
-		bg := context.Background()
-		tx := f.holdDelete(t, householdID, rent)
-		defer func() { _ = tx.Rollback(bg) }()
-		done := make(chan error, 1)
-		go func() {
-			// A first read of December by a User already in it: its own transaction.
-			tx, err := f.tdb.Pool.Begin(bg)
-			if err != nil {
-				done <- err
-				return
-			}
-			defer func() { _ = tx.Rollback(bg) }()
-			if err := budget.Materialise(bg, db.New(tx), householdID, decemberPosition(t).Period, decemberNoon); err != nil {
-				done <- err
-				return
-			}
-			done <- tx.Commit(bg)
-		}()
-		f.waitForALockWait(t)
-		if err := tx.Commit(bg); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("materialise: %v", err)
+		december := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: func() time.Time { return decemberNoon }})
+		if _, err := december.GetBudget(ctx, api.GetBudgetRequestObject{}); err != nil {
+			t.Fatalf("GetBudget: %v", err)
 		}
 		if v := f.allocations(t); v != "2026-11 Food 1000.0000; 2026-11 Rent 3000000.0000; 2026-12 Food 1000.0000" {
-			t.Errorf("allocations = %q: December must carry Food and not the Category being deleted", v)
+			t.Errorf("allocations = %q: December must carry Food and not the deleted Category", v)
 		}
 	})
 
 	t.Run("an allocation write is refused as not live", func(t *testing.T) {
 		f := newFixture(t)
-		householdID, ctx := f.member(t, "Home", "a@example.com")
+		_, ctx := f.member(t, "Home", "a@example.com")
 		rent := newID(t)
 		assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
+		assertDeleted(t, f.del(ctx, t, rent))
 
-		bg := context.Background()
-		tx := f.holdDelete(t, householdID, rent)
-		defer func() { _ = tx.Rollback(bg) }()
-		done := make(chan api.UpdateBudgetResponseObject, 1)
-		go func() {
-			resp, err := f.budget.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
-				Allocations: &[]api.AllocationChange{{CategoryId: rent, Allocation: amount(ptr("1"))}},
-			}})
-			if err != nil {
-				t.Errorf("UpdateBudget: %v", err)
-			}
-			done <- resp
-		}()
-		f.waitForALockWait(t)
-		if err := tx.Commit(bg); err != nil {
-			t.Fatal(err)
+		resp, err := f.budget.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
+			Allocations: &[]api.AllocationChange{{CategoryId: rent, Allocation: amount(ptr("1"))}},
+		}})
+		if err != nil {
+			t.Fatalf("UpdateBudget: %v", err)
 		}
-		resp := <-done
 		bad, is := resp.(api.UpdateBudget400JSONResponse)
 		if !is || bad.Code != api.VALIDATION || fmt.Sprint(*bad.Args) != "map[field:category_id rule:invalid]" {
 			t.Errorf("UpdateBudget = %#v, want 400 VALIDATION {category_id, invalid}", resp)
@@ -1526,24 +1364,4 @@ func TestAnAllocationWriteRacingADeleteIsRefusedOrNotCopied(t *testing.T) {
 			t.Errorf("allocations = %q, want only the original", got)
 		}
 	})
-}
-
-// holdDelete runs the delete's own statements, as the handler does, in a
-// transaction that stays open: the row is locked and soft-deleted, uncommitted.
-func (f fixture) holdDelete(t *testing.T, householdID pgtype.UUID, id uuid.UUID) pgx.Tx {
-	t.Helper()
-	bg := context.Background()
-	tx, err := f.tdb.Pool.Begin(bg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := db.New(tx)
-	p := db.LockCategoryParams{ID: pgtype.UUID{Bytes: id, Valid: true}, HouseholdID: householdID}
-	if _, err := q.LockCategory(bg, p); err != nil {
-		t.Fatalf("lock: %v", err)
-	}
-	if _, err := q.SoftDeleteCategory(bg, db.SoftDeleteCategoryParams{ID: p.ID, HouseholdID: householdID, Now: pgtype.Timestamptz{Time: decemberNoon, Valid: true}}); err != nil {
-		t.Fatalf("soft delete: %v", err)
-	}
-	return tx
 }

@@ -3,7 +3,6 @@ package category_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -13,9 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/oapi-codegen/nullable"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -24,6 +20,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/category"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The tests here talk to a real Postgres and none is parallel (ADR-0004): they
@@ -96,13 +93,13 @@ func (f fixture) setClock(t *testing.T, rfc3339 string) {
 
 // member creates a Household with one User and returns the Household's id and
 // the context of a request that User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	return householdID, f.userIn(t, householdID, email)
 }
 
-func (f fixture) userIn(t *testing.T, householdID pgtype.UUID, email string) context.Context {
+func (f fixture) userIn(t *testing.T, householdID uuid.UUID, email string) context.Context {
 	t.Helper()
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
@@ -175,7 +172,7 @@ func (f fixture) row(t *testing.T, id uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(c)::text FROM categories c WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT c.j FROM categories_j c WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read category: %v", err)
 	}
 	return s
@@ -202,19 +199,19 @@ func (f fixture) count(t *testing.T, table string) int {
 // allocations is every allocation row as "year_month name amount".
 func (f fixture) allocations(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT coalesce(string_agg(a.year_month || ' ' || c.category_display_name || ' ' || coalesce(a.allocation::text, 'none'),
+	return f.scalar(t, `SELECT coalesce(group_concat(a.year_month || ' ' || c.category_display_name || ' ' || coalesce(moneystr(a.allocation), 'none'),
 	                                       '; ' ORDER BY a.year_month, c.category_display_name), '')
-		FROM allocations a JOIN categories c ON c.id = a.category_id`)
+		FROM allocations_j a JOIN categories c ON c.id = a.category_id`)
 }
 
 func (f fixture) allocationRows(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, category_id), '') FROM allocations a`)
+	return f.scalar(t, `SELECT coalesce(group_concat(a.j, char(10) ORDER BY year_month, category_id), '') FROM allocations_j a`)
 }
 
 func (f fixture) markers(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT coalesce(string_agg(year_month, ',' ORDER BY year_month), '') FROM budgets`)
+	return f.scalar(t, `SELECT coalesce(group_concat(year_month, ',' ORDER BY year_month), '') FROM budgets`)
 }
 
 func (f fixture) exec(t *testing.T, sql string, args ...any) {
@@ -318,7 +315,7 @@ func TestAReplayWithADifferentBodyAnswersTheStoredCategoryAndChangesNothing(t *t
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Groceries", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET category_display_name = 'Food', active = false WHERE id = $1`, id)
+	f.exec(t, `UPDATE categories SET category_display_name = 'Food', active = false WHERE id = ?1`, id)
 	before := f.row(t, id)
 
 	got := assertReplayed(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
@@ -374,7 +371,7 @@ func TestAnIdHeldByADeletedOrForeignCategoryIsIDTakenInOneAnswer(t *testing.T) {
 
 	deleted := newID(t)
 	assertCreated(t, f.create(ctx, t, deleted, "Old", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 	deletedBefore := f.row(t, deleted)
 
 	theirs := newID(t)
@@ -415,7 +412,7 @@ func TestAnInvalidBodyIsRefusedBeforeTheIdIsConsidered(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, mine, "Food", api.Daily, nil))
 	assertCreated(t, f.create(foreign, t, theirs, "Theirs", api.Daily, nil))
 	assertCreated(t, f.create(ctx, t, deleted, "Old", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 
 	for name, id := range map[string]uuid.UUID{"free": newID(t), "own": mine, "foreign": theirs, "own and deleted": deleted} {
 		t.Run(name, func(t *testing.T) {
@@ -443,7 +440,7 @@ func TestANewCategoryIsActiveAndTheNameIsStoredTrimmed(t *testing.T) {
 	if got.CategoryDisplayName != "Groceries" || !got.Active {
 		t.Errorf("created = %+v", got)
 	}
-	if name := f.scalar(t, `SELECT category_display_name FROM categories WHERE id = $1`, id); name != "Groceries" {
+	if name := f.scalar(t, `SELECT category_display_name FROM categories WHERE id = ?1`, id); name != "Groceries" {
 		t.Errorf("stored name = %q, want it trimmed", name)
 	}
 }
@@ -470,12 +467,12 @@ func TestNamesAreUniqueAcrossBucketsWithinAHouseholdWhileNotDeleted(t *testing.T
 		assertConflict(t, f.create(ctx, t, newID(t), tc.name, tc.bucket, tc.alloc), api.NAMETAKEN)
 	}
 	// An inactive one still holds its name.
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, first)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, first)
 	assertConflict(t, f.create(ctx, t, newID(t), "Insurance", api.Daily, nil), api.NAMETAKEN)
 	// Another Household's does not.
 	assertCreated(t, f.create(other, t, newID(t), "Insurance", api.Commitment, ptr("1")))
 	// A deleted one releases it.
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, first)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, first)
 	assertCreated(t, f.create(ctx, t, newID(t), "insurance", api.Daily, nil))
 }
 
@@ -553,7 +550,7 @@ func TestTheAllocationLandsInThePeriodOfTheWritersTodayInTheirOwnZone(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			f.exec(t, `UPDATE users SET time_zone = $1`, tc.zone)
+			f.exec(t, `UPDATE users SET time_zone = ?1`, tc.zone)
 			ctx = f.refresh(ctx, t)
 			f.setClock(t, tc.now)
 
@@ -642,7 +639,7 @@ func TestTheAllocationIsStoredExactly(t *testing.T) {
 	} {
 		id := newID(t)
 		assertCreated(t, f.create(ctx, t, id, "C "+tc.in, api.Daily, ptr(tc.in)))
-		if got := f.scalar(t, `SELECT allocation::text FROM allocations WHERE category_id = $1`, id); got != tc.want {
+		if got := f.scalar(t, `SELECT moneystr(allocation) FROM allocations WHERE category_id = ?1`, id); got != tc.want {
 			t.Errorf("%s stored as %s, want %s", tc.in, got, tc.want)
 		}
 	}
@@ -667,8 +664,8 @@ func TestTheListIsInCreationOrderBothBucketsTogetherAndOnlyTheHouseholdsLiveOnes
 	assertCreated(t, f.create(ctx, t, alpha, "Alpha", api.Daily, nil))
 	assertCreated(t, f.create(ctx, t, gone, "Gone", api.Daily, nil))
 	assertCreated(t, f.create(other, t, newID(t), "Theirs", api.Daily, nil))
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, zeta)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, zeta)
 
 	got := f.list(ctx, t)
 	want := []api.Category{
@@ -680,7 +677,7 @@ func TestTheListIsInCreationOrderBothBucketsTogetherAndOnlyTheHouseholdsLiveOnes
 	}
 
 	// A rename never moves a Category in the order.
-	f.exec(t, `UPDATE categories SET category_display_name = 'Aardvark', updated_at = now() WHERE id = $1`, zeta)
+	f.exec(t, `UPDATE categories SET category_display_name = 'Aardvark', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, zeta)
 	if got := f.list(ctx, t); got[0].Id != zeta {
 		t.Errorf("a rename moved the Category: %+v", got)
 	}
@@ -691,8 +688,7 @@ func TestEqualCreationInstantsOrderByID(t *testing.T) {
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	low := uuid.MustParse("019212e0-0000-7000-8000-000000000001")
 	high := uuid.MustParse("019212e0-0000-7000-8000-000000000002")
-	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES
-		($1, $3, 'B', 'daily', '2026-01-01T00:00:00Z'), ($2, $3, 'A', 'daily', '2026-01-01T00:00:00Z')`, high, low, householdID)
+	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?3, 'B', 'daily', '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z'), (?2, ?3, 'A', 'daily', '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, high, low, householdID)
 	if got := f.list(ctx, t); got[0].Id != low || got[1].Id != high {
 		t.Errorf("list = %+v, want the tie broken by id", got)
 	}
@@ -763,9 +759,9 @@ func (f fixture) snapshotOf(t *testing.T, householdName string) string {
 	t.Helper()
 	hh := `(SELECT id FROM households WHERE household_display_name = '` + householdName + `')`
 	return strings.Join([]string{
-		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(c)::text, E'\n' ORDER BY id), '') FROM categories c WHERE household_id = `+hh),
-		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(b)::text, E'\n' ORDER BY year_month), '') FROM budgets b WHERE household_id = `+hh),
-		f.scalar(t, `SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = `+hh),
+		f.scalar(t, `SELECT coalesce(group_concat(c.j, char(10) ORDER BY id), '') FROM categories_j c WHERE household_id = `+hh),
+		f.scalar(t, `SELECT coalesce(group_concat(b.j, char(10) ORDER BY year_month), '') FROM budgets_j b WHERE household_id = `+hh),
+		f.scalar(t, `SELECT coalesce(group_concat(a.j, char(10) ORDER BY year_month, category_id), '') FROM allocations_j a WHERE household_id = `+hh),
 	}, "\n--\n")
 }
 
@@ -782,8 +778,8 @@ func TestTenancyNothingCrossesHouseholds(t *testing.T) {
 	assertCreated(t, f.create(alice, t, rent, "Rent", api.Commitment, ptr("3000000")))
 	assertCreated(t, f.create(alice, t, food, "Food", api.Daily, ptr("1000000")))
 	assertCreated(t, f.create(alice, t, gone, "Gone", api.Daily, ptr("5")))
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, food)
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, food)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 	before := f.snapshotOf(t, "Alice")
 
 	t.Run("Bob's list holds none of Alice's", func(t *testing.T) {
@@ -812,7 +808,7 @@ func TestTenancyNothingCrossesHouseholds(t *testing.T) {
 	t.Run("a foreign live id answers what an own deleted id answers", func(t *testing.T) {
 		bobDeleted := newID(t)
 		assertCreated(t, f.create(bob, t, bobDeleted, "Old", api.Daily, nil))
-		f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, bobDeleted)
+		f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, bobDeleted)
 		foreignStatus, foreignBody := wireOf(t, f.create(bob, t, rent, "x", api.Daily, nil))
 		ownStatus, ownBody := wireOf(t, f.create(bob, t, bobDeleted, "x", api.Daily, nil))
 		if foreignStatus != ownStatus || foreignBody != ownBody {
@@ -850,10 +846,10 @@ func TestACreateLandsInTheCallersHousehold(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("1")))
 
 	for _, query := range []string{
-		`SELECT household_id FROM categories WHERE id = $1`,
-		`SELECT household_id FROM allocations WHERE category_id = $1`,
+		`SELECT household_id FROM categories WHERE id = ?1`,
+		`SELECT household_id FROM allocations WHERE category_id = ?1`,
 	} {
-		var got pgtype.UUID
+		var got uuid.UUID
 		if err := f.tdb.Pool.QueryRow(context.Background(), query, id).Scan(&got); err != nil {
 			t.Fatalf("%s: %v", query, err)
 		}
@@ -861,7 +857,7 @@ func TestACreateLandsInTheCallersHousehold(t *testing.T) {
 			t.Errorf("%s: household_id = %v, want the caller's %v", query, got, householdID)
 		}
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM budgets WHERE household_id <> $1`, householdID); got != "0" {
+	if got := f.scalar(t, `SELECT count(*) FROM budgets WHERE household_id <> ?1`, householdID); got != "0" {
 		t.Errorf("the other Household has %s budgets rows, want none", got)
 	}
 }
@@ -1023,7 +1019,7 @@ func TestConcurrentCreatesIntoAFreshPeriodMaterialiseItOnce(t *testing.T) {
 	if got := f.count(t, "allocations"); got != 1+1+n {
 		t.Errorf("allocations = %d, want %d", got, 1+1+n)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM allocations WHERE year_month = '2026-11' AND category_id = $1`, rent); got != "1" {
+	if got := f.scalar(t, `SELECT count(*) FROM allocations WHERE year_month = '2026-11' AND category_id = ?1`, rent); got != "1" {
 		t.Errorf("copies of the October rent = %s, want exactly 1", got)
 	}
 }
@@ -1033,66 +1029,47 @@ func TestConcurrentCreatesIntoAFreshPeriodMaterialiseItOnce(t *testing.T) {
 // breakable overrides the calls a test wants to fail, and records nothing else.
 type breakable struct {
 	db.Querier
-	create func(context.Context, db.CreateCategoryParams) (db.Category, error)
-	get    func(context.Context, db.GetLiveCategoryParams) (db.Category, error)
-	list   func(context.Context, pgtype.UUID) ([]db.Category, error)
+	list func(context.Context, uuid.UUID) ([]db.Category, error)
 }
 
-func (b breakable) CreateCategory(ctx context.Context, p db.CreateCategoryParams) (db.Category, error) {
-	if b.create != nil {
-		return b.create(ctx, p)
-	}
-	return b.Querier.CreateCategory(ctx, p)
-}
-
-func (b breakable) GetLiveCategory(ctx context.Context, p db.GetLiveCategoryParams) (db.Category, error) {
-	if b.get != nil {
-		return b.get(ctx, p)
-	}
-	return b.Querier.GetLiveCategory(ctx, p)
-}
-
-func (b breakable) ListCategories(ctx context.Context, h pgtype.UUID) ([]db.Category, error) {
+func (b breakable) ListCategories(ctx context.Context, h uuid.UUID) ([]db.Category, error) {
 	if b.list != nil {
 		return b.list(ctx, h)
 	}
 	return b.Querier.ListCategories(ctx, h)
 }
 
-var errOutage = errors.New("the database went away")
+const seedCategory = `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at)
+	SELECT ?1, id, ?2, 'daily', ?3, ?3 FROM households`
 
-// Only ErrNoRows means "conflict": any other error is a 500, whichever of the
-// two statements raised it, and it is never read as an id being taken.
+// Any error from the insert or the read-back is a 500, whichever of the
+// statements raised it, and it is never read as an id or a name being taken. The
+// constraint is the backstop: a unique violation the pre-check did not see is a
+// 500 that logs the extended code and no name.
 func TestAnErrorThatIsNotNoRowsIsA500AndNeverAConflict(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		wrap func(db.Querier) db.Querier
+		name  string
+		tx    testutil.HookTx
+		taken bool // the request's id is already a Category's
 	}{
-		{"the insert fails", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, create: func(context.Context, db.CreateCategoryParams) (db.Category, error) {
-				return db.Category{}, errOutage
-			}}
-		}},
-		{"the insert fails with a 23505 on another index", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, create: func(context.Context, db.CreateCategoryParams) (db.Category, error) {
-				return db.Category{}, &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}
-			}}
-		}},
-		{"the read-back fails", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, get: func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-				return db.Category{}, errOutage
-			}}
-		}},
+		{"the insert fails", testutil.HookTx{FailOn: marker("CreateCategory")}, false},
+		{"the insert meets the name index", testutil.HookTx{Before: conflictBefore("CreateCategory", "Food")}, false},
+		{"the read-back fails", testutil.HookTx{FailOn: marker("GetLiveCategory")}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, tc.wrap, nil)
-			householdID, ctx := f.member(t, "Home", "a@example.com")
-			taken := newID(t)
-			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ($1, $2, 'Held', 'daily')`, taken, householdID)
-
-			assertInternal(t, f.create(ctx, t, taken, "Food", api.Daily, nil))
-			if n := f.count(t, "categories"); n != 1 {
-				t.Errorf("categories = %d, want the 1 that was there", n)
+			f := newFixtureHooked(t, nil, tc.tx)
+			_, ctx := f.member(t, "Home", "a@example.com")
+			id := newID(t)
+			if tc.taken {
+				f.exec(t, seedCategory, id, "Held", testutil.Stamp)
+			}
+			assertInternal(t, f.create(ctx, t, id, "Food", api.Daily, nil))
+			want := 0
+			if tc.taken {
+				want = 1
+			}
+			if n := f.count(t, "categories"); n != want {
+				t.Errorf("categories = %d, want the %d that was there", n, want)
 			}
 		})
 	}
@@ -1100,7 +1077,7 @@ func TestAnErrorThatIsNotNoRowsIsA500AndNeverAConflict(t *testing.T) {
 
 func TestAListFailureIsA500(t *testing.T) {
 	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{Querier: q, list: func(context.Context, pgtype.UUID) ([]db.Category, error) { return nil, errOutage }}
+		return breakable{Querier: q, list: func(context.Context, uuid.UUID) ([]db.Category, error) { return nil, errOutage }}
 	}, nil)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	resp, err := f.handlers.ListCategories(ctx, api.ListCategoriesRequestObject{})
@@ -1112,151 +1089,95 @@ func TestAListFailureIsA500(t *testing.T) {
 	}
 }
 
-func TestOnlyErrNoRowsFromTheInsertGoesToTheReadBack(t *testing.T) {
+// An insert that wrote nothing (the id is held) is read back, and an id that
+// another Household holds is ID_TAKEN: the caller's own read finds nothing, and
+// the id is held all the same.
+func TestAnInsertThatWroteNothingGoesToTheReadBack(t *testing.T) {
 	read := false
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{
-			Querier: q,
-			create: func(context.Context, db.CreateCategoryParams) (db.Category, error) {
-				return db.Category{}, pgx.ErrNoRows
-			},
-			get: func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-				read = true
-				return db.Category{}, pgx.ErrNoRows
-			},
+	f := newFixtureHooked(t, nil, testutil.HookTx{Before: func(_ txguard.Tx, query string, _ []any) {
+		if strings.Contains(query, marker("GetLiveCategory")) {
+			read = true
 		}
-	}, nil)
+	}})
 	_, ctx := f.member(t, "Home", "a@example.com")
-	assertConflict(t, f.create(ctx, t, newID(t), "Food", api.Daily, nil), api.IDTAKEN)
+	other := f.tdb.CreateHousehold(t, "Other")
+	taken := newID(t)
+	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?2, 'Theirs', 'daily', ?3, ?3)`, taken, other, testutil.Stamp)
+
+	assertConflict(t, f.create(ctx, t, taken, "Food", api.Daily, nil), api.IDTAKEN)
 	if !read {
-		t.Error("ErrNoRows from the insert did not reach the read-back")
+		t.Error("an insert that wrote nothing did not reach the read-back")
 	}
 }
 
-// A name-index 23505 is NAME_TAKEN unless the id now names a live Category of
-// the caller's Household, which is a concurrent replay losing the race.
+// A held name is NAME_TAKEN unless the id now names a live Category of the
+// caller's Household, which is a replay. The read-back decides, and any error
+// from it is a 500.
 func TestANameConflictIsReadBackBeforeItIsNameTaken(t *testing.T) {
-	nameClash := func(context.Context, db.CreateCategoryParams) (db.Category, error) {
-		return db.Category{}, &pgconn.PgError{Code: "23505", ConstraintName: "categories_household_name_idx"}
-	}
 	for _, tc := range []struct {
-		name string
-		get  func(context.Context, db.GetLiveCategoryParams) (db.Category, error)
-		want string
+		name    string
+		replay  bool // the id already names a live Category of the caller's
+		failGet bool
+		want    string
 	}{
-		{"the id names a live Category: a replay", func(_ context.Context, p db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{ID: p.ID, CategoryDisplayName: "Food", Bucket: "daily", Active: true}, nil
-		}, "200"},
-		{"no such Category: another one holds the name", func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{}, pgx.ErrNoRows
-		}, "409 NAME_TAKEN"},
-		{"the read-back fails", func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{}, errOutage
-		}, "500"},
+		{"the id names a live Category: a replay", true, false, "200"},
+		{"no such Category: another one holds the name", false, false, "409 NAME_TAKEN"},
+		{"the read-back fails", false, true, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return breakable{Querier: q, create: nameClash, get: tc.get}
-			}, nil)
+			var tx testutil.HookTx
+			if tc.failGet {
+				tx.FailOn = marker("GetLiveCategory")
+			}
+			f := newFixtureHooked(t, nil, tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			if got := statusOf(f.create(ctx, t, newID(t), "Food", api.Daily, nil)); got != tc.want {
+			id := newID(t)
+			if tc.replay {
+				f.exec(t, seedCategory, id, "Mine", testutil.Stamp)
+			}
+			f.exec(t, seedCategory, newID(t), "Food", testutil.Stamp)
+			if got := statusOf(f.create(ctx, t, id, "Food", api.Daily, nil)); got != tc.want {
 				t.Errorf("status = %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-// The second unique index on the id, (household_id, id), is not ON CONFLICT's
-// arbiter: a concurrent replay of one id can trip over it. The read-back decides,
-// as for a name clash: the id names a live Category of the Household (a replay,
-// 200), or nothing is there to replay (ID_TAKEN), or the read-back fails (500).
+// The id is unique twice, the primary key and (household_id, id) for the
+// Expenses' foreign key. The insert arbitrates the first by writing nothing and
+// the handler reads back inside the same transaction: the caller's own live
+// Category under the id is a replay (200), an id held by anything else is
+// ID_TAKEN, and a failed read is a 500.
 func TestAnIDKeyClashIsReadBackBeforeItIsAnything(t *testing.T) {
-	clash := func(context.Context, db.CreateCategoryParams) (db.Category, error) {
-		return db.Category{}, &pgconn.PgError{Code: "23505", ConstraintName: "categories_household_id_id_key"}
-	}
 	for _, tc := range []struct {
-		name string
-		get  func(context.Context, db.GetLiveCategoryParams) (db.Category, error)
-		want string
+		name    string
+		holder  string // "mine", "theirs"
+		failGet bool
+		want    string
 	}{
-		{"the id names a live Category: a replay", func(_ context.Context, p db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{ID: p.ID, CategoryDisplayName: "Food", Bucket: "daily", Active: true}, nil
-		}, "200"},
-		{"nothing to replay: the id is held", func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{}, pgx.ErrNoRows
-		}, "409 ID_TAKEN"},
-		{"the read-back fails", func(context.Context, db.GetLiveCategoryParams) (db.Category, error) {
-			return db.Category{}, errOutage
-		}, "500"},
+		{"the id names a live Category: a replay", "mine", false, "200"},
+		{"another Household holds the id", "theirs", false, "409 ID_TAKEN"},
+		{"the read-back fails", "mine", true, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return breakable{Querier: q, create: clash, get: tc.get}
-			}, nil)
+			var tx testutil.HookTx
+			if tc.failGet {
+				tx.FailOn = marker("GetLiveCategory")
+			}
+			f := newFixtureHooked(t, nil, tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			if got := statusOf(f.create(ctx, t, newID(t), "Food", api.Daily, nil)); got != tc.want {
+			id := newID(t)
+			if tc.holder == "mine" {
+				f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, (SELECT household_id FROM users LIMIT 1), 'Food', 'daily', ?2, ?2)`, id, testutil.Stamp)
+			} else {
+				other := f.tdb.CreateHousehold(t, "Other")
+				f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?2, 'Theirs', 'daily', ?3, ?3)`, id, other, testutil.Stamp)
+			}
+			if got := statusOf(f.create(ctx, t, id, "Food", api.Daily, nil)); got != tc.want {
 				t.Errorf("status = %s, want %s", got, tc.want)
 			}
 		})
 	}
-}
-
-// failingTx fails the statement it is told to, and rolls back what came before.
-type failingTx struct {
-	pgx.Tx
-	failOn     string
-	failCommit bool
-}
-
-type errRow struct{}
-
-func (errRow) Scan(...any) error { return errOutage }
-
-func (tx failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return pgconn.CommandTag{}, errOutage
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-func (tx failingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return nil, errOutage
-	}
-	return tx.Tx.Query(ctx, sql, args...)
-}
-
-func (tx failingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return errRow{}
-	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func (tx failingTx) Commit(ctx context.Context) error {
-	if tx.failCommit {
-		_ = tx.Rollback(ctx)
-		return errOutage
-	}
-	return tx.Tx.Commit(ctx)
-}
-
-type breakingBeginner struct {
-	budget.Beginner
-	failOn     string
-	failCommit bool
-	failBegin  bool
-}
-
-func (b breakingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	if b.failBegin {
-		return nil, errOutage
-	}
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return failingTx{Tx: tx, failOn: b.failOn, failCommit: b.failCommit}, nil
 }
 
 // A failure at any step of the transaction leaves neither the Category, nor its
@@ -1268,12 +1189,13 @@ func TestAFailureAnywhereInTheCreateTransactionLeavesNothingBehind(t *testing.T)
 		brk  breakingBeginner
 	}{
 		{"begin", breakingBeginner{failBegin: true}},
-		{"the Category insert", breakingBeginner{failOn: "INSERT INTO categories"}},
-		{"the Household lookup", breakingBeginner{failOn: "FROM households"}},
-		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}},
-		{"the source choice", breakingBeginner{failOn: "FROM budgets b"}},
-		{"the copy", breakingBeginner{failOn: "FOR SHARE OF c\nON CONFLICT (household_id, year_month, category_id) DO NOTHING"}},
-		{"the allocation", breakingBeginner{failOn: "DO UPDATE SET allocation"}},
+		{"the name check", breakingBeginner{failOn: marker("CategoryNameHeld")}},
+		{"the Category insert", breakingBeginner{failOn: marker("CreateCategory")}},
+		{"the Household lookup", breakingBeginner{failOn: marker("GetHouseholdByID")}},
+		{"the marker", breakingBeginner{failOn: marker("InsertBudget")}},
+		{"the source choice", breakingBeginner{failOn: marker("CopySource")}},
+		{"the copy", breakingBeginner{failOn: marker("CopyAllocationsForward")}},
+		{"the allocation", breakingBeginner{failOn: marker("UpsertAllocation")}},
 		{"commit", breakingBeginner{failCommit: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1282,8 +1204,8 @@ func TestAFailureAnywhereInTheCreateTransactionLeavesNothingBehind(t *testing.T)
 			householdID, ctx := f.member(t, "Home", "a@example.com")
 			// A source Period holds an allocation, so the copy has something to copy.
 			old := f.tdb.CreateCategory(t, householdID, "Existing", "commitment")
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 1)`, householdID, old)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-10', ?2, money(1), '2026-11-23T00:00:00.000Z')`, householdID, old)
 			var buf bytes.Buffer
 			previous := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -1337,12 +1259,9 @@ func TestAFailureLogsNoCategoryName(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{Querier: q,
-			create: func(context.Context, db.CreateCategoryParams) (db.Category, error) { return db.Category{}, errOutage },
-			list:   func(context.Context, pgtype.UUID) ([]db.Category, error) { return nil, errOutage },
-		}
-	}, nil)
+	f := newFixtureHooked(t, func(q db.Querier) db.Querier {
+		return breakable{Querier: q, list: func(context.Context, uuid.UUID) ([]db.Category, error) { return nil, errOutage }}
+	}, testutil.HookTx{FailOn: marker("CreateCategory")})
 	_, ctx := f.member(t, "Home", "a@example.com")
 	assertInternal(t, f.create(ctx, t, newID(t), "Secret Savings Name", api.Daily, nil))
 	if _, err := f.handlers.ListCategories(ctx, api.ListCategoriesRequestObject{}); err != nil {

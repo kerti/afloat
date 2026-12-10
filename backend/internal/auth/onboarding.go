@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,13 +10,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // OnboardingCookieName carries the opaque handshake token through the gate. Its
@@ -27,10 +28,13 @@ const OnboardingCookieName = "afloat_onboarding"
 // not an operator knob.
 const onboardingHandshakeTTL = 15 * time.Minute
 
-const (
-	pgUniqueViolation = "23505"
-	usersEmailIndex   = "users_email_idx"
-)
+// errEmailTaken is the one refusal a founding or a join can meet that is not a
+// bug: the address registered, or invited, earlier has since been taken by a
+// live User. It is decided by a read inside the write transaction, before the
+// insert (the one writer makes that read race-free), and users_email_idx is the
+// backstop: a unique violation that gets past it is a 500 with its extended
+// code logged, never a guessed EMAIL_TAKEN (docs/adr/go/0006).
+var errEmailTaken = errors.New("email taken")
 
 func (h *Handlers) onboardingCookie(token string, expires time.Time) *http.Cookie {
 	return &http.Cookie{
@@ -73,7 +77,7 @@ type handshakeLookup struct {
 	presented bool
 }
 
-// lookupHandshake resolves the presented cookie. Only pgx.ErrNoRows means the
+// lookupHandshake resolves the presented cookie. Only sql.ErrNoRows means the
 // handshake is dead; any other failure is an outage and is returned, so the
 // caller answers 500 and leaves the cookie alone (#27's rule for sessions).
 func (h *Handlers) lookupHandshake(ctx context.Context, now time.Time) (handshakeLookup, error) {
@@ -83,9 +87,9 @@ func (h *Handlers) lookupHandshake(ctx context.Context, now time.Time) (handshak
 	}
 	row, err := h.q.GetLiveOnboardingHandshake(ctx, db.GetLiveOnboardingHandshakeParams{
 		ID:  HashToken(token),
-		Now: pgtype.Timestamptz{Time: now, Valid: true},
+		Now: sqlite.Instant{Time: now, Valid: true},
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return handshakeLookup{presented: true}, nil
 	}
 	if err != nil {
@@ -186,7 +190,7 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 
 	userID, err := h.found(ctx, onboardingTokenFrom(ctx), householdName, pocketName, now)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		// Claimed by a concurrent commit, or expired since the read above.
 		return api.CommitOnboardingChoice401JSONResponse{
 			OnboardingUnauthorizedJSONResponse: h.onboardingUnauthorized(true),
@@ -206,47 +210,56 @@ func (h *Handlers) CommitOnboardingChoice(ctx context.Context, request api.Commi
 	if err != nil {
 		// The account exists and the handshake is spent, so there is nothing to
 		// retry here: the person signs in with the password they just chose.
-		slog.Error("onboarding choice: issue session", "err", err)
+		slog.Error("onboarding choice: issue session", sqlite.ErrAttr(err))
 		return internalError[api.CommitOnboardingChoiceResponseObject]()
 	}
 	return commitSucceeded{h: h, token: token, expires: expiresAt, now: now}, nil
 }
 
 // found runs the whole commit in one transaction and returns the new User's id.
-// pgx.ErrNoRows means the handshake was not there to claim. The Household, the
+// sql.ErrNoRows means the handshake was not there to claim. The Household, the
 // User and the first Pocket all take server-minted ids: the founding exception
 // to client-generated keys (BOOTSTRAP.md §4).
-func (h *Handlers) found(ctx context.Context, token, householdName, pocketName string, now time.Time) (pgtype.UUID, error) {
+func (h *Handlers) found(ctx context.Context, token, householdName, pocketName string, now time.Time) (uuid.UUID, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("begin: %w", err)
+		return uuid.UUID{}, fmt.Errorf("begin: %w", err)
 	}
+	ctx = txguard.Mark(ctx)
 	// A no-op after Commit. Every other return rolls back, the claim included,
 	// so a failed founding leaves the handshake as it found it.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
-	at := pgtype.Timestamptz{Time: now, Valid: true}
+	at := sqlite.Instant{Time: now, Valid: true}
 	hs, err := q.ClaimOnboardingHandshake(ctx, db.ClaimOnboardingHandshakeParams{ID: HashToken(token), Now: at})
 	if err != nil {
-		return pgtype.UUID{}, err
+		return uuid.UUID{}, err
 	}
 
 	householdID, err := NewUUIDv7()
 	if err != nil {
-		return pgtype.UUID{}, err
+		return uuid.UUID{}, err
 	}
 	userID, err := NewUUIDv7()
 	if err != nil {
-		return pgtype.UUID{}, err
+		return uuid.UUID{}, err
 	}
 	pocketID, err := NewUUIDv7()
 	if err != nil {
-		return pgtype.UUID{}, err
+		return uuid.UUID{}, err
+	}
+
+	held, err := q.LiveUserHoldsEmail(ctx, hs.Email)
+	if err != nil {
+		return uuid.UUID{}, fmt.Errorf("check email: %w", err)
+	}
+	if held {
+		return uuid.UUID{}, errEmailTaken
 	}
 
 	if _, err := q.CreateHousehold(ctx, db.CreateHouseholdParams{ID: householdID, HouseholdDisplayName: householdName, Now: at}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("create household: %w", err)
+		return uuid.UUID{}, fmt.Errorf("create household: %w", err)
 	}
 	if _, err := q.CreateUser(ctx, db.CreateUserParams{
 		ID:              userID,
@@ -256,50 +269,49 @@ func (h *Handlers) found(ctx context.Context, token, householdName, pocketName s
 		Locale:          hs.Locale,
 		Now:             at,
 	}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("create user: %w", err)
+		return uuid.UUID{}, fmt.Errorf("create user: %w", err)
 	}
 	// Nullable for a Google handshake, which has no password to carry over.
 	if hs.PasswordHash != nil {
 		if err := q.CreateCredential(ctx, db.CreateCredentialParams{UserID: userID, PasswordHash: *hs.PasswordHash, Now: at}); err != nil {
-			return pgtype.UUID{}, fmt.Errorf("create credential: %w", err)
+			return uuid.UUID{}, fmt.Errorf("create credential: %w", err)
 		}
 	}
 
 	// Active, the column's default. A fresh Household holds no other Pocket, so
 	// neither the id nor the name can already be held; ErrNoRows here (ON
 	// CONFLICT DO NOTHING) would be a duplicate UUIDv7 and is a failure. %v, not
-	// %w: found's caller reads pgx.ErrNoRows as "the handshake was not there".
+	// %w: found's caller reads sql.ErrNoRows as "the handshake was not there".
 	if _, err := q.CreatePocket(ctx, db.CreatePocketParams{
 		ID:                pocketID,
 		HouseholdID:       householdID,
 		PocketDisplayName: pocketName,
 		Now:               at,
 	}); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("create pocket: %v", err)
+		return uuid.UUID{}, sqlite.Opaque("create pocket", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return pgtype.UUID{}, fmt.Errorf("commit: %w", err)
+	if err := tx.Commit(); err != nil {
+		return uuid.UUID{}, fmt.Errorf("commit: %w", err)
 	}
 	return userID, nil
 }
 
-// isEmailTaken reports the one unique violation a founding can hit that is not
-// a bug: the address registered earlier has since been taken.
+// isEmailTaken reports the one refusal a founding, a join or an address change
+// can meet that is not a bug: the address has since been taken.
 func isEmailTaken(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == usersEmailIndex
+	return errors.Is(err, errEmailTaken)
 }
 
 // NewUUIDv7 mints a primary key. Founding and joining are online auth flows,
 // and an Invitation is created in one, so the server generates these where a
 // domain POST takes the client's (BOOTSTRAP.md §4).
-func NewUUIDv7() (pgtype.UUID, error) {
+func NewUUIDv7() (uuid.UUID, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
-		return pgtype.UUID{}, fmt.Errorf("generate uuid: %w", err)
+		return uuid.UUID{}, fmt.Errorf("generate uuid: %w", err)
 	}
-	return pgtype.UUID{Bytes: id, Valid: true}, nil
+	return id, nil
 }
 
 func invalidChoiceField(field, rule string) api.CommitOnboardingChoiceResponseObject {

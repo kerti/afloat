@@ -3,7 +3,9 @@
 # it (issue #28).
 #
 # Deliberately NOT part of `make check`. That gate is the pre-push one and stays
-# fast; this needs a Postgres, a build and live servers.
+# fast; this needs a build and live servers. It needs no docker: the database is a
+# SQLite file in a temporary directory of this run's own, so it never touches a
+# developer's database and leaves nothing behind.
 #
 # Built and then run as a plain process rather than via `go run`, which wraps
 # the server in a parent that outlives a kill of itself, leaving a port bound
@@ -11,11 +13,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-
-DB_HOST=${AFLOAT_DB_HOST:-localhost}
-DB_PORT=${AFLOAT_DB_PORT:-5184}
-DB_USER=${AFLOAT_DB_USER:-afloat}
-DB_PASSWORD=${AFLOAT_DB_PASSWORD:-afloat}
 
 SERVER_PORT=${AFLOAT_PORT:-16703}
 # The local-disabled profile's server (BOOTSTRAP.md §1): the same build, booted
@@ -26,12 +23,15 @@ LOCAL_DISABLED_PORT=${AFLOAT_LOCAL_DISABLED_PORT:-5186}
 # that declare `profile: founding-disabled`.
 FOUNDING_DISABLED_PORT=${AFLOAT_FOUNDING_DISABLED_PORT:-5187}
 
-# Every server shares the one database. The local-disabled cases write nothing;
-# the founding-disabled ones write handshakes, like the default's, and the runner
-# resets the database before each case.
-DATABASE_URL="postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST}:${DB_PORT}/afloat"
-
 LOG_DIR=$(mktemp -d)
+
+# Every server shares the one database file, in this run's own directory. The
+# local-disabled cases write nothing; the founding-disabled ones write
+# handshakes, like the default's, and the runner resets the database before each
+# case. Three processes on one file is what a second process on the file is
+# anyway (busy_timeout, BEGIN IMMEDIATE), and the runner writes only while every
+# server is idle.
+DATABASE_PATH="$LOG_DIR/afloat.db"
 # One entry per process, as "name pid", so cleanup stops and reports whatever
 # actually started, however far the script got.
 STARTED=()
@@ -57,10 +57,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The environment the backend reads (BOOTSTRAP.md §12), except PORT and the
-# database. Spelled out rather than inherited from the caller's .env, so a run
+# The environment the backend reads (BOOTSTRAP.md §12), except PORT. Spelled out rather than inherited from the caller's .env, so a run
 # means the same thing on every machine.
 common_env() {
+  echo "DATABASE_PATH=$DATABASE_PATH"
   echo "LOG_FORMAT=text"
   echo "LOG_LEVEL=info"
   echo "HTTP_READ_TIMEOUT=30s"
@@ -107,11 +107,11 @@ founding_disabled_env() {
   echo "FOUNDING_DISABLED=true"
 }
 
-# start NAME PORT DATABASE_URL PROFILE_ENV_FN CMD...
+# start NAME PORT PROFILE_ENV_FN CMD...
 start() {
-  local name=$1 port=$2 db=$3 profile=$4
-  shift 4
-  env $(common_env) $($profile) DATABASE_URL="$db" PORT="$port" \
+  local name=$1 port=$2 profile=$3
+  shift 3
+  env $(common_env) $($profile) PORT="$port" \
     "$@" >"$LOG_DIR/$name.log" 2>&1 &
   STARTED+=("$name $!")
 }
@@ -135,9 +135,6 @@ wait_ready() {
   return 1
 }
 
-echo '==> postgres'
-make --no-print-directory db-up
-
 echo '==> building the backend'
 (cd backend && go build -o "$LOG_DIR/afloat" ./cmd/afloat)
 
@@ -149,17 +146,17 @@ pid_of() {
 }
 
 echo '==> starting the default server'
-start default "$SERVER_PORT" "$DATABASE_URL" default_env "$LOG_DIR/afloat"
+start default "$SERVER_PORT" default_env "$LOG_DIR/afloat"
 wait_ready default "$SERVER_PORT" "$(pid_of default)"
 
 # Only now: the default server has migrated the database, so this one can
 # start on it with AUTO_MIGRATE=false.
 echo '==> starting the local-disabled server'
-start local-disabled "$LOCAL_DISABLED_PORT" "$DATABASE_URL" local_disabled_env "$LOG_DIR/afloat"
+start local-disabled "$LOCAL_DISABLED_PORT" local_disabled_env "$LOG_DIR/afloat"
 wait_ready local-disabled "$LOCAL_DISABLED_PORT" "$(pid_of local-disabled)"
 
 echo '==> starting the founding-disabled server'
-start founding-disabled "$FOUNDING_DISABLED_PORT" "$DATABASE_URL" founding_disabled_env "$LOG_DIR/afloat"
+start founding-disabled "$FOUNDING_DISABLED_PORT" founding_disabled_env "$LOG_DIR/afloat"
 wait_ready founding-disabled "$FOUNDING_DISABLED_PORT" "$(pid_of founding-disabled)"
 
 echo '==> conformance'
@@ -168,5 +165,5 @@ AFLOAT_REQUIRE_CONFORMANCE=1 \
 AFLOAT_BASE_URL="http://localhost:${SERVER_PORT}/api" \
 AFLOAT_LOCAL_DISABLED_BASE_URL="http://localhost:${LOCAL_DISABLED_PORT}/api" \
 AFLOAT_FOUNDING_DISABLED_BASE_URL="http://localhost:${FOUNDING_DISABLED_PORT}/api" \
-AFLOAT_DATABASE_URL="$DATABASE_URL" \
+AFLOAT_DATABASE_PATH="$DATABASE_PATH" \
   go test -count=1 -v ./...

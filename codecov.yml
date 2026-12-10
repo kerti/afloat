@@ -12,10 +12,10 @@
 # migration SQL, or test scaffolding that only exists to exercise the code that
 # IS measured.
 #
-# backend/internal/postgres is deliberately NOT here. It is 78 lines of pool and
-# migration logic with real error paths - including the promise that a bad
-# DATABASE_URL fails at boot rather than at first request, which nothing
-# currently verifies. Excluding it would buy ~4 points by shrinking the
+# backend/internal/sqlite is deliberately NOT here. It is the handle, the
+# pragmas, the migration run and the boot-time schema check, with real error
+# paths - including the promise that an unusable DATABASE_PATH fails at boot
+# rather than at first request. Excluding it would buy points by shrinking the
 # denominator; testing it is the honest route to the same number.
 ignore:
   - "backend/internal/api/**"

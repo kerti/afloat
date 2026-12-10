@@ -3,9 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -70,19 +71,29 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 	// Read after the proof, whose permit may have cost a wait: the update and
 	// the answer's Today share this instant.
 	now := h.now()
-	row, household, err := h.updateUserAndReadHousehold(proof.ctx, func(q *db.Queries) (db.User, error) {
-		return q.UpdateUserEmail(proof.ctx, db.UpdateUserEmailParams{
+	row, household, err := h.updateUserAndReadHousehold(proof.ctx, func(ctx context.Context, q *db.Queries) (db.User, error) {
+		// Read inside the transaction, so nothing can take the address between
+		// this and the write. Another live User's, not the caller's own: the
+		// caller's address is their own row and no conflict.
+		held, err := q.EmailHeldByOther(ctx, db.EmailHeldByOtherParams{Email: email, UserID: user.ID})
+		if err != nil {
+			return db.User{}, fmt.Errorf("check email: %w", err)
+		}
+		if held {
+			return db.User{}, errEmailTaken
+		}
+		return q.UpdateUserEmail(ctx, db.UpdateUserEmailParams{
 			Email:       email,
 			UserID:      user.ID,
 			HouseholdID: user.HouseholdID,
-			Now:         pgtype.Timestamptz{Time: now, Valid: true},
+			Now:         sqlite.Instant{Time: now, Valid: true},
 		})
 	})
 	switch {
 	case isEmailTaken(err):
-		// Nothing changed: the unique violation aborted the transaction, which
-		// rolled back. The caller's own address, in any case, is their own row and
-		// no conflict; a soft-deleted User's is free (the index is partial).
+		// Nothing changed: the transaction rolled back. The caller's own address,
+		// in any case, is their own row and no conflict; a soft-deleted User's is
+		// free (the index is partial).
 		return api.ChangeLocalEmail409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.EMAILTAKEN},
 		}, nil
@@ -95,7 +106,7 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 	}
 	me, err := h.meResponse(row, household, now)
 	if err != nil {
-		slog.Error("change email: work out today", "err", err)
+		slog.Error("change email: work out today", sqlite.ErrAttr(err))
 		return internalError[api.ChangeLocalEmailResponseObject]()
 	}
 	return api.ChangeLocalEmail200JSONResponse(me), nil

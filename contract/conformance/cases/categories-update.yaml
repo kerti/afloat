@@ -19,28 +19,27 @@
 #   0192f0a0-0000-7000-8003-000000000004  Typo       daily       deleted
 #   0192f0a0-0000-7000-8003-000000000009  Theirs     commitment  Household 2
 #
-# Under an outage the session itself cannot be read, which the session middleware
-# answers 500 with the cookie left alone (#27); it never reaches the handler,
-# whose own 500s the backend's suite covers.
+# A database that fails is not a case here: backend/internal/httpserver/outage_test.go
+# holds the route to its 500 with the cookie left alone (#27), for every route.
 
 
 - name: "category update - a rename answers the Category and changes only the name"
   issue: "130"
   given: &seeded
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  now(), '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000)
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000002', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000003', money(500000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -59,9 +58,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Housing", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Housing", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Housing", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -79,9 +78,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Housing", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Housing", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Housing", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -99,9 +98,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": false}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -119,9 +118,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000003", "category_display_name": "Gym", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -139,9 +138,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000003", "category_display_name": "Gym", "bucket": "commitment", "active": false}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -159,9 +158,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000003", "category_display_name": "Fitness", "bucket": "commitment", "active": false}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Fitness", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Fitness", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -179,9 +178,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Food", "bucket": "daily", "active": false}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Food", "bucket": "daily", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Food", "bucket": "daily", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -199,9 +198,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -219,9 +218,9 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -239,9 +238,9 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -259,9 +258,9 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -279,9 +278,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "RENT", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "RENT", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "RENT", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -299,9 +298,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "typo", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "typo", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "typo", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -319,9 +318,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Theirs", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -339,9 +338,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -359,9 +358,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -379,9 +378,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -399,9 +398,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "max"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -419,9 +418,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "max"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -439,9 +438,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -459,9 +458,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -479,9 +478,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -499,9 +498,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -519,9 +518,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -539,9 +538,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -559,9 +558,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -579,9 +578,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -599,9 +598,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -619,9 +618,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -639,9 +638,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -659,9 +658,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -679,9 +678,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -699,9 +698,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -719,9 +718,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -739,9 +738,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -758,9 +757,9 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -778,9 +777,9 @@
     body_json: {"code": "NOT_FOUND"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -798,9 +797,9 @@
     body_json: {"code": "NOT_FOUND"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -824,9 +823,9 @@
       body: '{"active":false}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -850,9 +849,9 @@
       body: '{}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -876,9 +875,9 @@
       body: '{"category_display_name":"Rent"}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -902,9 +901,9 @@
       body: '{"active":false}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -928,9 +927,9 @@
       body: '{"category_display_name":" "}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -938,19 +937,19 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  now(), '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000)
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000002', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000003', money(500000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: PATCH
     path: /categories/0192f0a0-0000-7000-8003-000000000001
@@ -962,9 +961,9 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -972,19 +971,19 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  now(), '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000)
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000002', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000003', money(500000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: PATCH
     path: /categories/0192f0a0-0000-7000-8003-000000000001
@@ -996,9 +995,9 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]
 
 
@@ -1006,19 +1005,19 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  now(), '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000002', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000003', 500000)
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001',   '0192f0a0-0000-7000-8000-000000000001', 'Rent',      'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002',   '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily',      true,  NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003',    '0192f0a0-0000-7000-8000-000000000001', 'Gym',       'commitment', false, NULL,  '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000004',   '0192f0a0-0000-7000-8000-000000000001', 'Typo',      'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',    'commitment', true,  NULL,  '2026-01-05T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000002', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000003', money(500000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: PATCH
     path: /categories/not-a-uuid
@@ -1030,7 +1029,7 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": true, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": false, "deleted": false}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": true, "deleted": true}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": true, "deleted": false}]
-      - sql: SELECT category_id::text AS category_id, allocation::text AS amount FROM allocations ORDER BY category_id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+        rows: [{"id": "0192f0a0-0000-7000-8003-000000000001", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Rent", "bucket": "commitment", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000002", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Groceries", "bucket": "daily", "active": 1, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000003", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Gym", "bucket": "commitment", "active": 0, "deleted": 0}, {"id": "0192f0a0-0000-7000-8003-000000000004", "household_id": "0192f0a0-0000-7000-8000-000000000001", "name": "Typo", "bucket": "daily", "active": 1, "deleted": 1}, {"id": "0192f0a0-0000-7000-8003-000000000009", "household_id": "0192f0a0-0000-7000-8000-000000000002", "name": "Theirs", "bucket": "commitment", "active": 1, "deleted": 0}]
+      - sql: SELECT category_id, moneystr(allocation) AS amount FROM allocations ORDER BY category_id
         rows: [{"category_id": "0192f0a0-0000-7000-8003-000000000001", "amount": "3000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000002", "amount": "2000000.0000"}, {"category_id": "0192f0a0-0000-7000-8003-000000000003", "amount": "500000.0000"}]

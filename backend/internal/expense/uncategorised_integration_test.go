@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 )
@@ -22,7 +21,7 @@ import (
 // Category, plus a deleted uncategorised one and another Household's. The
 // uncategorised ones are the odd numbers; the order has times, so the filter
 // has to keep the effective time and not only the date.
-func (f fixture) mixed(t *testing.T) (ctx context.Context, household, pocket pgtype.UUID, uncategorised []uuid.UUID, all []uuid.UUID) {
+func (f fixture) mixed(t *testing.T) (ctx context.Context, household, pocket uuid.UUID, uncategorised []uuid.UUID, all []uuid.UUID) {
 	t.Helper()
 	household, pocket, c := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
@@ -213,14 +212,14 @@ func TestAnEditMovesAnExpenseInAndOutOfTheFilterAndTheCount(t *testing.T) {
 
 	assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: nullOf[uuid.UUID]()}))
 	page = f.listFiltered(ctx, t, nil, nil, ptr(true))
-	if got := ids(page); !slices.Equal(got, []uuid.UUID{id.Bytes}) || uncount(page) != 1 {
+	if got := ids(page); !slices.Equal(got, []uuid.UUID{id}) || uncount(page) != 1 {
 		t.Errorf("after category_id: null: %s, want the Expense and a count of 1", wire(t, page))
 	}
 	if whole := f.list(ctx, t, nil, nil); uncount(whole) != 1 {
 		t.Errorf("the whole list says %d, want 1", uncount(whole))
 	}
 
-	assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(food.Bytes))}))
+	assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(food))}))
 	page = f.listFiltered(ctx, t, nil, nil, ptr(true))
 	if len(page.Items) != 0 || uncount(page) != 0 {
 		t.Errorf("after a Category was set: %s, want nothing and a count of 0", wire(t, page))
@@ -238,12 +237,12 @@ func TestADeletedExpenseIsNeitherListedNorCounted(t *testing.T) {
 	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z"})
 	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", capturedAt: "2026-11-23T06:00:00Z"})
 
-	assertStatus(t, f.del(ctx, t, pgtype.UUID{Bytes: sid(2), Valid: true}), "204")
+	assertStatus(t, f.del(ctx, t, sid(2)), "204")
 	page := f.listFiltered(ctx, t, nil, nil, ptr(true))
 	if got := ids(page); !slices.Equal(got, []uuid.UUID{sid(1)}) || uncount(page) != 1 {
 		t.Errorf("with one deleted: %s", wire(t, page))
 	}
-	assertStatus(t, f.restore(ctx, t, pgtype.UUID{Bytes: sid(2), Valid: true}), "200")
+	assertStatus(t, f.restore(ctx, t, sid(2)), "200")
 	if page := f.listFiltered(ctx, t, nil, nil, ptr(true)); len(page.Items) != 2 || uncount(page) != 2 {
 		t.Errorf("restored: %s", wire(t, page))
 	}

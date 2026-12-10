@@ -34,7 +34,7 @@ func withSessionUnresolved(ctx context.Context) context.Context {
 
 // SessionUnresolved reports whether SessionMiddleware presented a session
 // cookie it could not judge: the session or User lookup failed with anything
-// but pgx.ErrNoRows. It is false for no cookie and for a dead, expired or
+// but sql.ErrNoRows. It is false for no cookie and for a dead, expired or
 // orphaned session, which are answers about the session; this is the absence
 // of one, so a route that needs a session owes the caller a 500, not a 401, and
 // the cookie is left alone either way (#27).

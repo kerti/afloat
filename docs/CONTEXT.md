@@ -406,7 +406,7 @@ the future never raises Today's Allowance (#155 R3). A refund dated before Today
   from the Household's own future rather than presented as found money. **Two exceptions:** while
   fully committed there is no `B`, and in **fixed mode** `A = B`, so `A` is shown alone, chosen from
   `allowance_mode` and never by comparing the amounts. No cap on displayed `A` (Q-04, answered).
-- **Rounding.** Store four decimals (`DECIMAL(20,4)`, mirroring Balances (ADR-0011); *pending, `docs/adr/go/0006` R1: an integer scaled by 10^4, at most 12 integer digits, the same four decimals, so no figure's rounding moves*); serialise decimals as strings
+- **Rounding.** Store four decimals (an integer scaled by 10^4, at most 12 integer digits, `docs/adr/go/0006` R1; it replaced `DECIMAL(20,4)` at the same four decimals, so no figure's rounding moved); serialise decimals as strings
   on the wire. Everything is computed from exact values and rounded only on output — never feed a
   rounded intermediate into another figure, except `A` into Left to Spend Today below.
   - **R1 — allowance figures floor at 4dp on the server.** Baseline Daily Budget, Today's Allowance,

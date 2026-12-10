@@ -12,11 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/invitation"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/system"
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
@@ -28,8 +29,8 @@ import (
 type invitationFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
-	userID      pgtype.UUID
+	householdID uuid.UUID
+	userID      uuid.UUID
 	cookie      string
 }
 
@@ -261,23 +262,21 @@ func TestRevokeOfUnknownForeignAndJoinedIdsIsOneAnswer(t *testing.T) {
 	foreign := testutil.NewUUID(t)
 	joined := testutil.NewUUID(t)
 	for _, row := range []struct {
-		id        pgtype.UUID
-		household pgtype.UUID
-		by        pgtype.UUID
+		id        uuid.UUID
+		household uuid.UUID
+		by        uuid.UUID
 		email     string
 		accepted  bool
 	}{
 		{foreign, theirs, theirUser, "x@example.com", false},
 		{joined, f.householdID, f.userID, "y@example.com", true},
 	} {
-		var acceptedAt *time.Time
+		var acceptedAt any
 		if row.accepted {
-			now := time.Now()
-			acceptedAt = &now
+			acceptedAt = sqlite.FormatInstant(time.Now())
 		}
 		if _, err := f.tdb.Pool.Exec(context.Background(),
-			`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at)
-			 VALUES ($1, $2, $3, $4, $5, now() + interval '1 day', $6)`,
+			`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day'), ?6, '2026-11-23T00:00:00.000Z')`,
 			row.id, row.household, row.email, auth.HashToken(row.email), row.by, acceptedAt); err != nil {
 			t.Fatal(err)
 		}

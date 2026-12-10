@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/budget"
@@ -34,7 +34,7 @@ func TestCommitmentsAreAbsentWhileThereIsNoMonthlyBudgetOrNoCommitment(t *testin
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
 	rent := f.tdb.CreateCategory(t, hh, "Rent", "commitment")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, hh) // a Period with allocations and no Monthly Budget
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, hh) // a Period with allocations and no Monthly Budget
 	f.allocate(t, hh, rent, "2000000")
 	f.expense(t, hh, wallet, rent, "2026-11-05", "2000000")
 	if got := f.get(ctx, t); got.Commitments != nil {
@@ -63,9 +63,9 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 	school := f.tdb.CreateCategory(t, hh, "School", "commitment")
 	gym := f.tdb.CreateCategory(t, hh, "Gym", "commitment")
 	food := f.tdb.CreateCategory(t, hh, "Food", "daily")
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, gym)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, gym)
 	gone := f.tdb.CreateCategory(t, hh, "Gone", "commitment")
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 
 	f.monthlyBudget(t, hh, "9000000")
 	f.allocate(t, hh, rent, "2500000")
@@ -83,10 +83,9 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 	f.expense(t, hh, wallet, rent, "2026-12-01", "111000") // after it
 	f.expense(t, hh, wallet, tax, "2026-11-03", "1200000") // more than set aside
 	f.expense(t, hh, wallet, school, "2026-11-04", "-50000")
-	f.expense(t, hh, wallet, food, "2026-11-05", "999000")          // Daily: in no Commitment row
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-05", "888000") // uncategorised is Daily
-	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at)
-		VALUES (gen_random_uuid(), $1, '2026-11-06', 55000, 'IDR', $2, $3, now())`, hh, wallet, rent) // deleted: not paid
+	f.expense(t, hh, wallet, food, "2026-11-05", "999000")                                                                                                                                                                                                                                                                                                         // Daily: in no Commitment row
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-05", "888000")                                                                                                                                                                                                                                                                                                  // uncategorised is Daily
+	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at, captured_at, created_at, updated_at) VALUES (newid(), ?1, '2026-11-06', money(55000), 'IDR', ?2, ?3, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, hh, wallet, rent) // deleted: not paid
 
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
 	oRent := f.tdb.CreateCategory(t, other, "Rent", "commitment")
@@ -186,12 +185,13 @@ func TestACommitmentRenamedBetweenTheStatementsIsInThePanelAsItWas(t *testing.T)
 
 	before := commitmentRows(f.get(ctx, t))
 	hook.fn = func() {
-		f.exec(t, `UPDATE categories SET category_display_name = 'Housing', active = false WHERE id = $1`, rent)
+		f.exec(t, `UPDATE categories SET category_display_name = 'Housing', active = false WHERE id = ?1`, rent)
 	}
 	during := commitmentRows(f.get(ctx, t))
 	if !hook.done {
 		t.Fatal("the write never ran before the Category list was read")
 	}
+	hook.wait(t)
 	if during != before {
 		t.Errorf("commitments during the write = %s, want the answer as it stood before it: %s", during, before)
 	}

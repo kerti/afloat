@@ -21,7 +21,7 @@
     body_json: {code: VALIDATION, args: {field: email, rule: required}}
     cookies: {}
     rows: &no-attempts
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
 - name: validation - password absent is password/required

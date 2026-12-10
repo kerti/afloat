@@ -27,7 +27,7 @@
         same_site: Lax
         expires: past
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 - name: logout with no session is still a success
@@ -40,7 +40,7 @@
     cookies:
       afloat_session: *cleared-cookie
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: logout with an unknown token is still a success
@@ -55,7 +55,7 @@
     cookies:
       afloat_session: *cleared-cookie
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 # The second login's cookie replaces the first in the jar; the first session
@@ -85,7 +85,7 @@
     cookies:
       afloat_session: *cleared-cookie
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 1}]
 
 - name: me after logout is unauthorized

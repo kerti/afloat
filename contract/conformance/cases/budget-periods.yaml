@@ -23,17 +23,17 @@
   issue: "172"
   given: &seeded
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01'), ('0192f0a0-0000-7000-8000-000000000001', '2020-03'), ('0192f0a0-0000-7000-8000-000000000002', '2019-06'), ('0192f0a0-0000-7000-8000-000000000002', '2020-02');
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', 6000000), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', 6000000), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', 1000000), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', 2000000);
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', money(1000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
     - request:
         method: POST
         path: /auth/local/login
@@ -58,9 +58,9 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a gap Period is answered as having no Budget and is not brought into being"
@@ -78,9 +78,9 @@
       commitments_budget: "0.0000"
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - HEAD of a gap Period writes nothing"
@@ -94,9 +94,9 @@
     body_empty: true
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - HEAD of a past Period writes nothing, and neither makes the current Period"
@@ -110,9 +110,9 @@
     body_empty: true
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a Period in the future is VALIDATION invalid on GET, and writes nothing"
@@ -127,12 +127,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -151,12 +151,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -172,12 +172,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -196,12 +196,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -217,12 +217,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -241,12 +241,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -262,9 +262,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a month 13 is VALIDATION pattern on PATCH, and writes nothing"
@@ -282,9 +282,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - not a date is VALIDATION pattern on GET, and writes nothing"
@@ -299,9 +299,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - not a date is VALIDATION pattern on PATCH, and writes nothing"
@@ -319,9 +319,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a one-digit month is VALIDATION pattern on GET, and writes nothing"
@@ -336,9 +336,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a one-digit month is VALIDATION pattern on PATCH, and writes nothing"
@@ -356,9 +356,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a full date is VALIDATION pattern on GET, and writes nothing"
@@ -373,9 +373,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a full date is VALIDATION pattern on PATCH, and writes nothing"
@@ -393,9 +393,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - empty is VALIDATION pattern on GET, and writes nothing"
@@ -410,9 +410,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - empty is VALIDATION pattern on PATCH, and writes nothing"
@@ -430,9 +430,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - with no cookie a malformed period is unauthorized, not a validation answer"
@@ -458,7 +458,7 @@
     body_json: {code: UNAUTHORIZED}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM budgets
+      - sql: SELECT count(*) AS n FROM budgets
         rows: [{n: 0}]
 
 - name: "budget period - a past edit overwrites that Period's own row, and nothing cascades"
@@ -482,16 +482,16 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
         rows: [{year_month: "2020-01", amount: "7000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -516,12 +516,12 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2500000.0000"}, {category_id: "0192f0a0-0000-7000-8003-000000000002", allocation: "300000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 3}]
       - sql: |
-          SELECT year_month, category_id::text AS category_id, allocation::text AS amount FROM allocations
+          SELECT year_month, category_id, moneystr(allocation) AS amount FROM allocations
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month, category_id
         rows:
           - {year_month: "2020-01", category_id: "0192f0a0-0000-7000-8003-000000000001", amount: "2500000.0000"}
@@ -549,16 +549,16 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
         rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "5000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -583,16 +583,16 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
         rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "6000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -611,9 +611,9 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_id", "rule": "invalid"}}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - a past edit never reaches another Household's same label"
@@ -633,7 +633,7 @@
       period.year_month: "2020-02"
     rows:
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]
 
@@ -646,19 +646,19 @@
   issue: "172"
   given: &seeded-marker
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01'), ('0192f0a0-0000-7000-8000-000000000001', '2020-03'), ('0192f0a0-0000-7000-8000-000000000002', '2019-06'), ('0192f0a0-0000-7000-8000-000000000002', '2020-02');
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', 6000000), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', 6000000), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', 1000000), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', 2000000),
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', 2000000);
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', money(1000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-03', '0192f0a0-0000-7000-8003-000000000001', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
     - sql: |
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', '2020-02');
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', '2020-02', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
     - request:
         method: POST
         path: /auth/local/login
@@ -678,9 +678,9 @@
       commitments_budget: "0.0000"
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 5, monthly_budgets: 4, allocations: 2}]
 
 - name: "budget period - an empty PATCH of a marker-only Period copies the nearest earlier Period into it"
@@ -704,15 +704,15 @@
       allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2000000.0000"}]
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 5, monthly_budgets: 5, allocations: 3}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY year_month
         rows: [{year_month: "2020-01", amount: "6000000.0000"}, {year_month: "2020-02", amount: "6000000.0000"}, {year_month: "2020-03", amount: "6000000.0000"}]
       - sql: |
-          SELECT year_month, monthly_budget::text AS amount FROM monthly_budgets
+          SELECT year_month, moneystr(monthly_budget) AS amount FROM monthly_budgets
           WHERE household_id = '0192f0a0-0000-7000-8000-000000000002' ORDER BY year_month
         rows: [{year_month: "2019-06", amount: "1000000.0000"}, {year_month: "2020-02", amount: "9000000.0000"}]

@@ -76,9 +76,8 @@ Don't widen the batch into a refactor.
 make check
 ```
 
-It covers generated-code drift, the backend and the frontend. Remember it reports green with the
-integration tests **skipped** when docker is down; run `AFLOAT_REQUIRE_TEST_DB=1 make check` if
-there is any doubt (`docs/agents/dev.md`).
+It covers generated-code drift, the backend and the frontend, and needs no docker: no test skips
+for want of a database (`docs/agents/dev.md`).
 
 ## 5. Commit and PR
 

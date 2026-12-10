@@ -2,11 +2,11 @@ package budget
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -30,7 +30,7 @@ type Current struct {
 // never state two Daily Pools for one Household. It issues two statements, so a
 // caller that must not see a concurrent edit half-applied runs it inside one
 // snapshot.
-func ReadCurrent(ctx context.Context, q db.Querier, householdID pgtype.UUID, yearMonth string) (Current, error) {
+func ReadCurrent(ctx context.Context, q db.Querier, householdID uuid.UUID, yearMonth string) (Current, error) {
 	var c Current
 	monthly, err := q.CurrentMonthlyBudget(ctx, db.CurrentMonthlyBudgetParams{
 		HouseholdID: householdID,
@@ -38,8 +38,8 @@ func ReadCurrent(ctx context.Context, q db.Querier, householdID pgtype.UUID, yea
 	})
 	switch {
 	case err == nil:
-		c.HasMonthlyBudget, c.MonthlyBudget = true, monthly
-	case errors.Is(err, pgx.ErrNoRows):
+		c.HasMonthlyBudget, c.MonthlyBudget = true, monthly.Decimal
+	case errors.Is(err, sql.ErrNoRows):
 	default:
 		return Current{}, fmt.Errorf("read the monthly budget: %w", err)
 	}

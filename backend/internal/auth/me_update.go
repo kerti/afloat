@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -55,7 +55,7 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 		UserID:      user.ID,
 		HouseholdID: user.HouseholdID,
 		TimeZone:    body.TimeZone,
-		Now:         pgtype.Timestamptz{Time: now, Valid: true},
+		Now:         sqlite.Instant{Time: now, Valid: true},
 	}
 	if body.Locale != nil {
 		locale := string(*body.Locale)
@@ -96,7 +96,7 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 	// the context, which was read before the write. The write and the Household
 	// read are one transaction, so a 500 here changes nothing: it never means a
 	// change landed that the caller was told had failed.
-	row, household, err := h.updateUserAndReadHousehold(ctx, func(q *db.Queries) (db.User, error) {
+	row, household, err := h.updateUserAndReadHousehold(ctx, func(ctx context.Context, q *db.Queries) (db.User, error) {
 		return q.UpdateUser(ctx, params)
 	})
 	if err != nil {
@@ -111,7 +111,7 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 	}
 	me, err := h.meResponse(row, household, now)
 	if err != nil {
-		slog.Error("update me: work out today", "err", err)
+		slog.Error("update me: work out today", sqlite.ErrAttr(err))
 		return internalError[api.UpdateMeResponseObject]()
 	}
 	return api.UpdateMe200JSONResponse(me), nil

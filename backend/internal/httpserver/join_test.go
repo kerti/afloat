@@ -30,8 +30,7 @@ const (
 func (f invitationFixture) seedInvitation(t *testing.T, email, token string) {
 	t.Helper()
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, '2999-01-01T00:00:00Z')`,
+		`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, '2999-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 		testutil.NewUUID(t), f.householdID, email, auth.HashToken(token), f.userID); err != nil {
 		t.Fatalf("insert invitation: %v", err)
 	}

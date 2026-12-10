@@ -29,9 +29,9 @@ func (f budgetFixture) writtenCategories(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (SELECT coalesce(string_agg(to_jsonb(c)::text, ';'), '') FROM categories c) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(b)::text, ';'), '') FROM budgets b) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';'), '') FROM allocations a)`).Scan(&s); err != nil {
+		`SELECT (SELECT coalesce(group_concat(c.j, ';'), '') FROM categories_j c) || '|' ||
+		        (SELECT coalesce(group_concat(b.j, ';'), '') FROM budgets_j b) || '|' ||
+		        (SELECT coalesce(group_concat(a.j, ';'), '') FROM allocations_j a)`).Scan(&s); err != nil {
 		t.Fatalf("read categories: %v", err)
 	}
 	return s

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
@@ -42,10 +42,10 @@ func FirstPeriod(budgeted []string, current string) string {
 // write. The answer is as of the rows q reads. The first Period only ever moves
 // earlier (nothing is hard-deleted and a write to a Period before it is
 // refused), but Today's Period and every window move with period_start_day, so
-// a caller that writes must call Named again inside its write transaction, on
-// the Household's row locked FOR SHARE (UpdateBudget does); a check made
-// outside it is only the cheap early refusal.
-func Named(ctx context.Context, q db.Querier, householdID pgtype.UUID, at Position, startDay int, label *string) (Position, error) {
+// a caller that writes must call Named again inside its write transaction,
+// where nothing can change it (UpdateBudget does); a check made outside it is
+// only the cheap early refusal.
+func Named(ctx context.Context, q db.Querier, householdID uuid.UUID, at Position, startDay int, label *string) (Position, error) {
 	if label == nil || *label == at.Period.YearMonth {
 		return at, nil
 	}

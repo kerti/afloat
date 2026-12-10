@@ -15,13 +15,13 @@ func TestUpdateMeThatChangesNothingLeavesUpdatedAtAlone(t *testing.T) {
 	m := h.seedMemberAlone(t, "a@example.com")
 	ctx := h.ctx(t, m, "198.51.100.1")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET updated_at = '2020-01-01 00:00:00+00' WHERE id = $1`, m.id); err != nil {
+		`UPDATE users SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1`, m.id); err != nil {
 		t.Fatal(err)
 	}
 	stored := func() string {
 		t.Helper()
 		var s string
-		if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at::text FROM users WHERE id = $1`, m.id).Scan(&s); err != nil {
+		if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at FROM users WHERE id = ?1`, m.id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s

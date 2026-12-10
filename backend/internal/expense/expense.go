@@ -11,22 +11,24 @@ package expense
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // maxDescriptionCodePoints caps an Expense's description, in code points, on the
@@ -63,26 +65,24 @@ func New(d Deps) *Handlers {
 // (BOOTSTRAP.md §4, #140 X4). Unlike a Pocket's, its create has references whose
 // state can change (the Pocket is active, the Category is live, the Household's
 // currency), so an `INSERT ... SELECT` that checked them would make
-// pgx.ErrNoRows mean two things, "the id is held" and "a reference failed". It
-// is one transaction of statements in this order instead:
+// sql.ErrNoRows mean two things, "the id is held" and "a reference failed". It
+// is one write transaction of statements in this order instead:
 //
 //  1. Read back by id. The caller's own live Expense is a replay, 200, as it
 //     stands, and nothing else is looked at: a retry after the Pocket was
 //     deactivated is still a replay, never a refusal.
-//  2. Lock, FOR SHARE and in this order, the Household (which also says the
-//     currency to stamp), then the Pocket, then the Category and the owner when
-//     the body names them, each with its liveness predicate in the locking
-//     statement. The order is the one every removal takes (LAST_POCKET's, the
-//     guards'), so nothing waits on a row another holds while holding one it
-//     wants. A reference that is not live, or not the caller's, is one answer
+//  2. Read, in this order, the Household (which also says the currency to
+//     stamp), then the Pocket, then the Category and the owner when the body
+//     names them, each with its liveness predicate in the reading statement.
+//     A reference that is not live, or not the caller's, is one answer
 //     (`invalid`); the caller's own inactive Pocket or Category is `inactive`.
 //  3. INSERT ... ON CONFLICT (id) DO NOTHING RETURNING. Only here does
-//     pgx.ErrNoRows mean "the id is held": a concurrent replay that has
+//     sql.ErrNoRows mean "the id is held": a concurrent replay that has
 //     committed meanwhile. It is read back, 200 or ID_TAKEN.
 //
-// The shared locks are what the guards in the other direction rely on: a delete
-// that locked the Pocket first is waited for, and a create that came first is
-// seen by the delete's EXISTS.
+// BEGIN IMMEDIATE is what the guards in the other direction rely on: a delete
+// that began first is waited for, and a create that came first is seen by the
+// delete's EXISTS.
 //
 // The body's own rules (the amount's zero, the date, the description, the
 // ownership pair) are judged before the database is asked anything, so a taken
@@ -116,34 +116,34 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 	now := h.now()
 	var row db.Expense
 	var replay bool
-	err := h.inTx(ctx, func(q *db.Queries) error {
-		id := pgtype.UUID{Bytes: body.Id, Valid: true}
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		id := body.Id
 		existing, err := q.GetLiveExpense(ctx, db.GetLiveExpenseParams{ID: id, HouseholdID: user.HouseholdID})
 		switch {
 		case err == nil:
 			row, replay = existing, true
 			return nil
-		case !errors.Is(err, pgx.ErrNoRows):
+		case !errors.Is(err, sql.ErrNoRows):
 			return opaque("read back", err)
 		}
 
-		currency, err := q.LockHouseholdShared(ctx, user.HouseholdID)
+		currency, err := q.GetHouseholdCurrency(ctx, user.HouseholdID)
 		if err != nil {
 			// No row is a Household that is gone, which a live session cannot
 			// have; either way it is not the request's fault.
-			return opaque("lock the household", err)
+			return opaque("read the household", err)
 		}
 		var refused []failure
-		if f, err := lockReference("pocket_id", func() (bool, error) {
-			return q.LockLivePocketShared(ctx, db.LockLivePocketSharedParams{ID: in.pocket, HouseholdID: user.HouseholdID})
+		if f, err := checkReference("pocket_id", func() (bool, error) {
+			return q.GetLivePocketActive(ctx, db.GetLivePocketActiveParams{ID: in.pocket, HouseholdID: user.HouseholdID})
 		}); err != nil {
 			return err
 		} else if f != nil {
 			refused = append(refused, *f)
 		}
 		if in.category.Valid {
-			if f, err := lockReference("category_id", func() (bool, error) {
-				return q.LockLiveCategoryShared(ctx, db.LockLiveCategorySharedParams{ID: in.category, HouseholdID: user.HouseholdID})
+			if f, err := checkReference("category_id", func() (bool, error) {
+				return q.GetLiveCategoryActive(ctx, db.GetLiveCategoryActiveParams{ID: in.category.UUID, HouseholdID: user.HouseholdID})
 			}); err != nil {
 				return err
 			} else if f != nil {
@@ -151,12 +151,12 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 			}
 		}
 		if in.owner.Valid {
-			_, err := q.LockLiveUserShared(ctx, db.LockLiveUserSharedParams{ID: in.owner, HouseholdID: user.HouseholdID})
+			_, err := q.GetLiveUserID(ctx, db.GetLiveUserIDParams{ID: in.owner.UUID, HouseholdID: user.HouseholdID})
 			switch {
-			case errors.Is(err, pgx.ErrNoRows):
+			case errors.Is(err, sql.ErrNoRows):
 				refused = append(refused, failure{"owner_user_id", "invalid"})
 			case err != nil:
-				return opaque("lock the owner", err)
+				return opaque("read the owner", err)
 			}
 		}
 		if len(refused) > 0 {
@@ -164,12 +164,12 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 		}
 
 		occurredOn := in.occurredOn
-		if !occurredOn.Valid {
+		if occurredOn == "" {
 			at, err := budget.Locate(ctx, q, now, user)
 			if err != nil {
 				return opaque("resolve today", err)
 			}
-			occurredOn = pgtype.Date{Time: at.Today.Time(), Valid: true}
+			occurredOn = at.Today.String()
 		}
 
 		created, err := q.CreateExpense(ctx, db.CreateExpenseParams{
@@ -177,20 +177,20 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 			HouseholdID:  user.HouseholdID,
 			OccurredOn:   occurredOn,
 			OccurredTime: in.occurredTime,
-			Amount:       in.amount,
+			Amount:       sqlite.NewMoney(in.amount),
 			Currency:     currency,
 			PocketID:     in.pocket,
 			CategoryID:   in.category,
 			Description:  in.description,
 			Ownership:    in.ownership,
 			OwnerUserID:  in.owner,
-			Now:          pgtype.Timestamptz{Time: now, Valid: true},
+			Now:          sqlite.NewInstant(now),
 		})
 		switch {
 		case err == nil:
 			row = created
 			return nil
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
 			// The id is held, and was not a moment ago: a concurrent replay
 			// that has committed since the read-back above.
 			existing, err := q.GetLiveExpense(ctx, db.GetLiveExpenseParams{ID: id, HouseholdID: user.HouseholdID})
@@ -198,7 +198,7 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 			case err == nil:
 				row, replay = existing, true
 				return nil
-			case errors.Is(err, pgx.ErrNoRows):
+			case errors.Is(err, sql.ErrNoRows):
 				return errIDTaken
 			default:
 				return opaque("read back", err)
@@ -232,13 +232,13 @@ func (h *Handlers) CreateExpense(ctx context.Context, request api.CreateExpenseR
 // the statements take.
 type input struct {
 	amount       decimal.Decimal
-	occurredOn   pgtype.Date // not Valid: the writer's Today, resolved in the transaction
-	occurredTime pgtype.Time
-	pocket       pgtype.UUID
-	category     pgtype.UUID
+	occurredOn   string // empty: the writer's Today, resolved in the transaction
+	occurredTime *string
+	pocket       uuid.UUID
+	category     uuid.NullUUID
 	description  *string
 	ownership    string
-	owner        pgtype.UUID
+	owner        uuid.NullUUID
 }
 
 // failure is a field breaking a rule: the VALIDATION answer.
@@ -268,7 +268,7 @@ func least(fs []failure) failure {
 // the least (field, rule) is reported.
 func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 	in := input{
-		pocket:    pgtype.UUID{Bytes: body.PocketId, Valid: true},
+		pocket:    body.PocketId,
 		ownership: string(api.Joint),
 	}
 	var failures []failure
@@ -287,11 +287,12 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 
 	if body.OccurredOn != nil {
 		date, err := period.ParseDate(*body.OccurredOn)
-		// time.Parse reads year 0000, which Postgres has no date for.
+		// time.Parse reads year 0000; the wire refuses it (a date with no year),
+		// though the column could hold it.
 		if err != nil || date.Year < 1 {
 			failures = append(failures, failure{"occurred_on", "invalid"})
 		} else {
-			in.occurredOn = pgtype.Date{Time: date.Time(), Valid: true}
+			in.occurredOn = date.String()
 		}
 	}
 
@@ -301,7 +302,8 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 		if err != nil {
 			failures = append(failures, failure{"occurred_time", "pattern"})
 		} else {
-			in.occurredTime = pgtype.Time{Microseconds: d.Microseconds(), Valid: true}
+			t := period.FormatHHMM(d)
+			in.occurredTime = &t
 		}
 	}
 
@@ -315,7 +317,7 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 	}
 
 	if body.CategoryId != nil {
-		in.category = pgtype.UUID{Bytes: *body.CategoryId, Valid: true}
+		in.category = uuid.NullUUID{UUID: *body.CategoryId, Valid: true}
 	}
 
 	// ownership and owner_user_id are a pair (#140 R6, X12): sole_owner names a
@@ -326,7 +328,7 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 		in.ownership = string(api.SoleOwner)
 	}
 	if body.OwnerUserId != nil {
-		in.owner = pgtype.UUID{Bytes: *body.OwnerUserId, Valid: true}
+		in.owner = uuid.NullUUID{UUID: *body.OwnerUserId, Valid: true}
 	}
 	if soleOwner != (body.OwnerUserId != nil) {
 		failures = append(failures, failure{"owner_user_id", "invalid"})
@@ -345,19 +347,19 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 // `expenses_amount_nonzero`.
 const ruleNonzero = "nonzero"
 
-// lockReference share-locks a Pocket or Category the body names, in the
-// statement that checks it is the caller's own and live, and judges it: no row
+// checkReference reads a Pocket or Category the body names, in the statement
+// that checks it is the caller's own and live, and judges it: no row
 // is `invalid` (unknown, another Household's and deleted are one answer, so a
 // foreign id is never told from a missing one), and a live one that is no longer
 // offered for new capture is `inactive`. A row that is already in an inactive
 // Pocket or Category is not looked at: only a new reference is judged.
-func lockReference(field string, lock func() (active bool, err error)) (*failure, error) {
-	active, err := lock()
+func checkReference(field string, read func() (active bool, err error)) (*failure, error) {
+	active, err := read()
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		return &failure{field, "invalid"}, nil
 	case err != nil:
-		return nil, opaque("lock the "+field, err)
+		return nil, opaque("read the "+field, err)
 	case !active:
 		return &failure{field, "inactive"}, nil
 	}
@@ -377,61 +379,35 @@ func (r refusal) Error() string {
 // deleted.
 var errIDTaken = errors.New("the id is held")
 
-// stepError is an error from one step of a transaction, flattened so that a
-// pgx.ErrNoRows from a later statement is never read as the one the INSERT
-// raised (errors.Is cannot see through it). A database error keeps its SQLSTATE
-// and constraint name, which are all that is safe to log: the driver's own text
-// can carry the offending row's values, and an Expense's are an amount and a
-// description.
-type stepError struct {
-	text, sqlstate, constraint string
-}
-
-func (e *stepError) Error() string { return e.text }
-
-// opaque keeps an error's text and drops its chain, except for a database
-// error's SQLSTATE and constraint (see stepError).
-func opaque(step string, err error) error {
-	out := &stepError{text: fmt.Sprintf("%s: %v", step, err)}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		out.sqlstate, out.constraint = pgErr.Code, pgErr.ConstraintName
-	}
-	return out
-}
+// opaque is the failure of one step of a transaction (sqlite.Opaque): its chain
+// is dropped, so a sql.ErrNoRows from a later statement is never read as the one
+// the INSERT raised, and a database error keeps its extended code and loses its
+// text, which can carry the offending row's values (an Expense's are an amount and
+// a description).
+func opaque(step string, err error) error { return sqlite.Opaque(step, err) }
 
 // logFailure logs an error without anything of the request. A database error,
-// whether it comes straight from the Querier or through opaque, is reduced to its
-// SQLSTATE and constraint, never its text.
+// whether it comes straight from the Querier or through opaque, is reduced to
+// its extended code, never its text.
 func logFailure(msg string, err error) {
-	var step *stepError
-	if errors.As(err, &step) && step.sqlstate != "" {
-		slog.Error(msg, "sqlstate", step.sqlstate, "constraint", step.constraint)
-		return
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		slog.Error(msg, "sqlstate", pgErr.Code, "constraint", pgErr.ConstraintName)
-		return
-	}
-	slog.Error(msg, "err", err)
+	slog.Error(msg, sqlite.ErrAttr(err))
 }
 
 // inTx runs fn in a transaction, committed only if fn returns nil. An error
 // comes back as fn returned it. It runs on the request's context, so a client
 // that goes away rolls it back and retrying with the same id is the recovery.
-func (h *Handlers) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+func (h *Handlers) inTx(ctx context.Context, fn func(ctx context.Context, q *db.Queries) error) error {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return opaque("begin", err)
 	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(db.New(tx)); err != nil {
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(ctx, db.New(tx)); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return opaque("commit", err)
 	}
 	return nil
@@ -454,21 +430,25 @@ func badRequest(f failure) api.BadRequestJSONResponse {
 // scale, a refund keeping its sign (BOOTSTRAP.md §4): StringFixed(4), never
 // String(). Optional properties are omitted when empty, never null.
 func response(row db.Expense) api.Expense {
+	// The column's CHECK admits only a calendar date, so this parses; a value
+	// that did not would answer the zero date and fail the client's schema
+	// check loudly, not a quiet wrong day.
+	occurredOn, _ := period.ParseDate(row.OccurredOn)
 	out := api.Expense{
-		Id:         openapi_types.UUID(row.ID.Bytes),
-		OccurredOn: openapi_types.Date{Time: row.OccurredOn.Time},
+		Id:         openapi_types.UUID(row.ID),
+		OccurredOn: openapi_types.Date{Time: occurredOn.Time()},
 		CapturedAt: row.CapturedAt.Time.UTC(),
-		Amount:     row.Amount.StringFixed(4),
+		Amount:     row.Amount.Decimal.StringFixed(4),
 		Currency:   row.Currency,
-		PocketId:   openapi_types.UUID(row.PocketID.Bytes),
+		PocketId:   openapi_types.UUID(row.PocketID),
 		Ownership:  api.Ownership(row.Ownership),
 	}
-	if row.OccurredTime.Valid {
-		t := formatTime(row.OccurredTime)
+	if row.OccurredTime != nil {
+		t := formatTime(*row.OccurredTime)
 		out.OccurredTime = &t
 	}
 	if row.CategoryID.Valid {
-		id := openapi_types.UUID(row.CategoryID.Bytes)
+		id := openapi_types.UUID(row.CategoryID.UUID)
 		out.CategoryId = &id
 	}
 	if row.Description != nil {
@@ -476,7 +456,7 @@ func response(row db.Expense) api.Expense {
 		out.Description = &d
 	}
 	if row.OwnerUserID.Valid {
-		id := openapi_types.UUID(row.OwnerUserID.Bytes)
+		id := openapi_types.UUID(row.OwnerUserID.UUID)
 		out.OwnerUserId = &id
 	}
 	// Only a Recycle Bin read answers a deleted row; every other operation
@@ -488,8 +468,11 @@ func response(row db.Expense) api.Expense {
 	return out
 }
 
-// formatTime is a time of day as HH:MM, the wire's spelling.
-func formatTime(t pgtype.Time) string {
-	minutes := t.Microseconds / int64(time.Minute/time.Microsecond)
-	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+// formatTime is a stored time of day as HH:MM, the wire's spelling. The column
+// holds HH:MM, and a stored value that is not is cut at the minute.
+func formatTime(t string) string {
+	if len(t) > 5 {
+		return t[:5]
+	}
+	return t
 }

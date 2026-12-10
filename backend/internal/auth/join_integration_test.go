@@ -3,6 +3,7 @@ package auth_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -13,9 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/txguard"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -31,8 +33,8 @@ import (
 
 const (
 	joinPassword = "kucing oranye di atap"
-	farFuture    = "2999-01-01T00:00:00Z"
-	longPast     = "2000-01-01T00:00:00Z"
+	farFuture    = "2999-01-01T00:00:00.000Z"
+	longPast     = "2000-01-01T00:00:00.000Z"
 )
 
 // A token is 43 base64url characters; these are distinct, fixed ones.
@@ -48,8 +50,8 @@ var (
 // inviteFixture is a Household with an inviter, and Invitations into it.
 type inviteFixture struct {
 	h           harness
-	householdID pgtype.UUID
-	inviterID   pgtype.UUID
+	householdID uuid.UUID
+	inviterID   uuid.UUID
 }
 
 func newInviteFixture(t *testing.T) inviteFixture {
@@ -61,12 +63,12 @@ func newInviteFixture(t *testing.T) inviteFixture {
 }
 
 // invite inserts an Invitation by hand, hashed as the server hashes it.
-func (f inviteFixture) invite(t *testing.T, email, token, expiresAt string, used bool) pgtype.UUID {
+func (f inviteFixture) invite(t *testing.T, email, token, expiresAt string, used bool) uuid.UUID {
 	t.Helper()
 	return f.inviteIn(t, f.householdID, f.inviterID, email, token, expiresAt, used)
 }
 
-func (f inviteFixture) inviteIn(t *testing.T, householdID, inviterID pgtype.UUID, email, token, expiresAt string, used bool) pgtype.UUID {
+func (f inviteFixture) inviteIn(t *testing.T, householdID, inviterID uuid.UUID, email, token, expiresAt string, used bool) uuid.UUID {
 	t.Helper()
 	id, err := auth.NewUUIDv7()
 	if err != nil {
@@ -74,12 +76,11 @@ func (f inviteFixture) inviteIn(t *testing.T, householdID, inviterID pgtype.UUID
 	}
 	var acceptedAt *string
 	if used {
-		stamp := "2026-01-01T00:00:00Z"
+		stamp := "2026-01-01T00:00:00.000Z"
 		acceptedAt = &stamp
 	}
 	if _, err := f.h.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at)
-		 VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)`,
+		`INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '2026-11-23T00:00:00.000Z')`,
 		id, householdID, email, auth.HashToken(token), inviterID, expiresAt, acceptedAt); err != nil {
 		t.Fatalf("insert invitation: %v", err)
 	}
@@ -164,11 +165,11 @@ func assertJoinValidation(t *testing.T, resp api.LocalJoinResponseObject, field,
 	}
 }
 
-func (f inviteFixture) pending(t *testing.T, id pgtype.UUID) bool {
+func (f inviteFixture) pending(t *testing.T, id uuid.UUID) bool {
 	t.Helper()
 	var accepted bool
 	if err := f.h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT accepted_at IS NOT NULL FROM invitations WHERE id = $1`, id).Scan(&accepted); err != nil {
+		`SELECT accepted_at IS NOT NULL FROM invitations WHERE id = ?1`, id).Scan(&accepted); err != nil {
 		t.Fatalf("read invitation: %v", err)
 	}
 	return !accepted
@@ -194,7 +195,7 @@ func (h harness) tables(t *testing.T) string {
 func (h harness) armWindow(t *testing.T, ip string) {
 	t.Helper()
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES ($1, 1, now() + interval '1 hour')`,
+		`INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES (?1, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour'), '2026-11-23T00:00:00.000Z')`,
 		"register-ip:"+ip); err != nil {
 		t.Fatalf("arm window: %v", err)
 	}
@@ -245,7 +246,7 @@ func TestLookupOfADeadTokenIsOneAnswerWhicheverWayItDied(t *testing.T) {
 	f.invite(t, "expired@example.com", tokenExpired, longPast, false)
 	f.invite(t, "used@example.com", tokenUsed, farFuture, true)
 	revoked := f.invite(t, "revoked@example.com", tokenRevoked, farFuture, false)
-	if _, err := f.h.tdb.Pool.Exec(context.Background(), `DELETE FROM invitations WHERE id = $1`, revoked); err != nil {
+	if _, err := f.h.tdb.Pool.Exec(context.Background(), `DELETE FROM invitations WHERE id = ?1`, revoked); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
@@ -275,7 +276,7 @@ func TestLookupConsumesNothingAndRecordsNothing(t *testing.T) {
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
 	snapshot := func() string {
 		var s string
-		if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT row_to_json(i)::text FROM invitations i WHERE id = $1`, id).Scan(&s); err != nil {
+		if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT j FROM invitations_j WHERE id = ?1`, id).Scan(&s); err != nil {
 			t.Fatalf("snapshot: %v", err)
 		}
 		return s
@@ -302,7 +303,7 @@ func TestLookupConsumesNothingAndRecordsNothing(t *testing.T) {
 func TestLookupStillNamesASoftDeletedInviter(t *testing.T) {
 	f := newInviteFixture(t)
 	f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
-	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id = $1`, f.inviterID); err != nil {
+	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, f.inviterID); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 
@@ -354,8 +355,8 @@ func TestJoinCreatesTheUserTheCredentialAndASessionAndNothingElse(t *testing.T) 
 
 	// Exactly one new User, in the Invitation's Household, under its address.
 	var (
-		userID                  pgtype.UUID
-		householdID             pgtype.UUID
+		userID                  uuid.UUID
+		householdID             uuid.UUID
 		email, name, locale, tz string
 	)
 	if err := f.h.tdb.Pool.QueryRow(context.Background(),
@@ -369,12 +370,12 @@ func TestJoinCreatesTheUserTheCredentialAndASessionAndNothingElse(t *testing.T) 
 	if name != "Dewi Putri" || locale != "id-ID" {
 		t.Errorf("name %q locale %q, want the trimmed name and the sent locale", name, locale)
 	}
-	if userID.Bytes[6]>>4 != 7 {
+	if userID[6]>>4 != 7 {
 		t.Errorf("user id %v is not a UUIDv7", userID)
 	}
 
 	var hash string
-	if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT password_hash FROM credentials WHERE user_id = $1`, userID).Scan(&hash); err != nil {
+	if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT password_hash FROM credentials WHERE user_id = ?1`, userID).Scan(&hash); err != nil {
 		t.Fatalf("read the credential: %v", err)
 	}
 	if !auth.VerifyForTest(joinPassword, hash) || auth.VerifyForTest("not the password", hash) {
@@ -528,7 +529,7 @@ func TestJoinRecordsItsAttemptOnRegistrationsKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var k string
 		if err := rows.Scan(&k); err != nil {
@@ -556,7 +557,7 @@ func TestJoinWithTwoHouseholdsInvitingOneAddress(t *testing.T) {
 	second := f.inviteIn(t, otherHousehold, otherInviter, "both@example.com", tokenOther, farFuture, false)
 
 	assertJoin(t, f.h.join(ipContext("198.51.100.85"), t, live(tokenOther)), http.StatusNoContent, "")
-	var landed pgtype.UUID
+	var landed uuid.UUID
 	if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT household_id FROM users WHERE email = 'both@example.com'`).Scan(&landed); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -650,7 +651,7 @@ func TestAnInvitationExpiringBetweenTheCheckAndTheTransactionIs409(t *testing.T)
 	f := newInviteFixture(t)
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
 	racing := f.h.withQuerier(hookQuerier{Querier: f.h.tdb.Queries, afterEmailCheck: func() {
-		if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE invitations SET expires_at = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+		if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE invitations SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?1`, id); err != nil {
 			t.Errorf("expire: %v", err)
 		}
 	}})
@@ -794,7 +795,7 @@ func TestConsumeMatchesAnInvitationOnceAndNeverAfterItsExpiry(t *testing.T) {
 	consume := func(token string) (db.ConsumeInvitationByTokenHashRow, error) {
 		return q.ConsumeInvitationByTokenHash(ctx, db.ConsumeInvitationByTokenHashParams{
 			TokenHash: auth.HashToken(token),
-			Now:       pgtype.Timestamptz{Time: time.Now(), Valid: true},
+			Now:       sqlite.Instant{Time: time.Now(), Valid: true},
 		})
 	}
 
@@ -806,14 +807,14 @@ func TestConsumeMatchesAnInvitationOnceAndNeverAfterItsExpiry(t *testing.T) {
 		t.Errorf("consume returned %+v, want the Invitation's own id, Household, address and inviter", row)
 	}
 	for name, token := range map[string]string{"again": tokenLive, "expired": tokenExpired, "used": tokenUsed, "unknown": tokenUnknown} {
-		if _, err := consume(token); !errors.Is(err, pgx.ErrNoRows) {
+		if _, err := consume(token); !errors.Is(err, sql.ErrNoRows) {
 			t.Errorf("consume of the %s token = %v, want no rows", name, err)
 		}
 	}
 }
 
-// gate pauses a transaction part-way and lets the test act while it holds its
-// row locks.
+// gate pauses a transaction part-way and lets the test act while it holds the
+// database's one connection.
 type gate struct {
 	once    sync.Once
 	reached chan struct{}
@@ -835,7 +836,7 @@ type pausingBeginner struct {
 	g     *gate
 }
 
-func (b pausingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b pausingBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	tx, err := b.Beginner.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -844,57 +845,33 @@ func (b pausingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 }
 
 type pausingTx struct {
-	pgx.Tx
+	txguard.Tx
 	after string
 	g     *gate
 }
 
-func (t pausingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	row := t.Tx.QueryRow(ctx, sql, args...)
-	if strings.Contains(sql, t.after) {
-		return pausingRow{Row: row, g: t.g}
+// QueryRowContext runs the statement and pauses once it has returned its row: a
+// RETURNING statement's row is read here, not by ExecContext.
+func (t pausingTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	row := t.Tx.QueryRowContext(ctx, query, args...)
+	if strings.Contains(query, t.after) {
+		t.g.pause()
 	}
 	return row
 }
 
-func (t pausingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	tag, err := t.Tx.Exec(ctx, sql, args...)
-	if err == nil && strings.Contains(sql, t.after) {
+func (t pausingTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	res, err := t.Tx.ExecContext(ctx, query, args...)
+	if err == nil && strings.Contains(query, t.after) {
 		t.g.pause()
 	}
-	return tag, err
+	return res, err
 }
 
-type pausingRow struct {
-	pgx.Row
-	g *gate
-}
-
-func (r pausingRow) Scan(dest ...any) error {
-	err := r.Row.Scan(dest...)
-	if err == nil {
-		r.g.pause()
-	}
-	return err
-}
-
-// waitForLockWaiter blocks until some session is waiting on a row lock, so a
-// test releases a gate only once the other side is provably queued behind it.
-func waitForLockWaiter(t *testing.T, f inviteFixture) {
+// waitForConnectionWaiter is testutil's, for a test that holds a fixture.
+func waitForConnectionWaiter(t *testing.T, f inviteFixture) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		if err := f.h.tdb.Pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
-			t.Fatalf("pg_stat_activity: %v", err)
-		}
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("nothing ever waited on a lock: the interleaving the test needs did not happen")
+	f.h.tdb.WaitForConnectionWaiter(t)
 }
 
 func (f inviteFixture) inviterContext(t *testing.T) context.Context {
@@ -926,13 +903,13 @@ func TestJoinFirstThenRevokeIsNotFoundAndDeletesNothing(t *testing.T) {
 
 	revoked := make(chan api.RevokeInvitationResponseObject, 1)
 	go func() {
-		resp, err := f.invitations(t).RevokeInvitation(f.inviterContext(t), api.RevokeInvitationRequestObject{Id: id.Bytes})
+		resp, err := f.invitations(t).RevokeInvitation(f.inviterContext(t), api.RevokeInvitationRequestObject{Id: id})
 		if err != nil {
 			t.Errorf("RevokeInvitation: %v", err)
 		}
 		revoked <- resp
 	}()
-	waitForLockWaiter(t, f)
+	waitForConnectionWaiter(t, f)
 	close(g.release)
 
 	assertJoin(t, <-joined, http.StatusNoContent, "")
@@ -959,15 +936,15 @@ func TestRevokeFirstThenJoinIs409(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
+	defer func() { _ = tx.Rollback() }()
 	if _, err := db.New(tx).RevokeInvitation(context.Background(), db.RevokeInvitationParams{ID: id, HouseholdID: f.householdID}); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 
 	joined := make(chan api.LocalJoinResponseObject, 1)
 	go func() { joined <- f.h.join(ipContext("198.51.100.95"), t, live(tokenLive)) }()
-	waitForLockWaiter(t, f) // the consume is queued behind the delete
-	if err := tx.Commit(context.Background()); err != nil {
+	waitForConnectionWaiter(t, f) // the consume is queued behind the delete
+	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit revoke: %v", err)
 	}
 
@@ -978,8 +955,12 @@ func TestRevokeFirstThenJoinIs409(t *testing.T) {
 }
 
 // Replace-on-create deletes this Household's pending row for the address. A
-// join that consumed it first keeps its row (it is no longer pending), and the
-// create makes a new one.
+// join that consumed it first keeps its row (it is no longer pending). The
+// create's address check runs inside its write transaction, so with one writer
+// it is ordered after the join, finds the address now held by the new User, and
+// is refused EMAIL_TAKEN: nothing is deleted and nothing is made.
+// (Under PostgreSQL the create's address check ran before the join committed, so
+// it made a second row for an address that had an account by then.)
 func TestJoinFirstThenReplaceOnCreateKeepsTheConsumedRow(t *testing.T) {
 	f := newInviteFixture(t)
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
@@ -1000,21 +981,21 @@ func TestJoinFirstThenReplaceOnCreateKeepsTheConsumedRow(t *testing.T) {
 		}
 		created <- resp
 	}()
-	waitForLockWaiter(t, f)
+	waitForConnectionWaiter(t, f)
 	close(g.release)
 
 	assertJoin(t, <-joined, http.StatusNoContent, "")
 	if resp := <-created; resp == nil {
 		t.Fatal("no create answer")
-	} else if _, is := resp.(api.CreateInvitation201JSONResponse); !is {
-		t.Errorf("create = %T, want 201", resp)
+	} else if _, is := resp.(api.CreateInvitation409JSONResponse); !is {
+		t.Errorf("create = %T, want 409 EMAIL_TAKEN: the join's User holds the address by then", resp)
 	}
 	if f.pending(t, id) {
 		t.Error("the consumed Invitation is pending, or was deleted by the replace")
 	}
 	var n int
-	if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM invitations WHERE invited_email = 'newbie@example.com'`).Scan(&n); err != nil || n != 2 {
-		t.Errorf("invitations for the address = %d (%v), want the consumed one and the new one", n, err)
+	if err := f.h.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM invitations WHERE invited_email = 'newbie@example.com'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("invitations for the address = %d (%v), want only the consumed one", n, err)
 	}
 }
 
@@ -1043,7 +1024,7 @@ func TestReplaceOnCreateFirstThenJoinWithTheOldLinkIs409(t *testing.T) {
 
 	joined := make(chan api.LocalJoinResponseObject, 1)
 	go func() { joined <- f.h.join(ipContext("198.51.100.97"), t, live(tokenLive)) }()
-	waitForLockWaiter(t, f)
+	waitForConnectionWaiter(t, f)
 	close(g.release)
 
 	assertJoin(t, <-joined, http.StatusConflict, api.INVITATIONNOLONGERVALID)
@@ -1105,7 +1086,7 @@ func TestNeitherTheTokenNorThePasswordNorTheBodyIsEverLogged(t *testing.T) {
 func TestAnInvitationIntoASoftDeletedHouseholdIsNoLongerValid(t *testing.T) {
 	f := newInviteFixture(t)
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
-	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = now() WHERE id = $1`, f.householdID); err != nil {
+	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, f.householdID); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 	before := f.h.tables(t)
@@ -1131,7 +1112,7 @@ func TestAHouseholdSoftDeletedBetweenTheCheckAndTheTransactionIs409(t *testing.T
 	f := newInviteFixture(t)
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)
 	racing := f.h.withQuerier(hookQuerier{Querier: f.h.tdb.Queries, afterEmailCheck: func() {
-		if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = now() WHERE id = $1`, f.householdID); err != nil {
+		if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE households SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, f.householdID); err != nil {
 			t.Errorf("soft delete: %v", err)
 		}
 	}})
@@ -1149,7 +1130,7 @@ func TestAHouseholdSoftDeletedBetweenTheCheckAndTheTransactionIs409(t *testing.T
 func TestASoftDeletedUsersAddressIsFreeForAJoin(t *testing.T) {
 	f := newInviteFixture(t)
 	gone := f.h.tdb.CreateUser(t, f.householdID, "newbie@example.com", "Left earlier")
-	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id = $1`, gone); err != nil {
+	if _, err := f.h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 	f.invite(t, "newbie@example.com", tokenLive, farFuture, false)

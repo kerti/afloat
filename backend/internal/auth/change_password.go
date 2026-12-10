@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // errCredentialChanged means the credential was no longer the one the current
@@ -78,7 +81,7 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 
 	newHash, err := hashHoldingPermit(body.NewPassword)
 	if err != nil {
-		slog.Error("change password: hash new password", "err", err)
+		slog.Error("change password: hash new password", sqlite.ErrAttr(err))
 		return internalError[api.ChangeLocalPasswordResponseObject]()
 	}
 	proof.release()
@@ -115,21 +118,22 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 //
 // errCredentialChanged means the swap matched no row; the transaction rolled
 // back, so no session was touched.
-func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, verifiedHash, newHash, userAgent string, now time.Time) (string, time.Time, error) {
+func (h *Handlers) rotateCredential(ctx context.Context, userID uuid.UUID, verifiedHash, newHash, userAgent string, now time.Time) (string, time.Time, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("begin: %w", err)
 	}
+	ctx = txguard.Mark(ctx)
 	// A no-op after Commit. Every other return rolls back, so a failure leaves
 	// the credential and every session exactly as they were.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
 	swapped, err := q.SwapCredentialPasswordHash(ctx, db.SwapCredentialPasswordHashParams{
 		NewPasswordHash:      newHash,
 		UserID:               userID,
 		VerifiedPasswordHash: verifiedHash,
-		Now:                  pgtype.Timestamptz{Time: now, Valid: true},
+		Now:                  sqlite.Instant{Time: now, Valid: true},
 	})
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("swap credential: %w", err)
@@ -144,7 +148,7 @@ func (h *Handlers) rotateCredential(ctx context.Context, userID pgtype.UUID, ver
 	if err != nil {
 		return "", time.Time{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return "", time.Time{}, fmt.Errorf("commit: %w", err)
 	}
 	return token, expiresAt, nil

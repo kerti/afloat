@@ -16,8 +16,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -26,6 +27,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
 	"github.com/kerti/afloat/backend/internal/trajectory"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // Handlers implements the dashboard's half of api.StrictServerInterface.
@@ -87,7 +89,7 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 	now := h.now()
 	at, household, err := budget.LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
-		slog.Error("get dashboard: resolve the period", "err", err)
+		slog.Error("get dashboard: resolve the period", sqlite.ErrAttr(err))
 		return internalError(), nil
 	}
 	named := at.Period.YearMonth
@@ -100,7 +102,7 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 	}
 	if named == at.Period.YearMonth {
 		if err := budget.EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, at.Period, now); err != nil {
-			slog.Error("get dashboard: ensure the period", "err", err)
+			slog.Error("get dashboard: ensure the period", sqlite.ErrAttr(err))
 			return internalError(), nil
 		}
 	}
@@ -116,7 +118,7 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 		return invalidPeriod(), nil
 	case err != nil:
 		// Never a figure, a name or an amount in the log.
-		slog.Error("get dashboard", "err", err)
+		slog.Error("get dashboard", sqlite.ErrAttr(err))
 		return internalError(), nil
 	}
 	return api.GetDashboard200JSONResponse(out), nil
@@ -132,21 +134,22 @@ type query struct {
 	mode     trajectory.Mode
 }
 
-// readSnapshot answers the dashboard from one snapshot: REPEATABLE READ gives
-// every statement of the transaction the first one's view, so the figures
-// built from several statements cannot disagree about one Expense or one
-// Budget edit that committed between them, and READ ONLY means it can never
-// fail to serialise or hold a lock a writer would wait on, or write at all. The
+// readSnapshot answers the dashboard from one snapshot: the one connection is
+// held for the whole read transaction, so the figures built from several
+// statements cannot disagree about one Expense or one Budget edit that
+// committed between them, and a read-only transaction begins deferred, so it
+// takes no write lock; nothing writes in it (the driver does not enforce
+// that, ADR 0006). The
 // same shape as GET /budget's, taken rather than shared: budget's is
 // unexported, and ten lines are cheaper than an interface.
-func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, req query) (api.Dashboard, error) {
-	tx, err := h.tx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+func (h *Handlers) readSnapshot(ctx context.Context, householdID uuid.UUID, req query) (api.Dashboard, error) {
+	tx, err := h.tx.BeginRead(ctx)
 	if err != nil {
 		return api.Dashboard{}, fmt.Errorf("begin: %w", err)
 	}
-	// Nothing was written, so ending it is the same either way; the rollback is
-	// detached from ctx so a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	ctx = txguard.Mark(ctx)
+	// Nothing was written, so ending it is the same either way.
+	defer func() { _ = tx.Rollback() }()
 	return read(ctx, db.New(tx), householdID, req)
 }
 
@@ -158,7 +161,7 @@ func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, re
 // window. A past Period is read with a Position of its own whose Today is the
 // day after its last, so every day of it has settled and the same assembly
 // answers it.
-func read(ctx context.Context, q db.Querier, householdID pgtype.UUID, req query) (api.Dashboard, error) {
+func read(ctx context.Context, q db.Querier, householdID uuid.UUID, req query) (api.Dashboard, error) {
 	household, err := q.GetHouseholdByID(ctx, householdID)
 	if err != nil {
 		return api.Dashboard{}, fmt.Errorf("look up household: %w", err)

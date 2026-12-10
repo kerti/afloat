@@ -5,27 +5,30 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
+// Stamp is the instant every fixture row is created at: the columns have no
+// default, since the clock is the application's (ADR 0006 R2).
+const Stamp = "2026-11-23T00:00:00.000Z"
+
 // NewUUID returns a UUIDv7, the project's primary-key shape (BOOTSTRAP.md §4).
-func NewUUID(t *testing.T) pgtype.UUID {
+func NewUUID(t *testing.T) uuid.UUID {
 	t.Helper()
 	id, err := uuid.NewV7()
 	if err != nil {
 		t.Fatalf("testutil: new uuid: %v", err)
 	}
-	return pgtype.UUID{Bytes: id, Valid: true}
+	return id
 }
 
 // CreateHousehold inserts a Household and returns its id. Tests that need two
 // tenants call it twice: the harness pre-seeds nothing, because a pre-seeded
 // tenant is a fixture everyone quietly depends on.
-func (tdb *TestDB) CreateHousehold(t *testing.T, householdDisplayName string) pgtype.UUID {
+func (tdb *TestDB) CreateHousehold(t *testing.T, householdDisplayName string) uuid.UUID {
 	t.Helper()
 	id := NewUUID(t)
 	_, err := tdb.Pool.Exec(context.Background(),
-		`INSERT INTO households (id, household_display_name) VALUES ($1, $2)`, id, householdDisplayName)
+		`INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)`, id, householdDisplayName, Stamp)
 	if err != nil {
 		t.Fatalf("testutil: create household: %v", err)
 	}
@@ -33,12 +36,12 @@ func (tdb *TestDB) CreateHousehold(t *testing.T, householdDisplayName string) pg
 }
 
 // CreateUser inserts a User into a Household and returns its id.
-func (tdb *TestDB) CreateUser(t *testing.T, householdID pgtype.UUID, email, userDisplayName string) pgtype.UUID {
+func (tdb *TestDB) CreateUser(t *testing.T, householdID uuid.UUID, email, userDisplayName string) uuid.UUID {
 	t.Helper()
 	id := NewUUID(t)
 	_, err := tdb.Pool.Exec(context.Background(),
-		`INSERT INTO users (id, household_id, email, user_display_name) VALUES ($1, $2, $3, $4)`,
-		id, householdID, email, userDisplayName)
+		`INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)`,
+		id, householdID, email, userDisplayName, Stamp)
 	if err != nil {
 		t.Fatalf("testutil: create user: %v", err)
 	}
@@ -47,12 +50,12 @@ func (tdb *TestDB) CreateUser(t *testing.T, householdID pgtype.UUID, email, user
 
 // CreatePocket inserts an active, live Pocket into a Household and returns its
 // id. A test that needs an inactive or deleted one updates the row.
-func (tdb *TestDB) CreatePocket(t *testing.T, householdID pgtype.UUID, pocketDisplayName string) pgtype.UUID {
+func (tdb *TestDB) CreatePocket(t *testing.T, householdID uuid.UUID, pocketDisplayName string) uuid.UUID {
 	t.Helper()
 	id := NewUUID(t)
 	_, err := tdb.Pool.Exec(context.Background(),
-		`INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ($1, $2, $3)`,
-		id, householdID, pocketDisplayName)
+		`INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)`,
+		id, householdID, pocketDisplayName, Stamp)
 	if err != nil {
 		t.Fatalf("testutil: create pocket: %v", err)
 	}
@@ -63,12 +66,12 @@ func (tdb *TestDB) CreatePocket(t *testing.T, householdID pgtype.UUID, pocketDis
 // ("daily" or "commitment") into a Household and returns its id. A test that
 // needs an inactive or deleted one updates the row; one that needs an allocation
 // inserts it, or goes through the API.
-func (tdb *TestDB) CreateCategory(t *testing.T, householdID pgtype.UUID, categoryDisplayName, bucket string) pgtype.UUID {
+func (tdb *TestDB) CreateCategory(t *testing.T, householdID uuid.UUID, categoryDisplayName, bucket string) uuid.UUID {
 	t.Helper()
 	id := NewUUID(t)
 	_, err := tdb.Pool.Exec(context.Background(),
-		`INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ($1, $2, $3, $4)`,
-		id, householdID, categoryDisplayName, bucket)
+		`INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)`,
+		id, householdID, categoryDisplayName, bucket, Stamp)
 	if err != nil {
 		t.Fatalf("testutil: create category: %v", err)
 	}
@@ -78,8 +81,8 @@ func (tdb *TestDB) CreateCategory(t *testing.T, householdID pgtype.UUID, categor
 // ExpenseOpts are the columns a test may set on CreateExpense. The zero value
 // is a live, uncategorised Expense of 25000 on 2026-11-23, in IDR.
 type ExpenseOpts struct {
-	// Category is the Expense's Category; the zero (invalid) UUID is none.
-	Category pgtype.UUID
+	// Category is the Expense's Category; the zero (uuid.Nil) is none.
+	Category uuid.UUID
 	// Deleted puts the Expense in the Recycle Bin.
 	Deleted bool
 }
@@ -87,13 +90,13 @@ type ExpenseOpts struct {
 // CreateExpense inserts an Expense on a Pocket of a Household and returns its
 // id. It writes the row directly, as the other fixtures do, so a test of a guard
 // needs no handler to have an Expense to guard against.
-func (tdb *TestDB) CreateExpense(t *testing.T, householdID, pocketID pgtype.UUID, opts ExpenseOpts) pgtype.UUID {
+func (tdb *TestDB) CreateExpense(t *testing.T, householdID, pocketID uuid.UUID, opts ExpenseOpts) uuid.UUID {
 	t.Helper()
 	id := NewUUID(t)
 	_, err := tdb.Pool.Exec(context.Background(),
-		`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at)
-		 VALUES ($1, $2, '2026-11-23', 25000, 'IDR', $3, $4, CASE WHEN $5::boolean THEN now() END)`,
-		id, householdID, pocketID, opts.Category, opts.Deleted)
+		`INSERT INTO expenses (id, household_id, occurred_on, captured_at, amount, currency, pocket_id, category_id, created_at, updated_at, deleted_at)
+		 VALUES (?1, ?2, '2026-11-23', ?3, 250000000, 'IDR', ?4, ?5, ?3, ?3, CASE WHEN ?6 THEN ?3 END)`,
+		id, householdID, Stamp, pocketID, uuid.NullUUID{UUID: opts.Category, Valid: opts.Category != uuid.Nil}, opts.Deleted)
 	if err != nil {
 		t.Fatalf("testutil: create expense: %v", err)
 	}

@@ -15,7 +15,7 @@
 - name: change email - success answers the whole Me and touches no session
   issue: "119"
   given: &signed-in
-    - sql: INSERT INTO sessions (id, user_id, expires_at) VALUES (encode(sha256('conformance-other-device'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', now() + interval '30 days')
+    - sql: INSERT INTO sessions (id, user_id, expires_at, created_at, last_seen_at) VALUES (sha256hex('conformance-other-device'), '0192f0a0-0000-7000-8000-0000000000a1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+30 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -54,11 +54,11 @@
       - sql: SELECT email FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{email: alice.new@example.com}]
       # Both of alice's sessions, the other device's included.
-      - sql: SELECT count(*)::int AS n FROM sessions WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+      - sql: SELECT count(*) AS n FROM sessions WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{n: 2}]
       - sql: SELECT (password_hash = '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{seeded: true}]
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+        rows: [{seeded: 1}]
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
 - name: change email - the new address signs in
@@ -185,7 +185,7 @@
     rows: &unchanged
       - sql: SELECT email FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{email: alice@example.com}]
-      - sql: SELECT count(*)::int AS n FROM sessions WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+      - sql: SELECT count(*) AS n FROM sessions WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{n: 2}]
 
 - name: change email - a taken address in another case is EMAIL_TAKEN too
@@ -256,10 +256,10 @@
         day_starts_at: "04:00"
         allowance_mode: adaptive
     rows:
-      - sql: SELECT id::text AS id, email, (deleted_at IS NOT NULL) AS deleted FROM users WHERE lower(email) = 'carol@example.com' ORDER BY id
+      - sql: SELECT id, email, (deleted_at IS NOT NULL) AS deleted FROM users WHERE lower(email) = 'carol@example.com' ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8000-0000000000a1, email: carol@example.com, deleted: false}
-          - {id: 0192f0a0-0000-7000-8000-0000000000c1, email: carol@example.com, deleted: true}
+          - {id: 0192f0a0-0000-7000-8000-0000000000a1, email: carol@example.com, deleted: 0}
+          - {id: 0192f0a0-0000-7000-8000-0000000000c1, email: carol@example.com, deleted: 1}
 
 # The address's state is revealed only to a caller who has proved the password.
 - name: change email - a wrong password with a taken address is 403, not 409
@@ -352,18 +352,18 @@
           Content-Type: application/json
         body: '{"email":"alice.new@example.com","current_password":"not the current password"}'
       status: 403
-    - sql: UPDATE login_attempts SET backoff_until = now() - interval '1 second'
+    - sql: UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request: *change
   expect:
     status: 200
     rows:
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
 - name: change email - a User with no credential is answered as a wrong password
   issue: "119"
   given:
-    - sql: INSERT INTO sessions (id, user_id, expires_at) VALUES (encode(sha256('conformance-bob'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000b1', now() + interval '30 days')
+    - sql: INSERT INTO sessions (id, user_id, expires_at, created_at, last_seen_at) VALUES (sha256hex('conformance-bob'), '0192f0a0-0000-7000-8000-0000000000b1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+30 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /auth/local/change-email
@@ -382,8 +382,8 @@
 - name: change email - leaves every other User alone
   issue: "119"
   given:
-    - sql: INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household')
-    - sql: INSERT INTO users (id, household_id, email, user_display_name) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave')
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -417,7 +417,7 @@
     rows: &nothing-recorded
       - sql: SELECT email FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{email: alice@example.com}]
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
 - name: change email - a missing address is a validation failure
@@ -472,29 +472,6 @@
     rows:
       - sql: SELECT email FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{email: alice@example.com}]
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
-# The session cannot be read during an outage: the middleware's 500, not the 401
-# of an invalid session, with the cookie left alone (#27).
-- name: change email - during an outage is 500 and changes nothing
-  issue: "119"
-  given:
-    - request:
-        method: POST
-        path: /auth/local/login
-        headers:
-          Content-Type: application/json
-        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
-      status: 204
-    - outage: true
-  request: *change
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
-    rows:
-      - sql: SELECT email FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{email: alice@example.com}]
-      - sql: SELECT count(*)::int AS n FROM sessions
-        rows: [{n: 1}]

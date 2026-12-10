@@ -87,7 +87,6 @@ jobs:
             gitleaks (full history)
             govulncheck (Go, reachability)
             migrations (goose, real schema)
-            schema check (PostgreSQL 18)
             conformance (black-box suite)
         run: |
           gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" --paginate > runs.json

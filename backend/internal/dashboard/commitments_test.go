@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -14,7 +14,7 @@ import (
 // The Commitments fold on rows built by hand (PRD D6, #155 T9, R16): no
 // database, so a case that would be awkward to seed is exact.
 
-func commitmentCategory(id pgtype.UUID, name string, active bool) db.Category {
+func commitmentCategory(id uuid.UUID, name string, active bool) db.Category {
 	return db.Category{ID: id, CategoryDisplayName: name, Bucket: "commitment", Active: active}
 }
 
@@ -30,7 +30,7 @@ func TestFoldCommitmentsReadsAllocationPaidAndSignedStillDue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
-	want := map[pgtype.UUID][3]string{rent: {"2000", "1500", "500"}, tax: {"1000", "1200", "-200"}}
+	want := map[uuid.UUID][3]string{rent: {"2000", "1500", "500"}, tax: {"1000", "1200", "-200"}}
 	if len(got.Items) != 2 {
 		t.Fatalf("items = %+v, want two", got.Items)
 	}
@@ -87,14 +87,14 @@ func TestFoldCommitmentsListsEveryLiveCommitmentInTheCategoryOrderWithOrWithoutS
 	a, b, c, food, wallet := uid(1), uid(2), uid(3), uid(4), uid(10)
 	got, err := dashboard.FoldCommitments([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-05", food, "Food", true, "daily", wallet, "Wallet", "999"), // a daily Expense is no Commitment's
-		spendRow(t, "2026-11-05", pgtype.UUID{}, "", false, "daily", wallet, "Wallet", "1"),
+		spendRow(t, "2026-11-05", uuid.UUID{}, "", false, "daily", wallet, "Wallet", "1"),
 		spendRow(t, "2026-11-06", c, "C", false, "commitment", wallet, "Wallet", "5"),
 	}, []db.Category{commitmentCategory(a, "A", true), liveCategory(food, "Food", true), commitmentCategory(b, "B", true), commitmentCategory(c, "C", false)},
 		[]db.CurrentAllocationsRow{allocationRow(a, "commitment", "10"), allocationRow(food, "daily", "50"), allocationRow(b, "commitment", "20"), allocationRow(c, "commitment", "30")}, at)
 	if err != nil {
 		t.Fatalf("FoldCommitments: %v", err)
 	}
-	var ids []pgtype.UUID
+	var ids []uuid.UUID
 	for _, it := range got.Items {
 		ids = append(ids, it.ID)
 	}

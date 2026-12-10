@@ -51,23 +51,31 @@ Afloat ships a Go backend against one hand-written `contract/openapi.yaml`.
 
 Full detail in `BOOTSTRAP.md` §4; the ones most likely to be violated by a plausible-looking diff:
 
-1. **Money:** `DECIMAL(20,4)`, serialised as **strings** on the wire. A JSON number or scientific
-   notation is a bug, not a formatting quirk.
+1. **Money:** an integer scaled by 10^4 (four decimals, at most 12 integer digits), serialised as
+   **strings** on the wire at four decimals. A JSON number, a float, or scientific notation is a bug,
+   not a formatting quirk. Never `REAL`, never `TEXT` money.
 2. **Primary keys:** UUIDv7, **client-generated**. `POST` is idempotent on the client-supplied id
    (`INSERT ... ON CONFLICT (id) DO NOTHING` + read-back) — this is the offline-write contract, live in
    MVP even though the queue isn't. The one exception is founding: the Household and User it
-   creates get server-minted UUIDv7s, because it is an online auth flow (`BOOTSTRAP.md` §4).
+   creates get server-minted UUIDv7s, because it is an online auth flow (`BOOTSTRAP.md` §4). Stored
+   as lowercase canonical `TEXT`: canonicalise before you bind, never compare an id as typed.
 3. **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, never
    only in middleware.
 4. **Soft delete everywhere** for Household data. No hard-delete endpoint, ever — except
    instance-local auth state (`sessions`, `credentials`, `invitations`), which hard-deletes
    (`BOOTSTRAP.md` §4).
-5. **`occurred_on` is a date; `captured_at` is `timestamptz`.** Period Day math is server-side only —
-   if the frontend also derives it, the two disagree at 03:59.
+5. **`occurred_on` is a date; `captured_at` is an instant** (fixed-form UTC text, to the millisecond).
+   Period Day math is server-side only — if the frontend also derives it, the two disagree at 03:59.
+   **The application's clock is passed into every query**: no query and no column default calls `now()`
+   (ADR 0006 R2).
 6. **No telemetry of any kind.** Don't add an events table, a tracking pixel, or an analytics call to
    satisfy a goals metric — G2/G3 are derived from existing timestamps by design (PRD §3, Q-01).
 7. **Error envelope carries codes, not messages.** The frontend owns every user-facing string,
    including i18n (`en-GB` and `id-ID` both real from day one — PRD N12a).
+8. **Queries are pure ASCII and the database is one writer.** A `backend/queries/*.sql` file with a
+   byte above 0x7F is silently truncated by sqlc's SQLite engine (a guard test fails the build); every
+   write transaction is `BEGIN IMMEDIATE` on the one connection, and a handler never calls the pool
+   while it holds a transaction (the transaction guard turns that deadlock into an error).
 
 ## Repo layout
 
@@ -120,7 +128,7 @@ model tier and effort in its frontmatter. **The frontmatter is the mechanism; th
 - **Agent context is public-repo context.** No agent reads `.env`, server logs or the dev database without a reason in the brief.
 - **Blocking yes, polling no.** Agents run `make check` / `go test` / `vitest` and wait. Never a
   foreground server, a `--watch` mode, or a CI query. `make conformance` and `make test-migrations`
-  only when the brief asks (`conformance` empties the local database).
+  only when the brief asks.
 - **Runbooks:** batching Dependabot PRs is `docs/agents/dependabot-batch.md` (skill:
   `dependabot-batch`); starting work from a fresh `main` is `make start-task`.
 - **Tools without subagents** (anything reading `AGENTS.md`): same phases, one agent. Ask the human to

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,8 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -78,7 +78,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 		return api.LocalRegister409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.EMAILTAKEN},
 		}, nil
-	case !errors.Is(err, pgx.ErrNoRows):
+	case !errors.Is(err, sql.ErrNoRows):
 		logQueryError("register: look up email", err)
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
 		return resp, nil
@@ -88,9 +88,9 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 		// As in login: ctx ended while queued, so nothing was hashed and there
 		// is no attempt for the backoff to count.
 		if errors.Is(err, context.Canceled) {
-			slog.Warn("register: client left while waiting for an argon2 permit", "err", err)
+			slog.Warn("register: client left while waiting for an argon2 permit", sqlite.ErrAttr(err))
 		} else {
-			slog.Error("register: wait for argon2 permit", "err", err)
+			slog.Error("register: wait for argon2 permit", sqlite.ErrAttr(err))
 		}
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
 		return resp, nil
@@ -113,7 +113,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 
 	hash, err := hashHoldingPermit(body.Password)
 	if err != nil {
-		slog.Error("register: hash password", "err", err)
+		slog.Error("register: hash password", sqlite.ErrAttr(err))
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
 		return resp, nil
 	}
@@ -126,7 +126,7 @@ func (h *Handlers) LocalRegister(ctx context.Context, request api.LocalRegisterR
 
 	cookie, err := h.openHandshake(ctx, email, userDisplayName, locale, hash, now)
 	if err != nil {
-		slog.Error("register: open handshake", "err", err)
+		slog.Error("register: open handshake", sqlite.ErrAttr(err))
 		resp, _ := internalError[api.LocalRegisterResponseObject]()
 		return resp, nil
 	}
@@ -191,9 +191,9 @@ func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, lo
 	// Swept on the way in, so the table is bounded by the registrations of one
 	// TTL rather than growing with every abandoned one. Best effort: an expired
 	// row is already invisible to every read, so a failed sweep costs nothing.
-	at := pgtype.Timestamptz{Time: now, Valid: true}
+	at := sqlite.Instant{Time: now, Valid: true}
 	if err := h.q.DeleteExpiredOnboardingHandshakes(ctx, at); err != nil {
-		slog.Warn("register: sweep expired handshakes", "err", err)
+		slog.Warn("register: sweep expired handshakes", sqlite.ErrAttr(err))
 	}
 
 	row, err := h.q.CreateOnboardingHandshake(ctx, db.CreateOnboardingHandshakeParams{
@@ -203,7 +203,7 @@ func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, lo
 		Locale:          locale,
 		PasswordHash:    &passwordHash,
 		Now:             at,
-		ExpiresAt:       pgtype.Timestamptz{Time: now.Add(onboardingHandshakeTTL), Valid: true},
+		ExpiresAt:       sqlite.Instant{Time: now.Add(onboardingHandshakeTTL), Valid: true},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create handshake: %w", err)

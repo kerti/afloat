@@ -123,11 +123,11 @@ func TestRegisterOpensAHandshakeAndCreatesNoAccount(t *testing.T) {
 	var (
 		id, email, userDisplayName, locale string
 		hash                               *string
-		ttl                                time.Duration
+		ttlSeconds                         float64
 	)
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT id, email, user_display_name, locale, password_hash, expires_at - created_at FROM onboarding_handshakes`).
-		Scan(&id, &email, &userDisplayName, &locale, &hash, &ttl); err != nil {
+		`SELECT id, email, user_display_name, locale, password_hash, round(unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec'), 3) FROM onboarding_handshakes`).
+		Scan(&id, &email, &userDisplayName, &locale, &hash, &ttlSeconds); err != nil {
 		t.Fatalf("read handshake: %v", err)
 	}
 	// Hashed at rest, like a session: the row holds a password hash, and a
@@ -138,7 +138,7 @@ func TestRegisterOpensAHandshakeAndCreatesNoAccount(t *testing.T) {
 	if email != "new@example.com" || userDisplayName != "new" || locale != "en-GB" {
 		t.Errorf("handshake = email %q user_display_name %q locale %q, want new@example.com / new / en-GB", email, userDisplayName, locale)
 	}
-	if ttl != 15*time.Minute {
+	if ttl := time.Duration(ttlSeconds * float64(time.Second)); ttl != 15*time.Minute {
 		t.Errorf("handshake TTL = %v, want 15m", ttl)
 	}
 	if hash == nil || !strings.HasPrefix(*hash, "$argon2id$v=19$m=19456,t=2,p=1$") {
@@ -248,7 +248,7 @@ func TestRegisterDisplayNameAndLocale(t *testing.T) {
 			handshakeCookie(t, resp)
 			var name, locale string
 			if err := h.tdb.Pool.QueryRow(context.Background(),
-				`SELECT user_display_name, locale FROM onboarding_handshakes WHERE email = lower($1)`, tc.email).Scan(&name, &locale); err != nil {
+				`SELECT user_display_name, locale FROM onboarding_handshakes WHERE email = lower(?1)`, tc.email).Scan(&name, &locale); err != nil {
 				t.Fatalf("read handshake: %v", err)
 			}
 			if name != tc.wantName || locale != tc.wantLocale {
@@ -268,7 +268,7 @@ func TestRegisterAnAddressAlreadyHeldIsEmailTaken(t *testing.T) {
 	h.tdb.CreateUser(t, dormantHousehold, "dormant@example.com", "Dormant")
 	goneHousehold := h.tdb.CreateHousehold(t, "Gone")
 	h.tdb.CreateUser(t, goneHousehold, "gone@example.com", "Gone")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE email = 'gone@example.com'`); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE email = 'gone@example.com'`); err != nil {
 		t.Fatalf("soft-delete: %v", err)
 	}
 
@@ -322,7 +322,7 @@ func TestRegisterBacksOffPerIP(t *testing.T) {
 
 	// Backoff, never a lockout: the window passes.
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = now() - interval '1 second'`); err != nil {
+		`UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')`); err != nil {
 		t.Fatalf("expire backoff: %v", err)
 	}
 	h.registerOK(ctx, t, "four@example.com")
@@ -489,7 +489,7 @@ func TestRegisterSweepsExpiredHandshakes(t *testing.T) {
 	h.registerOK(ipContext("198.51.100.47"), t, "old@example.com")
 	h.registerOK(ipContext("198.51.100.48"), t, "live@example.com")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second' WHERE email = 'old@example.com'`); err != nil {
+		`UPDATE onboarding_handshakes SET expires_at = '2000-01-01T00:00:00.000Z' WHERE email = 'old@example.com'`); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
 
@@ -497,7 +497,7 @@ func TestRegisterSweepsExpiredHandshakes(t *testing.T) {
 
 	var emails string
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT string_agg(email, ',' ORDER BY email) FROM onboarding_handshakes`).Scan(&emails); err != nil {
+		`SELECT group_concat(email, ',' ORDER BY email) FROM onboarding_handshakes`).Scan(&emails); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if emails != "live@example.com,new@example.com" {

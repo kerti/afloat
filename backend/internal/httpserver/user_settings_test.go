@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -31,7 +31,7 @@ const (
 type settingsFixture struct {
 	tdb    *testutil.TestDB
 	srv    http.Handler
-	userID pgtype.UUID
+	userID uuid.UUID
 }
 
 func newSettingsFixture(t *testing.T) settingsFixture {
@@ -111,12 +111,12 @@ func (f settingsFixture) everything(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(), `
-		SELECT jsonb_build_object(
-		  'user',       (SELECT to_jsonb(u) FROM users u WHERE id = $1),
-		  'credential', (SELECT to_jsonb(c) FROM credentials c WHERE user_id = $1),
-		  'sessions',   (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY id), '[]') FROM sessions s WHERE user_id = $1),
-		  'attempts',   (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY key), '[]') FROM login_attempts a)
-		)::text`, f.userID).Scan(&s); err != nil {
+		SELECT json_object(
+		  'user',       (SELECT u.j FROM users_j u WHERE id = ?1),
+		  'credential', (SELECT c.j FROM credentials_j c WHERE user_id = ?1),
+		  'sessions',   (SELECT coalesce(json_group_array(s.j ORDER BY id), '[]') FROM sessions_j s WHERE user_id = ?1),
+		  'attempts',   (SELECT coalesce(json_group_array(a.j ORDER BY key), '[]') FROM login_attempts_j a)
+		)`, f.userID).Scan(&s); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 	return s
@@ -317,7 +317,7 @@ func TestUserSettingsOperationsWithoutASessionAreUnauthorized(t *testing.T) {
 
 	t.Run("an expired session", func(t *testing.T) {
 		f := newSettingsFixture(t)
-		if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE sessions SET expires_at = now() - interval '1 minute'`); err != nil {
+		if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z'`); err != nil {
 			t.Fatal(err)
 		}
 		before := f.everything(t)
@@ -482,7 +482,7 @@ func TestChangePasswordRefusalsThroughTheRouter(t *testing.T) {
 func (f settingsFixture) credentialHash(t *testing.T) string {
 	t.Helper()
 	var s string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT password_hash FROM credentials WHERE user_id = $1`, f.userID).Scan(&s); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT password_hash FROM credentials WHERE user_id = ?1`, f.userID).Scan(&s); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -569,7 +569,7 @@ func TestChangeEmailRefusalsThroughTheRouter(t *testing.T) {
 			}
 			assertEnvelope(t, rec, tc.code)
 			var email string
-			if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = $1`, f.userID).Scan(&email); err != nil || email != "a@example.com" {
+			if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = ?1`, f.userID).Scan(&email); err != nil || email != "a@example.com" {
 				t.Errorf("email = %q (%v), want it unchanged", email, err)
 			}
 			if tc.status == 400 && f.everything(t) != before {

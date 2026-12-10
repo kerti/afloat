@@ -24,7 +24,7 @@
         Content-Type: application/json
       body: '{"email":"nobody@example.com","password":"correct horse battery staple"}'
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 # The 405 case. A gate keyed on POST leaves the router to answer GET with 405
@@ -83,7 +83,7 @@
         Content-Type: application/json
       body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
     rows: &no-session
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 - name: local login disabled - an encoded letter anywhere in the path is gated
@@ -138,7 +138,7 @@
       body: '{"email":"new@example.com","password":"kucing oranye di atap"}'
     cookies: {}
     rows: &nothing-opened
-      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes) AS handshakes, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{handshakes: 0, attempts: 0}]
 
 - name: local register disabled - GET is an unregistered-path 404, not a 405
@@ -418,8 +418,8 @@
   given:
     - &join-seed
       sql: |
-        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', sha256hex('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /auth/local/join
@@ -437,9 +437,9 @@
     cookies: {}
     rows: &nothing-joined
       - sql: |
-          SELECT (SELECT count(*) FROM users)::int AS users, (SELECT count(*) FROM sessions)::int AS sessions,
-                 (SELECT count(*) FROM login_attempts)::int AS attempts,
-                 (SELECT count(*) FROM invitations WHERE accepted_at IS NULL)::int AS pending
+          SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM sessions) AS sessions,
+                 (SELECT count(*) FROM login_attempts) AS attempts,
+                 (SELECT count(*) FROM invitations WHERE accepted_at IS NULL) AS pending
         rows: [{users: 3, sessions: 0, attempts: 0, pending: 1}]
 
 - name: local join disabled - GET is an unregistered-path 404, not a 405

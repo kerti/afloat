@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,8 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -65,9 +65,9 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 		// backoff to count. A client leaving is no fault of the server's, and
 		// a stream of dropped connections must not become a stream of errors.
 		if errors.Is(err, context.Canceled) {
-			slog.Warn("login: client left while waiting for an argon2 permit", "err", err)
+			slog.Warn("login: client left while waiting for an argon2 permit", sqlite.ErrAttr(err))
 		} else {
-			slog.Error("login: wait for argon2 permit", "err", err)
+			slog.Error("login: wait for argon2 permit", sqlite.ErrAttr(err))
 		}
 		return internalError[api.LocalLoginResponseObject]()
 	}
@@ -105,12 +105,12 @@ func (h *Handlers) LocalLogin(ctx context.Context, request api.LocalLoginRequest
 	if err := h.q.ClearLoginAttempts(ctx, keys); err != nil {
 		// The login succeeded; a stale backoff row is a nuisance, not a reason
 		// to refuse the session.
-		slog.Warn("login: clear attempts", "err", err)
+		slog.Warn("login: clear attempts", sqlite.ErrAttr(err))
 	}
 
 	cookie, err := h.issueSession(ctx, h.q, user.ID, userAgentFrom(ctx), now)
 	if err != nil {
-		slog.Error("login: issue session", "err", err)
+		slog.Error("login: issue session", sqlite.ErrAttr(err))
 		return internalError[api.LocalLoginResponseObject]()
 	}
 
@@ -158,21 +158,21 @@ func retryAfterSeconds(wait time.Duration) int {
 // logs Error.
 func logQueryError(msg string, err error) {
 	if errors.Is(err, context.Canceled) {
-		slog.Warn(msg, "err", err)
+		slog.Warn(msg, sqlite.ErrAttr(err))
 		return
 	}
-	slog.Error(msg, "err", err)
+	slog.Error(msg, sqlite.ErrAttr(err))
 }
 
 // resolve finds the hash to check the password against, and the User it
 // belongs to. With no credential it answers the dummy hash and no User, so an
 // unknown or dormant address costs the same work as a real one.
 //
-// Only pgx.ErrNoRows means no credential. Any other error is an outage and is
+// Only sql.ErrNoRows means no credential. Any other error is an outage and is
 // returned, so the caller answers 500 rather than a 401 about this account.
 func (h *Handlers) resolve(ctx context.Context, email string) (db.User, string, error) {
 	user, err := h.q.GetUserByEmail(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return db.User{}, dummyHash, nil
 	}
 	if err != nil {
@@ -180,7 +180,7 @@ func (h *Handlers) resolve(ctx context.Context, email string) (db.User, string, 
 	}
 
 	cred, err := h.q.GetCredentialByUserID(ctx, user.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		// A dormant User — one with no credential row (a Google-only identity,
 		// later; a join always sets a password). Same cost, same answer.
 		return db.User{}, dummyHash, nil
@@ -240,7 +240,7 @@ func afterPermit(ctx context.Context, budget time.Duration, hasBudget bool) (con
 func (h *Handlers) backoffRemaining(ctx context.Context, keys []string, now time.Time) (time.Duration, error) {
 	until, err := h.q.GetLoginBackoff(ctx, keys)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return 0, nil
 		}
 		return 0, err
@@ -279,7 +279,7 @@ const loginSweepBatch = 100
 func (h *Handlers) recordFailure(ctx context.Context, keys []string, now time.Time) {
 	for _, key := range keys {
 		if err := h.recordLoginFailure(ctx, key, now); err != nil {
-			slog.Error("record backoff failure", "key", key, "err", err)
+			slog.Error("record backoff failure", "key", key, sqlite.ErrAttr(err))
 		}
 	}
 }
@@ -290,12 +290,12 @@ func (h *Handlers) recordFailure(ctx context.Context, keys []string, now time.Ti
 // released.
 func (h *Handlers) sweepLoginAttempts(ctx context.Context, now time.Time) {
 	if _, err := h.q.SweepLoginAttempts(ctx, db.SweepLoginAttemptsParams{
-		Cutoff: pgtype.Timestamptz{Time: now.Add(-loginRetentionMultiple * h.maxBackoff), Valid: true},
+		Cutoff: sqlite.Instant{Time: now.Add(-loginRetentionMultiple * h.maxBackoff), Valid: true},
 		Batch:  loginSweepBatch,
 	}); err != nil {
 		// A stale row left behind costs nothing but space, and the next failure
 		// sweeps again.
-		slog.Warn("sweep login attempts", "err", err)
+		slog.Warn("sweep login attempts", sqlite.ErrAttr(err))
 	}
 }
 

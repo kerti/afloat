@@ -20,21 +20,21 @@
   issue: "172"
   given: &seeded
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', true, NULL, '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00Z');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01'), ('0192f0a0-0000-7000-8000-000000000001', '2020-03'), ('0192f0a0-0000-7000-8000-000000000002', '2019-06'), ('0192f0a0-0000-7000-8000-000000000002', '2020-02');
-        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', 6000000), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', 6000000), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', 1000000), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', 9000000);
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', 2000000);
-        INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, deleted_at) VALUES
-          ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2020-01-15', NULL, '2020-01-15T05:00:00Z', 500000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL),
-          ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000002', '2020-02-10', NULL, '2020-02-10T05:00:00Z', 777000, 'IDR', '0192f0a0-0000-7000-8001-000000000009', NULL);
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000001', '2020-03', money(6000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2019-06', money(1000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8000-000000000002', '2020-02', money(9000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', '2020-01', '0192f0a0-0000-7000-8003-000000000001', money(2000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2020-01-15', NULL, '2020-01-15T05:00:00.000Z', money(500000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000002', '2020-02-10', NULL, '2020-02-10T05:00:00.000Z', money(777000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
     - request:
         method: POST
         path: /auth/local/login
@@ -71,9 +71,9 @@
       - trajectory
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a gap Period is answered as having no Budget, and nothing of another Household's is in it"
@@ -100,9 +100,9 @@
       - commitments
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - HEAD of a gap Period writes nothing"
@@ -116,9 +116,9 @@
     body_empty: true
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - HEAD of a past Period writes nothing, and neither makes the current Period"
@@ -132,9 +132,9 @@
     body_empty: true
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a month 13 is VALIDATION pattern"
@@ -149,9 +149,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - not a date is VALIDATION pattern"
@@ -166,9 +166,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a one-digit month is VALIDATION pattern"
@@ -183,9 +183,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a full date is VALIDATION pattern"
@@ -200,9 +200,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - empty is VALIDATION pattern"
@@ -217,9 +217,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a Period in the future is VALIDATION invalid, and writes nothing"
@@ -234,9 +234,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - a Period before the Household's first Budget is VALIDATION invalid"
@@ -251,9 +251,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - another Household's earlier Period is not selectable"
@@ -268,9 +268,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM budgets)::int AS budgets,
-                 (SELECT count(*) FROM monthly_budgets)::int AS monthly_budgets,
-                 (SELECT count(*) FROM allocations)::int AS allocations
+          SELECT (SELECT count(*) FROM budgets) AS budgets,
+                 (SELECT count(*) FROM monthly_budgets) AS monthly_budgets,
+                 (SELECT count(*) FROM allocations) AS allocations
         rows: [{budgets: 4, monthly_budgets: 4, allocations: 1}]
 
 - name: "dashboard period - with no cookie a malformed period is unauthorized, not a validation answer"
@@ -292,5 +292,5 @@
     status: 401
     body_empty: true
     rows:
-      - sql: SELECT count(*)::int AS n FROM budgets
+      - sql: SELECT count(*) AS n FROM budgets
         rows: [{n: 0}]

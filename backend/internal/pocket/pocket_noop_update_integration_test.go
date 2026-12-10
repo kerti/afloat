@@ -12,11 +12,11 @@ func TestAnUpdateThatChangesNothingLeavesUpdatedAtAlone(t *testing.T) {
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
-	f.exec(t, `UPDATE pockets SET updated_at = '2020-01-01 00:00:00+00' WHERE id = $1`, id)
+	f.exec(t, `UPDATE pockets SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1`, id)
 	stored := func() string {
 		t.Helper()
 		var s string
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at::text FROM pockets WHERE id = $1`, id).Scan(&s); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at FROM pockets WHERE id = ?1`, id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s

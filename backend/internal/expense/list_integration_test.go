@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 // The list is newest first, keyset-paged, in the order #140 R7 declares:
@@ -34,22 +34,29 @@ type seed struct {
 	// capturedAt is an RFC 3339 instant.
 	capturedAt string
 	deleted    bool
-	category   pgtype.UUID
+	category   uuid.UUID
 }
 
-func (f fixture) insert(t *testing.T, household, pocket pgtype.UUID, s seed) {
+func (f fixture) insert(t *testing.T, household, pocket uuid.UUID, s seed) {
 	t.Helper()
 	var tm any
 	if s.occurredTime != "" {
 		tm = s.occurredTime
 	}
+	captured, err := time.Parse(time.RFC3339Nano, s.capturedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var category any
+	if s.category != uuid.Nil {
+		category = s.category
+	}
 	var deleted any
 	if s.deleted {
-		deleted = "2026-11-25T00:00:00Z"
+		deleted = "2026-11-25T00:00:00.000Z"
 	}
-	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at)
-		VALUES ($1, $2, $3::date, $4::time, $5::timestamptz, 25000, 'IDR', $6, $7, $8::timestamptz)`,
-		s.id, household, s.occurredOn, tm, s.capturedAt, pocket, s.category, deleted)
+	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, money(25000), 'IDR', ?6, ?7, ?8, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
+		s.id, household, s.occurredOn, tm, sqlite.FormatInstant(captured), pocket, category, deleted)
 }
 
 // sid is an id whose last digits order it, so a test can name a row and know
@@ -184,8 +191,8 @@ func TestTheOrderAndItsPageBoundariesAreTheFixtures(t *testing.T) {
 			household, pocket, ctx := f.member(t, "Home", "a@example.com")
 			other := f.tdb.CreateHousehold(t, "Elsewhere")
 			theirPocket := f.tdb.CreatePocket(t, other, "Theirs")
-			f.exec(t, `UPDATE users SET time_zone = $1 WHERE household_id = $2`, sc.TimeZone, household)
-			f.exec(t, `UPDATE households SET day_starts_at = $1::time WHERE id = $2`, sc.DayStartsAt, household)
+			f.exec(t, `UPDATE users SET time_zone = ?1 WHERE household_id = ?2`, sc.TimeZone, household)
+			f.exec(t, `UPDATE households SET day_starts_at = ?1 WHERE id = ?2`, sc.DayStartsAt, household)
 			user, err := f.tdb.Queries.GetUserByID(context.Background(), mustUser(t, f))
 			if err != nil {
 				t.Fatal(err)
@@ -260,7 +267,7 @@ func TestAPageBoundaryOnEqualKeysIsExactBecauseTheIDBreaksTheTie(t *testing.T) {
 		want = append(want, sid(i))
 	}
 	for i := 1; i <= 6; i++ {
-		f.insert(t, household, pocket, seed{id: sid(i), occurredOn: "2026-11-23", occurredTime: "10:00", capturedAt: "2026-11-23T05:00:00Z"})
+		f.insert(t, household, pocket, seed{id: sid(i), occurredOn: "2026-11-23", occurredTime: "10:00", capturedAt: "2026-11-23T05:00:00.000Z"})
 	}
 	for limit := 1; limit <= 7; limit++ {
 		if got, _ := f.walk(ctx, t, limit); !slices.Equal(got, want) {
@@ -348,9 +355,9 @@ func TestOnlyLiveRowsOfTheCallersHouseholdAreListed(t *testing.T) {
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	other := f.tdb.CreateHousehold(t, "Elsewhere")
 	theirPocket := f.tdb.CreatePocket(t, other, "Theirs")
-	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z"})
-	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z", deleted: true})
-	f.insert(t, other, theirPocket, seed{id: sid(3), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z"})
+	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00.000Z"})
+	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00.000Z", deleted: true})
+	f.insert(t, other, theirPocket, seed{id: sid(3), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00.000Z"})
 
 	page := f.list(ctx, t, nil, nil)
 	if got := ids(page); !slices.Equal(got, []uuid.UUID{sid(1)}) {
@@ -359,13 +366,13 @@ func TestOnlyLiveRowsOfTheCallersHouseholdAreListed(t *testing.T) {
 
 	// A cursor from the other Household moves the reader through the reader's own
 	// rows and no others: it carries a sort key, not a tenant.
-	f.insert(t, household, pocket, seed{id: sid(4), occurredOn: "2026-11-22", capturedAt: "2026-11-22T05:00:00Z"})
+	f.insert(t, household, pocket, seed{id: sid(4), occurredOn: "2026-11-22", capturedAt: "2026-11-22T05:00:00.000Z"})
 	theirs := f.userIn(t, other, "b@example.com")
 	theirPage := f.list(theirs, t, ptr(1), nil)
 	if len(theirPage.Items) != 1 || theirPage.Items[0].Id != sid(3) {
 		t.Fatalf("their page = %v", ids(theirPage))
 	}
-	f.insert(t, other, theirPocket, seed{id: sid(5), occurredOn: "2026-11-22", capturedAt: "2026-11-22T05:00:00Z"})
+	f.insert(t, other, theirPocket, seed{id: sid(5), occurredOn: "2026-11-22", capturedAt: "2026-11-22T05:00:00.000Z"})
 	theirPage = f.list(theirs, t, ptr(1), nil)
 	mine := f.list(ctx, t, nil, theirPage.Next)
 	for _, e := range mine.Items {
@@ -379,8 +386,8 @@ func TestEveryRowCarriesTheWireShapeOfAnExpense(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
-	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", occurredTime: "19:05", capturedAt: "2026-11-23T05:00:00Z", category: category})
-	f.exec(t, `UPDATE expenses SET amount = -450000, description = 'Refund' WHERE id = $1`, sid(1))
+	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", occurredTime: "19:05", capturedAt: "2026-11-23T05:00:00.000Z", category: category})
+	f.exec(t, `UPDATE expenses SET amount = money(-450000), description = 'Refund' WHERE id = ?1`, sid(1))
 
 	page := f.list(ctx, t, nil, nil)
 	if len(page.Items) != 1 {
@@ -399,8 +406,8 @@ func TestEveryRowCarriesTheWireShapeOfAnExpense(t *testing.T) {
 func TestACursorThisOperationDidNotProduceIsAfterInvalid(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
-	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z"})
-	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00Z"})
+	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00.000Z"})
+	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", capturedAt: "2026-11-23T05:00:00.000Z"})
 	good := f.list(ctx, t, ptr(1), nil)
 	if good.Next == nil {
 		t.Fatal("no cursor to start from")
@@ -471,9 +478,9 @@ func TestTheEffectiveTimeFollowsTheCallersZoneAndTheHouseholdsRollover(t *testin
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	// Captured 2026-11-23T03:00Z, dated the 23rd, with no time given.
-	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T03:00:00Z"})
+	f.insert(t, household, pocket, seed{id: sid(1), occurredOn: "2026-11-23", capturedAt: "2026-11-23T03:00:00.000Z"})
 	// Given 08:00, which is offset 04:00 at a 04:00 rollover.
-	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", occurredTime: "08:00", capturedAt: "2026-11-20T03:00:00Z"})
+	f.insert(t, household, pocket, seed{id: sid(2), occurredOn: "2026-11-23", occurredTime: "08:00", capturedAt: "2026-11-20T03:00:00.000Z"})
 
 	// Jakarta: captured at 10:00 (offset 06:00) is after the 08:00 one.
 	if got := ids(f.list(ctx, t, nil, nil)); !slices.Equal(got, []uuid.UUID{sid(1), sid(2)}) {
@@ -493,9 +500,9 @@ func TestTheEffectiveTimeFollowsTheCallersZoneAndTheHouseholdsRollover(t *testin
 	}
 }
 
-func mustUser(t *testing.T, f fixture) pgtype.UUID {
+func mustUser(t *testing.T, f fixture) uuid.UUID {
 	t.Helper()
-	var id pgtype.UUID
+	var id uuid.UUID
 	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM users LIMIT 1`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}

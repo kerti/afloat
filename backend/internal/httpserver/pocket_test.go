@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -24,7 +24,7 @@ import (
 type pocketFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	cookie      string
 }
 
@@ -215,7 +215,7 @@ func TestCreatePocketConflictsOnTheWire(t *testing.T) {
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Theirs")
 	var theirsID string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id::text FROM pockets WHERE household_id = $1`, other).Scan(&theirsID); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM pockets WHERE household_id = ?1`, other).Scan(&theirsID); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 

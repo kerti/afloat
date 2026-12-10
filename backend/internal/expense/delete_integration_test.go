@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/testutil"
@@ -16,18 +18,18 @@ import (
 // a real Postgres, at the handler. The shape of the id is the binder's and is
 // proven through the router (internal/httpserver) and the conformance suite.
 
-func (f fixture) del(ctx context.Context, t *testing.T, id pgtype.UUID) api.DeleteExpenseResponseObject {
+func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.DeleteExpenseResponseObject {
 	t.Helper()
-	resp, err := f.handlers.DeleteExpense(ctx, api.DeleteExpenseRequestObject{Id: id.Bytes})
+	resp, err := f.handlers.DeleteExpense(ctx, api.DeleteExpenseRequestObject{Id: id})
 	if err != nil {
 		t.Fatalf("DeleteExpense returned an error: %v", err)
 	}
 	return resp
 }
 
-func (f fixture) restore(ctx context.Context, t *testing.T, id pgtype.UUID) api.RestoreExpenseResponseObject {
+func (f fixture) restore(ctx context.Context, t *testing.T, id uuid.UUID) api.RestoreExpenseResponseObject {
 	t.Helper()
-	resp, err := f.handlers.RestoreExpense(ctx, api.RestoreExpenseRequestObject{Id: id.Bytes})
+	resp, err := f.handlers.RestoreExpense(ctx, api.RestoreExpenseRequestObject{Id: id})
 	if err != nil {
 		t.Fatalf("RestoreExpense returned an error: %v", err)
 	}
@@ -35,20 +37,20 @@ func (f fixture) restore(ctx context.Context, t *testing.T, id pgtype.UUID) api.
 }
 
 // row is one Expense's every column as JSON, deleted or not.
-func (f fixture) row(t *testing.T, id pgtype.UUID) string {
+func (f fixture) row(t *testing.T, id uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(to_jsonb(e)::text, '') FROM expenses e WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT coalesce(e.j, '') FROM expenses_j e WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read expense: %v", err)
 	}
 	return s
 }
 
-func (f fixture) deletedAt(t *testing.T, id pgtype.UUID) pgtype.Timestamptz {
+func (f fixture) deletedAt(t *testing.T, id uuid.UUID) sqlite.Instant {
 	t.Helper()
-	var at pgtype.Timestamptz
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT deleted_at FROM expenses WHERE id = $1`, id).Scan(&at); err != nil {
+	var at sqlite.Instant
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT deleted_at FROM expenses WHERE id = ?1`, id).Scan(&at); err != nil {
 		t.Fatalf("read deleted_at: %v", err)
 	}
 	return at
@@ -98,7 +100,7 @@ func TestDeleteIsSoftAndTheRowLeavesEveryLiveRead(t *testing.T) {
 	// Every column but deleted_at and updated_at is as it was.
 	var same bool
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (to_jsonb(e) - 'deleted_at' - 'updated_at') = ($2::jsonb - 'deleted_at' - 'updated_at') FROM expenses e WHERE id = $1`,
+		`SELECT json_remove(e.j, '$.deleted_at', '$.updated_at') = json_remove(?2, '$.deleted_at', '$.updated_at') FROM expenses_j e WHERE id = ?1`,
 		id, before).Scan(&same); err != nil || !same {
 		t.Errorf("a column other than deleted_at and updated_at changed (err %v)", err)
 	}
@@ -106,7 +108,7 @@ func TestDeleteIsSoftAndTheRowLeavesEveryLiveRead(t *testing.T) {
 		t.Errorf("the live list holds %d row(s), count %d; want none", len(page.Items), uncount(page))
 	}
 	assertStatus(t, f.get(ctx, t, id), "NOT_FOUND")
-	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id.Bytes, Body: &api.UpdateExpenseRequest{}})
+	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id, Body: &api.UpdateExpenseRequest{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +125,13 @@ func TestDeleteIsSoftAndTheRowLeavesEveryLiveRead(t *testing.T) {
 func TestARepeatDeleteIs204AndKeepsTheFirstInstant(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 
 	assertStatus(t, f.del(ctx, t, id), "204")
 	first := f.row(t, id)
 	// A repeat a moment later: the statement's now() would differ from the first
 	// if it were written.
-	f.exec(t, `SELECT pg_sleep(0.05)`)
+	time.Sleep(50 * time.Millisecond)
 	assertStatus(t, f.del(ctx, t, id), "204")
 	assertStatus(t, f.del(ctx, t, id), "204")
 
@@ -142,12 +144,12 @@ func TestARepeatDeleteIs204AndKeepsTheFirstInstant(t *testing.T) {
 func TestDeleteMovesUpdatedAtOnce(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
-	f.exec(t, `UPDATE expenses SET updated_at = '2026-01-01T00:00:00Z'`)
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
+	f.exec(t, `UPDATE expenses SET updated_at = '2026-01-01T00:00:00.000Z'`)
 
 	assertStatus(t, f.del(ctx, t, id), "204")
 	var moved bool
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at > '2026-01-01T00:00:00Z' AND updated_at = deleted_at FROM expenses`).Scan(&moved); err != nil || !moved {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at > '2026-01-01T00:00:00.000Z' AND updated_at = deleted_at FROM expenses`).Scan(&moved); err != nil || !moved {
 		t.Errorf("updated_at after the delete: moved to deleted_at = %v (err %v)", moved, err)
 	}
 }
@@ -159,7 +161,7 @@ func TestARefundIsDeletedAndKeepsItsSignInTheBin(t *testing.T) {
 	req := body(pocket)
 	req.Amount = "-450000"
 	assertCreated(t, f.create(ctx, t, req))
-	assertStatus(t, f.del(ctx, t, pgtype.UUID{Bytes: req.Id, Valid: true}), "204")
+	assertStatus(t, f.del(ctx, t, req.Id), "204")
 
 	bin := f.bin(ctx, t, nil, nil)
 	if len(bin.Items) != 1 || bin.Items[0].Amount != "-450000.0000" {
@@ -173,12 +175,12 @@ func TestDeleteOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 	f := newFixture(t)
 	_, _, ctx := f.member(t, "Home", "a@example.com")
 	theirHousehold, theirPocket, _ := f.member(t, "Other", "b@example.com")
-	live, _ := f.stored(f.userIn(t, theirHousehold, "c@example.com"), t, theirPocket, pgtype.UUID{})
+	live, _ := f.stored(f.userIn(t, theirHousehold, "c@example.com"), t, theirPocket, uuid.UUID{})
 	gone := f.tdb.CreateExpense(t, theirHousehold, theirPocket, testutil.ExpenseOpts{Deleted: true})
 	before := f.rows(t)
 
 	unknown := wire(t, f.del(ctx, t, testutil.NewUUID(t)))
-	for name, id := range map[string]pgtype.UUID{"live": live, "deleted": gone} {
+	for name, id := range map[string]uuid.UUID{"live": live, "deleted": gone} {
 		resp := f.del(ctx, t, id)
 		assertStatus(t, resp, "NOT_FOUND")
 		if got := wire(t, resp); got != unknown {
@@ -228,7 +230,7 @@ func TestRestoreIsTheUndoOfDelete(t *testing.T) {
 func TestRestoreOfALiveExpenseIs200AndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, created := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, created := f.stored(ctx, t, pocket, uuid.UUID{})
 	before := f.row(t, id)
 
 	for range 2 {
@@ -248,12 +250,12 @@ func TestRestoreOfALiveExpenseIs200AndChangesNothing(t *testing.T) {
 func TestRestoringTwiceIs200TwiceAndOnlyTheFirstWrites(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	assertStatus(t, f.del(ctx, t, id), "204")
 
 	assertStatus(t, f.restore(ctx, t, id), "200")
 	first := f.row(t, id)
-	f.exec(t, `SELECT pg_sleep(0.05)`)
+	time.Sleep(50 * time.Millisecond)
 	assertStatus(t, f.restore(ctx, t, id), "200")
 	if got := f.row(t, id); got != first {
 		t.Errorf("the second restore changed the row:\n%s\n%s", first, got)
@@ -265,7 +267,7 @@ func TestRestoringTwiceIs200TwiceAndOnlyTheFirstWrites(t *testing.T) {
 func TestARestoredExpenseIsAnOrdinaryOneAgain(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	assertStatus(t, f.del(ctx, t, id), "204")
 	firstAt := f.deletedAt(t, id)
 	assertStatus(t, f.restore(ctx, t, id), "200")
@@ -273,7 +275,7 @@ func TestARestoredExpenseIsAnOrdinaryOneAgain(t *testing.T) {
 	// second delete takes a later one only when the clock has moved.
 	*f.now = f.now.Add(time.Minute)
 
-	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id.Bytes, Body: &api.UpdateExpenseRequest{Description: valueOf("Dinner")}})
+	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id, Body: &api.UpdateExpenseRequest{Description: valueOf("Dinner")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,8 +295,8 @@ func TestRestoreIntoADeactivatedPocketAndCategoryIsStill200(t *testing.T) {
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
 	id, created := f.stored(ctx, t, pocket, category)
 	assertStatus(t, f.del(ctx, t, id), "204")
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, pocket)
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, category)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, pocket)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, category)
 
 	resp := f.restore(ctx, t, id)
 	assertStatus(t, resp, "200")
@@ -311,8 +313,8 @@ func TestRestoreIntoADeactivatedPocketAndCategoryIsStill200(t *testing.T) {
 // the guard no longer being there.
 func TestRestoreNeverBringsBackAReferenceToADeletedRow(t *testing.T) {
 	for _, tc := range []struct{ name, sql string }{
-		{"pocket", `UPDATE pockets SET deleted_at = now() WHERE id = $1`},
-		{"category", `UPDATE categories SET deleted_at = now() WHERE id = $1`},
+		{"pocket", `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`},
+		{"category", `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -344,12 +346,12 @@ func TestRestoreOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 	f := newFixture(t)
 	_, _, ctx := f.member(t, "Home", "a@example.com")
 	theirHousehold, theirPocket, _ := f.member(t, "Other", "b@example.com")
-	live, _ := f.stored(f.userIn(t, theirHousehold, "c@example.com"), t, theirPocket, pgtype.UUID{})
+	live, _ := f.stored(f.userIn(t, theirHousehold, "c@example.com"), t, theirPocket, uuid.UUID{})
 	gone := f.tdb.CreateExpense(t, theirHousehold, theirPocket, testutil.ExpenseOpts{Deleted: true})
 	before := f.rows(t)
 
 	unknown := wire(t, f.restore(ctx, t, testutil.NewUUID(t)))
-	for name, id := range map[string]pgtype.UUID{"live": live, "deleted": gone} {
+	for name, id := range map[string]uuid.UUID{"live": live, "deleted": gone} {
 		resp := f.restore(ctx, t, id)
 		assertStatus(t, resp, "NOT_FOUND")
 		if got := wire(t, resp); got != unknown {
@@ -365,7 +367,7 @@ func TestRestoreOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 func TestDeleteAndRestoreWithNoSessionAre401(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	before := f.rows(t)
 
 	assertStatus(t, f.del(context.Background(), t, id), "401")
@@ -379,11 +381,15 @@ func TestDeleteAndRestoreWithNoSessionAre401(t *testing.T) {
 
 // insertDeleted writes a deleted Expense with the instant of its deletion chosen
 // by the test, which is the key the bin is ordered by.
-func (f fixture) insertDeleted(t *testing.T, household, pocket pgtype.UUID, n int, deletedAt string) pgtype.UUID {
+func (f fixture) insertDeleted(t *testing.T, household, pocket uuid.UUID, n int, deletedAt string) uuid.UUID {
 	t.Helper()
-	id := pgtype.UUID{Bytes: sid(n), Valid: true}
-	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at)
-		VALUES ($1, $2, '2026-11-20', 25000, 'IDR', $3, $4::timestamptz)`, id, household, pocket, deletedAt)
+	id := sid(n)
+	at, err := time.Parse(time.RFC3339Nano, deletedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletedAt = sqlite.FormatInstant(at)
+	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, captured_at, created_at, updated_at) VALUES (?1, ?2, '2026-11-20', money(25000), 'IDR', ?3, ?4, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, id, household, pocket, deletedAt)
 	return id
 }
 
@@ -449,7 +455,7 @@ func TestTheBinPagesWithoutRepeatingOrSkipping(t *testing.T) {
 	f.insertDeleted(t, household, pocket, 2, "2026-11-22T10:00:00Z")
 	f.insertDeleted(t, household, pocket, 3, "2026-11-22T10:00:00Z")
 	f.insertDeleted(t, household, pocket, 4, "2026-11-22T10:00:00Z")
-	f.insertDeleted(t, household, pocket, 5, "2026-11-23T10:00:00.123456Z")
+	f.insertDeleted(t, household, pocket, 5, "2026-11-23T10:00:00.123Z")
 
 	want := []string{sid(5).String(), sid(4).String(), sid(3).String(), sid(2).String(), sid(1).String()}
 	for _, size := range []int{1, 2, 3, 5, 100} {
@@ -479,12 +485,13 @@ func TestTheBinPagesWithoutRepeatingOrSkipping(t *testing.T) {
 	}
 }
 
-// A page that holds every row has no next, and microseconds survive the cursor.
-func TestTheBinCursorKeepsMicroseconds(t *testing.T) {
+// Two deletions a millisecond apart (the finest an instant is stored, ADR 0006)
+// are told apart by the cursor.
+func TestTheBinCursorKeepsMilliseconds(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
-	f.insertDeleted(t, household, pocket, 1, "2026-11-23T10:00:00.000001Z")
-	f.insertDeleted(t, household, pocket, 2, "2026-11-23T10:00:00.000002Z")
+	f.insertDeleted(t, household, pocket, 1, "2026-11-23T10:00:00.001Z")
+	f.insertDeleted(t, household, pocket, 2, "2026-11-23T10:00:00.002Z")
 	one := 1
 	first := f.bin(ctx, t, &one, nil)
 	if len(first.Items) != 1 || first.Items[0].Id.String() != sid(2).String() || first.Next == nil {
@@ -547,11 +554,11 @@ func TestARestoredRowLeavesTheBinAndADeletedOneTakesTheTop(t *testing.T) {
 	b := f.insertDeleted(t, household, pocket, 2, "2026-11-21T10:00:00Z")
 
 	assertStatus(t, f.restore(ctx, t, b), "200")
-	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 1 || got[0] != a.Bytes {
+	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 1 || got[0] != a {
 		t.Errorf("after restoring b the bin is %v, want only a", got)
 	}
 	assertStatus(t, f.del(ctx, t, b), "204")
-	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 2 || got[0] != b.Bytes {
+	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 2 || got[0] != b {
 		t.Errorf("after deleting b again the bin is %v, want b first", got)
 	}
 }

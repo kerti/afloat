@@ -22,7 +22,7 @@ import (
 // handler that overruns HTTP_WRITE_TIMEOUT.
 type slowQuerier struct{ db.Querier }
 
-func (slowQuerier) Ping(ctx context.Context) (int32, error) {
+func (slowQuerier) Ping(ctx context.Context) (int64, error) {
 	<-ctx.Done()
 	return 0, ctx.Err()
 }
@@ -161,7 +161,6 @@ func TestOversizeHeadersAreRefused(t *testing.T) {
 // Boot says how many proxies are trusted, and never which (#110): the entries
 // describe the operator's network.
 func TestBootLogsTheTrustedProxyCount(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://x/y")
 	t.Setenv("TRUSTED_PROXIES", "172.16.0.0/12,192.168.0.0/16")
 	cfg, err := config.Load()
 	if err != nil {

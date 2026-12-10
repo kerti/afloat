@@ -17,7 +17,7 @@ type fakeQuerier struct {
 	pingErr error
 }
 
-func (f fakeQuerier) Ping(context.Context) (int32, error) {
+func (f fakeQuerier) Ping(context.Context) (int64, error) {
 	if f.pingErr != nil {
 		return 0, f.pingErr
 	}

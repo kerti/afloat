@@ -1,8 +1,7 @@
 # #70 (26 Sep ruling): sessions.user_agent's storage rule, in order - fold
 # HTAB to SP and trim SP/HTAB from both ends; absent or empty is NULL (#32
-# item 4, unchanged); not valid UTF-8 is NULL, because a Postgres TEXT column
-# is UTF8-encoded and an invalid header used to fail the whole login with a
-# 500; otherwise truncated to 512
+# item 4, unchanged); not valid UTF-8 is NULL (an invalid header once failed the
+# whole login with a 500); otherwise truncated to 512
 # Unicode code points, on a code point boundary. Login succeeds in every case
 # here - the row is what changes, never the answer.
 #

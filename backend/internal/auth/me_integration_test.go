@@ -116,7 +116,7 @@ func TestGetMeSerialisesMoneyAsAString(t *testing.T) {
 
 	householdID := h.tdb.CreateHousehold(t, "Test Household")
 	if _, err := h.tdb.Pool.Exec(ctx,
-		`UPDATE households SET expected_monthly_income = 25000000.0000 WHERE id = $1`, householdID); err != nil {
+		`UPDATE households SET expected_monthly_income = money(25000000.0000) WHERE id = ?1`, householdID); err != nil {
 		t.Fatalf("set income: %v", err)
 	}
 	userID := h.tdb.CreateUser(t, householdID, "a@example.com", "A")
@@ -149,7 +149,7 @@ func TestGetMeSerialisesFractionalMoneyAtStorageScale(t *testing.T) {
 
 	householdID := h.tdb.CreateHousehold(t, "Test Household")
 	if _, err := h.tdb.Pool.Exec(ctx,
-		`UPDATE households SET expected_monthly_income = 1234.5600 WHERE id = $1`, householdID); err != nil {
+		`UPDATE households SET expected_monthly_income = money(1234.5600) WHERE id = ?1`, householdID); err != nil {
 		t.Fatalf("set income: %v", err)
 	}
 	userID := h.tdb.CreateUser(t, householdID, "a@example.com", "A")
@@ -198,7 +198,7 @@ func TestLogoutRevokesTheSessionAndClearsTheCookie(t *testing.T) {
 	// Revocation IS the row delete — sessions are exempt from soft delete.
 	var count int
 	if err := h.tdb.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM sessions WHERE id = $1`, auth.HashToken(cookie.Value)).Scan(&count); err != nil {
+		`SELECT count(*) FROM sessions WHERE id = ?1`, auth.HashToken(cookie.Value)).Scan(&count); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if count != 0 {
@@ -299,10 +299,10 @@ func TestGetMeCarriesTheCallersToday(t *testing.T) {
 			ctx := context.Background()
 			householdID := h.tdb.CreateHousehold(t, "Test Household")
 			userID := h.tdb.CreateUser(t, householdID, "a@example.com", "A")
-			if _, err := h.tdb.Pool.Exec(ctx, `UPDATE users SET time_zone = $1 WHERE id = $2`, tc.zone, userID); err != nil {
+			if _, err := h.tdb.Pool.Exec(ctx, `UPDATE users SET time_zone = ?1 WHERE id = ?2`, tc.zone, userID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.tdb.Pool.Exec(ctx, `UPDATE households SET day_starts_at = $1::time WHERE id = $2`, tc.dayStartsAt, householdID); err != nil {
+			if _, err := h.tdb.Pool.Exec(ctx, `UPDATE households SET day_starts_at = ?1 WHERE id = ?2`, tc.dayStartsAt, householdID); err != nil {
 				t.Fatal(err)
 			}
 			user, err := h.tdb.Queries.GetUserByID(ctx, userID)

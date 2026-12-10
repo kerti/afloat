@@ -28,7 +28,7 @@ func TestUserSettingsNeverTouchAnotherUser(t *testing.T) {
 	// One stored hash for all three.
 	for _, other := range []member{sibling, stranger} {
 		if _, err := h.tdb.Pool.Exec(t.Context(),
-			`UPDATE credentials SET password_hash = (SELECT password_hash FROM credentials WHERE user_id = $1) WHERE user_id = $2`,
+			`UPDATE credentials SET password_hash = (SELECT password_hash FROM credentials WHERE user_id = ?1) WHERE user_id = ?2`,
 			actor.id, other.id); err != nil {
 			t.Fatal(err)
 		}
@@ -40,12 +40,12 @@ func TestUserSettingsNeverTouchAnotherUser(t *testing.T) {
 
 	othersState := func() string {
 		return h.snapshot(t, `
-			SELECT jsonb_build_object(
-			  'users',       (SELECT coalesce(jsonb_agg(to_jsonb(u) ORDER BY id), '[]') FROM users u WHERE id <> $1),
-			  'credentials', (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY user_id), '[]') FROM credentials c WHERE user_id <> $1),
-			  'sessions',    (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY id), '[]') FROM sessions s WHERE user_id <> $1),
-			  'households',  (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY id), '[]') FROM households x)
-			)::text`, actor.id)
+			SELECT json_object(
+			  'users',       (SELECT coalesce(json_group_array(u.j ORDER BY id), '[]') FROM users_j u WHERE id <> ?1),
+			  'credentials', (SELECT coalesce(json_group_array(c.j ORDER BY user_id), '[]') FROM credentials_j c WHERE user_id <> ?1),
+			  'sessions',    (SELECT coalesce(json_group_array(s.j ORDER BY id), '[]') FROM sessions_j s WHERE user_id <> ?1),
+			  'households',  (SELECT coalesce(json_group_array(x.j ORDER BY id), '[]') FROM households_j x)
+			)`, actor.id)
 	}
 	before := othersState()
 	ctx := h.ctxWithToken(t, actor, "198.51.100.1", callers)

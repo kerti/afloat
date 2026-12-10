@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
 
@@ -20,7 +20,7 @@ import (
 // (ID not Valid, no name). Spent and Allocation are all it says: nothing is
 // derived from the pair (R15).
 type CategoryRow struct {
-	ID     pgtype.UUID
+	ID     uuid.NullUUID
 	Name   string
 	Active bool
 	Spent  decimal.Decimal
@@ -32,7 +32,7 @@ type CategoryRow struct {
 // PocketRow is one row of the Pockets' breakdown: where the money went, the
 // Expenses of both buckets together.
 type PocketRow struct {
-	ID     pgtype.UUID
+	ID     uuid.UUID
 	Name   string
 	Active bool
 	Spent  decimal.Decimal
@@ -61,12 +61,15 @@ type Breakdown struct {
 // Inactive ones are in, with their flag: they still hold what they were
 // spent on.
 func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.CurrentAllocationsRow, at budget.Position) (Breakdown, error) {
-	byCategory := map[pgtype.UUID]*CategoryRow{}
+	byCategory := map[uuid.UUID]*CategoryRow{}
 	var uncategorised *CategoryRow
-	byPocket := map[pgtype.UUID]*PocketRow{}
+	byPocket := map[uuid.UUID]*PocketRow{}
 
 	for _, row := range rows {
-		day := period.DateOf(row.OccurredOn.Time)
+		day, err := period.ParseDate(row.OccurredOn)
+		if err != nil {
+			return Breakdown{}, fmt.Errorf("period spend: %w", err)
+		}
 		if !at.Period.Contains(day) {
 			return Breakdown{}, fmt.Errorf("period spend: a row dated %s is outside the Period %s..%s", day, at.Period.StartsOn, at.Period.EndsOn)
 		}
@@ -78,7 +81,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 			p = &PocketRow{ID: row.PocketID, Name: row.PocketDisplayName, Active: row.PocketActive}
 			byPocket[row.PocketID] = p
 		}
-		p.Spent = p.Spent.Add(row.Amount)
+		p.Spent = p.Spent.Add(row.Amount.Decimal)
 
 		switch api.Bucket(row.Bucket) {
 		case api.Commitment:
@@ -91,18 +94,18 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 			if uncategorised == nil {
 				uncategorised = &CategoryRow{}
 			}
-			uncategorised.Spent = uncategorised.Spent.Add(row.Amount)
+			uncategorised.Spent = uncategorised.Spent.Add(row.Amount.Decimal)
 			continue
 		}
-		c, ok := byCategory[row.CategoryID]
+		c, ok := byCategory[row.CategoryID.UUID]
 		if !ok {
 			c = &CategoryRow{ID: row.CategoryID, Name: deref(row.CategoryDisplayName), Active: deref(row.CategoryActive)}
-			byCategory[row.CategoryID] = c
+			byCategory[row.CategoryID.UUID] = c
 		}
-		c.Spent = c.Spent.Add(row.Amount)
+		c.Spent = c.Spent.Add(row.Amount.Decimal)
 	}
 
-	live := make(map[pgtype.UUID]db.Category, len(categories))
+	live := make(map[uuid.UUID]db.Category, len(categories))
 	for _, c := range categories {
 		live[c.ID] = c
 	}
@@ -118,7 +121,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 			if !found {
 				return Breakdown{}, fmt.Errorf("an allocation names a Category that is not live")
 			}
-			c = &CategoryRow{ID: category.ID, Name: category.CategoryDisplayName, Active: category.Active}
+			c = &CategoryRow{ID: uuid.NullUUID{UUID: category.ID, Valid: true}, Name: category.CategoryDisplayName, Active: category.Active}
 			byCategory[a.CategoryID] = c
 		}
 		amount := a.Allocation.Decimal
@@ -139,7 +142,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 		return orderBySpentThenID(a.Spent, b.Spent, a.ID, b.ID)
 	})
 	slices.SortFunc(out.Pockets, func(a, b PocketRow) int {
-		return orderBySpentThenID(a.Spent, b.Spent, a.ID, b.ID)
+		return orderBySpentThenID(a.Spent, b.Spent, uuid.NullUUID{UUID: a.ID, Valid: true}, uuid.NullUUID{UUID: b.ID, Valid: true})
 	})
 	return out, nil
 }
@@ -147,7 +150,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 // orderBySpentThenID is the breakdowns' order, declared on the server (R15):
 // spent descending, then id ascending, which for UUIDv7 is oldest first. The
 // uncategorised row has no id and goes after the rows of equal spent.
-func orderBySpentThenID(spentA, spentB decimal.Decimal, idA, idB pgtype.UUID) int {
+func orderBySpentThenID(spentA, spentB decimal.Decimal, idA, idB uuid.NullUUID) int {
 	if c := spentB.Cmp(spentA); c != 0 {
 		return c
 	}
@@ -157,7 +160,7 @@ func orderBySpentThenID(spentA, spentB decimal.Decimal, idA, idB pgtype.UUID) in
 	case !idA.Valid && idB.Valid:
 		return 1
 	}
-	return bytes.Compare(idA.Bytes[:], idB.Bytes[:])
+	return bytes.Compare(idA.UUID[:], idB.UUID[:])
 }
 
 // categoriesOnTheWire is the Daily Categories' list, nil (so omitted) when it
@@ -170,7 +173,7 @@ func (b Breakdown) categoriesOnTheWire() *[]api.CategoryFigure {
 	for _, c := range b.Categories {
 		fig := api.CategoryFigure{Spent: money(c.Spent)}
 		if c.ID.Valid {
-			id, name, active := openapi_types.UUID(c.ID.Bytes), c.Name, c.Active
+			id, name, active := openapi_types.UUID(c.ID.UUID), c.Name, c.Active
 			fig.CategoryId, fig.CategoryDisplayName, fig.Active = &id, &name, &active
 		}
 		if c.Allocation != nil {
@@ -190,7 +193,7 @@ func (b Breakdown) pocketsOnTheWire() *[]api.PocketFigure {
 	out := make([]api.PocketFigure, 0, len(b.Pockets))
 	for _, p := range b.Pockets {
 		out = append(out, api.PocketFigure{
-			PocketId:          openapi_types.UUID(p.ID.Bytes),
+			PocketId:          openapi_types.UUID(p.ID),
 			PocketDisplayName: p.Name,
 			Active:            p.Active,
 			Spent:             money(p.Spent),

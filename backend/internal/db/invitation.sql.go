@@ -8,15 +8,16 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const consumeInvitationByTokenHash = `-- name: ConsumeInvitationByTokenHash :one
 UPDATE invitations
-SET accepted_at = $1
-WHERE token_hash = $2
+SET accepted_at = ?1
+WHERE token_hash = ?2
   AND accepted_at IS NULL
-  AND expires_at > $1
+  AND expires_at > ?1
   AND EXISTS (
       SELECT 1 FROM households h
       WHERE h.id = invitations.household_id AND h.deleted_at IS NULL
@@ -25,15 +26,15 @@ RETURNING id, household_id, invited_email, created_by
 `
 
 type ConsumeInvitationByTokenHashParams struct {
-	Now       pgtype.Timestamptz
+	Now       sqlite.Instant
 	TokenHash string
 }
 
 type ConsumeInvitationByTokenHashRow struct {
-	ID           pgtype.UUID
-	HouseholdID  pgtype.UUID
+	ID           uuid.UUID
+	HouseholdID  uuid.UUID
 	InvitedEmail string
-	CreatedBy    pgtype.UUID
+	CreatedBy    uuid.UUID
 }
 
 // The consume: single use, decided here and not by the cheap check. Zero rows is
@@ -45,7 +46,7 @@ type ConsumeInvitationByTokenHashRow struct {
 // Invitation into a soft-deleted Household is not consumed, the same as an
 // unknown one (the cheap check refuses it too; this is the decider).
 func (q *Queries) ConsumeInvitationByTokenHash(ctx context.Context, arg ConsumeInvitationByTokenHashParams) (ConsumeInvitationByTokenHashRow, error) {
-	row := q.db.QueryRow(ctx, consumeInvitationByTokenHash, arg.Now, arg.TokenHash)
+	row := q.db.QueryRowContext(ctx, consumeInvitationByTokenHash, arg.Now, arg.TokenHash)
 	var i ConsumeInvitationByTokenHashRow
 	err := row.Scan(
 		&i.ID,
@@ -59,35 +60,35 @@ func (q *Queries) ConsumeInvitationByTokenHash(ctx context.Context, arg ConsumeI
 const createInvitation = `-- name: CreateInvitation :one
 INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at)
 VALUES (
-    $1, $2, $3,
-    $4, $5, $6, $7
+    ?1, ?2, ?3,
+    ?4, ?5, ?6, ?7
 )
 RETURNING id, invited_email, created_at, expires_at
 `
 
 type CreateInvitationParams struct {
-	ID           pgtype.UUID
-	HouseholdID  pgtype.UUID
+	ID           uuid.UUID
+	HouseholdID  uuid.UUID
 	InvitedEmail string
 	TokenHash    string
-	CreatedBy    pgtype.UUID
-	Now          pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
+	CreatedBy    uuid.UUID
+	Now          sqlite.Instant
+	ExpiresAt    sqlite.Instant
 }
 
 type CreateInvitationRow struct {
-	ID           pgtype.UUID
+	ID           uuid.UUID
 	InvitedEmail string
-	CreatedAt    pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    sqlite.Instant
+	ExpiresAt    sqlite.Instant
 }
 
-// The id is minted by the server (BOOTSTRAP.md §4), the expiry is the caller's
+// The id is minted by the server (BOOTSTRAP.md section 4), the expiry is the caller's
 // clock plus the TTL, worked out in Go, and the token itself never reaches this
 // statement: only its hash does. RETURNING names the columns the wire carries,
 // so the hash never comes back to the handler either.
 func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationParams) (CreateInvitationRow, error) {
-	row := q.db.QueryRow(ctx, createInvitation,
+	row := q.db.QueryRowContext(ctx, createInvitation,
 		arg.ID,
 		arg.HouseholdID,
 		arg.InvitedEmail,
@@ -108,20 +109,20 @@ func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationPara
 
 const deletePendingInvitationsForEmail = `-- name: DeletePendingInvitationsForEmail :exec
 DELETE FROM invitations
-WHERE household_id = $1
-  AND invited_email = $2
+WHERE household_id = ?1
+  AND invited_email = ?2
   AND accepted_at IS NULL
 `
 
 type DeletePendingInvitationsForEmailParams struct {
-	HouseholdID  pgtype.UUID
+	HouseholdID  uuid.UUID
 	InvitedEmail string
 }
 
 // Replace on create: this Household's pending Invitation for the same address
 // dies, so its link stops working. A joined one is history and stays.
 func (q *Queries) DeletePendingInvitationsForEmail(ctx context.Context, arg DeletePendingInvitationsForEmailParams) error {
-	_, err := q.db.Exec(ctx, deletePendingInvitationsForEmail, arg.HouseholdID, arg.InvitedEmail)
+	_, err := q.db.ExecContext(ctx, deletePendingInvitationsForEmail, arg.HouseholdID, arg.InvitedEmail)
 	return err
 }
 
@@ -132,15 +133,15 @@ SELECT h.household_display_name,
 FROM invitations i
 JOIN households h ON h.id = i.household_id
 JOIN users u ON u.id = i.created_by
-WHERE i.token_hash = $1
+WHERE i.token_hash = ?1
   AND i.accepted_at IS NULL
-  AND i.expires_at > $2
+  AND i.expires_at > ?2
   AND h.deleted_at IS NULL
 `
 
 type GetLiveInvitationByTokenHashParams struct {
 	TokenHash string
-	Now       pgtype.Timestamptz
+	Now       sqlite.Instant
 }
 
 type GetLiveInvitationByTokenHashRow struct {
@@ -154,13 +155,13 @@ type GetLiveInvitationByTokenHashRow struct {
 // the inviter's name the invitee's page shows. Liveness is the caller's clock.
 // Advisory for a join: ConsumeInvitationByTokenHash decides.
 //
-// TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
+// TENANCY EXCEPTION (BOOTSTRAP.md section 4, section 5.1.2), the named one: no Household id
 // goes in and one comes out, because the token is all the caller has. The
 // Household is read from the row and is never one the request supplied. The
 // inviter's name is read whether or not that User has since been soft-deleted,
 // but an Invitation into a soft-deleted Household is not live (ruled).
 func (q *Queries) GetLiveInvitationByTokenHash(ctx context.Context, arg GetLiveInvitationByTokenHashParams) (GetLiveInvitationByTokenHashRow, error) {
-	row := q.db.QueryRow(ctx, getLiveInvitationByTokenHash, arg.TokenHash, arg.Now)
+	row := q.db.QueryRowContext(ctx, getLiveInvitationByTokenHash, arg.TokenHash, arg.Now)
 	var i GetLiveInvitationByTokenHashRow
 	err := row.Scan(&i.HouseholdDisplayName, &i.InviterUserDisplayName, &i.InvitedEmail)
 	return i, err
@@ -169,9 +170,9 @@ func (q *Queries) GetLiveInvitationByTokenHash(ctx context.Context, arg GetLiveI
 const listPendingInvitations = `-- name: ListPendingInvitations :many
 SELECT i.id, i.invited_email, i.created_at, i.expires_at
 FROM invitations i
-WHERE i.household_id = $1
+WHERE i.household_id = ?1
   AND i.accepted_at IS NULL
-  AND i.expires_at > $2
+  AND i.expires_at > ?2
   AND NOT EXISTS (
       SELECT 1 FROM users u
       WHERE lower(u.email) = lower(i.invited_email) AND u.deleted_at IS NULL
@@ -180,15 +181,15 @@ ORDER BY i.created_at, i.id
 `
 
 type ListPendingInvitationsParams struct {
-	HouseholdID pgtype.UUID
-	Now         pgtype.Timestamptz
+	HouseholdID uuid.UUID
+	Now         sqlite.Instant
 }
 
 type ListPendingInvitationsRow struct {
-	ID           pgtype.UUID
+	ID           uuid.UUID
 	InvitedEmail string
-	CreatedAt    pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    sqlite.Instant
+	ExpiresAt    sqlite.Instant
 }
 
 // What is pending: unjoined, unexpired, and for an address no live User holds
@@ -196,7 +197,7 @@ type ListPendingInvitationsRow struct {
 // more). created_at then id: independent of the database's collation. Selects
 // neither token_hash nor created_by, so neither can reach the wire.
 func (q *Queries) ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]ListPendingInvitationsRow, error) {
-	rows, err := q.db.Query(ctx, listPendingInvitations, arg.HouseholdID, arg.Now)
+	rows, err := q.db.QueryContext(ctx, listPendingInvitations, arg.HouseholdID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +215,9 @@ func (q *Queries) ListPendingInvitations(ctx context.Context, arg ListPendingInv
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -221,59 +225,59 @@ func (q *Queries) ListPendingInvitations(ctx context.Context, arg ListPendingInv
 }
 
 const liveUserHoldsEmail = `-- name: LiveUserHoldsEmail :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM users
-    WHERE lower(email) = lower($1) AND deleted_at IS NULL
-)
+    WHERE lower(email) = lower(?1) AND deleted_at IS NULL
+) AS BOOLEAN) AS held
 `
 
 // Is the address a live User's? Soft-deleted Users are invisible, as in
 // GetUserByEmail, and the match is on the expression the unique index uses.
 func (q *Queries) LiveUserHoldsEmail(ctx context.Context, email string) (bool, error) {
-	row := q.db.QueryRow(ctx, liveUserHoldsEmail, email)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, liveUserHoldsEmail, email)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const revokeInvitation = `-- name: RevokeInvitation :execrows
 DELETE FROM invitations
-WHERE id = $1
-  AND household_id = $2
+WHERE id = ?1
+  AND household_id = ?2
   AND accepted_at IS NULL
 `
 
 type RevokeInvitationParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // A real delete. Zero rows is the caller's NOT_FOUND, the same for an unknown
 // id, another Household's and a joined one. An expired row that a stale list
 // still showed is unjoined, so it is deleted too.
 func (q *Queries) RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeInvitation, arg.ID, arg.HouseholdID)
+	result, err := q.db.ExecContext(ctx, revokeInvitation, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const sweepExpiredInvitations = `-- name: SweepExpiredInvitations :exec
 DELETE FROM invitations
-WHERE household_id = $1
+WHERE household_id = ?1
   AND accepted_at IS NULL
-  AND expires_at <= $2
+  AND expires_at <= ?2
 `
 
 type SweepExpiredInvitationsParams struct {
-	HouseholdID pgtype.UUID
-	Now         pgtype.Timestamptz
+	HouseholdID uuid.UUID
+	Now         sqlite.Instant
 }
 
 // The sweep: this Household's Invitations that lapsed unjoined. A joined row is
 // kept (accepted_at is the record that it was used).
 func (q *Queries) SweepExpiredInvitations(ctx context.Context, arg SweepExpiredInvitationsParams) error {
-	_, err := q.db.Exec(ctx, sweepExpiredInvitations, arg.HouseholdID, arg.Now)
+	_, err := q.db.ExecContext(ctx, sweepExpiredInvitations, arg.HouseholdID, arg.Now)
 	return err
 }

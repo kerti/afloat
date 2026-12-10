@@ -24,9 +24,9 @@
   issue: "106"
   given: &seeded-one
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000)
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -46,7 +46,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %25 binds a bare percent sign, a malformed id"
@@ -64,7 +64,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %2F inside the id is a malformed id"
@@ -82,7 +82,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %2f in lower case is a malformed id"
@@ -100,7 +100,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - a semicolon is a malformed id"
@@ -118,7 +118,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %3B is a malformed id"
@@ -136,7 +136,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %2e%2e is a malformed id"
@@ -154,7 +154,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %5C is a malformed id"
@@ -172,7 +172,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - %00 is a malformed id"
@@ -190,7 +190,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - not-a-uuid is a malformed id"
@@ -208,7 +208,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - a trailing slash matches no route"
@@ -228,7 +228,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - an empty parameter matches no route"
@@ -248,7 +248,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - HEAD has no GET to answer it"
@@ -266,7 +266,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": true}]
+        rows: [{"name": "Rent", "active": 1}]
 
 
 - name: "category paths - upper case names the same Category"
@@ -284,7 +284,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": false}]
+        rows: [{"name": "Rent", "active": 0}]
 
 
 - name: "category paths - a percent-encoded first digit names the same Category"
@@ -302,7 +302,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": false}]
+        rows: [{"name": "Rent", "active": 0}]
 
 
 - name: "category paths - urn:uuid: names the same Category"
@@ -320,7 +320,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": false}]
+        rows: [{"name": "Rent", "active": 0}]
 
 
 - name: "category paths - 32 hex digits name the same Category"
@@ -338,7 +338,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{"name": "Rent", "active": false}]
+        rows: [{"name": "Rent", "active": 0}]
 
 
 # ---- DELETE /categories/{id} (#130, PR 4) -------------------------------------
@@ -355,7 +355,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %25 binds a bare percent sign is a malformed id"
@@ -370,7 +370,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - 100%25 binds 100% is a malformed id"
@@ -385,7 +385,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %2F inside the id is a malformed id"
@@ -400,7 +400,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %2f in lower case is a malformed id"
@@ -415,7 +415,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - a semicolon is a malformed id"
@@ -430,7 +430,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %3B is a malformed id"
@@ -445,7 +445,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %2e%2e is a malformed id"
@@ -460,7 +460,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %5C is a malformed id"
@@ -475,7 +475,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - %00 is a malformed id"
@@ -490,7 +490,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - not-a-uuid is a malformed id"
@@ -505,7 +505,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - a uuid one digit short is a malformed id"
@@ -520,7 +520,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - a trailing slash matches no route"
@@ -537,7 +537,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - an empty parameter matches no route"
@@ -554,7 +554,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths delete - upper case names the same Category"
@@ -569,7 +569,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths delete - a percent-encoded first digit names the same Category"
@@ -584,7 +584,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths delete - urn:uuid: names the same Category"
@@ -599,7 +599,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths delete - a braced id names the same Category"
@@ -614,7 +614,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths delete - 32 hex digits name the same Category"
@@ -629,7 +629,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 # ---- POST /categories/{id}/restore (#130, PR 4) --------------------------------
@@ -638,9 +638,9 @@
   issue: "106"
   given: &seeded-deleted
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', now());
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'));
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000)
+        INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -657,7 +657,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - an encoded slash is a malformed id"
@@ -672,7 +672,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - a semicolon is a malformed id"
@@ -687,7 +687,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - not a uuid at all is a malformed id"
@@ -702,7 +702,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - an empty parameter is a malformed id, not a missing path"
@@ -717,7 +717,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - a trailing slash matches no route"
@@ -734,7 +734,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
 - name: "category paths restore - upper case names the same Category"
@@ -749,7 +749,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths restore - urn:uuid: names the same Category"
@@ -764,7 +764,7 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": false}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
 - name: "category paths restore - a method the restore path does not serve is not allowed"
@@ -779,4 +779,4 @@
     cookies: {}
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{"name": "Rent", "active": true, "deleted": true}]
+        rows: [{"name": "Rent", "active": 1, "deleted": 1}]

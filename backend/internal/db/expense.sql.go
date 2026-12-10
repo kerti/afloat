@@ -8,34 +8,34 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	decimal "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const categoryHasExpenses = `-- name: CategoryHasExpenses :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM expenses
-    WHERE household_id = $1 AND category_id = $2
-)
+    WHERE household_id = ?1 AND category_id = ?2
+) AS BOOLEAN) AS in_use
 `
 
 type CategoryHasExpensesParams struct {
-	HouseholdID pgtype.UUID
-	CategoryID  pgtype.UUID
+	HouseholdID uuid.UUID
+	CategoryID  uuid.NullUUID
 }
 
 // Does any Expense, live or deleted, reference the Category? CATEGORY_IN_USE.
 // Served by (household_id, category_id) WHERE category_id IS NOT NULL.
 func (q *Queries) CategoryHasExpenses(ctx context.Context, arg CategoryHasExpensesParams) (bool, error) {
-	row := q.db.QueryRow(ctx, categoryHasExpenses, arg.HouseholdID, arg.CategoryID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, categoryHasExpenses, arg.HouseholdID, arg.CategoryID)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
 }
 
 const countUncategorisedExpenses = `-- name: CountUncategorisedExpenses :one
 SELECT count(*) FROM expenses
-WHERE household_id = $1
+WHERE household_id = ?1
   AND deleted_at IS NULL
   AND category_id IS NULL
 `
@@ -43,8 +43,8 @@ WHERE household_id = $1
 // How many live Expenses of the Household have no Category: the figure behind
 // "Needs a category (N)", independent of the page and the filter. Derived on
 // every read (N5), never stored. Served by the same partial index.
-func (q *Queries) CountUncategorisedExpenses(ctx context.Context, householdID pgtype.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countUncategorisedExpenses, householdID)
+func (q *Queries) CountUncategorisedExpenses(ctx context.Context, householdID uuid.UUID) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUncategorisedExpenses, householdID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -55,39 +55,38 @@ INSERT INTO expenses (
     id, household_id, occurred_on, occurred_time, captured_at, amount, currency,
     pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5,
-    $6, $7, $8, $9,
-    $10, $11, $12, $5, $5
+    ?1, ?2, ?3, ?4, ?5,
+    ?6, ?7, ?8, ?9,
+    ?10, ?11, ?12, ?5, ?5
 )
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
 type CreateExpenseParams struct {
-	ID           pgtype.UUID
-	HouseholdID  pgtype.UUID
-	OccurredOn   pgtype.Date
-	OccurredTime pgtype.Time
-	Now          pgtype.Timestamptz
-	Amount       decimal.Decimal
+	ID           uuid.UUID
+	HouseholdID  uuid.UUID
+	OccurredOn   string
+	OccurredTime *string
+	Now          sqlite.Instant
+	Amount       sqlite.Money
 	Currency     string
-	PocketID     pgtype.UUID
-	CategoryID   pgtype.UUID
+	PocketID     uuid.UUID
+	CategoryID   uuid.NullUUID
 	Description  *string
 	Ownership    string
-	OwnerUserID  pgtype.UUID
+	OwnerUserID  uuid.NullUUID
 }
 
 // ON CONFLICT (id) arbitrates the primary key only: a row back is a create, and
-// no row is the id already being held (a concurrent replay that has committed in
-// the meantime), which the caller reads back. The references were checked and
-// locked before this statement, so no row here never means "a reference failed"
+// no row is the id already being held, which the caller reads back. The
+// references were checked before this statement, so no row here never means "a reference failed"
 // (#140 X4: an INSERT ... SELECT that checked its references would make
 // ErrNoRows mean two things). captured_at, created_at and updated_at are the
 // caller's clock, one value for the three (ADR 0006 R2). currency is the
 // Household's, read under the lock above.
 func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, createExpense,
+	row := q.db.QueryRowContext(ctx, createExpense,
 		arg.ID,
 		arg.HouseholdID,
 		arg.OccurredOn,
@@ -122,37 +121,28 @@ func (q *Queries) CreateExpense(ctx context.Context, arg CreateExpenseParams) (E
 	return i, err
 }
 
-const getExpenseForUpdate = `-- name: GetExpenseForUpdate :one
+const getExpense = `-- name: GetExpense :one
 
 SELECT id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at FROM expenses
-WHERE id = $1 AND household_id = $2
-FOR NO KEY UPDATE
+WHERE id = ?1 AND household_id = ?2
 `
 
-type GetExpenseForUpdateParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+type GetExpenseParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
-// A restore is one transaction of statements in this order (#140 X10, X11):
-// GetExpenseForUpdate, then, only when the Expense is deleted,
-// LockLivePocketShared and LockLiveCategoryShared (the create's own
-// statements, the Pocket first), then RestoreExpense. There is no Household
-// lock: a restore reads no currency (the Expense already carries its own) and
-// changes no Pocket or Category, and the Household's row is only taken by a
-// writer that needs what it protects (the currency, the active-Pocket count).
-//
-// The Expense row is locked first, as an edit's is, and nothing a removal holds
-// ever waits on an Expense row (a Pocket's or Category's delete only READS
-// expenses, in its EXISTS), so the order adds no cycle.
-// The Expense in ANY state, row-locked for the transaction, scoped by
-// household_id. This is the one read of a deleted Expense besides the bin, on
-// purpose: restoring a live one is the idempotent success and a deleted one is
-// what is being restored. No row is unknown or another Household's. FOR NO KEY
-// UPDATE conflicts with an edit's lock and another restore's, and with nothing
-// else an Expense row is read by (it has no foreign keys pointing at it).
-func (q *Queries) GetExpenseForUpdate(ctx context.Context, arg GetExpenseForUpdateParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, getExpenseForUpdate, arg.ID, arg.HouseholdID)
+// A restore is one write transaction of statements in this order (#140 X10,
+// X11): GetExpense, then, only when the Expense is deleted, GetLivePocketActive
+// and GetLiveCategoryActive (the create's own statements, the Pocket first), then
+// RestoreExpense. There is no Household read: a restore reads no currency (the
+// Expense already carries its own) and changes no Pocket or Category.
+// The Expense in ANY state, scoped by household_id. This is the one read of a
+// deleted Expense besides the bin, on purpose: restoring a live one is the
+// idempotent success and a deleted one is what is being restored. No row is
+// unknown or another Household's.
+func (q *Queries) GetExpense(ctx context.Context, arg GetExpenseParams) (Expense, error) {
+	row := q.db.QueryRowContext(ctx, getExpense, arg.ID, arg.HouseholdID)
 	var i Expense
 	err := row.Scan(
 		&i.ID,
@@ -174,54 +164,88 @@ func (q *Queries) GetExpenseForUpdate(ctx context.Context, arg GetExpenseForUpda
 	return i, err
 }
 
+const getHouseholdCurrency = `-- name: GetHouseholdCurrency :one
+SELECT reporting_currency FROM households
+WHERE id = ?1 AND deleted_at IS NULL
+`
+
+// The reporting_currency an Expense is stamped with, and the same Household
+// read the currency change decides on (CURRENCY_LOCKED): read in the same write
+// transaction as the create or the change, so one cannot slip between the
+// other's read and write.
+func (q *Queries) GetHouseholdCurrency(ctx context.Context, householdID uuid.UUID) (string, error) {
+	row := q.db.QueryRowContext(ctx, getHouseholdCurrency, householdID)
+	var reporting_currency string
+	err := row.Scan(&reporting_currency)
+	return reporting_currency, err
+}
+
 const getHouseholdDayStartsAt = `-- name: GetHouseholdDayStartsAt :one
 SELECT day_starts_at FROM households
-WHERE id = $1
+WHERE id = ?1
 `
 
 // The Household's day_starts_at, which the list's effective time is an offset
 // from. Not filtered on deleted_at, as the join it replaces was not. The id is
 // the authenticated User's household_id, never the request's.
-func (q *Queries) GetHouseholdDayStartsAt(ctx context.Context, householdID pgtype.UUID) (pgtype.Time, error) {
-	row := q.db.QueryRow(ctx, getHouseholdDayStartsAt, householdID)
-	var day_starts_at pgtype.Time
+func (q *Queries) GetHouseholdDayStartsAt(ctx context.Context, householdID uuid.UUID) (string, error) {
+	row := q.db.QueryRowContext(ctx, getHouseholdDayStartsAt, householdID)
+	var day_starts_at string
 	err := row.Scan(&day_starts_at)
 	return day_starts_at, err
+}
+
+const getLiveCategoryActive = `-- name: GetLiveCategoryActive :one
+SELECT active FROM categories
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
+`
+
+type GetLiveCategoryActiveParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+// The same for a Category.
+func (q *Queries) GetLiveCategoryActive(ctx context.Context, arg GetLiveCategoryActiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, getLiveCategoryActive, arg.ID, arg.HouseholdID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
 }
 
 const getLiveExpense = `-- name: GetLiveExpense :one
 
 
 SELECT id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at FROM expenses
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
 `
 
 type GetLiveExpenseParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // Expenses (PRD E1 to E10). Tenant-scoped in SQL: every statement filters on the
 // authenticated User's household_id, never anything the request supplied
-// (BOOTSTRAP.md §4). No statement here hard-deletes, on purpose.
+// (BOOTSTRAP.md section 4). No statement here hard-deletes, on purpose.
 // ---- the create ------------------------------------------------------------
 //
-// A create is one transaction of statements in this order (BOOTSTRAP.md §4,
-// "Idempotent create"; #140 X4): GetLiveExpense, then LockHouseholdShared,
-// LockLivePocketShared, LockLiveCategoryShared and LockLiveUserShared as the
-// body needs them, then CreateExpense. The locks are in that order, the
-// Household first, for every writer, so none can wait on a row another holds
-// while holding one it wants.
+// A create is one write transaction (BEGIN IMMEDIATE) of statements in this
+// order (BOOTSTRAP.md section 4, "Idempotent create"; #140 X4): GetLiveExpense,
+// then GetHouseholdCurrency, GetLivePocketActive, GetLiveCategoryActive and
+// GetLiveUserID as the body needs them, then CreateExpense. Under the one writer
+// what a statement reads cannot change before the ones after it, so there is no
+// lock to take and no order to keep for the sake of one.
 //
-// Each lock is its own statement because a nullable reference cannot be locked
-// through an outer join, and because "no row" is the refusal: the liveness
-// predicate is in the locking statement, so a writer that comes after a delete
+// Each check is its own statement because "no row" is the refusal: the
+// liveness predicate is in the statement, so a writer that comes after a delete
 // finds the row deleted and refuses, and one that came first is seen by the
 // delete's guard.
 // The read-back of a create: the caller's own live Expense is a replay, and no
-// row is anything else (another Household's, or a deleted one).
+// row is anything else (another Household's, or a deleted one). The edit reads
+// the Expense it is about to change with the same statement.
 func (q *Queries) GetLiveExpense(ctx context.Context, arg GetLiveExpenseParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, getLiveExpense, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, getLiveExpense, arg.ID, arg.HouseholdID)
 	var i Expense
 	err := row.Scan(
 		&i.ID,
@@ -243,71 +267,58 @@ func (q *Queries) GetLiveExpense(ctx context.Context, arg GetLiveExpenseParams) 
 	return i, err
 }
 
-const getLiveExpenseForUpdate = `-- name: GetLiveExpenseForUpdate :one
-
-SELECT id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at FROM expenses
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
-FOR NO KEY UPDATE
+const getLivePocketActive = `-- name: GetLivePocketActive :one
+SELECT active FROM pockets
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
 `
 
-type GetLiveExpenseForUpdateParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+type GetLivePocketActiveParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
-// ---- the edit -------------------------------------------------------------
-//
-// A PATCH is one transaction of statements in this order (BOOTSTRAP.md §4,
-// "Updates are PATCH"; #140 X9): GetLiveExpenseForUpdate, then, for each
-// reference the body CHANGES, LockHouseholdShared, LockLivePocketShared,
-// LockLiveCategoryShared and LockLiveUserShared in that order (the create's, so
-// no writer waits on a row another holds while holding one it wants), then
-// UpdateExpense. A reference the body leaves as stored is not looked at.
-// The Expense being edited, row-locked for the transaction. The merge itself
-// does not need it: UpdateExpense is one statement of coalesce and flags, so two
-// writers of different columns both land. The lock is for the decision made
-// BEFORE it, "is this reference different from the stored one": without it a
-// concurrent edit could move the Expense off a Pocket (leaving that Pocket
-// deletable) and a delete of the Pocket could commit between this read and the
-// write, which would then "leave the Pocket alone" and re-attach a deleted one.
-// FOR NO KEY UPDATE conflicts with another edit's and with nothing else an
-// Expense row is read by (it has no foreign keys pointing at it).
-func (q *Queries) GetLiveExpenseForUpdate(ctx context.Context, arg GetLiveExpenseForUpdateParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, getLiveExpenseForUpdate, arg.ID, arg.HouseholdID)
-	var i Expense
-	err := row.Scan(
-		&i.ID,
-		&i.HouseholdID,
-		&i.OccurredOn,
-		&i.OccurredTime,
-		&i.CapturedAt,
-		&i.Amount,
-		&i.Currency,
-		&i.PocketID,
-		&i.CategoryID,
-		&i.Description,
-		&i.Ownership,
-		&i.OwnerUserID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-	)
-	return i, err
+// The Pocket an Expense names, checked in the statement that says it is the
+// caller's own and live (BOOTSTRAP.md section 4). active says whether it is
+// still offered for new capture. No row is unknown, another Household's or
+// deleted: one answer.
+func (q *Queries) GetLivePocketActive(ctx context.Context, arg GetLivePocketActiveParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, getLivePocketActive, arg.ID, arg.HouseholdID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
+const getLiveUserID = `-- name: GetLiveUserID :one
+SELECT id FROM users
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
+`
+
+type GetLiveUserIDParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+// The same for the User an Expense is attributed to (ownership).
+func (q *Queries) GetLiveUserID(ctx context.Context, arg GetLiveUserIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, getLiveUserID, arg.ID, arg.HouseholdID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const householdHasExpenses = `-- name: HouseholdHasExpenses :one
-SELECT EXISTS (
-    SELECT 1 FROM expenses WHERE household_id = $1
-)
+SELECT CAST(EXISTS (
+    SELECT 1 FROM expenses WHERE household_id = ?1
+) AS BOOLEAN) AS holds
 `
 
 // Does the Household hold any Expense, live or deleted? CURRENCY_LOCKED.
 // Served by the leading household_id of any of the table's indexes.
-func (q *Queries) HouseholdHasExpenses(ctx context.Context, householdID pgtype.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, householdHasExpenses, householdID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+func (q *Queries) HouseholdHasExpenses(ctx context.Context, householdID uuid.UUID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, householdHasExpenses, householdID)
+	var holds bool
+	err := row.Scan(&holds)
+	return holds, err
 }
 
 const lastUsedPocket = `-- name: LastUsedPocket :one
@@ -315,9 +326,9 @@ const lastUsedPocket = `-- name: LastUsedPocket :one
 SELECT e.pocket_id
 FROM expenses e
 JOIN pockets p ON p.household_id = e.household_id AND p.id = e.pocket_id
-WHERE e.household_id = $1
+WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
-  AND p.active
+  AND p.active = 1
   AND p.deleted_at IS NULL
 ORDER BY e.captured_at DESC, e.id DESC
 LIMIT 1
@@ -327,51 +338,49 @@ LIMIT 1
 // The Pocket capture offers first (#140 R3): that of the Household's most recent
 // live Expense by captured_at whose Pocket is active and live. Derived on read;
 // no row is no default. Served by (household_id, captured_at DESC) WHERE live.
-func (q *Queries) LastUsedPocket(ctx context.Context, householdID pgtype.UUID) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, lastUsedPocket, householdID)
-	var pocket_id pgtype.UUID
+func (q *Queries) LastUsedPocket(ctx context.Context, householdID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, lastUsedPocket, householdID)
+	var pocket_id uuid.UUID
 	err := row.Scan(&pocket_id)
 	return pocket_id, err
 }
 
 const listDeletedExpenses = `-- name: ListDeletedExpenses :many
 SELECT id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at FROM expenses
-WHERE household_id = $1
+WHERE household_id = ?1
   AND deleted_at IS NOT NULL
   AND (deleted_at, id) < (
-        coalesce($2::timestamptz, 'infinity'::timestamptz),
-        coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+        coalesce(CAST(?2 AS TEXT_INSTANT), '9999-12-31T23:59:59.999Z'),
+        coalesce(CAST(?3 AS TEXT_NULLUUID), 'ffffffff-ffff-ffff-ffff-ffffffffffff')
   )
 ORDER BY deleted_at DESC, id DESC
-LIMIT $4
+LIMIT ?4
 `
 
 type ListDeletedExpensesParams struct {
-	HouseholdID    pgtype.UUID
-	AfterDeletedAt pgtype.Timestamptz
-	AfterID        pgtype.UUID
-	PageSize       int32
+	HouseholdID    uuid.UUID
+	AfterDeletedAt sqlite.Instant
+	AfterID        uuid.NullUUID
+	PageSize       int64
 }
 
 // The Recycle Bin (GET /expenses?deleted=true): only the Household's deleted
 // Expenses, deleted_at DESC then id DESC, keyset-paged. The order is declared,
 // and ends in id so a page boundary is exact over rows deleted in one instant.
-// deleted_at is a timestamptz and Postgres keeps microseconds, which is all the
-// cursor carries.
+// deleted_at is an instant in the one stored form (UTC, to the millisecond), so
+// its text order is its time order, and the cursor carries it.
 //
 // The keyset is one row comparison, (deleted_at, id) < (cursor), with an absent
-// cursor standing for the top of the order (infinity and the greatest uuid). It is
-// NOT written as `deleted_at < x OR id < y`, which looks equivalent and is not
-// cheap: the planner turns that OR into a BitmapOr that includes a scan of the
-// primary key on `id < y` alone, and reads every deleted row below the cursor
-// before it sorts them, a cost that grows with a bin that never empties. As a row
-// comparison the planner takes the bound on deleted_at from it, walks
-// expenses_household_bin_idx (household_id, deleted_at DESC) WHERE deleted_at IS
-// NOT NULL in order, and sorts only the ties on id (incremental sort); the plans
-// are in the PR. `deleted_at IS NOT NULL` is a literal in the text, so the planner
-// can prove the partial index's predicate. page_size is the page plus one.
+// cursor standing for the top of the order (the last instant the form can hold
+// and the greatest id). It is NOT written as `deleted_at < x OR id < y`, which
+// looks equivalent and is not: it would read every deleted row below the cursor
+// before it sorted them. As a row comparison the bound is taken on deleted_at,
+// and expenses_household_bin_idx (household_id, deleted_at DESC) WHERE
+// deleted_at IS NOT NULL serves the walk. `deleted_at IS NOT NULL` is a literal
+// in the text, so the index's predicate is provable. page_size is the page plus
+// one.
 func (q *Queries) ListDeletedExpenses(ctx context.Context, arg ListDeletedExpensesParams) ([]Expense, error) {
-	rows, err := q.db.Query(ctx, listDeletedExpenses,
+	rows, err := q.db.QueryContext(ctx, listDeletedExpenses,
 		arg.HouseholdID,
 		arg.AfterDeletedAt,
 		arg.AfterID,
@@ -405,6 +414,9 @@ func (q *Queries) ListDeletedExpenses(ctx context.Context, arg ListDeletedExpens
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -413,24 +425,24 @@ func (q *Queries) ListDeletedExpenses(ctx context.Context, arg ListDeletedExpens
 
 const listExpenses = `-- name: ListExpenses :many
 SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at FROM expenses e
-WHERE e.household_id = $1
+WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
-      WHERE d.household_id = $1
+      WHERE d.household_id = ?1
         AND d.deleted_at IS NULL
-        AND d.occurred_on <= $2
+        AND d.occurred_on <= ?2
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT $3::int
+      LIMIT ?3
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListExpensesParams struct {
-	HouseholdID pgtype.UUID
-	OnOrBefore  pgtype.Date
-	DayLimit    int32
+	HouseholdID uuid.UUID
+	OnOrBefore  string
+	DayLimit    int64
 }
 
 // ---- the list --------------------------------------------------------------
@@ -456,7 +468,7 @@ type ListExpensesParams struct {
 // Expense for a first page); the rows of that day already shown come back too,
 // and Go drops them by the cursor's tuple.
 func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error) {
-	rows, err := q.db.Query(ctx, listExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
+	rows, err := q.db.QueryContext(ctx, listExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -485,6 +497,9 @@ func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]E
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -493,26 +508,26 @@ func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]E
 
 const listUncategorisedExpenses = `-- name: ListUncategorisedExpenses :many
 SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at FROM expenses e
-WHERE e.household_id = $1
+WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
   AND e.category_id IS NULL
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
-      WHERE d.household_id = $1
+      WHERE d.household_id = ?1
         AND d.deleted_at IS NULL
         AND d.category_id IS NULL
-        AND d.occurred_on <= $2
+        AND d.occurred_on <= ?2
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT $3::int
+      LIMIT ?3
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListUncategorisedExpensesParams struct {
-	HouseholdID pgtype.UUID
-	OnOrBefore  pgtype.Date
-	DayLimit    int32
+	HouseholdID uuid.UUID
+	OnOrBefore  string
+	DayLimit    int64
 }
 
 // ---- the uncategorised list and its count -----------------------------------
@@ -528,7 +543,7 @@ type ListUncategorisedExpensesParams struct {
 // statement's generic plan, with the flag as a parameter, cannot promise. Keep
 // the two bodies in step.
 func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error) {
-	rows, err := q.db.Query(ctx, listUncategorisedExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
+	rows, err := q.db.QueryContext(ctx, listUncategorisedExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -557,144 +572,64 @@ func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncateg
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return items, nil
 }
 
-const lockHouseholdShared = `-- name: LockHouseholdShared :one
-SELECT reporting_currency FROM households
-WHERE id = $1 AND deleted_at IS NULL
-FOR SHARE
-`
-
-// FOR SHARE, so that the reporting_currency read here is the one the Expense is
-// stamped with and the Household's currency cannot change under it: the
-// currency change takes this row FOR NO KEY UPDATE (LockHousehold), which
-// conflicts with FOR SHARE, and counts the Expenses in a later statement.
-// Shared locks do not conflict with each other, so concurrent creates in one
-// Household never wait on one another. FOR SHARE and not FOR KEY SHARE, on
-// purpose: only the stronger one conflicts with FOR NO KEY UPDATE.
-func (q *Queries) LockHouseholdShared(ctx context.Context, householdID pgtype.UUID) (string, error) {
-	row := q.db.QueryRow(ctx, lockHouseholdShared, householdID)
-	var reporting_currency string
-	err := row.Scan(&reporting_currency)
-	return reporting_currency, err
-}
-
-const lockLiveCategoryShared = `-- name: LockLiveCategoryShared :one
-SELECT active FROM categories
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
-FOR SHARE
-`
-
-type LockLiveCategorySharedParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
-}
-
-// The same for a Category, against LockCategory's FOR UPDATE.
-func (q *Queries) LockLiveCategoryShared(ctx context.Context, arg LockLiveCategorySharedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, lockLiveCategoryShared, arg.ID, arg.HouseholdID)
-	var active bool
-	err := row.Scan(&active)
-	return active, err
-}
-
-const lockLivePocketShared = `-- name: LockLivePocketShared :one
-SELECT active FROM pockets
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
-FOR SHARE
-`
-
-type LockLivePocketSharedParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
-}
-
-// The Pocket an Expense names, locked FOR SHARE in the statement that checks it
-// is the caller's own and live (BOOTSTRAP.md §4). active says whether it is
-// still offered for new capture. No row is unknown, another Household's or
-// deleted: one answer. FOR SHARE conflicts with the FOR NO KEY UPDATE a Pocket's
-// delete holds (LockPocket), so a create after the delete finds the Pocket
-// deleted, and one before it is seen by PocketHasExpenses.
-func (q *Queries) LockLivePocketShared(ctx context.Context, arg LockLivePocketSharedParams) (bool, error) {
-	row := q.db.QueryRow(ctx, lockLivePocketShared, arg.ID, arg.HouseholdID)
-	var active bool
-	err := row.Scan(&active)
-	return active, err
-}
-
-const lockLiveUserShared = `-- name: LockLiveUserShared :one
-SELECT id FROM users
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
-FOR SHARE
-`
-
-type LockLiveUserSharedParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
-}
-
-// The same for the User an Expense is attributed to (ownership).
-func (q *Queries) LockLiveUserShared(ctx context.Context, arg LockLiveUserSharedParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, lockLiveUserShared, arg.ID, arg.HouseholdID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const pocketHasExpenses = `-- name: PocketHasExpenses :one
 
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM expenses
-    WHERE household_id = $1 AND pocket_id = $2
-)
+    WHERE household_id = ?1 AND pocket_id = ?2
+) AS BOOLEAN) AS in_use
 `
 
 type PocketHasExpensesParams struct {
-	HouseholdID pgtype.UUID
-	PocketID    pgtype.UUID
+	HouseholdID uuid.UUID
+	PocketID    uuid.UUID
 }
 
 // ---- the guards ------------------------------------------------------------
 //
-// Each is a SEPARATE statement, run after the protected row's lock was granted
-// and never folded into a write's WHERE (BOOTSTRAP.md §4: under READ COMMITTED
-// an UPDATE that waited for a lock does not re-run its subquery). Deleted rows
-// count: the Recycle Bin never empties, and a deleted Expense still labels its
-// Pocket and Category and is in the currency it was recorded in.
+// Each is a SEPARATE statement, run in the writer's own transaction before the
+// write it guards (BOOTSTRAP.md section 4). Deleted rows count: the Recycle Bin
+// never empties, and a deleted Expense still labels its Pocket and Category and
+// is in the currency it was recorded in.
 // Does any Expense, live or deleted, reference the Pocket? POCKET_IN_USE.
 // Served by (household_id, pocket_id).
 func (q *Queries) PocketHasExpenses(ctx context.Context, arg PocketHasExpensesParams) (bool, error) {
-	row := q.db.QueryRow(ctx, pocketHasExpenses, arg.HouseholdID, arg.PocketID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, pocketHasExpenses, arg.HouseholdID, arg.PocketID)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
 }
 
 const restoreExpense = `-- name: RestoreExpense :one
 UPDATE expenses SET
     deleted_at = NULL,
-    updated_at = $1
-WHERE id = $2 AND household_id = $3 AND deleted_at IS NOT NULL
+    updated_at = ?1
+WHERE id = ?2 AND household_id = ?3 AND deleted_at IS NOT NULL
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
 type RestoreExpenseParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // The Undo of SoftDeleteExpense: clears deleted_at and returns the row, every
-// other column as it was. Called only for a row GetExpenseForUpdate found
-// deleted, with its references locked, so no row here would be a statement that
-// disagrees with its own lock. updated_at is the caller's clock and moves
+// other column as it was. Called only for a row GetExpense found deleted, with
+// its references checked, so no row here would be a statement that disagrees with
+// its own read. updated_at is the caller's clock and moves
 // because this statement did the work.
 func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, restoreExpense, arg.Now, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, restoreExpense, arg.Now, arg.ID, arg.HouseholdID)
 	var i Expense
 	err := row.Scan(
 		&i.ID,
@@ -719,91 +654,105 @@ func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) 
 const softDeleteExpense = `-- name: SoftDeleteExpense :execrows
 
 UPDATE expenses SET
-    deleted_at = coalesce(deleted_at, $1::timestamptz),
-    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
-WHERE id = $2 AND household_id = $3
+    deleted_at = coalesce(deleted_at, CAST(?1 AS TEXT_INSTANT)),
+    updated_at = CASE WHEN deleted_at IS NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?2 AND household_id = ?3
 `
 
 type SoftDeleteExpenseParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // ---- delete, the Recycle Bin and restore ----------------------------------
 //
 // A soft delete: the row stays and the bin never empties (#140 R11). No
 // statement in this file hard-deletes, on purpose.
-// The delete is ONE statement, no transaction and no lock: nothing references
+// The delete is ONE statement, no transaction of its own: nothing references
 // an Expense, so no guard applies and nothing needs protecting. Idempotent on
 // the caller's own Expense and keeping the FIRST deletion instant, as a
 // Pocket's: coalesce leaves an existing deleted_at alone, and updated_at moves
 // only when this statement is the one that deleted (a repeat changes no
 // column). A row that is another Household's or unknown is no row (0 rows
 // affected), and the caller answers NOT_FOUND; a deleted one of the caller's own
-// is a row, which is what makes a repeat a success. A concurrent PATCH holds
-// the row FOR NO KEY UPDATE; this UPDATE waits for it and then runs on the
-// row's new version, which is the delete the caller asked for.
+// is a row, which is what makes a repeat a success. A concurrent PATCH is
+// serialised with it by the one writer, and this UPDATE then runs on the row's
+// new version, which is the delete the caller asked for.
 func (q *Queries) SoftDeleteExpense(ctx context.Context, arg SoftDeleteExpenseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeleteExpense, arg.Now, arg.ID, arg.HouseholdID)
+	result, err := q.db.ExecContext(ctx, softDeleteExpense, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const updateExpense = `-- name: UpdateExpense :one
+
 UPDATE expenses SET
-    amount        = coalesce($1::numeric(20,4), amount),
-    occurred_on   = coalesce($2::date, occurred_on),
-    occurred_time = CASE WHEN $3::boolean
-                         THEN $4::time ELSE occurred_time END,
-    pocket_id     = coalesce($5::uuid, pocket_id),
-    category_id   = CASE WHEN $6::boolean
-                         THEN $7::uuid ELSE category_id END,
-    description   = CASE WHEN $8::boolean
-                         THEN $9::text ELSE description END,
-    ownership     = coalesce($10::text, ownership),
-    owner_user_id = CASE WHEN $11::boolean
-                         THEN $12::uuid ELSE owner_user_id END,
+    amount        = coalesce(?1, amount),
+    occurred_on   = coalesce(?2, occurred_on),
+    occurred_time = CASE WHEN CAST(?3 AS BOOLEAN)
+                         THEN ?4 ELSE occurred_time END,
+    pocket_id     = coalesce(CAST(?5 AS TEXT_NULLUUID), pocket_id),
+    category_id   = CASE WHEN CAST(?6 AS BOOLEAN)
+                         THEN CAST(?7 AS TEXT_NULLUUID) ELSE category_id END,
+    description   = CASE WHEN CAST(?8 AS BOOLEAN)
+                         THEN ?9 ELSE description END,
+    ownership     = coalesce(?10, ownership),
+    owner_user_id = CASE WHEN CAST(?11 AS BOOLEAN)
+                         THEN CAST(?12 AS TEXT_NULLUUID) ELSE owner_user_id END,
     updated_at    = CASE WHEN (amount, occurred_on, occurred_time, pocket_id, category_id, description, ownership, owner_user_id)
-                              IS DISTINCT FROM (
-                                  coalesce($1::numeric(20,4), amount),
-                                  coalesce($2::date, occurred_on),
-                                  CASE WHEN $3::boolean
-                                       THEN $4::time ELSE occurred_time END,
-                                  coalesce($5::uuid, pocket_id),
-                                  CASE WHEN $6::boolean
-                                       THEN $7::uuid ELSE category_id END,
-                                  CASE WHEN $8::boolean
-                                       THEN $9::text ELSE description END,
-                                  coalesce($10::text, ownership),
-                                  CASE WHEN $11::boolean
-                                       THEN $12::uuid ELSE owner_user_id END
+                              IS NOT (
+                                  coalesce(?1, amount),
+                                  coalesce(?2, occurred_on),
+                                  CASE WHEN CAST(?3 AS BOOLEAN)
+                                       THEN ?4 ELSE occurred_time END,
+                                  coalesce(CAST(?5 AS TEXT_NULLUUID), pocket_id),
+                                  CASE WHEN CAST(?6 AS BOOLEAN)
+                                       THEN CAST(?7 AS TEXT_NULLUUID) ELSE category_id END,
+                                  CASE WHEN CAST(?8 AS BOOLEAN)
+                                       THEN ?9 ELSE description END,
+                                  coalesce(?10, ownership),
+                                  CASE WHEN CAST(?11 AS BOOLEAN)
+                                       THEN CAST(?12 AS TEXT_NULLUUID) ELSE owner_user_id END
                               )
-                         THEN $13::timestamptz ELSE updated_at END
-WHERE id = $14 AND household_id = $15 AND deleted_at IS NULL
+                         THEN CAST(?13 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?14 AND household_id = ?15 AND deleted_at IS NULL
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
 type UpdateExpenseParams struct {
-	Amount          decimal.NullDecimal
-	OccurredOn      pgtype.Date
+	Amount          sqlite.Money
+	OccurredOn      *string
 	SetOccurredTime bool
-	OccurredTime    pgtype.Time
-	PocketID        pgtype.UUID
+	OccurredTime    *string
+	PocketID        uuid.NullUUID
 	SetCategoryID   bool
-	CategoryID      pgtype.UUID
+	CategoryID      uuid.NullUUID
 	SetDescription  bool
 	Description     *string
 	Ownership       *string
 	SetOwnerUserID  bool
-	OwnerUserID     pgtype.UUID
-	Now             pgtype.Timestamptz
-	ID              pgtype.UUID
-	HouseholdID     pgtype.UUID
+	OwnerUserID     uuid.NullUUID
+	Now             sqlite.Instant
+	ID              uuid.UUID
+	HouseholdID     uuid.UUID
 }
 
+// ---- the edit -------------------------------------------------------------
+//
+// A PATCH is one write transaction of statements in this order (BOOTSTRAP.md
+// section 4, "Updates are PATCH"; #140 X9): GetLiveExpense, then, for each
+// reference the body CHANGES, GetHouseholdCurrency, GetLivePocketActive,
+// GetLiveCategoryActive and GetLiveUserID in that order, then UpdateExpense. A
+// reference the body leaves as stored is not looked at.
+//
+// The merge itself does not need the read: UpdateExpense is one statement of
+// coalesce and flags, so two writers of different columns both land. The read is
+// for the decision made BEFORE it, "is this reference different from the stored
+// one", which holds until the write because the transaction owns the one
+// writer from BEGIN.
 // Merge semantics: a NULL argument leaves a column alone (coalesce) where the
 // column cannot be cleared, and a column that can (occurred_time, category_id,
 // description, owner_user_id) takes an explicit set flag beside its value, which
@@ -811,11 +760,12 @@ type UpdateExpenseParams struct {
 // land and the last write to one wins; never a read-modify-write.
 //
 // updated_at moves only when something does (#140 R9; the other PATCHes' no-op
-// is #137's): the row-wise IS DISTINCT FROM compares what is stored with what the
-// SET list is about to store, NULLs included. The statement still answers the
+// is #137's): the row-wise IS NOT compares what is stored with what the SET list
+// is about to store, NULLs included (IS NOT treats two NULLs as equal, which is
+// what a no-op needs). The statement still answers the
 // row on a no-op, so no row can only mean "not the caller's, or deleted".
 func (q *Queries) UpdateExpense(ctx context.Context, arg UpdateExpenseParams) (Expense, error) {
-	row := q.db.QueryRow(ctx, updateExpense,
+	row := q.db.QueryRowContext(ctx, updateExpense,
 		arg.Amount,
 		arg.OccurredOn,
 		arg.SetOccurredTime,

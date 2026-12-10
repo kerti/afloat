@@ -2,13 +2,14 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"sync"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // The two operations that need the current password, a password change and an
@@ -27,8 +28,8 @@ import (
 //
 // It adds at most one login_attempts row per User, success clears it, and like
 // every key it is forgotten after a quiet gap (loginRetentionMultiple).
-func currentPasswordKeys(userID pgtype.UUID) []string {
-	return []string{"current-password:" + uuid.UUID(userID.Bytes).String()}
+func currentPasswordKeys(userID uuid.UUID) []string {
+	return []string{"current-password:" + uuid.UUID(userID).String()}
 }
 
 type refusalKind int
@@ -82,7 +83,7 @@ func (p *passwordProof) close() {
 // reason to refuse a request that has already proved the password.
 func (p *passwordProof) clear() {
 	if err := p.h.q.ClearLoginAttempts(p.ctx, p.keys); err != nil {
-		slog.Warn("current password: clear attempts", "err", err)
+		slog.Warn("current password: clear attempts", sqlite.ErrAttr(err))
 	}
 }
 
@@ -92,7 +93,7 @@ func (p *passwordProof) clear() {
 //
 //  1. the throttle is read before queueing, so a throttled caller is answered
 //     without waiting for a permit;
-//  2. the credential is read. Only pgx.ErrNoRows means there is none; any other
+//  2. the credential is read. Only sql.ErrNoRows means there is none; any other
 //     failure is an outage, answered 500 with no failure recorded (#23);
 //  3. an Argon2 permit is acquired. The context ending while queued is a 500
 //     and records nothing (#33);
@@ -105,7 +106,7 @@ func (p *passwordProof) clear() {
 // answered as a wrong password, at the same cost, as login's.
 //
 // On a nil proof, refusal says why. On success the caller must close the proof.
-func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID pgtype.UUID, password string) (*passwordProof, refusal) {
+func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) (*passwordProof, refusal) {
 	keys := currentPasswordKeys(userID)
 	budget, hasBudget := handlerBudget(ctx)
 
@@ -123,16 +124,16 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 	switch {
 	case err == nil:
 		stored = cred.PasswordHash
-	case !errors.Is(err, pgx.ErrNoRows):
+	case !errors.Is(err, sql.ErrNoRows):
 		logQueryError(op+": look up credential", err)
 		return nil, refusal{kind: refusedInternal}
 	}
 
 	if err := acquireArgonPermit(ctx); err != nil {
 		if errors.Is(err, context.Canceled) {
-			slog.Warn(op+": client left while waiting for an argon2 permit", "err", err)
+			slog.Warn(op+": client left while waiting for an argon2 permit", sqlite.ErrAttr(err))
 		} else {
-			slog.Error(op+": wait for argon2 permit", "err", err)
+			slog.Error(op+": wait for argon2 permit", sqlite.ErrAttr(err))
 		}
 		return nil, refusal{kind: refusedInternal}
 	}
@@ -145,7 +146,7 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID p
 	wait, err = h.backoffRemaining(ctx, keys, h.now())
 	if err != nil {
 		// Detached, so never a client leaving.
-		slog.Error(op+": read backoff", "err", err)
+		slog.Error(op+": read backoff", sqlite.ErrAttr(err))
 		proof.close()
 		return nil, refusal{kind: refusedInternal}
 	}

@@ -97,8 +97,8 @@ func (fx backoffFixture) curveWindow(t *testing.T, failures int) float64 {
 func (h harness) rowOf(t *testing.T, key string) (failures int, window float64) {
 	t.Helper()
 	if err := h.tdb.Pool.QueryRow(context.Background(), `
-		SELECT failure_count, extract(epoch FROM backoff_until - updated_at)::float8
-		FROM login_attempts WHERE key = $1`, key).Scan(&failures, &window); err != nil {
+		SELECT failure_count, round(unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec'), 3)
+		FROM login_attempts WHERE key = ?1`, key).Scan(&failures, &window); err != nil {
 		t.Fatalf("read row %s: %v", key, err)
 	}
 	return failures, window
@@ -153,8 +153,7 @@ func TestBackoffRetentionMatchesTheSharedFixture(t *testing.T) {
 			// Every key kind, because the rule is the table's, not a key's.
 			for _, key := range []string{"email:a@example.com", "ip:203.0.113.7", "register-ip:203.0.113.7", "current-password:00000000-0000-0000-0000-000000000001"} {
 				if _, err := h.tdb.Pool.Exec(context.Background(), `
-					INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-					VALUES ($1, $2, $3, $3)`,
+					INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES (?1, ?2, ?3, ?3)`,
 					key, c.FailuresBefore, ended); err != nil {
 					t.Fatalf("seed %s: %v", key, err)
 				}
@@ -187,7 +186,7 @@ func (h harness) attemptKeys(t *testing.T) []string {
 	if err != nil {
 		t.Fatalf("query: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var got []string
 	for rows.Next() {
 		var k string

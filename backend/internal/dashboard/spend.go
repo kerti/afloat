@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -35,11 +35,11 @@ type Spend struct {
 // LoadPeriodSpend is the one statement every figure that reads Expenses is made
 // of (PeriodSpend), over the Position's Period. It is meant to run in the
 // dashboard's snapshot.
-func LoadPeriodSpend(ctx context.Context, q db.Querier, householdID pgtype.UUID, at budget.Position) ([]db.PeriodSpendRow, error) {
+func LoadPeriodSpend(ctx context.Context, q db.Querier, householdID uuid.UUID, at budget.Position) ([]db.PeriodSpendRow, error) {
 	rows, err := q.PeriodSpend(ctx, db.PeriodSpendParams{
 		HouseholdID: householdID,
-		StartsOn:    pgDate(at.Period.StartsOn),
-		EndsOn:      pgDate(at.Period.EndsOn),
+		StartsOn:    at.Period.StartsOn.String(),
+		EndsOn:      at.Period.EndsOn.String(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("period spend: %w", err)
@@ -50,7 +50,7 @@ func LoadPeriodSpend(ctx context.Context, q db.Querier, householdID pgtype.UUID,
 // LoadSpend reads the Period's spend with that statement and folds it. It is
 // meant to run in the dashboard's snapshot, so what it returns and what the
 // other figures read agree about every Expense.
-func LoadSpend(ctx context.Context, q db.Querier, householdID pgtype.UUID, at budget.Position) (Spend, error) {
+func LoadSpend(ctx context.Context, q db.Querier, householdID uuid.UUID, at budget.Position) (Spend, error) {
 	rows, err := LoadPeriodSpend(ctx, q, householdID, at)
 	if err != nil {
 		return Spend{}, err
@@ -65,7 +65,10 @@ func LoadSpend(ctx context.Context, q db.Querier, householdID pgtype.UUID, at bu
 func FoldSpend(rows []db.PeriodSpendRow, at budget.Position) (Spend, error) {
 	s := Spend{ByDay: map[period.Date]decimal.Decimal{}}
 	for _, row := range rows {
-		day := period.DateOf(row.OccurredOn.Time)
+		day, err := period.ParseDate(row.OccurredOn)
+		if err != nil {
+			return Spend{}, fmt.Errorf("period spend: %w", err)
+		}
 		if !at.Period.Contains(day) {
 			return Spend{}, fmt.Errorf("period spend: a row dated %s is outside the Period %s..%s", day, at.Period.StartsOn, at.Period.EndsOn)
 		}
@@ -80,19 +83,15 @@ func FoldSpend(rows []db.PeriodSpendRow, at budget.Position) (Spend, error) {
 			// loudly beats a figure that quietly leaves an Expense out.
 			return Spend{}, fmt.Errorf("period spend: a Category has the bucket %q", row.Bucket)
 		}
-		s.ByDay[day] = s.ByDay[day].Add(row.Amount)
+		s.ByDay[day] = s.ByDay[day].Add(row.Amount.Decimal)
 		switch {
 		case day.Before(at.Today):
-			s.Settled = s.Settled.Add(row.Amount)
+			s.Settled = s.Settled.Add(row.Amount.Decimal)
 		case day == at.Today:
-			s.Today = s.Today.Add(row.Amount)
+			s.Today = s.Today.Add(row.Amount.Decimal)
 		default:
-			s.Future = s.Future.Add(row.Amount)
+			s.Future = s.Future.Add(row.Amount.Decimal)
 		}
 	}
 	return s, nil
-}
-
-func pgDate(d period.Date) pgtype.Date {
-	return pgtype.Date{Time: d.Time(), Valid: true}
 }

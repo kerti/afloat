@@ -2,15 +2,15 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The login backoff's arithmetic (BOOTSTRAP.md §5.1), in Go since ADR 0006: it
@@ -64,75 +64,58 @@ func backoffWindow(n int32, first, maxBackoff time.Duration) time.Duration {
 	return min(window, maxBackoff)
 }
 
-// backoffLockAttempts bounds recordLoginFailure's retries. A retry happens only
-// when the row it lost an insert race to is deleted again (by a sweep) before
-// it can be locked, which twice in a row is not a thing a bounded sweep does.
-const backoffLockAttempts = 3
-
 // recordLoginFailure records one failure on a key at now: reads the row, works
-// out the next count and window (nextFailure) and writes them, in one
+// out the next count and window (nextFailure) and writes them, in one write
 // transaction.
 //
-// The read takes the row's lock (SELECT ... FOR UPDATE), so concurrent failures
-// on one key count N: each waits for the one before it and then reads the count
-// that one wrote, where a bare read-modify-write would let them all read N and
-// all write N+1. A key with no row is its first failure, an INSERT; two first
-// failures race for it, and INSERT ... ON CONFLICT DO NOTHING lets the loser
-// through with no row written (it waits for the winner to commit first), after
-// which it locks the winner's row and counts as a second failure. The lock is
-// PostgreSQL's and goes with the engine (ADR 0006): SQLite's one writer
-// serialises the same sequence.
+// BEGIN IMMEDIATE is what makes concurrent failures on one key count N: each
+// waits at BEGIN for the one before it and then reads the count that one wrote,
+// where a bare read-modify-write would let them all read N and all write N+1.
+// A key with no row is its first failure, an INSERT, and nothing can have
+// written the key between that read and this insert, so a conflict is a bug and
+// answers 500 (docs/adr/go/0006).
 func (h *Handlers) recordLoginFailure(ctx context.Context, key string, now time.Time) error {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	// A no-op after Commit. Detached from ctx so a cancelled request still
-	// releases the connection and the row lock with it.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
 	retention := loginRetentionMultiple * h.maxBackoff
-	at := pgtype.Timestamptz{Time: now, Valid: true}
-	for range backoffLockAttempts {
-		prev, err := q.LockLoginAttempt(ctx, key)
-		if errors.Is(err, pgx.ErrNoRows) {
-			_, until := nextFailure(nil, now, h.firstBackoff, h.maxBackoff, retention)
-			inserted, err := q.InsertLoginAttempt(ctx, db.InsertLoginAttemptParams{
-				Key:          key,
-				BackoffUntil: pgtype.Timestamptz{Time: until, Valid: true},
-				Now:          at,
-			})
-			if err != nil {
-				return fmt.Errorf("insert: %w", err)
-			}
-			if inserted == 0 {
-				// Another failure on this key got there first: its row is
-				// there now, and this one counts after it.
-				continue
-			}
-			return commit(ctx, tx)
-		}
-		if err != nil {
-			return fmt.Errorf("lock: %w", err)
-		}
-
-		count, until := nextFailure(&prev, now, h.firstBackoff, h.maxBackoff, retention)
-		if err := q.UpdateLoginAttempt(ctx, db.UpdateLoginAttemptParams{
+	at := sqlite.NewInstant(now)
+	prev, err := q.GetLoginAttempt(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, until := nextFailure(nil, now, h.firstBackoff, h.maxBackoff, retention)
+		if err := q.InsertLoginAttempt(ctx, db.InsertLoginAttemptParams{
 			Key:          key,
-			FailureCount: count,
-			BackoffUntil: pgtype.Timestamptz{Time: until, Valid: true},
+			BackoffUntil: sqlite.NewInstant(until),
 			Now:          at,
 		}); err != nil {
-			return fmt.Errorf("update: %w", err)
+			return fmt.Errorf("insert: %w", err)
 		}
-		return commit(ctx, tx)
+		return commit(tx)
 	}
-	return fmt.Errorf("login_attempts row for the key kept vanishing under the insert")
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+
+	count, until := nextFailure(&prev, now, h.firstBackoff, h.maxBackoff, retention)
+	if err := q.UpdateLoginAttempt(ctx, db.UpdateLoginAttemptParams{
+		Key:          key,
+		FailureCount: count,
+		BackoffUntil: sqlite.NewInstant(until),
+		Now:          at,
+	}); err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+	return commit(tx)
 }
 
-func commit(ctx context.Context, tx pgx.Tx) error {
-	if err := tx.Commit(ctx); err != nil {
+func commit(tx txguard.Tx) error {
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil

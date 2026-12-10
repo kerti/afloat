@@ -15,7 +15,7 @@ type portOnly struct {
 }
 
 // LoadPort reads PORT and nothing else, for the one caller that must work
-// without a DATABASE_URL: `afloat healthcheck` runs inside the container's
+// without a DATABASE_PATH: `afloat healthcheck` runs inside the container's
 // HEALTHCHECK, probing a server whose configuration it does not share. The
 // value is validated exactly as Load validates it.
 func LoadPort() (int, error) {

@@ -2,16 +2,16 @@ package auth_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
@@ -105,7 +105,7 @@ func TestSessionTokenIsStoredHashed(t *testing.T) {
 	// yield nothing that can be presented as a cookie.
 	var count int
 	if err := h.tdb.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM sessions WHERE id = $1`, cookie.Value).Scan(&count); err != nil {
+		`SELECT count(*) FROM sessions WHERE id = ?1`, cookie.Value).Scan(&count); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if count != 0 {
@@ -113,7 +113,7 @@ func TestSessionTokenIsStoredHashed(t *testing.T) {
 	}
 
 	if err := h.tdb.Pool.QueryRow(ctx,
-		`SELECT count(*) FROM sessions WHERE id = $1`, auth.HashToken(cookie.Value)).Scan(&count); err != nil {
+		`SELECT count(*) FROM sessions WHERE id = ?1`, auth.HashToken(cookie.Value)).Scan(&count); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if count != 1 {
@@ -250,7 +250,7 @@ func TestExpiredSessionIsRejected(t *testing.T) {
 	// time; the SQL compares against the database's now(), so the row has to
 	// move too.
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE id = $1`,
+		`UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?1`,
 		auth.HashToken(cookie.Value)); err != nil {
 		t.Fatalf("expire session: %v", err)
 	}
@@ -277,10 +277,9 @@ func TestSessionDiesAtAbsoluteLifetimeDespiteBeingFresh(t *testing.T) {
 	// attacker maintains by using the cookie.
 	if _, err := h.tdb.Pool.Exec(context.Background(), `
 		UPDATE sessions
-		SET created_at = now() - $2::interval - interval '1 hour',
-		    expires_at = now() + interval '30 days'
-		WHERE id = $1`,
-		auth.HashToken(cookie.Value), testMaxLifetime.String()); err != nil {
+		SET created_at = ?2, expires_at = ?3
+		WHERE id = ?1`,
+		auth.HashToken(cookie.Value), time.Now().Add(-testMaxLifetime-time.Hour), time.Now().Add(30*24*time.Hour)); err != nil {
 		t.Fatalf("age session: %v", err)
 	}
 
@@ -326,7 +325,7 @@ func TestStaleSessionIsTouchedAndKeepsItsPlaintextToken(t *testing.T) {
 
 	// Just past the halfway point.
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE sessions SET expires_at = now() + interval '1 day' WHERE id = $1`,
+		`UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day') WHERE id = ?1`,
 		auth.HashToken(cookie.Value)); err != nil {
 		t.Fatalf("age session: %v", err)
 	}
@@ -344,12 +343,12 @@ func TestStaleSessionIsTouchedAndKeepsItsPlaintextToken(t *testing.T) {
 		t.Error("the refreshed cookie changed value; the stored hash would no longer match")
 	}
 
-	var expiresAt time.Time
+	var expiresAt sqlite.Instant
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT expires_at FROM sessions WHERE id = $1`, auth.HashToken(cookie.Value)).Scan(&expiresAt); err != nil {
+		`SELECT expires_at FROM sessions WHERE id = ?1`, auth.HashToken(cookie.Value)).Scan(&expiresAt); err != nil {
 		t.Fatalf("query: %v", err)
 	}
-	if time.Until(expiresAt) < testTTL-time.Hour {
+	if time.Until(expiresAt.Time) < testTTL-time.Hour {
 		t.Errorf("expires_at = %v, want roughly now + %v", expiresAt, testTTL)
 	}
 }
@@ -367,7 +366,7 @@ func TestSessionOfSoftDeletedUserDoesNotResolve(t *testing.T) {
 	}
 
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET deleted_at = now() WHERE id = $1`, userID); err != nil {
+		`UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, userID); err != nil {
 		t.Fatalf("soft-delete user: %v", err)
 	}
 
@@ -416,16 +415,16 @@ func TestDeleteSessionsForUserIsScopedToThatUser(t *testing.T) {
 
 func sessionLastSeen(t *testing.T, tdb *testutil.TestDB, token string) time.Time {
 	t.Helper()
-	var seen time.Time
+	var seen sqlite.Instant
 	err := tdb.Pool.QueryRow(context.Background(),
-		`SELECT last_seen_at FROM sessions WHERE id = $1`, auth.HashToken(token)).Scan(&seen)
+		`SELECT last_seen_at FROM sessions WHERE id = ?1`, auth.HashToken(token)).Scan(&seen)
 	if err != nil {
-		if err == pgx.ErrNoRows {
+		if err == sql.ErrNoRows {
 			t.Fatal("session row is gone")
 		}
 		t.Fatalf("query last_seen_at: %v", err)
 	}
-	return seen
+	return seen.Time
 }
 
 func clearsCookie(rec *httptest.ResponseRecorder) bool {

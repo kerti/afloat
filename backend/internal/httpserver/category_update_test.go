@@ -35,7 +35,7 @@ func (f budgetFixture) createRent(t *testing.T) {
 func (f budgetFixture) categoryRow(t *testing.T, id string) string {
 	t.Helper()
 	var s string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT to_jsonb(c)::text FROM categories c WHERE id = $1`, id).Scan(&s); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT c.j FROM categories_j c WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read category: %v", err)
 	}
 	return s
@@ -171,7 +171,7 @@ func TestUpdateCategoryNameTakenAndNotFoundOnTheWire(t *testing.T) {
 		}
 	}
 	var name string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT category_display_name FROM categories WHERE id = $1`, theirs).Scan(&name); err != nil || name != "Theirs" {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT category_display_name FROM categories WHERE id = ?1`, theirs).Scan(&name); err != nil || name != "Theirs" {
 		t.Errorf("the other Household's Category = %q %v", name, err)
 	}
 }

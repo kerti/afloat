@@ -14,7 +14,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 	// Genuinely unset, not set-to-empty: the two are different to env parsing,
 	// and a variable left in the developer's shell must not change a result.
 	for _, k := range []string{
-		"DATABASE_URL", "PORT", "LOG_FORMAT", "LOG_LEVEL", "AUTO_MIGRATE",
+		"DATABASE_PATH", "PORT", "LOG_FORMAT", "LOG_LEVEL", "AUTO_MIGRATE",
 		"AUTH_LOCAL_ENABLED", "AUTH_GOOGLE_ENABLED", "COOKIE_SECURE", "VERSION",
 		"HTTP_WRITE_TIMEOUT", "LOGIN_FIRST_BACKOFF", "LOGIN_MAX_BACKOFF", "FOUNDING_DISABLED",
 		"TRUSTED_PROXIES",
@@ -32,7 +32,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y"})
+	setEnv(t, nil)
 
 	cfg, err := Load()
 	if err != nil {
@@ -64,7 +64,7 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadReadsFoundingDisabled(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "FOUNDING_DISABLED": "true"})
+	setEnv(t, map[string]string{"FOUNDING_DISABLED": "true"})
 
 	cfg, err := Load()
 	if err != nil {
@@ -75,27 +75,51 @@ func TestLoadReadsFoundingDisabled(t *testing.T) {
 	}
 }
 
-func TestLoadRequiresDatabaseURL(t *testing.T) {
-	t.Run("absent", func(t *testing.T) {
+func TestLoadDatabasePath(t *testing.T) {
+	t.Run("absent is the container's path", func(t *testing.T) {
 		setEnv(t, nil)
-		if _, err := Load(); err == nil {
-			t.Fatal("Load succeeded with no DATABASE_URL; it must fail at boot")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DatabasePath != "/data/afloat.db" {
+			t.Errorf("DatabasePath = %q, want /data/afloat.db", cfg.DatabasePath)
 		}
 	})
 
-	// Set-but-empty is a separate case: env's `required` accepts it, so without
-	// an explicit check the failure moves to connect time.
-	t.Run("empty", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_URL": ""})
+	t.Run("set is used as given", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_PATH": "/var/lib/afloat/a.db"})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DatabasePath != "/var/lib/afloat/a.db" {
+			t.Errorf("DatabasePath = %q", cfg.DatabasePath)
+		}
+	})
+
+	// Set-but-empty is unset to env's defaults (#69), so it is the default.
+	t.Run("empty is the default", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_PATH": ""})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.DatabasePath != "/data/afloat.db" {
+			t.Errorf("DatabasePath = %q, want the default", cfg.DatabasePath)
+		}
+	})
+
+	t.Run("blank", func(t *testing.T) {
+		setEnv(t, map[string]string{"DATABASE_PATH": "  "})
 		if _, err := Load(); err == nil {
-			t.Fatal("Load accepted an empty DATABASE_URL")
+			t.Fatal("Load accepted a blank DATABASE_PATH")
 		}
 	})
 }
 
 func TestLoadRejectsNoIdentityProvider(t *testing.T) {
 	setEnv(t, map[string]string{
-		"DATABASE_URL":        "postgres://x/y",
 		"AUTH_LOCAL_ENABLED":  "false",
 		"AUTH_GOOGLE_ENABLED": "false",
 	})
@@ -133,7 +157,7 @@ func TestLoadRejectsBadEnums(t *testing.T) {
 		{"max backoff below the first", "LOGIN_MAX_BACKOFF", "500ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", tc.key: tc.value})
+			setEnv(t, map[string]string{tc.key: tc.value})
 			if _, err := Load(); err == nil {
 				t.Errorf("Load accepted %s=%s", tc.key, tc.value)
 			}
@@ -167,7 +191,7 @@ func TestBackoffDefaultsMatchTheSharedFixture(t *testing.T) {
 		t.Fatalf("fixture max_backoff: %v", err)
 	}
 
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y"})
+	setEnv(t, nil)
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -180,7 +204,7 @@ func TestBackoffDefaultsMatchTheSharedFixture(t *testing.T) {
 
 // #69: 1ms is the floor, not a value just under it.
 func TestLoadAcceptsLoginFirstBackoffAtTheFloor(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "LOGIN_FIRST_BACKOFF": "1ms"})
+	setEnv(t, map[string]string{"LOGIN_FIRST_BACKOFF": "1ms"})
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -208,7 +232,7 @@ func TestBlankDurationVarsFallBackToTheirDefault(t *testing.T) {
 		{"LOGIN_MAX_BACKOFF", 5 * time.Minute},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", tc.key: ""})
+			setEnv(t, map[string]string{tc.key: ""})
 			cfg, err := Load()
 			if err != nil {
 				t.Fatalf("Load: %v", err)
@@ -239,7 +263,7 @@ func durationFieldByEnvName(cfg Config, envName string) time.Duration {
 // connection's own address is the client, which is also right with no proxy.
 func TestLoadTrustedProxies(t *testing.T) {
 	t.Run("unset trusts nothing", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y"})
+		setEnv(t, nil)
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -249,7 +273,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 		}
 	})
 	t.Run("set but empty is accepted", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": ""})
+		setEnv(t, map[string]string{"TRUSTED_PROXIES": ""})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -259,7 +283,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 		}
 	})
 	t.Run("a valid list is parsed", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": "172.16.0.0/12, 192.168.0.0/16,fd00::2"})
+		setEnv(t, map[string]string{"TRUSTED_PROXIES": "172.16.0.0/12, 192.168.0.0/16,fd00::2"})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -277,7 +301,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 		{"a prefix too long", "10.0.0.0/33", "10.0.0.0/33"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y", "TRUSTED_PROXIES": tc.value})
+			setEnv(t, map[string]string{"TRUSTED_PROXIES": tc.value})
 			_, err := Load()
 			if err == nil {
 				t.Fatalf("Load accepted TRUSTED_PROXIES=%q", tc.value)

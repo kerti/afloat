@@ -1,6 +1,6 @@
 -- The dashboard's reads (#155). Tenant-scoped in SQL, as every statement is:
 -- household_id from the authenticated User, never anything the request
--- supplied (BOOTSTRAP.md §4). Every one runs inside the dashboard's one snapshot.
+-- supplied (BOOTSTRAP.md section 4). Every one runs inside the dashboard's one snapshot.
 
 -- The Period's spend, one statement (#155 T2.4): every live Expense whose
 -- occurred_on is in the window, grouped by Period Day, Category and Pocket, so
@@ -8,6 +8,11 @@
 -- disagree about one Expense. Only occurred_on decides the day and the Period;
 -- captured_at is never read (CLAUDE.md rule 5). The window is inclusive at both
 -- ends, so an Expense dated after the Period's last day is in no figure of it.
+--
+-- The sum is SQLite's integer sum of the scaled amounts, and it raises "integer
+-- overflow" rather than wrap: a group of 923 Expenses at the 12-digit cap or
+-- more is an error, answered 500 (ADR 0006 P3). The aggregate is cast so sqlc
+-- types it, and it never sums as a float.
 --
 -- A refund is a negative amount and sums as one. No currency is read or
 -- converted: every Expense is stamped with the Household's reporting_currency
@@ -25,19 +30,20 @@
 SELECT e.occurred_on,
        e.category_id,
        e.pocket_id,
-       coalesce(c.bucket, 'daily')::text AS bucket,
-       c.category_display_name,
-       c.active AS category_active,
+       CAST(coalesce(c.bucket, 'daily') AS TEXT) AS bucket,
+       CAST(c.category_display_name AS TEXT_NULLSTRING) AS category_display_name,
+       CAST(c.active AS INTEGER_NULLBOOL) AS category_active,
        p.pocket_display_name,
        p.active AS pocket_active,
-       sum(e.amount)::numeric AS amount
+       CAST(sum(e.amount) AS INTEGER_MONEY) AS amount
 FROM expenses e
 LEFT JOIN categories c ON c.household_id = e.household_id AND c.id = e.category_id
 JOIN pockets p ON p.household_id = e.household_id AND p.id = e.pocket_id
 WHERE e.household_id = sqlc.arg(household_id)
   AND e.deleted_at IS NULL
-  AND e.occurred_on BETWEEN sqlc.arg(starts_on) AND sqlc.arg(ends_on)
+  AND e.occurred_on >= sqlc.arg(starts_on)
+  AND e.occurred_on <= sqlc.arg(ends_on)
 GROUP BY e.occurred_on, e.category_id, e.pocket_id,
          c.bucket, c.category_display_name, c.active,
          p.pocket_display_name, p.active
-ORDER BY e.occurred_on, e.category_id NULLS FIRST, e.pocket_id;
+ORDER BY e.occurred_on, e.category_id, e.pocket_id;

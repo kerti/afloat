@@ -13,13 +13,13 @@ func TestAPatchThatChangesNothingLeavesUpdatedAtAlone(t *testing.T) {
 	f := newFixture(t)
 	id, ctx := f.member(t, "Home", "a@example.com")
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE households SET expected_monthly_income = 1234.5600, updated_at = '2020-01-01 00:00:00+00' WHERE id = $1`, id); err != nil {
+		`UPDATE households SET expected_monthly_income = money(1234.5600), updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1`, id); err != nil {
 		t.Fatal(err)
 	}
 	stored := func() string {
 		t.Helper()
 		var s string
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at::text FROM households WHERE id = $1`, id).Scan(&s); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at FROM households WHERE id = ?1`, id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s

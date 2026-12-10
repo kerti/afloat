@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // internalError is the only response an unexpected failure may produce. The
@@ -71,17 +70,16 @@ func internalError[T any]() (T, error) {
 	return resp.(T), nil
 }
 
-// formatDayStartsAt renders a Postgres `time` as HH:MM, the shape the contract
-// declares. pgtype.Time carries microseconds since midnight, not a time.Time,
-// because the column is a recurring wall-clock time with no date or zone
-// attached — resolving it against a User's zone is the server's job elsewhere,
-// and must not be faked here by inventing a date.
-func formatDayStartsAt(t pgtype.Time) string {
-	if !t.Valid {
+// formatDayStartsAt renders the stored day_starts_at (HH:MM or HH:MM:SS, a
+// recurring wall-clock time with no date or zone: resolving it against a User's
+// zone is the server's job elsewhere, and must not be faked here by inventing a
+// date) as HH:MM, the shape the contract declares.
+func formatDayStartsAt(stored string) string {
+	d, err := period.ParseTimeOfDay(stored)
+	if err != nil {
 		return "00:00"
 	}
-	minutes := t.Microseconds / int64(time.Minute/time.Microsecond)
-	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+	return period.FormatHHMM(d)
 }
 
 // meResponse projects the User, and their Household nested, onto the wire
@@ -96,13 +94,13 @@ func (h *Handlers) meResponse(user db.User, household db.Household, now time.Tim
 	if err != nil {
 		return api.Me{}, fmt.Errorf("load time zone: %w", err)
 	}
-	var dayStartsAt time.Duration
-	if household.DayStartsAt.Valid {
-		dayStartsAt = time.Duration(household.DayStartsAt.Microseconds) * time.Microsecond
+	dayStartsAt, err := period.ParseTimeOfDay(household.DayStartsAt)
+	if err != nil {
+		return api.Me{}, fmt.Errorf("read day_starts_at: %w", err)
 	}
 	today := period.Today(now, loc, dayStartsAt)
 	return api.Me{
-		Id:              openapi_types.UUID(user.ID.Bytes),
+		Id:              openapi_types.UUID(user.ID),
 		Email:           user.Email,
 		UserDisplayName: user.UserDisplayName,
 		Locale:          api.Locale(user.Locale),
@@ -120,12 +118,12 @@ func (h *Handlers) meResponse(user db.User, household db.Household, now time.Tim
 //
 // Money is a STRING at the storage scale, 4 decimal places, never trimmed
 // (BOOTSTRAP.md §4) — StringFixed(4), not String(), which strips trailing
-// zeros. decimal.NullDecimal.String() would also render "0" for a null,
+// zeros. sqlite.Money.String() would also render "0" for a null,
 // which is a different statement from "not supplied", so the null case
 // returns no field at all.
 func HouseholdResponse(household db.Household) api.Household {
 	out := api.Household{
-		Id:                   openapi_types.UUID(household.ID.Bytes),
+		Id:                   openapi_types.UUID(household.ID),
 		HouseholdDisplayName: household.HouseholdDisplayName,
 		ReportingCurrency:    household.ReportingCurrency,
 		PeriodStartDay:       int(household.PeriodStartDay),

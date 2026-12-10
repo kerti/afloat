@@ -32,12 +32,11 @@ See [`docs/VISION.md`](docs/VISION.md).
 ```sh
 make setup    # git hooks (pii-guard) + Claude Code hooks + frontend npm ci
 make doctor   # what's installed, what's missing
-make db-up    # Postgres, database `afloat`
 make help     # every target
 ```
 
-To run the app: `make db-up`, start the backend (`cd backend && go run ./cmd/afloat` with a `.env`
-from `.env.example`), then `make frontend-dev` and open http://localhost:5181. For a single binary
+To run the app: start the backend (`cd backend && go run ./cmd/afloat` with a `.env`
+from `.env.example`; its `DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:5181. For a single binary
 that serves both, `make frontend-build` before `go build`.
 
 Until v1.0, a schema change **edits `backend/internal/migrations/00001_baseline.sql` in place**
@@ -47,9 +46,9 @@ start** when it differs from the baseline's. The cost is yours: `make db-reset` 
 edit, and whatever you had loaded into the development database (imported, seeded or entered by hand)
 is re-loaded. See `BOOTSTRAP.md` §7.1.
 
-Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), Docker.
+Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), the `sqlite3` shell for `make test-migrations`, and Docker only for `make image`.
 
-Ports — backend `16703` (the app, in development and in release), frontend dev server `5181`, Postgres `5184`. Deliberately none of the usual
+Ports — backend `16703` (the app, in development and in release), frontend dev server `5181`. Deliberately none of the usual
 defaults (`BOOTSTRAP.md` §1).
 
 ## Docs

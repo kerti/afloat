@@ -2,9 +2,9 @@ package config
 
 import "testing"
 
-// healthcheck runs where DATABASE_URL may not be set, and must still agree
+// healthcheck runs where DATABASE_PATH may not be set, and must still agree
 // with what serve listens on.
-func TestLoadPortNeedsNoDatabaseURL(t *testing.T) {
+func TestLoadPortNeedsNoDatabasePath(t *testing.T) {
 	setEnv(t, nil)
 	port, err := LoadPort()
 	if err != nil {
@@ -16,7 +16,7 @@ func TestLoadPortNeedsNoDatabaseURL(t *testing.T) {
 }
 
 func TestLoadPortDefaultMatchesLoad(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_URL": "postgres://x/y"})
+	setEnv(t, nil)
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -54,7 +54,7 @@ func TestLoadPortRejectsWhatLoadRejects(t *testing.T) {
 			if port, err := LoadPort(); err == nil {
 				t.Errorf("LoadPort accepted PORT=%s as %d", v, port)
 			}
-			setEnv(t, map[string]string{"PORT": v, "DATABASE_URL": "postgres://x/y"})
+			setEnv(t, map[string]string{"PORT": v})
 			if _, err := Load(); err == nil {
 				t.Errorf("Load accepted PORT=%s, so LoadPort and Load disagree", v)
 			}

@@ -14,10 +14,8 @@
 # Household is untouched adds one in `given:`. `rows:` read the columns,
 # because a response can be right while the row behind it is not.
 #
-# Under an outage the session itself cannot be read, which the session
-# middleware answers 500 with the cookie left alone (#27); it never reaches the
-# handler, whose own 500s (a failing UPDATE, a soft-deleted User) the backend's
-# suite covers.
+# A database that fails is not a case here: backend/internal/httpserver/outage_test.go
+# holds the route to its 500 with the cookie left alone (#27), for every route.
 
 - name: user settings - patch the name, trimmed
   issue: "119"
@@ -300,8 +298,8 @@
 - name: user settings - a patch leaves the other members and Households alone
   issue: "119"
   given:
-    - sql: INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household')
-    - sql: INSERT INTO users (id, household_id, email, user_display_name) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave')
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -333,8 +331,8 @@
   issue: "124"
   given:
     - sql: UPDATE users SET appearance = 'light' WHERE id = '0192f0a0-0000-7000-8000-0000000000b1'
-    - sql: INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household')
-    - sql: INSERT INTO users (id, household_id, email, user_display_name, appearance) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', 'dark')
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, appearance, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', 'dark', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -594,7 +592,7 @@
     body_json: {code: INVALID_JSON_BODY}
     rows:
       - sql: SELECT (password_hash = '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{seeded: true}]
+        rows: [{seeded: 1}]
 
 - name: user settings - an unknown property is refused
   issue: "119"
@@ -705,7 +703,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
-    - sql: UPDATE sessions SET expires_at = now() - interval '1 minute'
+    - sql: UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')
   request:
     method: PATCH
     path: /me
@@ -719,35 +717,6 @@
       - sql: SELECT user_display_name FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{user_display_name: Alice}]
 
-# The session cannot be read during an outage, so it is the middleware's 500
-# (not the 401 of an invalid session), with the cookie left alone (#27), and
-# nothing is written.
-- name: user settings - patch during an outage is 500 and keeps the cookie
-  issue: "119"
-  given:
-    - request:
-        method: POST
-        path: /auth/local/login
-        headers:
-          Content-Type: application/json
-        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
-      status: 204
-    - outage: true
-  request:
-    method: PATCH
-    path: /me
-    headers:
-      Content-Type: application/json
-    body: '{"user_display_name":"Dewi"}'
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
-    rows:
-      - sql: SELECT user_display_name FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
-        rows: [{user_display_name: Alice}]
-      - sql: SELECT count(*)::int AS n FROM sessions
-        rows: [{n: 1}]
 
 # /me gains PATCH without losing GET; nothing else, and never a hard delete
 # (BOOTSTRAP.md §4). `Allow` is set from the router's own tree.
@@ -789,5 +758,5 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT count(*)::int AS n, count(deleted_at)::int AS deleted FROM users
+      - sql: SELECT count(*) AS n, count(deleted_at) AS deleted FROM users
         rows: [{n: 3, deleted: 1}]

@@ -147,10 +147,10 @@ func TestHealthcheckBadPortIsExit1(t *testing.T) {
 	}
 }
 
-// DATABASE_URL is not the healthcheck's: it runs where only PORT is set. A
+// DATABASE_PATH is not the healthcheck's: it runs where only PORT is set. A
 // real call through the production wiring, with the variable absent.
-func TestHealthcheckNeedsNoDatabaseURL(t *testing.T) {
-	t.Setenv("DATABASE_URL", "")
+func TestHealthcheckNeedsNoDatabasePath(t *testing.T) {
+	t.Setenv("DATABASE_PATH", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}))
@@ -158,6 +158,6 @@ func TestHealthcheckNeedsNoDatabaseURL(t *testing.T) {
 	t.Setenv("PORT", strconv.Itoa(serverPort(t, srv)))
 
 	if code := healthcheck(); code != 0 {
-		t.Errorf("healthcheck() = %d with DATABASE_URL unset, want 0", code)
+		t.Errorf("healthcheck() = %d with DATABASE_PATH unset, want 0", code)
 	}
 }

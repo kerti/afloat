@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,9 +12,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -138,15 +139,15 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpensesParams, limit int) (api.ListExpensesResponseObject, error) {
 	params := db.ListDeletedExpensesParams{
 		HouseholdID: user.HouseholdID,
-		PageSize:    int32(limit + 1),
+		PageSize:    int64(limit + 1),
 	}
 	if p.After != nil {
 		c, err := decodeBinCursor(*p.After)
 		if err != nil {
 			return listValidation("after", "invalid"), nil
 		}
-		params.AfterDeletedAt = pgtype.Timestamptz{Time: time.UnixMicro(c.deletedAt).UTC(), Valid: true}
-		params.AfterID = pgtype.UUID{Bytes: c.id, Valid: true}
+		params.AfterDeletedAt = sqlite.Instant{Time: time.UnixMicro(c.deletedAt).UTC(), Valid: true}
+		params.AfterID = uuid.NullUUID{UUID: c.id, Valid: true}
 	}
 	if p.Uncategorised != nil && *p.Uncategorised {
 		return listValidation("uncategorised", "invalid"), nil
@@ -205,16 +206,16 @@ var lastDay = period.Date{Year: 9999, Month: time.December, Day: 31}
 // the days it reads, not the rows it shows.
 func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool) ([]listRow, error) {
 	startsAt, err := h.q.GetHouseholdDayStartsAt(ctx, user.HouseholdID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !startsAt.Valid {
-		return nil, errors.New("household has no day_starts_at")
+	dayStartsAt, err := period.ParseTimeOfDay(startsAt)
+	if err != nil {
+		return nil, err
 	}
-	dayStartsAt := time.Duration(startsAt.Microseconds) * time.Microsecond
 	loc, err := time.LoadLocation(user.TimeZone)
 	if err != nil {
 		return nil, err
@@ -224,19 +225,19 @@ func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, li
 	if after != nil {
 		onOrBefore = after.occurredOn
 	}
-	dayLimit := int32(limit + 2)
+	dayLimit := int64(limit + 2)
 
 	var expenses []db.Expense
 	if uncategorised {
 		expenses, err = h.q.ListUncategorisedExpenses(ctx, db.ListUncategorisedExpensesParams{
 			HouseholdID: user.HouseholdID,
-			OnOrBefore:  pgtype.Date{Time: onOrBefore.Time(), Valid: true},
+			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})
 	} else {
 		expenses, err = h.q.ListExpenses(ctx, db.ListExpensesParams{
 			HouseholdID: user.HouseholdID,
-			OnOrBefore:  pgtype.Date{Time: onOrBefore.Time(), Valid: true},
+			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})
 	}
@@ -271,11 +272,16 @@ func timeKey(e db.Expense, loc *time.Location, dayStartsAt time.Duration) int64 
 	startsAt := dayStartsAt.Microseconds()
 	offset := func(t int64) int64 { return ((t-startsAt)%microsPerDay + microsPerDay) % microsPerDay }
 
-	if e.OccurredTime.Valid {
-		return offset(e.OccurredTime.Microseconds)
+	if e.OccurredTime != nil {
+		t, err := period.ParseTimeOfDay(*e.OccurredTime)
+		if err == nil {
+			return offset(t.Microseconds())
+		}
+		// The column's CHECK admits only HH:MM, so this is not reached; were it,
+		// the row sorts as one with no time of day, not as a failure of the page.
 	}
 	captured := e.CapturedAt.Time
-	if period.Today(captured, loc, dayStartsAt) != period.DateOf(e.OccurredOn.Time) {
+	if period.Today(captured, loc, dayStartsAt) != occurredOn(e) {
 		return 0
 	}
 	h, m, sec := captured.In(loc).Clock()
@@ -288,7 +294,7 @@ func timeKey(e db.Expense, loc *time.Location, dayStartsAt time.Duration) int64 
 // compareRows orders two rows ascending by the list's sort key, (occurred_on,
 // effective time, captured_at, id), the page being read in its reverse.
 func compareRows(a, b listRow) int {
-	if c := period.DateOf(a.expense.OccurredOn.Time).Time().Compare(period.DateOf(b.expense.OccurredOn.Time).Time()); c != 0 {
+	if c := cmp.Compare(a.expense.OccurredOn, b.expense.OccurredOn); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(a.timeKey, b.timeKey); c != 0 {
@@ -297,7 +303,7 @@ func compareRows(a, b listRow) int {
 	if c := cmp.Compare(a.expense.CapturedAt.Time.UnixMicro(), b.expense.CapturedAt.Time.UnixMicro()); c != 0 {
 		return c
 	}
-	return bytes.Compare(a.expense.ID.Bytes[:], b.expense.ID.Bytes[:])
+	return bytes.Compare(a.expense.ID[:], b.expense.ID[:])
 }
 
 // follows reports whether the row is after the cursor in the list's order, the
@@ -306,9 +312,9 @@ func compareRows(a, b listRow) int {
 func (r listRow) follows(c cursor) bool {
 	return compareRows(r, listRow{
 		expense: db.Expense{
-			OccurredOn: pgtype.Date{Time: c.occurredOn.Time(), Valid: true},
-			CapturedAt: pgtype.Timestamptz{Time: time.UnixMicro(c.capturedAt).UTC(), Valid: true},
-			ID:         pgtype.UUID{Bytes: c.id, Valid: true},
+			OccurredOn: c.occurredOn.String(),
+			CapturedAt: sqlite.NewInstant(time.UnixMicro(c.capturedAt).UTC()),
+			ID:         c.id,
 		},
 		timeKey: c.timeKey,
 	}) < 0
@@ -330,7 +336,7 @@ type cursor struct {
 	// computed key the order sorts by, so the next page resumes exactly after
 	// the last row even where that key was derived rather than stored.
 	timeKey    int64
-	capturedAt int64 // microseconds since the Unix epoch, as Postgres holds it
+	capturedAt int64 // microseconds since the Unix epoch (stored to the millisecond)
 	id         uuid.UUID
 }
 
@@ -344,10 +350,10 @@ type wireCursor struct {
 }
 
 func encodeCursor(row listRow) string {
-	on := period.DateOf(row.expense.OccurredOn.Time).String()
+	on := row.expense.OccurredOn
 	key := row.timeKey
 	captured := row.expense.CapturedAt.Time.UnixMicro()
-	id := uuid.UUID(row.expense.ID.Bytes).String()
+	id := uuid.UUID(row.expense.ID).String()
 	raw, err := json.Marshal(wireCursor{OccurredOn: &on, TimeKey: &key, CapturedAt: &captured, ID: &id})
 	if err != nil {
 		// A struct of strings and integers cannot fail to marshal.
@@ -406,7 +412,7 @@ func decodeCursor(s string) (cursor, error) {
 // deleted, then its id. A different shape from the live list's, on purpose: a
 // cursor names a position in ONE order, so each decoder refuses the other's.
 type binCursor struct {
-	deletedAt int64 // microseconds since the Unix epoch, as Postgres holds it
+	deletedAt int64 // microseconds since the Unix epoch (stored to the millisecond)
 	id        uuid.UUID
 }
 
@@ -417,7 +423,7 @@ type wireBinCursor struct {
 
 func encodeBinCursor(row db.Expense) string {
 	deleted := row.DeletedAt.Time.UnixMicro()
-	id := uuid.UUID(row.ID.Bytes).String()
+	id := uuid.UUID(row.ID).String()
 	raw, err := json.Marshal(wireBinCursor{DeletedAt: &deleted, ID: &id})
 	if err != nil {
 		// A struct of a string and an integer cannot fail to marshal.
@@ -459,4 +465,11 @@ func decodeBinCursor(s string) (binCursor, error) {
 		return binCursor{}, errCursor
 	}
 	return binCursor{deletedAt: *w.DeletedAt, id: id}, nil
+}
+
+// occurredOn is the Period Day an Expense is on. The column's CHECK admits only
+// a calendar date, so the parse cannot fail.
+func occurredOn(e db.Expense) period.Date {
+	d, _ := period.ParseDate(e.OccurredOn)
+	return d
 }

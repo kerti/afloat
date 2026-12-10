@@ -8,20 +8,22 @@ package household
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/httperr"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // Handlers implements the Household half of api.StrictServerInterface.
@@ -66,7 +68,7 @@ func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) 
 	}
 	rows, err := h.q.ListUsersByHousehold(ctx, user.HouseholdID)
 	if err != nil {
-		slog.Error("list users", "err", err)
+		slog.Error("list users", sqlite.ErrAttr(err))
 		return api.ListUsers500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -74,7 +76,7 @@ func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) 
 	items := make([]api.User, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, api.User{
-			Id:              openapi_types.UUID(row.ID.Bytes),
+			Id:              openapi_types.UUID(row.ID),
 			UserDisplayName: row.UserDisplayName,
 		})
 	}
@@ -91,13 +93,11 @@ func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) 
 // CURRENCY_LOCKED (#113 D2, #140 R12): a reporting_currency that differs from
 // the stored one is refused, with nothing applied, once the Household holds any
 // Expense, live or deleted. Sending the stored currency is a no-op. It is the
-// same recipe as every guard (BOOTSTRAP.md §4): lock the Household's row
-// (LockHousehold, FOR NO KEY UPDATE, which conflicts with the FOR SHARE every
-// Expense create holds while it stamps the currency), ask HouseholdHasExpenses
-// as a separate later statement, then write. Not an `UPDATE ... WHERE NOT
-// EXISTS`: under READ COMMITTED an UPDATE that waited on a lock does not re-run
-// its subquery, so an Expense committed during the wait would never be seen. A
-// request that does not name a currency is the one statement it always was.
+// same recipe as every guard (BOOTSTRAP.md §4): one write transaction (BEGIN
+// IMMEDIATE, so no Expense create can commit between the check and the write),
+// read the Household, ask HouseholdHasExpenses as a separate later statement,
+// then write. A request that does not name a currency is the one statement it
+// always was.
 func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseholdRequestObject) (api.UpdateHouseholdResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -121,7 +121,7 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 	params := db.UpdateHouseholdParams{
 		HouseholdID:       user.HouseholdID,
 		ReportingCurrency: body.ReportingCurrency,
-		Now:               pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:               sqlite.Instant{Time: h.now(), Valid: true},
 	}
 	if body.PeriodStartDay != nil {
 		day := int32(*body.PeriodStartDay)
@@ -145,7 +145,7 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 				// Unreachable: the contract's pattern admits only what parses.
 				return invalidField(failure{"expected_monthly_income", "pattern"}), nil
 			}
-			params.ExpectedMonthlyIncome = decimal.NullDecimal{Decimal: income, Valid: true}
+			params.ExpectedMonthlyIncome = sqlite.Money{Decimal: income, Valid: true}
 		}
 	}
 
@@ -189,14 +189,14 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 		}, nil
 	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			// A User whose Household is gone cannot be served coherently, as in
 			// GetMe.
 			slog.Error("update household: household missing for user", "household_id", user.HouseholdID)
 		} else {
 			// Never the error's text beyond what the driver says: nothing here
 			// logs a request body, and a Household's name is user content.
-			slog.Error("update household", "err", err)
+			slog.Error("update household", sqlite.ErrAttr(err))
 		}
 		return internalError(), nil
 	}
@@ -208,24 +208,21 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 var errCurrencyLocked = errors.New("the Household holds an Expense: its currency is locked")
 
 // updateGuardingTheCurrency is the UPDATE of a request that names a currency, in
-// the transaction that keeps CURRENCY_LOCKED race-free: lock the Household's row,
-// read its currency, and, only when the request changes it, ask whether any
+// the transaction that keeps CURRENCY_LOCKED race-free: read the Household's
+// currency, and, only when the request changes it, ask whether any
 // Expense exists, before the write.
 func (h *Handlers) updateGuardingTheCurrency(ctx context.Context, params db.UpdateHouseholdParams, currency string) (db.Household, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return db.Household{}, fmt.Errorf("begin: %w", err)
 	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
-	if _, err := q.LockHousehold(ctx, params.HouseholdID); err != nil {
-		return db.Household{}, fmt.Errorf("lock the household: %w", err)
-	}
-	// Read after the lock, so it is the currency the write replaces and no
-	// concurrent change can slip between the two.
+	// Read inside the write transaction, so it is the currency the write
+	// replaces and no concurrent change can slip between the two.
 	current, err := q.GetHouseholdByID(ctx, params.HouseholdID)
 	if err != nil {
 		return db.Household{}, fmt.Errorf("read the household: %w", err)
@@ -243,7 +240,7 @@ func (h *Handlers) updateGuardingTheCurrency(ctx context.Context, params db.Upda
 	if err != nil {
 		return db.Household{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return db.Household{}, fmt.Errorf("commit: %w", err)
 	}
 	return row, nil

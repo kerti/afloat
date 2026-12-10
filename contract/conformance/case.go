@@ -102,8 +102,8 @@ func (r Request) SentBody() string {
 	return strings.Replace(r.Body, padToken, strings.Repeat(r.Pad.With, r.Pad.Count), 1)
 }
 
-// Step is one thing Given does: a request whose status must match, SQL run
-// against the backend's database, or an outage. Exactly one of the three.
+// Step is one thing Given does: a request whose status must match, or SQL run
+// against the backend's database. Exactly one of the two.
 type Step struct {
 	Request *Request `yaml:"request"`
 	// Status is required on a request step: a setup login that silently
@@ -114,12 +114,6 @@ type Step struct {
 	// SQL moves persisted state where no request can, such as a session's
 	// expiry into the past. Run as one statement batch, no results read.
 	SQL string `yaml:"sql"`
-
-	// Outage takes the backend's database away - every connection it holds
-	// terminated, every new one refused - until the case's request has been
-	// answered. It is how a case reaches #23 and #27: what the backend says
-	// when the database, not the caller, is the problem.
-	Outage bool `yaml:"outage"`
 }
 
 // Expect is the asserted answer. Anything not named here is not checked, so a
@@ -199,9 +193,10 @@ const (
 	ExpiresMaxAge = "max-age"
 )
 
-// RowsExpect is a query and the rows it must return, in order. Cast in SQL
-// to text, integer or boolean: a column of any other type is refused, so
-// that the comparison never depends on how a driver renders a timestamp.
+// RowsExpect is a query and the rows it must return, in order. Every column is
+// text, an integer or NULL (a boolean is 0 or 1; money is read with moneystr(),
+// README "SQL in a case"): a column of any other type is refused, so that the
+// comparison never depends on how a driver renders it.
 type RowsExpect struct {
 	SQL  string           `yaml:"sql"`
 	Rows []map[string]any `yaml:"rows"`
@@ -323,23 +318,10 @@ func (c *Case) validate() error {
 	}
 	for i, g := range c.Given {
 		at := fmt.Sprintf("given[%d]", i)
-		kinds := 0
-		for _, set := range []bool{g.Request != nil, strings.TrimSpace(g.SQL) != "", g.Outage} {
-			if set {
-				kinds++
-			}
-		}
-		if kinds > 1 {
-			return fmt.Errorf("%s: %s is one of request, sql or outage, not several", c.Name, at)
+		if g.Request != nil && strings.TrimSpace(g.SQL) != "" {
+			return fmt.Errorf("%s: %s is one of request or sql, not both", c.Name, at)
 		}
 		switch {
-		case g.Outage:
-			if g.Status != 0 {
-				return fmt.Errorf("%s: %s.status belongs to a request step", c.Name, at)
-			}
-			if i != len(c.Given)-1 {
-				return fmt.Errorf("%s: %s: an outage must be the last given step, since nothing after it can reach the database", c.Name, at)
-			}
 		case g.Request != nil:
 			if err := g.Request.validate(c.Name, at+".request"); err != nil {
 				return err
@@ -352,7 +334,7 @@ func (c *Case) validate() error {
 				return fmt.Errorf("%s: %s.status belongs to a request step", c.Name, at)
 			}
 		default:
-			return fmt.Errorf("%s: %s has none of request, sql or outage", c.Name, at)
+			return fmt.Errorf("%s: %s has neither request nor sql", c.Name, at)
 		}
 	}
 	for name, ck := range c.Expect.Cookies {

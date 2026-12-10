@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -39,9 +39,8 @@ func (h harness) seedAttempt(t *testing.T, key string, failures int, endedAgo ti
 	t.Helper()
 	ended := h.now().Add(-endedAgo)
 	if _, err := h.tdb.Pool.Exec(context.Background(), `
-		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		VALUES ($1, $2, $3, $3)`,
-		key, failures, ended); err != nil {
+		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES (?1, ?2, ?3, ?3)`,
+		key, failures, sqlite.FormatInstant(ended)); err != nil {
 		t.Fatalf("seed %s: %v", key, err)
 	}
 }
@@ -50,7 +49,7 @@ func (h harness) hasAttempt(t *testing.T, key string) bool {
 	t.Helper()
 	var n int
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM login_attempts WHERE key = $1`, key).Scan(&n); err != nil {
+		`SELECT count(*) FROM login_attempts WHERE key = ?1`, key).Scan(&n); err != nil {
 		t.Fatalf("count %s: %v", key, err)
 	}
 	return n == 1
@@ -58,8 +57,8 @@ func (h harness) hasAttempt(t *testing.T, key string) bool {
 
 func (h harness) sweepParams() db.SweepLoginAttemptsParams {
 	return db.SweepLoginAttemptsParams{
-		Cutoff: pgtype.Timestamptz{Time: h.now().Add(-retentionOf()), Valid: true},
-		Batch:  int32(auth.LoginSweepBatchForTest()),
+		Cutoff: sqlite.Instant{Time: h.now().Add(-retentionOf()), Valid: true},
+		Batch:  int64(auth.LoginSweepBatchForTest()),
 	}
 }
 
@@ -73,7 +72,7 @@ func TestAFailedLoginSweepsStaleRowsOfEveryKeyKind(t *testing.T) {
 	}
 	// Still inside its window: not ended at all.
 	if _, err := h.tdb.Pool.Exec(context.Background(), `
-		INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES ('ip:armed', 3, $1)`, h.now().Add(time.Minute)); err != nil {
+		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES ('ip:armed', 3, ?1, '2026-11-23T00:00:00.000Z')`, h.now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -132,8 +131,7 @@ func TestAStaleNullBackoffRowRestartsWhenItsOwnKeyIsWritten(t *testing.T) {
 	h := newHarness(t, time.Now)
 	ctx := context.Background()
 	if _, err := h.tdb.Pool.Exec(ctx, `
-		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		VALUES ('ip:null-own', 9, NULL, $1)`, h.now().Add(-(retentionOf() + time.Minute))); err != nil {
+		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES ('ip:null-own', 9, NULL, ?1)`, h.now().Add(-(retentionOf() + time.Minute))); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.auth.RecordLoginFailureForTest(ctx, "ip:null-own", h.now()); err != nil {
@@ -153,8 +151,8 @@ func TestSweepIsBounded(t *testing.T) {
 	total := 2*batch + 7
 	if _, err := h.tdb.Pool.Exec(ctx, `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		SELECT 'ip:backlog-' || n, 3, $1::timestamptz, $2::timestamptz
-		FROM generate_series(1, $3) AS n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), total); err != nil {
+		WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < ?3)
+		SELECT 'ip:backlog-' || n, 3, ?1, ?2 FROM n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), total); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,8 +185,8 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 	const stale = 400
 	if _, err := h.tdb.Pool.Exec(ctx, `
 		INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-		SELECT 'ip:stale-' || n, 3, $1::timestamptz, $2::timestamptz
-		FROM generate_series(1, $3) AS n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), stale); err != nil {
+		WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < ?3)
+		SELECT 'ip:stale-' || n, 3, ?1, ?2 FROM n`, h.now().Add(-(retentionOf() + time.Minute)), h.now(), stale); err != nil {
 		t.Fatal(err)
 	}
 
@@ -245,7 +243,7 @@ func TestConcurrentFailureWritesDoNotDeadlock(t *testing.T) {
 	}
 	var staleLeft int
 	if err := h.tdb.Pool.QueryRow(ctx, `
-		SELECT count(*) FROM login_attempts WHERE backoff_until < $1`,
+		SELECT count(*) FROM login_attempts WHERE backoff_until < ?1`,
 		h.now().Add(-retentionOf())).Scan(&staleLeft); err != nil {
 		t.Fatal(err)
 	}
@@ -278,9 +276,9 @@ func TestASweepKeepsARowAConcurrentFailureArmedWhileItWaited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `UPDATE login_attempts SET failure_count = 1, backoff_until = $2, updated_at = $3 WHERE key = $1`,
-		key, h.now().Add(time.Minute), h.now()); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE login_attempts SET failure_count = 1, backoff_until = ?2, updated_at = ?3 WHERE key = ?1`,
+		key, sqlite.FormatInstant(h.now().Add(time.Minute)), sqlite.FormatInstant(h.now())); err != nil {
 		t.Fatal(err)
 	}
 
@@ -290,24 +288,9 @@ func TestASweepKeepsARowAConcurrentFailureArmedWhileItWaited(t *testing.T) {
 		swept <- err
 	}()
 
-	// Commit only once the sweep is blocked on the row lock.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting bool
-		if err := h.tdb.Pool.QueryRow(ctx, `
-			SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			               WHERE wait_event_type = 'Lock' AND query LIKE '%DELETE FROM login_attempts%')`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep never waited on the row lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := tx.Commit(ctx); err != nil {
+	// Commit only once the sweep is queued for the connection this holds.
+	h.tdb.WaitForConnectionWaiter(t)
+	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-swept; err != nil {

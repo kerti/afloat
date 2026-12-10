@@ -18,7 +18,7 @@ import (
 
 type fakeQuerier struct{ db.Querier }
 
-func (fakeQuerier) Ping(context.Context) (int32, error) { return 1, nil }
+func (fakeQuerier) Ping(context.Context) (int64, error) { return 1, nil }
 
 // testHandlerTimeout is what production gets by default (config.Config's
 // HTTP_WRITE_TIMEOUT envDefault) — long enough that no test in this file
@@ -184,7 +184,7 @@ func TestPanicIsRecovered(t *testing.T) {
 
 type panicQuerier struct{ db.Querier }
 
-func (panicQuerier) Ping(context.Context) (int32, error) { panic("boom") }
+func (panicQuerier) Ping(context.Context) (int64, error) { panic("boom") }
 
 // The full pinned set (#26), asserted on a representative response. Not
 // Strict-Transport-Security: whatever terminates TLS owns
@@ -281,7 +281,7 @@ type slowQuerier struct {
 	delay time.Duration
 }
 
-func (s slowQuerier) Ping(ctx context.Context) (int32, error) {
+func (s slowQuerier) Ping(ctx context.Context) (int64, error) {
 	select {
 	case <-ctx.Done():
 		return 0, ctx.Err()

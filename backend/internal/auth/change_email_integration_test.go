@@ -29,11 +29,11 @@ func TestChangeEmailUpdatesTheRowAndLeavesEverySessionAlone(t *testing.T) {
 
 	me := changedEmail(t, h.changeEmail(h.ctxWithToken(t, m, "198.51.100.1", callers), t, "new@example.com", goodPassword))
 
-	if me.Email != "new@example.com" || me.Id != [16]byte(m.id.Bytes) {
+	if me.Email != "new@example.com" || me.Id != [16]byte(m.id) {
 		t.Errorf("answer = %+v, want the same User with the new address", me)
 	}
 	var stored string
-	if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = $1`, m.id).Scan(&stored); err != nil || stored != "new@example.com" {
+	if err := h.tdb.Pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = ?1`, m.id).Scan(&stored); err != nil || stored != "new@example.com" {
 		t.Errorf("stored email = %q (%v)", stored, err)
 	}
 	if h.sessionRows(t, m.id) != sessions || !h.live(t, callers) || !h.live(t, otherDevice) {
@@ -96,7 +96,7 @@ func TestChangeEmailTheCallersOwnAddressInAnotherCaseIsFine(t *testing.T) {
 func TestChangeEmailASoftDeletedUsersAddressIsFree(t *testing.T) {
 	h := newHarness(t, time.Now)
 	gone := h.seedMemberAlone(t, "gone@example.com")
-	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE id = $1`, gone.id); err != nil {
+	if _, err := h.tdb.Pool.Exec(context.Background(), `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone.id); err != nil {
 		t.Fatal(err)
 	}
 	m := h.seedMemberAlone(t, "old@example.com")

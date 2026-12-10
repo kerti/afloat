@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
+
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
-	"github.com/kerti/afloat/backend/internal/db"
 )
 
 // UpdatePocket against a real Postgres, no t.Parallel (ADR-0004).
@@ -88,10 +88,10 @@ func wireOfUpdate(t *testing.T, resp api.UpdatePocketResponseObject) (int, strin
 	return rec.Code, strings.TrimSpace(rec.Body.String())
 }
 
-func (f fixture) columns(t *testing.T, id uuid.UUID) (name string, active bool, updated pgtype.Timestamptz, created pgtype.Timestamptz) {
+func (f fixture) columns(t *testing.T, id uuid.UUID) (name string, active bool, updated sqlite.Instant, created sqlite.Instant) {
 	t.Helper()
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT pocket_display_name, active, updated_at, created_at FROM pockets WHERE id = $1`, id).Scan(&name, &active, &updated, &created); err != nil {
+		`SELECT pocket_display_name, active, updated_at, created_at FROM pockets WHERE id = ?1`, id).Scan(&name, &active, &updated, &created); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return
@@ -102,6 +102,9 @@ func TestEachFieldUpdatesAndAPartialBodyLeavesTheOtherAndCreatedAtAlone(t *testi
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
+	// The clock has millisecond resolution and SQLite is fast: backdate the row
+	// so "later" is not a race with the create.
+	f.exec(t, `UPDATE pockets SET created_at = '2026-01-01T00:00:00.000Z', updated_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1`, id)
 	_, _, updated0, created0 := f.columns(t, id)
 
 	got := assertUpdated(t, f.update(ctx, t, id, ptr("  Gopay "), nil))
@@ -220,8 +223,8 @@ func TestRenameIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, inactive, "Dana"))
 	assertCreated(t, f.create(ctx, t, deleted, "Cash"))
 	assertCreated(t, f.create(foreign, t, newID(t), "Theirs"))
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, inactive)
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, inactive)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 	before := f.row(t, mine)
 
 	t.Run("another live Pocket's name, in another case and padded", func(t *testing.T) {
@@ -264,8 +267,8 @@ func TestUnknownForeignAndDeletedIdsAreOneNotFound(t *testing.T) {
 	assertCreated(t, f.create(bob, t, theirs, "OVO"))
 	assertCreated(t, f.create(bob, t, theirsInactive, "Dana"))
 	assertCreated(t, f.create(alice, t, mineDeleted, "Gone"))
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, theirsInactive)
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, mineDeleted)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, theirsInactive)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, mineDeleted)
 	snapshot := func() []string { return []string{f.row(t, theirs), f.row(t, theirsInactive), f.row(t, mineDeleted)} }
 	before := snapshot()
 
@@ -424,38 +427,36 @@ func TestConcurrentRenamesIntoOneNameAnswerOneUpdateAndOneNameTaken(t *testing.T
 
 // ---- failure ---------------------------------------------------------------
 
-type updateBreakable struct {
-	db.Querier
-	update func(context.Context, db.UpdatePocketParams) (db.Pocket, error)
+func (f fixture) existing(ctx context.Context, t *testing.T, name string) uuid.UUID {
+	t.Helper()
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, name))
+	return id
 }
 
-func (b updateBreakable) UpdatePocket(ctx context.Context, p db.UpdatePocketParams) (db.Pocket, error) {
-	return b.update(ctx, p)
-}
-
-func TestAnUpdateErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
+// An update that fails for any reason but the Pocket not being there or its name
+// being held is a 500: an outage, or a unique violation the pre-check did not see.
+func TestAnUpdateErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		err  error
+		tx   hookTx
 		want string
 	}{
-		{"an outage", errOutage, "500"},
-		{"a 23505 on another index", &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}, "500"},
-		{"a 23505 on the primary key", &pgconn.PgError{Code: "23505", ConstraintName: "pockets_pkey"}, "500"},
-		{"a 23505 on the name index", &pgconn.PgError{Code: "23505", ConstraintName: "pockets_household_name_idx"}, "409 NAME_TAKEN"},
-		{"ErrNoRows", pgx.ErrNoRows, "404 NOT_FOUND"},
-		{"ErrNoRows wrapped", fmt.Errorf("scan: %w", pgx.ErrNoRows), "404 NOT_FOUND"},
+		{"an outage", hookTx{FailOn: testutil.Marker("UpdatePocket")}, "500"},
+		{"a unique violation on the name index", hookTx{Before: conflictBefore("UpdatePocket")}, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return updateBreakable{Querier: q, update: func(context.Context, db.UpdatePocketParams) (db.Pocket, error) {
-					return db.Pocket{}, tc.err
-				}}
-			})
+			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("OVO"), nil), tc.want)
+			id := f.existing(ctx, t, "Cash")
+			assertUpdateStatus(t, f.update(ctx, t, id, ptr("OVO"), nil), tc.want)
 		})
 	}
+	t.Run("no such Pocket", func(t *testing.T) {
+		f := newFixtureHooked(t, nil, hookTx{})
+		_, ctx := f.member(t, "Home", "a@example.com")
+		assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("OVO"), nil), "404 NOT_FOUND")
+	})
 }
 
 // What reaches the statement is the User's Household and the request's id,
@@ -463,28 +464,30 @@ func TestAnUpdateErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
 // active is the one statement; `active: false` runs in a transaction and is
 // checked in pocket_last_integration_test.go.
 func TestTheStatementCarriesTheSessionsHouseholdAndTheTrimmedName(t *testing.T) {
-	var got db.UpdatePocketParams
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return updateBreakable{Querier: q, update: func(_ context.Context, p db.UpdatePocketParams) (db.Pocket, error) {
-			got = p
-			return db.Pocket{}, pgx.ErrNoRows
-		}}
-	})
+	var got []any
+	f := newFixtureHooked(t, nil, hookTx{Before: func(_ txguard.Tx, query string, args []any) {
+		if strings.Contains(query, testutil.Marker("UpdatePocket")) {
+			got = args
+		}
+	}})
 	householdID, ctx := f.member(t, "Home", "a@example.com")
-	id := newID(t)
+	id := f.existing(ctx, t, "Cash")
 	f.update(ctx, t, id, ptr("  OVO "), ptr(true))
 
-	if got.HouseholdID != householdID {
-		t.Errorf("household_id = %v, want the caller's %v", got.HouseholdID, householdID)
+	var hasHousehold, hasID, hasName, hasActive bool
+	for _, a := range got {
+		switch v := a.(type) {
+		case uuid.UUID:
+			hasHousehold = hasHousehold || v == householdID
+			hasID = hasID || v == id
+		case *string:
+			hasName = hasName || (v != nil && *v == "OVO")
+		case *bool:
+			hasActive = hasActive || (v != nil && *v)
+		}
 	}
-	if got.ID.Bytes != id {
-		t.Errorf("id = %v, want %v", got.ID.Bytes, id)
-	}
-	if got.PocketDisplayName == nil || *got.PocketDisplayName != "OVO" {
-		t.Errorf("name = %v, want the trimmed OVO", got.PocketDisplayName)
-	}
-	if got.Active == nil || !*got.Active {
-		t.Errorf("active = %v, want a pointer to true", got.Active)
+	if !hasHousehold || !hasID || !hasName || !hasActive {
+		t.Errorf("args = %v, want the caller's household, the id, the trimmed OVO and active = true", got)
 	}
 }
 
@@ -495,13 +498,10 @@ func TestAnUpdateFailureLogsNoPocketName(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return updateBreakable{Querier: q, update: func(context.Context, db.UpdatePocketParams) (db.Pocket, error) {
-			return db.Pocket{}, errOutage
-		}}
-	})
+	f := newFixtureHooked(t, nil, hookTx{FailOn: testutil.Marker("UpdatePocket")})
 	_, ctx := f.member(t, "Home", "a@example.com")
-	assertUpdateStatus(t, f.update(ctx, t, newID(t), ptr("Secret Savings Name"), nil), "500")
+	id := f.existing(ctx, t, "Cash")
+	assertUpdateStatus(t, f.update(ctx, t, id, ptr("Secret Savings Name"), nil), "500")
 
 	if buf.Len() == 0 {
 		t.Fatal("nothing was logged; the 500 should leave a trace")

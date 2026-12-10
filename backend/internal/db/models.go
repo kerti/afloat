@@ -5,96 +5,96 @@
 package db
 
 import (
-	"github.com/jackc/pgx/v5/pgtype"
-	decimal "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 type Allocation struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
-	CategoryID  pgtype.UUID
-	Allocation  decimal.NullDecimal
-	UpdatedAt   pgtype.Timestamptz
+	CategoryID  uuid.UUID
+	Allocation  sqlite.Money
+	UpdatedAt   sqlite.Instant
 }
 
 type Budget struct {
-	HouseholdID pgtype.UUID
+	HouseholdID uuid.UUID
 	YearMonth   string
-	CreatedAt   pgtype.Timestamptz
+	CreatedAt   sqlite.Instant
 }
 
 type Category struct {
-	ID                  pgtype.UUID
-	HouseholdID         pgtype.UUID
+	ID                  uuid.UUID
+	HouseholdID         uuid.UUID
 	CategoryDisplayName string
 	Bucket              string
 	Active              bool
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	DeletedAt           pgtype.Timestamptz
+	CreatedAt           sqlite.Instant
+	UpdatedAt           sqlite.Instant
+	DeletedAt           sqlite.Instant
 }
 
 type Credential struct {
-	UserID       pgtype.UUID
+	UserID       uuid.UUID
 	PasswordHash string
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	CreatedAt    sqlite.Instant
+	UpdatedAt    sqlite.Instant
 }
 
 type Expense struct {
-	ID           pgtype.UUID
-	HouseholdID  pgtype.UUID
-	OccurredOn   pgtype.Date
-	OccurredTime pgtype.Time
-	CapturedAt   pgtype.Timestamptz
-	Amount       decimal.Decimal
+	ID           uuid.UUID
+	HouseholdID  uuid.UUID
+	OccurredOn   string
+	OccurredTime *string
+	CapturedAt   sqlite.Instant
+	Amount       sqlite.Money
 	Currency     string
-	PocketID     pgtype.UUID
-	CategoryID   pgtype.UUID
+	PocketID     uuid.UUID
+	CategoryID   uuid.NullUUID
 	Description  *string
 	Ownership    string
-	OwnerUserID  pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
-	DeletedAt    pgtype.Timestamptz
+	OwnerUserID  uuid.NullUUID
+	CreatedAt    sqlite.Instant
+	UpdatedAt    sqlite.Instant
+	DeletedAt    sqlite.Instant
 }
 
 type Household struct {
-	ID                    pgtype.UUID
+	ID                    uuid.UUID
 	HouseholdDisplayName  string
 	ReportingCurrency     string
 	PeriodStartDay        int32
-	DayStartsAt           pgtype.Time
-	ExpectedMonthlyIncome decimal.NullDecimal
+	DayStartsAt           string
+	ExpectedMonthlyIncome sqlite.Money
 	AllowanceMode         string
-	CreatedAt             pgtype.Timestamptz
-	UpdatedAt             pgtype.Timestamptz
-	DeletedAt             pgtype.Timestamptz
+	CreatedAt             sqlite.Instant
+	UpdatedAt             sqlite.Instant
+	DeletedAt             sqlite.Instant
 }
 
 type Invitation struct {
-	ID           pgtype.UUID
-	HouseholdID  pgtype.UUID
+	ID           uuid.UUID
+	HouseholdID  uuid.UUID
 	InvitedEmail string
 	TokenHash    string
-	CreatedBy    pgtype.UUID
-	CreatedAt    pgtype.Timestamptz
-	ExpiresAt    pgtype.Timestamptz
-	AcceptedAt   pgtype.Timestamptz
+	CreatedBy    uuid.UUID
+	CreatedAt    sqlite.Instant
+	ExpiresAt    sqlite.Instant
+	AcceptedAt   sqlite.Instant
 }
 
 type LoginAttempt struct {
 	Key          string
 	FailureCount int32
-	BackoffUntil pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	BackoffUntil sqlite.Instant
+	UpdatedAt    sqlite.Instant
 }
 
 type MonthlyBudget struct {
-	HouseholdID   pgtype.UUID
+	HouseholdID   uuid.UUID
 	YearMonth     string
-	MonthlyBudget decimal.Decimal
-	UpdatedAt     pgtype.Timestamptz
+	MonthlyBudget sqlite.Money
+	UpdatedAt     sqlite.Instant
 }
 
 type OnboardingHandshake struct {
@@ -103,38 +103,38 @@ type OnboardingHandshake struct {
 	UserDisplayName string
 	Locale          string
 	PasswordHash    *string
-	CreatedAt       pgtype.Timestamptz
-	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       sqlite.Instant
+	ExpiresAt       sqlite.Instant
 }
 
 type Pocket struct {
-	ID                pgtype.UUID
-	HouseholdID       pgtype.UUID
+	ID                uuid.UUID
+	HouseholdID       uuid.UUID
 	PocketDisplayName string
 	Active            bool
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
-	DeletedAt         pgtype.Timestamptz
+	CreatedAt         sqlite.Instant
+	UpdatedAt         sqlite.Instant
+	DeletedAt         sqlite.Instant
 }
 
 type Session struct {
 	ID         string
-	UserID     pgtype.UUID
-	CreatedAt  pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
-	LastSeenAt pgtype.Timestamptz
+	UserID     uuid.UUID
+	CreatedAt  sqlite.Instant
+	ExpiresAt  sqlite.Instant
+	LastSeenAt sqlite.Instant
 	UserAgent  *string
 }
 
 type User struct {
-	ID              pgtype.UUID
-	HouseholdID     pgtype.UUID
+	ID              uuid.UUID
+	HouseholdID     uuid.UUID
 	Email           string
 	UserDisplayName string
 	Locale          string
 	TimeZone        string
 	Appearance      string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	DeletedAt       pgtype.Timestamptz
+	CreatedAt       sqlite.Instant
+	UpdatedAt       sqlite.Instant
+	DeletedAt       sqlite.Instant
 }

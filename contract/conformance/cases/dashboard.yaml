@@ -9,7 +9,7 @@
 # backend's own suite, whose clock is injected and which reads
 # contract/testdata/dashboard.json row by row.
 #
-# Today = ((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date, as in
+# Today = date('now', '+3 hours') (Jakarta, UTC+7, less four hours), as in
 # budget.yaml.
 
 - name: dashboard - a Period with days settled carries buffer_days beside trajectory_variance
@@ -19,7 +19,7 @@
     # number is above 28, the highest a Period can start on), so at least one day
     # has settled whatever the date, and the pace is there to read.
     - sql: |
-        UPDATE households SET period_start_day = LEAST(28, extract(day FROM (((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 1))::int)
+        UPDATE households SET period_start_day = min(28, CAST(strftime('%d', 'now', '+3 hours', '-1 day') AS INTEGER))
         WHERE id = '0192f0a0-0000-7000-8000-000000000001'
     - request:
         method: POST
@@ -55,8 +55,8 @@
   issue: "155"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -100,7 +100,7 @@
   issue: "172"
   given:
     - sql: |
-        UPDATE households SET period_start_day = LEAST(28, extract(day FROM (((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours')::date - 1))::int)
+        UPDATE households SET period_start_day = min(28, CAST(strftime('%d', 'now', '+3 hours', '-1 day') AS INTEGER))
         WHERE id = '0192f0a0-0000-7000-8000-000000000001'
     - request:
         method: POST

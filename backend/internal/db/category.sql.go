@@ -8,57 +8,101 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const categoryHeldElsewhere = `-- name: CategoryHeldElsewhere :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM allocations
-    WHERE household_id = $1
-      AND category_id = $2
-      AND year_month <> $3
+    WHERE household_id = ?1
+      AND category_id = ?2
+      AND year_month <> ?3
       AND allocation IS NOT NULL
-)
+) AS BOOLEAN) AS held
 `
 
 type CategoryHeldElsewhereParams struct {
-	HouseholdID pgtype.UUID
-	CategoryID  pgtype.UUID
+	HouseholdID uuid.UUID
+	CategoryID  uuid.UUID
 	YearMonth   string
 }
 
 // The in-use guard (#130 C8, R9): does the Category hold an allocation, a
 // non-null amount, in any Budget Period but the current one? Any Period's
 // amount counts: a Category an earlier Period holds an amount for is part of that
-// Period's record. Run
-// after LockCategory, in the same transaction, and never inside the UPDATE.
+// Period's record. Run after GetCategoryState, in the same transaction, and never
+// inside the UPDATE.
 func (q *Queries) CategoryHeldElsewhere(ctx context.Context, arg CategoryHeldElsewhereParams) (bool, error) {
-	row := q.db.QueryRow(ctx, categoryHeldElsewhere, arg.HouseholdID, arg.CategoryID, arg.YearMonth)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, categoryHeldElsewhere, arg.HouseholdID, arg.CategoryID, arg.YearMonth)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
+const categoryIDHeld = `-- name: CategoryIDHeld :one
+SELECT CAST(EXISTS (SELECT 1 FROM categories WHERE id = ?1) AS BOOLEAN) AS held
+`
+
+// Does any Category, of any Household and in any state, hold the id? The one
+// read in this file not scoped to a Household, because the primary key is not;
+// it answers nothing but whether the id is spoken for.
+func (q *Queries) CategoryIDHeld(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, categoryIDHeld, id)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
+const categoryNameHeld = `-- name: CategoryNameHeld :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM categories
+    WHERE household_id = ?1
+      AND lower(category_display_name) = lower(?2)
+      AND id <> ?3
+      AND deleted_at IS NULL
+) AS BOOLEAN) AS held
+`
+
+type CategoryNameHeldParams struct {
+	HouseholdID uuid.UUID
+	Name        string
+	ExceptID    uuid.UUID
+}
+
+// Is the name held by a live Category of the Household other than except_id,
+// across both buckets? The same comparison as categories_household_name_idx,
+// asked inside the writer's own transaction before the write that would trip the
+// index (docs/adr/go/0006, Mechanics). A create passes its own id as except_id.
+func (q *Queries) CategoryNameHeld(ctx context.Context, arg CategoryNameHeldParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, categoryNameHeld, arg.HouseholdID, arg.Name, arg.ExceptID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const createCategory = `-- name: CreateCategory :one
 INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5)
+VALUES (?1, ?2, ?3, ?4, ?5, ?5)
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type CreateCategoryParams struct {
-	ID                  pgtype.UUID
-	HouseholdID         pgtype.UUID
+	ID                  uuid.UUID
+	HouseholdID         uuid.UUID
 	CategoryDisplayName string
 	Bucket              string
-	Now                 pgtype.Timestamptz
+	Now                 sqlite.Instant
 }
 
 // ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 // row is the id already being held (see GetLiveCategory). A name clash is not
-// arbitrated and still raises 23505 on categories_household_name_idx.
+// arbitrated: the handler checks the name inside the transaction first, and
+// categories_household_name_idx is the backstop (a 500, never a guessed
+// NAME_TAKEN).
 func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) (Category, error) {
-	row := q.db.QueryRow(ctx, createCategory,
+	row := q.db.QueryRowContext(ctx, createCategory,
 		arg.ID,
 		arg.HouseholdID,
 		arg.CategoryDisplayName,
@@ -79,21 +123,63 @@ func (q *Queries) CreateCategory(ctx context.Context, arg CreateCategoryParams) 
 	return i, err
 }
 
+const getCategoryName = `-- name: GetCategoryName :one
+SELECT category_display_name FROM categories
+WHERE id = ?1 AND household_id = ?2
+`
+
+type GetCategoryNameParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+// The name a deleted Category will be restored under: the one it holds.
+func (q *Queries) GetCategoryName(ctx context.Context, arg GetCategoryNameParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getCategoryName, arg.ID, arg.HouseholdID)
+	var category_display_name string
+	err := row.Scan(&category_display_name)
+	return category_display_name, err
+}
+
+const getCategoryState = `-- name: GetCategoryState :one
+SELECT deleted_at FROM categories
+WHERE id = ?1 AND household_id = ?2
+`
+
+type GetCategoryStateParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+// The first statement of a delete, in the delete's own transaction (BEGIN
+// IMMEDIATE, so the one writer holds everything it reads until commit): answers
+// whether the row is deleted already. The guards that follow (CategoryHeldElsewhere,
+// and CategoryHasExpenses in expense.sql) are separate statements in the same
+// transaction, and what they read cannot change before the write (BOOTSTRAP.md
+// section 4, #130 C8). Another Household's or an unknown id is no row. This is
+// the one place that reads a deleted Category on purpose.
+func (q *Queries) GetCategoryState(ctx context.Context, arg GetCategoryStateParams) (sqlite.Instant, error) {
+	row := q.db.QueryRowContext(ctx, getCategoryState, arg.ID, arg.HouseholdID)
+	var deleted_at sqlite.Instant
+	err := row.Scan(&deleted_at)
+	return deleted_at, err
+}
+
 const getLiveCategory = `-- name: GetLiveCategory :one
 SELECT id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at FROM categories
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
 `
 
 type GetLiveCategoryParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // The read-back of a create that found its id taken: a replay when the row is
 // the caller's own live Category, and no row for anything else (another
 // Household's, or a deleted one).
 func (q *Queries) GetLiveCategory(ctx context.Context, arg GetLiveCategoryParams) (Category, error) {
-	row := q.db.QueryRow(ctx, getLiveCategory, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, getLiveCategory, arg.ID, arg.HouseholdID)
 	var i Category
 	err := row.Scan(
 		&i.ID,
@@ -111,19 +197,19 @@ func (q *Queries) GetLiveCategory(ctx context.Context, arg GetLiveCategoryParams
 const listCategories = `-- name: ListCategories :many
 
 SELECT id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at FROM categories
-WHERE household_id = $1 AND deleted_at IS NULL
+WHERE household_id = ?1 AND deleted_at IS NULL
 ORDER BY created_at, id
 `
 
 // Categories (PRD S8). Tenant-scoped in SQL: every statement filters on the
 // authenticated User's household_id, never anything the request supplied
-// (BOOTSTRAP.md §4). A Category carries no allocation: that is the Budget's
+// (BOOTSTRAP.md section 4). A Category carries no allocation: that is the Budget's
 // (queries/budget.sql).
 // Every Category not deleted, inactive ones included, the two buckets
 // together. created_at then id: a rename or a deactivation must not reshuffle
 // the list, and the order is independent of the database's collation.
-func (q *Queries) ListCategories(ctx context.Context, householdID pgtype.UUID) ([]Category, error) {
-	rows, err := q.db.Query(ctx, listCategories, householdID)
+func (q *Queries) ListCategories(ctx context.Context, householdID uuid.UUID) ([]Category, error) {
+	rows, err := q.db.QueryContext(ctx, listCategories, householdID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,65 +231,39 @@ func (q *Queries) ListCategories(ctx context.Context, householdID pgtype.UUID) (
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return items, nil
 }
 
-const lockCategory = `-- name: LockCategory :one
-SELECT deleted_at FROM categories
-WHERE id = $1 AND household_id = $2
-FOR UPDATE
-`
-
-type LockCategoryParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
-}
-
-// The first statement of a delete, in the delete's own transaction: it takes the
-// Category's row lock (FOR UPDATE, which conflicts with the FOR SHARE every
-// allocation write and every Expense create holds, and with the key-share an
-// allocation or an Expense insert takes) and answers whether the row is deleted
-// already. The guards that follow (CategoryHeldElsewhere, and CategoryHasExpenses
-// in expense.sql) must be SEPARATE, LATER statements: under READ
-// COMMITTED a statement's snapshot is taken when it starts, so a guard folded
-// into the UPDATE's WHERE would have been evaluated before the lock wait ended
-// and would not see the allocation committed during it (BOOTSTRAP.md §4, #130
-// C8). Another Household's or an unknown id is no row. This is the one place
-// that reads a deleted Category on purpose.
-func (q *Queries) LockCategory(ctx context.Context, arg LockCategoryParams) (pgtype.Timestamptz, error) {
-	row := q.db.QueryRow(ctx, lockCategory, arg.ID, arg.HouseholdID)
-	var deleted_at pgtype.Timestamptz
-	err := row.Scan(&deleted_at)
-	return deleted_at, err
-}
-
 const restoreCategory = `-- name: RestoreCategory :one
 UPDATE categories SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz ELSE updated_at END
-WHERE id = $2 AND household_id = $3
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?2 AND household_id = ?3
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type RestoreCategoryParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
 // returns the row, active as it was. Idempotent (a live Category is a row and
 // comes back unchanged). Another Household's or an unknown id is no row.
-// Re-entering the partial unique name index is what a held name trips: 23505 on
-// categories_household_name_idx, answered NAME_TAKEN with the row still deleted,
-// decided by the index and never by a lookup. This statement writes no
-// allocation: the handler carries the Category forward after it, in the same
+// A held name is what re-entering the partial unique name index would trip: the
+// handler looks the name up first, inside the transaction, and answers
+// NAME_TAKEN with the row still deleted (the index is the backstop). This
+// statement writes no allocation: the handler carries the Category forward after it, in the same
 // transaction (budget.CarryCategoryForward).
 func (q *Queries) RestoreCategory(ctx context.Context, arg RestoreCategoryParams) (Category, error) {
-	row := q.db.QueryRow(ctx, restoreCategory, arg.Now, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, restoreCategory, arg.Now, arg.ID, arg.HouseholdID)
 	var i Category
 	err := row.Scan(
 		&i.ID,
@@ -220,50 +280,50 @@ func (q *Queries) RestoreCategory(ctx context.Context, arg RestoreCategoryParams
 
 const softDeleteCategory = `-- name: SoftDeleteCategory :execrows
 UPDATE categories SET
-    deleted_at = coalesce(deleted_at, $1::timestamptz),
-    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
-WHERE id = $2 AND household_id = $3
+    deleted_at = coalesce(deleted_at, CAST(?1 AS TEXT_INSTANT)),
+    updated_at = CASE WHEN deleted_at IS NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?2 AND household_id = ?3
 `
 
 type SoftDeleteCategoryParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
-// A soft delete (BOOTSTRAP.md §4), as SoftDeletePocket: the row stays, the first
+// A soft delete (BOOTSTRAP.md section 4), as SoftDeletePocket: the row stays, the first
 // deleted_at is kept, and updated_at moves only for the statement that did the
-// work. Called only after LockCategory and a clear guard. It touches no
+// work. Called only after GetCategoryState and a clear guard. It touches no
 // allocation: a delete drops the Category out of every figure because reads join
 // live Categories, and a restore brings the figures back exactly.
 func (q *Queries) SoftDeleteCategory(ctx context.Context, arg SoftDeleteCategoryParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeleteCategory, arg.Now, arg.ID, arg.HouseholdID)
+	result, err := q.db.ExecContext(ctx, softDeleteCategory, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const updateCategory = `-- name: UpdateCategory :one
 UPDATE categories SET
-    category_display_name = coalesce($1, category_display_name),
-    active                = coalesce($2, active),
+    category_display_name = coalesce(?1, category_display_name),
+    active                = coalesce(CAST(?2 AS INTEGER_NULLBOOL), active),
     updated_at            = CASE WHEN (category_display_name, active)
-                                      IS DISTINCT FROM (
-                                          coalesce($1, category_display_name),
-                                          coalesce($2, active)
+                                      IS NOT (
+                                          coalesce(?1, category_display_name),
+                                          coalesce(CAST(?2 AS INTEGER_NULLBOOL), active)
                                       )
-                                 THEN $3::timestamptz ELSE updated_at END
-WHERE id = $4 AND household_id = $5 AND deleted_at IS NULL
+                                 THEN CAST(?3 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?4 AND household_id = ?5 AND deleted_at IS NULL
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type UpdateCategoryParams struct {
 	CategoryDisplayName *string
 	Active              *bool
-	Now                 pgtype.Timestamptz
-	ID                  pgtype.UUID
-	HouseholdID         pgtype.UUID
+	Now                 sqlite.Instant
+	ID                  uuid.UUID
+	HouseholdID         uuid.UUID
 }
 
 // Rename and/or (de)activate, merge-style, in one statement so a rename and a
@@ -271,15 +331,15 @@ type UpdateCategoryParams struct {
 // that a false for active is a value and not "absent"; neither column is
 // nullable, so coalesce cannot be mistaken for "clear". bucket is not here:
 // it is fixed at creation (#130 C7). A row that is another Household's, unknown
-// or deleted is no row: the caller answers all three NOT_FOUND. A 23505 on
-// categories_household_name_idx is a rename into a held name. Deactivating
+// or deleted is no row: the caller answers all three NOT_FOUND. A rename into a
+// held name is refused by the handler before this statement runs. Deactivating
 // touches no allocation, so no figure moves.
 //
-// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
+// updated_at moves only when a column's value does (#137; the row-wise IS NOT
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
+// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error) {
-	row := q.db.QueryRow(ctx, updateCategory,
+	row := q.db.QueryRowContext(ctx, updateCategory,
 		arg.CategoryDisplayName,
 		arg.Active,
 		arg.Now,

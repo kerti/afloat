@@ -12,7 +12,7 @@
 # transaction to the current Period's Budget, and bringing the
 # Period into being if this is the first request to find it missing (S13). The
 # seed is one Household with period_start_day 1 and day_starts_at 04:00, and
-# Alice's time zone is Asia/Jakarta, so Today is the Postgres clock in Jakarta
+# Alice's time zone is Asia/Jakarta, so Today is the database's clock in Jakarta
 # less four hours; a case asserts the allocation's Period relative to it
 # (`in_period`), never as a literal, and the exact-date assertions live in the
 # backend's suite, which injects a clock.
@@ -24,9 +24,8 @@
 # Only ASCII case folding is pinned (Rent/rent): lower() follows the database's
 # locale, so a non-ASCII row would pass on one host and fail on another.
 #
-# Under an outage the session itself cannot be read, which the session middleware
-# answers 500 with the cookie left alone (#27); it never reaches the handler,
-# whose own 500s the backend's suite covers.
+# A database that fails is not a case here: backend/internal/httpserver/outage_test.go
+# holds the route to its 500 with the cookie left alone (#27), for every route.
 #
 # The Categories a case starts with, inserted in `given:`. Fixed ids
 # 0192f0a0-0000-7000-8003-00000000000N.
@@ -49,19 +48,19 @@
     body_json: {"items": []}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows: []
 
 - name: "categories - the list is in creation order, both buckets together, inactive ones included, deleted and foreign ones not"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -77,21 +76,21 @@
     body_json: {"items": [{"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}, {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Gym", "bucket": "commitment", "active": false}]}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - creation order is not alphabetical order, and a rename does not move a Category"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Zeta', 'daily', '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Alpha', 'commitment', '2026-01-02T00:00:00Z');
-        UPDATE categories SET category_display_name = 'Zeta', updated_at = now() WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Zeta', 'daily', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Alpha', 'commitment', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        UPDATE categories SET category_display_name = 'Zeta', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = '0192f0a0-0000-7000-8003-000000000001'
     - request:
         method: POST
         path: /auth/local/login
@@ -130,10 +129,10 @@
     headers:
       Content-Type: application/json
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: true, deleted: false}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: 1, deleted: 0}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -158,13 +157,13 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Groceries", "bucket": "daily", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: 1, deleted: 0}
+      - sql: SELECT category_id, household_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS in_period, moneystr(allocation) AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "2000000.0000"}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: 1, allocation: "2000000.0000"}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 1, allocations: 1}
 
@@ -189,13 +188,13 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT category_id, household_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS in_period, moneystr(allocation) AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "3000000.0000"}
-      - sql: SELECT (SELECT count(*) FROM budgets WHERE year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'))::int AS in_period, (SELECT count(*) FROM budgets)::int AS budgets
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: 1, allocation: "3000000.0000"}
+      - sql: SELECT (SELECT count(*) FROM budgets WHERE year_month = strftime('%Y-%m', 'now', '+3 hours')) AS in_period, (SELECT count(*) FROM budgets) AS budgets
         rows:
           - {in_period: 1, budgets: 1}
 
@@ -220,9 +219,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Retired gym", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations ORDER BY category_id
+      - sql: SELECT category_id, household_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS in_period, moneystr(allocation) AS allocation FROM allocations ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: true, allocation: "0.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", in_period: 1, allocation: "0.0000"}
 
 - name: "categories - a null allocation on a Daily Category is none, and writes no Budget"
   issue: "130"
@@ -245,7 +244,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Groceries", "bucket": "daily", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -270,9 +269,9 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Groceries", "bucket": "daily", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Groceries", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a name of exactly 60 code points is accepted"
   issue: "130"
@@ -299,10 +298,10 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment');
-        INSERT INTO budgets (household_id, year_month) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'));
-        INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-          ('0192f0a0-0000-7000-8000-000000000001', to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3200000)
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month'), '0192f0a0-0000-7000-8003-000000000001', money(3200000), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -321,14 +320,14 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "School", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT category_id::text AS category_id, (year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM')) AS in_period, allocation::text AS allocation FROM allocations WHERE year_month = to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM') ORDER BY category_id
+      - sql: SELECT category_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS in_period, moneystr(allocation) AS allocation FROM allocations WHERE year_month = strftime('%Y-%m', 'now', '+3 hours') ORDER BY category_id
         rows:
-          - {category_id: "0192f0a0-0000-7000-8003-000000000001", in_period: true, allocation: "3200000.0000"}
-          - {category_id: "0192f0a0-0000-7000-8003-000000000002", in_period: true, allocation: "500000.0000"}
-      - sql: SELECT count(*)::int AS n FROM allocations WHERE year_month = to_char(date_trunc('month', (now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours') - interval '1 month', 'YYYY-MM')
+          - {category_id: "0192f0a0-0000-7000-8003-000000000001", in_period: 1, allocation: "3200000.0000"}
+          - {category_id: "0192f0a0-0000-7000-8003-000000000002", in_period: 1, allocation: "500000.0000"}
+      - sql: SELECT count(*) AS n FROM allocations WHERE year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month')
         rows:
           - {n: 1}
-      - sql: SELECT count(*)::int AS n FROM budgets
+      - sql: SELECT count(*) AS n FROM budgets
         rows:
           - {n: 2}
 
@@ -336,9 +335,9 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -357,13 +356,13 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, allocation::text AS allocation, to_char(updated_at, 'YYYY') AS written FROM allocations ORDER BY category_id
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT category_id, moneystr(allocation) AS allocation, substr(updated_at, 1, 4) AS written FROM allocations ORDER BY category_id
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "3000000.0000", written: "2000"}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 1, allocations: 1}
 
@@ -371,9 +370,9 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -392,10 +391,10 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, allocation::text AS allocation, to_char(updated_at, 'YYYY') AS written FROM allocations ORDER BY category_id
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT category_id, moneystr(allocation) AS allocation, substr(updated_at, 1, 4) AS written FROM allocations ORDER BY category_id
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "3000000.0000", written: "2000"}
 
@@ -403,7 +402,7 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Groceries', 'daily', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -422,7 +421,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Groceries", "bucket": "daily", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -430,7 +429,7 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Gym', 'commitment', false)
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Gym', 'commitment', false, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -449,10 +448,10 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Gym", "bucket": "commitment", "active": false}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -460,7 +459,7 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z'), ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', '2026-01-02T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Food', 'daily', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -483,9 +482,9 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000001', 3000000, '2000-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000001', money(3000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -504,10 +503,10 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT category_id::text AS category_id, allocation::text AS allocation, to_char(updated_at, 'YYYY') AS written FROM allocations ORDER BY category_id
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT category_id, moneystr(allocation) AS allocation, substr(updated_at, 1, 4) AS written FROM allocations ORDER BY category_id
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "3000000.0000", written: "2000"}
 
@@ -515,12 +514,12 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -539,23 +538,23 @@
     body_json: {"code": "ID_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - another Household's id is ID_TAKEN with an allocation too, and writes no allocation"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -574,13 +573,13 @@
     body_json: {"code": "ID_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 4, budgets: 0, allocations: 0}
 
@@ -588,12 +587,12 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -612,23 +611,23 @@
     body_json: {"code": "ID_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a foreign id and an own deleted id are one answer"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -653,18 +652,18 @@
       body: '{"id":"0192f0a0-0000-7000-8003-000000000003","category_display_name":"Mine","bucket":"daily"}'
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a name held by a live Category is NAME_TAKEN, in the same bucket"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -683,10 +682,10 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -694,7 +693,7 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -713,15 +712,15 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
 
 - name: "categories - a name is compared case-insensitively"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -740,10 +739,10 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: true, deleted: false}
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -751,7 +750,7 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -770,15 +769,15 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
 
 - name: "categories - an inactive Category still holds its name"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', false, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', false, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -797,15 +796,15 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: false, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 0, deleted: 0}
 
 - name: "categories - a deleted Category releases its name"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', now(), '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -828,8 +827,8 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Insurance', 'commitment', '2026-01-01T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Insurance', 'commitment', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -848,16 +847,16 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Insurance", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Insurance", bucket: "commitment", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Insurance", bucket: "commitment", active: 1, deleted: 0}
 
 - name: "categories - a refused name writes no Category, no allocation and no Budget"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00Z')
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Insurance', 'commitment', true, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -876,7 +875,7 @@
     body_json: {"code": "NAME_TAKEN"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 1, budgets: 0, allocations: 0}
 
@@ -884,10 +883,10 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000009', money(7000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -906,17 +905,17 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, category_display_name AS name, to_char(created_at, 'YYYY') AS created, to_char(updated_at, 'YYYY') AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT id, category_display_name AS name, substr(created_at, 1, 4) AS created, substr(updated_at, 1, 4) AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows:
           - {id: "0192f0a0-0000-7000-8003-000000000009", name: "Rent", created: "2000", updated: "2000"}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, allocation::text AS allocation, to_char(updated_at, 'YYYY') AS written FROM allocations WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT category_id, household_id, moneystr(allocation) AS allocation, substr(updated_at, 1, 4) AS written FROM allocations WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", allocation: "7000000.0000", written: "2000"}
-      - sql: SELECT household_id::text AS household_id, count(*)::int AS n FROM allocations GROUP BY household_id ORDER BY household_id
+      - sql: SELECT household_id, count(*) AS n FROM allocations GROUP BY household_id ORDER BY household_id
         rows:
           - {household_id: "0192f0a0-0000-7000-8000-000000000001", n: 1}
           - {household_id: "0192f0a0-0000-7000-8000-000000000002", n: 1}
-      - sql: SELECT household_id::text AS household_id, count(*)::int AS n FROM budgets GROUP BY household_id ORDER BY household_id
+      - sql: SELECT household_id, count(*) AS n FROM budgets GROUP BY household_id ORDER BY household_id
         rows:
           - {household_id: "0192f0a0-0000-7000-8000-000000000001", n: 1}
           - {household_id: "0192f0a0-0000-7000-8000-000000000002", n: 1}
@@ -925,10 +924,10 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000009', money(7000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -947,7 +946,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "rent", "bucket": "daily", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, category_display_name AS name, to_char(created_at, 'YYYY') AS created, to_char(updated_at, 'YYYY') AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT id, category_display_name AS name, substr(created_at, 1, 4) AS created, substr(updated_at, 1, 4) AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows:
           - {id: "0192f0a0-0000-7000-8003-000000000009", name: "Rent", created: "2000", updated: "2000"}
 
@@ -955,10 +954,10 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00Z', '2000-01-01T00:00:00Z');
-        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '2000-01-01T00:00:00Z');
-        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', to_char((now() AT TIME ZONE 'Asia/Jakarta') - interval '4 hours', 'YYYY-MM'), '0192f0a0-0000-7000-8003-000000000009', 7000000, '2000-01-01T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Rent', 'commitment', '2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+        INSERT INTO budgets (household_id, year_month, created_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '2000-01-01T00:00:00.000Z');
+        INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', strftime('%Y-%m', 'now', '+3 hours'), '0192f0a0-0000-7000-8003-000000000009', money(7000000), '2000-01-01T00:00:00.000Z')
     - request:
         method: POST
         path: /auth/local/login
@@ -974,10 +973,10 @@
     body_json: {"items": []}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, category_display_name AS name, to_char(created_at, 'YYYY') AS created, to_char(updated_at, 'YYYY') AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT id, category_display_name AS name, substr(created_at, 1, 4) AS created, substr(updated_at, 1, 4) AS updated FROM categories WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows:
           - {id: "0192f0a0-0000-7000-8003-000000000009", name: "Rent", created: "2000", updated: "2000"}
-      - sql: SELECT category_id::text AS category_id, household_id::text AS household_id, allocation::text AS allocation, to_char(updated_at, 'YYYY') AS written FROM allocations WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT category_id, household_id, moneystr(allocation) AS allocation, substr(updated_at, 1, 4) AS written FROM allocations WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", allocation: "7000000.0000", written: "2000"}
 
@@ -1002,7 +1001,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1027,7 +1026,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1052,7 +1051,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows: []
 
 - name: "categories - the name rule is checked before the Commitment's allocation"
@@ -1080,12 +1079,12 @@
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -1104,23 +1103,23 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a Commitment with no allocation and an own deleted id is the allocation's 400, not 409"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -1139,23 +1138,23 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a blank name with a live own id is the blank name's 400, not 200"
   issue: "130"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household');
-        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  now(), '2026-01-03T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent',     'commitment', true,  NULL,  '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Gym',      'commitment', false, NULL,  '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'Gone',     'daily',      true,  strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs',   'daily',      true,  NULL,  '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -1174,12 +1173,12 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows:
-          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: true, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: false, deleted: false}
-          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: true, deleted: true}
-          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: true, deleted: false}
+          - {id: "0192f0a0-0000-7000-8003-000000000001", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Rent", bucket: "commitment", active: 1, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000002", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gym", bucket: "commitment", active: 0, deleted: 0}
+          - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
+          - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
 - name: "categories - a v4 id is refused by the contract's pattern"
   issue: "130"
@@ -1202,7 +1201,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1227,7 +1226,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1252,7 +1251,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1277,7 +1276,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1302,7 +1301,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1327,7 +1326,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1352,7 +1351,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1377,7 +1376,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "max"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1402,7 +1401,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "max"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1427,7 +1426,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1452,7 +1451,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "category_display_name", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1477,7 +1476,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "bucket", "rule": "required"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1502,7 +1501,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1527,7 +1526,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1552,7 +1551,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1577,7 +1576,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1602,7 +1601,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1627,7 +1626,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1652,7 +1651,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1677,7 +1676,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1702,7 +1701,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1727,7 +1726,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1752,7 +1751,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1777,7 +1776,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1802,7 +1801,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1827,7 +1826,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1852,7 +1851,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1877,7 +1876,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1900,7 +1899,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1925,7 +1924,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1950,7 +1949,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -1975,7 +1974,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2000,7 +1999,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2025,7 +2024,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2050,7 +2049,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2075,7 +2074,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2100,7 +2099,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2125,7 +2124,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2150,7 +2149,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2175,7 +2174,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2200,7 +2199,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2225,7 +2224,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2250,7 +2249,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2275,7 +2274,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2300,7 +2299,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2325,7 +2324,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2350,7 +2349,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2375,7 +2374,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2400,7 +2399,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2425,7 +2424,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2450,7 +2449,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2475,7 +2474,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2500,7 +2499,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2525,7 +2524,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2550,7 +2549,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2575,7 +2574,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2600,7 +2599,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2625,7 +2624,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2650,7 +2649,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2675,7 +2674,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2700,7 +2699,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2725,7 +2724,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2750,7 +2749,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2775,7 +2774,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2800,7 +2799,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2825,7 +2824,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2850,7 +2849,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2875,7 +2874,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2900,7 +2899,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2925,7 +2924,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2950,7 +2949,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -2975,7 +2974,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3000,7 +2999,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3025,7 +3024,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3050,7 +3049,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3075,7 +3074,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3100,7 +3099,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3125,7 +3124,7 @@
     body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "pattern"}}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3150,7 +3149,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3175,7 +3174,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3200,7 +3199,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3225,7 +3224,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3250,7 +3249,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3275,7 +3274,7 @@
     body_json: {"code": "INVALID_JSON_BODY"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3300,7 +3299,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "0.0000"}
 
@@ -3325,7 +3324,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "0.0001"}
 
@@ -3350,7 +3349,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "3000000.0000"}
 
@@ -3375,7 +3374,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "3000000.5000"}
 
@@ -3400,7 +3399,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "3000000.5000"}
 
@@ -3425,7 +3424,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "1.0000"}
 
@@ -3450,7 +3449,7 @@
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT allocation::text AS allocation FROM allocations
+      - sql: SELECT moneystr(allocation) AS allocation FROM allocations
         rows:
           - {allocation: "999999999999.9999"}
 
@@ -3464,7 +3463,7 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, household_id::text AS household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
+      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows: []
 
 - name: "categories - creating with no cookie is unauthorized and writes nothing"
@@ -3480,7 +3479,7 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3497,7 +3496,7 @@
     body_json: {"code": "UNAUTHORIZED"}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3525,7 +3524,7 @@
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
     - sql: |
-        UPDATE sessions SET expires_at = now() - interval '1 minute'
+        UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')
   request:
     method: GET
     path: /categories
@@ -3542,7 +3541,7 @@
         same_site: Lax
         expires: past
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
@@ -3557,7 +3556,7 @@
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
     - sql: |
-        UPDATE sessions SET expires_at = now() - interval '1 minute'
+        UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute')
   request:
     method: POST
     path: /categories
@@ -3577,52 +3576,13 @@
         same_site: Lax
         expires: past
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
           - {categories: 0, budgets: 0, allocations: 0}
 
 
-- name: "categories - listing under an outage is 500 and keeps the cookie"
-  issue: "27"
-  given:
-    - request:
-        method: POST
-        path: /auth/local/login
-        headers:
-          Content-Type: application/json
-        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
-      status: 204
-    - outage: true
-  request:
-    method: GET
-    path: /categories
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
 
 
-- name: "categories - creating under an outage is 500 and keeps the cookie"
-  issue: "27"
-  given:
-    - request:
-        method: POST
-        path: /auth/local/login
-        headers:
-          Content-Type: application/json
-        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
-      status: 204
-    - outage: true
-  request:
-    method: POST
-    path: /categories
-    headers:
-      Content-Type: application/json
-    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"1"}'
-  expect:
-    status: 500
-    body_json: {code: INTERNAL}
-    cookies: {}
 
 - name: "categories - HEAD answers like GET"
   issue: "66"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/testutil"
@@ -19,7 +19,7 @@ import (
 // create and a currency change against each other. Real Postgres, no t.Parallel
 // (ADR-0004).
 
-func (f fixture) withExpense(t *testing.T, householdID pgtype.UUID, deleted bool) {
+func (f fixture) withExpense(t *testing.T, householdID uuid.UUID, deleted bool) {
 	t.Helper()
 	pocket := f.tdb.CreatePocket(t, householdID, "Cash")
 	f.tdb.CreateExpense(t, householdID, pocket, testutil.ExpenseOpts{Deleted: deleted})
@@ -90,7 +90,7 @@ func TestDeletingEveryExpenseDoesNotReleaseTheCurrency(t *testing.T) {
 	f := newFixture(t)
 	id, ctx := f.member(t, "Home", "a@example.com")
 	f.withExpense(t, id, false)
-	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE expenses SET deleted_at = now()`); err != nil {
+	if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE expenses SET deleted_at = '2026-11-23T00:00:00.000Z'`); err != nil {
 		t.Fatal(err)
 	}
 	assertLocked(t, f.patch(ctx, t, api.UpdateHouseholdRequest{ReportingCurrency: ptr("USD")}))
@@ -121,7 +121,7 @@ func TestAMalformedCurrencyIsValidationBeforeTheGuard(t *testing.T) {
 func TestAHouseholdThatIsGoneIsInternalInTheGuardedTransactionToo(t *testing.T) {
 	f := newFixture(t)
 	id, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `UPDATE households SET deleted_at = now() WHERE id = $1`, id)
+	f.exec(t, `UPDATE households SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, id)
 	before := f.row(t, id)
 
 	if _, is := f.patch(ctx, t, api.UpdateHouseholdRequest{ReportingCurrency: ptr("USD")}).(api.UpdateHousehold500JSONResponse); !is {

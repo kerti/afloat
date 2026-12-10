@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -87,9 +89,9 @@ func wantGetInvalidPeriod(t *testing.T, resp api.GetBudgetResponseObject) {
 // 2026-11, that has been read and so holds October's Budget as a copy. Rent is
 // a Commitment and Food a Daily Category.
 type pastHousehold struct {
-	id         pgtype.UUID
+	id         uuid.UUID
 	ctx        context.Context
-	rent, food pgtype.UUID
+	rent, food uuid.UUID
 }
 
 func (f fixture) seedPast(t *testing.T) pastHousehold {
@@ -97,10 +99,9 @@ func (f fixture) seedPast(t *testing.T) pastHousehold {
 	id, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, id, "Rent", "commitment")
 	food := f.category(t, id, "Food", "daily")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`, id)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 4000000), ($1, '2026-10', 6000000)`, id)
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES
-		($1, '2026-08', $2, 1000000), ($1, '2026-10', $2, 2000000), ($1, '2026-10', $3, 500000)`, id, rent, food)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, id)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-08', money(4000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, id)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-08', ?2, money(1000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', ?2, money(2000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', ?3, money(500000), '2026-11-23T00:00:00.000Z')`, id, rent, food)
 	f.get(ctx, t) // 2026-11, carried from October
 	return pastHousehold{id: id, ctx: ctx, rent: rent, food: food}
 }
@@ -157,8 +158,8 @@ func TestAGapPeriodReadsAsHavingNoBudgetAndIsNotBroughtIntoBeing(t *testing.T) {
 func TestNamingTheCurrentPeriodIsLeavingPeriodOutAndIsStillItsFirstRead(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, householdID)
 
 	got := f.okPeriod(ctx, t, "2026-11")
 
@@ -174,8 +175,8 @@ func TestNamingTheCurrentPeriodIsLeavingPeriodOutAndIsStillItsFirstRead(t *testi
 func TestAFutureOrBeforeFirstPeriodIsRefusedByGetAndPatchAndWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 4000000), ($1, '2026-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-08', money(4000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, householdID)
 	before, opened := f.everything(t), f.begins.count()
 
 	for _, label := range []string{"2026-07", "2020-01", "2026-12", "2027-01", "9999-12"} {
@@ -185,7 +186,7 @@ func TestAFutureOrBeforeFirstPeriodIsRefusedByGetAndPatchAndWritesNothing(t *tes
 		}
 		// Not even a body that would be refused for another reason is
 		// reached first: the Period is checked before the Categories.
-		if got := refusal(t, f.patchPeriod(ctx, t, label, "", alloc(pgtype.UUID{Bytes: [16]byte{1}, Valid: true}, "1"))); got != "period invalid" {
+		if got := refusal(t, f.patchPeriod(ctx, t, label, "", alloc([16]byte{1}, "1"))); got != "period invalid" {
 			t.Errorf("PATCH ?period=%s with an unknown Category = %q, want period invalid", label, got)
 		}
 	}
@@ -225,10 +226,10 @@ func TestAPastEditOverwritesThatPeriodsRowsAndNothingCascades(t *testing.T) {
 	// The seed's updated_at is the column's DEFAULT now(), the database's clock;
 	// the edit is stamped by the application's, fixed in this fixture. Dating the
 	// seed an hour before it puts both on the one clock.
-	f.exec(t, `UPDATE monthly_budgets SET updated_at = $2 WHERE household_id = $1 AND year_month = '2026-10'`, h.id, f.clock.now().Add(-time.Hour))
-	var updatedBefore pgtype.Timestamptz
+	f.exec(t, `UPDATE monthly_budgets SET updated_at = ?2 WHERE household_id = ?1 AND year_month = '2026-10'`, h.id, f.clock.now().Add(-time.Hour))
+	var updatedBefore sqlite.Instant
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT updated_at FROM monthly_budgets WHERE household_id = $1 AND year_month = '2026-10'`, h.id).Scan(&updatedBefore); err != nil {
+		`SELECT updated_at FROM monthly_budgets WHERE household_id = ?1 AND year_month = '2026-10'`, h.id).Scan(&updatedBefore); err != nil {
 		t.Fatal(err)
 	}
 	// Everything but October, byte for byte: August, and November (the current
@@ -236,9 +237,9 @@ func TestAPastEditOverwritesThatPeriodsRowsAndNothingCascades(t *testing.T) {
 	others := func() string {
 		var s string
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY year_month), '') FROM monthly_budgets m WHERE household_id = $1 AND year_month <> '2026-10') || '|' ||
-			        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = $1 AND year_month <> '2026-10') || '|' ||
-			        (SELECT coalesce(string_agg(to_jsonb(b)::text, ';' ORDER BY year_month), '') FROM budgets b WHERE household_id = $1)`, h.id).Scan(&s); err != nil {
+			`SELECT (SELECT coalesce(group_concat(m.j, ';' ORDER BY year_month), '') FROM monthly_budgets_j m WHERE household_id = ?1 AND year_month <> '2026-10') || '|' ||
+			        (SELECT coalesce(group_concat(a.j, ';' ORDER BY year_month, category_id), '') FROM allocations_j a WHERE household_id = ?1 AND year_month <> '2026-10') || '|' ||
+			        (SELECT coalesce(group_concat(b.j, ';' ORDER BY year_month), '') FROM budgets_j b WHERE household_id = ?1)`, h.id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -267,9 +268,9 @@ func TestAPastEditOverwritesThatPeriodsRowsAndNothingCascades(t *testing.T) {
 	if v := f.allocationShape(t, h.id); v != "2026-08 Rent 1000000.0000; 2026-10 Food none; 2026-10 Rent 2500000.0000; 2026-11 Food 500000.0000; 2026-11 Rent 2000000.0000" {
 		t.Errorf("allocations = %q", v)
 	}
-	var updatedAfter pgtype.Timestamptz
+	var updatedAfter sqlite.Instant
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT updated_at FROM monthly_budgets WHERE household_id = $1 AND year_month = '2026-10'`, h.id).Scan(&updatedAfter); err != nil {
+		`SELECT updated_at FROM monthly_budgets WHERE household_id = ?1 AND year_month = '2026-10'`, h.id).Scan(&updatedAfter); err != nil {
 		t.Fatal(err)
 	}
 	if !updatedAfter.Time.After(updatedBefore.Time) {
@@ -313,8 +314,8 @@ func TestAPastEditOfAGapMaterialisesItFromTheNearestEarlierPeriodAndChangesOnlyI
 	others := func() string {
 		var s string
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY year_month), '') FROM monthly_budgets m WHERE household_id = $1 AND year_month <> '2026-09') || '|' ||
-			        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = $1 AND year_month <> '2026-09')`, h.id).Scan(&s); err != nil {
+			`SELECT (SELECT coalesce(group_concat(m.j, ';' ORDER BY year_month), '') FROM monthly_budgets_j m WHERE household_id = ?1 AND year_month <> '2026-09') || '|' ||
+			        (SELECT coalesce(group_concat(a.j, ';' ORDER BY year_month, category_id), '') FROM allocations_j a WHERE household_id = ?1 AND year_month <> '2026-09')`, h.id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -369,7 +370,7 @@ func TestARefusedBodyOnAGapLeavesItAGap(t *testing.T) {
 	h := f.seedPast(t)
 	before := f.everything(t)
 
-	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "5000000", alloc(pgtype.UUID{Bytes: [16]byte{9}, Valid: true}, "1"))); got != "category_id invalid" {
+	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "5000000", alloc([16]byte{9}, "1"))); got != "category_id invalid" {
 		t.Errorf("refusal = %q", got)
 	}
 	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "", alloc(h.rent, ""))); got != "allocation required" {
@@ -399,7 +400,7 @@ func TestAPastEditMayLeaveTheDailyPoolBelowZero(t *testing.T) {
 func TestAPastPeriodIsNamedByItsStartMonthAndCutByTheCurrentStartDay(t *testing.T) {
 	f := newFixture(t)
 	h := f.seedPast(t)
-	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, h.id)
+	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, h.id)
 	// 14 Nov is now in the Period that opened on 25 Oct, so 2026-11 is in the
 	// future: 2026-10 is the current Period and 2026-09 a gap.
 	f.get(h.ctx, t)
@@ -422,9 +423,8 @@ func TestAPastPeriodNeverReadsOrWritesAnotherHouseholdsRows(t *testing.T) {
 	theirs, _, theirCtx := f.member(t, "Other", "b@example.com")
 	// Their first Period is far earlier, and their 2026-09 and 2026-10 hold
 	// bigger numbers than mine: none of it is mine to see, copy or list.
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-03'), ($1, '2026-09'), ($1, '2026-10')`, theirs)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-		($1, '2026-03', 1), ($1, '2026-09', 99999999), ($1, '2026-10', 88888888)`, theirs)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-03', '2026-11-23T00:00:00.000Z'), (?1, '2026-09', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, theirs)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-03', money(1), '2026-11-23T00:00:00.000Z'), (?1, '2026-09', money(99999999), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(88888888), '2026-11-23T00:00:00.000Z')`, theirs)
 	theirBefore := f.monthlyRows(t, theirs) + f.markers(t, theirs) + f.allocationsRows(t, theirs)
 
 	// 2026-07 is before MY first Period (their 2026-03 does not make it mine).
@@ -456,8 +456,8 @@ func TestAPastPeriodNeverReadsOrWritesAnotherHouseholdsRows(t *testing.T) {
 func TestAPastEditBeforeTheCurrentPeriodHasBeenReadDoesNotMakeIt(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, householdID)
 
 	f.okPatchPeriod(ctx, t, "2026-10", "6500000")
 
@@ -533,11 +533,11 @@ func (f fixture) markerOnlyGap(t *testing.T) pastHousehold {
 	rent := f.category(t, id, "Rent", "commitment")
 	food := f.category(t, id, "Food", "daily")
 	f.get(ctx, t)
-	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, id)
+	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, id)
 	f.patch(ctx, t, "6000000")
 	f.allocate(t, id, "2026-10", rent, "2000000")
 	f.allocate(t, id, "2026-10", food, "500000")
-	f.exec(t, `UPDATE households SET period_start_day = 1 WHERE id = $1`, id)
+	f.exec(t, `UPDATE households SET period_start_day = 1 WHERE id = ?1`, id)
 	f.clock.set(t, "2026-12-14T10:00:00+07:00")
 	if got := f.markerLabels(t, id); got != "2026-10,2026-11" {
 		t.Fatalf("budgets = %q, want the marker-only 2026-11 and the budgeted 2026-10", got)
@@ -676,7 +676,7 @@ type recutAfterLocate struct {
 	do    func()
 }
 
-func (q *recutAfterLocate) GetHouseholdByID(ctx context.Context, id pgtype.UUID) (db.Household, error) {
+func (q *recutAfterLocate) GetHouseholdByID(ctx context.Context, id uuid.UUID) (db.Household, error) {
 	h, err := q.Querier.GetHouseholdByID(ctx, id)
 	q.mu.Lock()
 	fire := q.armed
@@ -709,7 +709,7 @@ func TestAPeriodThatStopsBeingNameableBetweenTheCheckAndTheWriteIsRefused(t *tes
 	f, spy := newRecutFixture(t)
 	h := f.seedPast(t)
 	before := f.everything(t)
-	spy.arm(func() { f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, h.id) })
+	spy.arm(func() { f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, h.id) })
 
 	resp := f.patchPeriod(h.ctx, t, "2026-11", "9000000", alloc(h.rent, "3000000"))
 
@@ -719,7 +719,7 @@ func TestAPeriodThatStopsBeingNameableBetweenTheCheckAndTheWriteIsRefused(t *tes
 	if after := f.everything(t); after != before {
 		t.Errorf("a refused write changed rows:\n%s\n%s", before, after)
 	}
-	if got := f.scan(t, `SELECT period_start_day::text FROM households WHERE id = $1`, h.id); got != "25" {
+	if got := f.scan(t, `SELECT period_start_day FROM households WHERE id = ?1`, h.id); got != "25" {
 		t.Fatalf("period_start_day = %s: the interleaving did not happen", got)
 	}
 }
@@ -730,7 +730,7 @@ func TestAPeriodThatStopsBeingNameableBetweenTheCheckAndTheWriteIsRefused(t *tes
 func TestAPeriodWhoseWindowMovedBetweenTheCheckAndTheWriteIsWrittenAtTheNewWindow(t *testing.T) {
 	f, spy := newRecutFixture(t)
 	h := f.seedPast(t)
-	spy.arm(func() { f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, h.id) })
+	spy.arm(func() { f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, h.id) })
 
 	got := f.okPatchPeriod(h.ctx, t, "2026-10", "6600000")
 

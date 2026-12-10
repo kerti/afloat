@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -207,7 +210,7 @@ func TestUnknownRoutesKeepTheirNotFoundAndMethodNotAllowed(t *testing.T) {
 type deadHandshake struct{ db.Querier }
 
 func (deadHandshake) GetLiveOnboardingHandshake(context.Context, db.GetLiveOnboardingHandshakeParams) (db.OnboardingHandshake, error) {
-	return db.OnboardingHandshake{}, pgx.ErrNoRows
+	return db.OnboardingHandshake{}, sql.ErrNoRows
 }
 
 // onboardingCookie operations are the handler's to judge. A presented dead
@@ -357,8 +360,8 @@ func TestSignedInMeIsStillServed(t *testing.T) {
 	}
 }
 
-func pgtypeTimestamptz(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t, Valid: true}
+func pgtypeTimestamptz(t time.Time) sqlite.Instant {
+	return sqlite.Instant{Time: t, Valid: true}
 }
 
 // A scheme the enforcement does not know would make its operation public with
@@ -468,7 +471,7 @@ func (s sessionStub) GetLiveSession(context.Context, db.GetLiveSessionParams) (d
 	return db.Session{}, s.sessionErr
 }
 
-func (s sessionStub) GetUserByID(context.Context, pgtype.UUID) (db.User, error) {
+func (s sessionStub) GetUserByID(context.Context, uuid.UUID) (db.User, error) {
 	return db.User{}, s.userErr
 }
 
@@ -491,8 +494,8 @@ func TestEveryOperationRequiringASessionAnswersAnUnreadableSessionWith500(t *tes
 	}{
 		"session lookup outage": {q: sessionStub{sessionErr: outage}, cookie: true, wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL"},
 		"user lookup outage":    {q: sessionStub{userErr: outage}, cookie: true, wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL"},
-		"dead session":          {q: sessionStub{sessionErr: pgx.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
-		"session without user":  {q: sessionStub{userErr: pgx.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
+		"dead session":          {q: sessionStub{sessionErr: sql.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
+		"session without user":  {q: sessionStub{userErr: sql.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
 		"no cookie":             {q: sessionStub{sessionErr: outage}, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED"},
 	} {
 		t.Run(name, func(t *testing.T) {

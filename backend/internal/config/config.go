@@ -15,7 +15,12 @@ import (
 // Config is parsed once, in main, before anything else starts. A missing
 // required value fails at boot rather than at the first request that needs it.
 type Config struct {
-	DatabaseURL string `env:"DATABASE_URL,required"`
+	// The SQLite file the app owns (docs/adr/go/0006 R6). Its directory must be
+	// writable by the process: SQLite creates the file, not the directory, and
+	// writes beside it (the -wal and -shm files). The directory is checked at
+	// boot (sqlite.CheckWritableDir), not here, so Load stays a function of the
+	// environment alone.
+	DatabasePath string `env:"DATABASE_PATH" envDefault:"/data/afloat.db"`
 
 	// 16703 per BOOTSTRAP.md §1: the one port Afloat ships on, the same in
 	// development and in release; deliberately not 8080, which every other
@@ -107,11 +112,11 @@ func Load() (Config, error) {
 }
 
 func (c Config) validate() error {
-	// `env:"...,required"` accepts a variable that is SET BUT EMPTY, so
-	// DATABASE_URL="" would pass parsing and fail at connect time instead — the
-	// exact late failure this package exists to prevent.
-	if strings.TrimSpace(c.DatabaseURL) == "" {
-		return fmt.Errorf("DATABASE_URL is empty")
+	// An empty value passes parsing (the default only applies to an unset
+	// variable), and would fail at open time instead: the exact late failure this
+	// package exists to prevent.
+	if strings.TrimSpace(c.DatabasePath) == "" {
+		return fmt.Errorf("DATABASE_PATH is empty")
 	}
 	// A server nobody can sign in to is a misconfiguration, not a runtime
 	// surprise to discover at the login screen.

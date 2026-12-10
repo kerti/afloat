@@ -44,7 +44,7 @@
     # More than half the window remains, so nothing is refreshed.
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 1}]
 
 - name: me with no cookie is unauthorized
@@ -87,7 +87,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
-    - sql: UPDATE sessions SET expires_at = now() + interval '1 hour'
+    - sql: UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour')
   request:
     method: GET
     path: /me
@@ -119,7 +119,7 @@
         expires: max-age
     rows:
       - sql: |
-          SELECT round(extract(epoch FROM expires_at - now()) / 60)::int AS expires_in_minutes
+          SELECT CAST(round((unixepoch(expires_at, 'subsec') - unixepoch('now', 'subsec')) / 60) AS INTEGER) AS expires_in_minutes
           FROM sessions
         rows: [{expires_in_minutes: 43200}]
 
@@ -132,7 +132,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
-    - sql: UPDATE sessions SET expires_at = now() - interval '1 second'
+    - sql: UPDATE sessions SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: GET
     path: /me
@@ -153,7 +153,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
-    - sql: UPDATE sessions SET created_at = now() - interval '2160 hours 1 second'
+    - sql: UPDATE sessions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2160 hours', '-1 second')
   request:
     method: GET
     path: /me
@@ -172,7 +172,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
-    - sql: UPDATE users SET deleted_at = now() WHERE email = 'alice@example.com'
+    - sql: UPDATE users SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE email = 'alice@example.com'
   request:
     method: GET
     path: /me

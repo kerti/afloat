@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/kerti/afloat/backend/internal/config"
-	"github.com/kerti/afloat/backend/internal/postgres"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
@@ -25,18 +25,18 @@ func captureLog(t *testing.T) *bytes.Buffer {
 
 func tableExists(t *testing.T, d *testutil.IsolatedDB, name string) bool {
 	t.Helper()
-	var ok bool
-	if err := d.Pool.QueryRow(context.Background(), `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok); err != nil {
+	var n int
+	if err := d.DB.QueryRowContext(context.Background(), `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1`, name).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	return ok
+	return n > 0
 }
 
 func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("a current database passes, and the warning says it is checked", func(t *testing.T) {
-		d := testutil.NewIsolatedDB(t)
+		d := testutil.NewTestDB(t)
 		logs := captureLog(t)
-		if err := prepareSchema(context.Background(), config.Config{DatabaseURL: d.DSN, AutoMigrate: false}); err != nil {
+		if err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB); err != nil {
 			t.Fatal(err)
 		}
 		out := logs.String()
@@ -51,11 +51,13 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	})
 
 	t.Run("a stale database is refused, and nothing is migrated", func(t *testing.T) {
-		d := testutil.NewIsolatedDB(t)
-		d.Exec(t, `ALTER TABLE users DROP COLUMN time_zone`)
+		d := testutil.NewTestDB(t)
+		if _, err := d.DB.Exec(`DROP INDEX users_email_idx`); err != nil {
+			t.Fatal(err)
+		}
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{DatabaseURL: d.DSN, AutoMigrate: false})
-		var mm *postgres.MismatchError
+		err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
 		}
@@ -64,8 +66,8 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("an empty database is refused, not migrated", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{DatabaseURL: d.DSN, AutoMigrate: false})
-		var mm *postgres.MismatchError
+		err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
 		}
@@ -79,7 +81,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 	t.Run("an empty database is migrated and passes", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		if err := prepareSchema(context.Background(), config.Config{DatabaseURL: d.DSN, AutoMigrate: true}); err != nil {
+		if err := prepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB); err != nil {
 			t.Fatal(err)
 		}
 		if !tableExists(t, d, "households") {
@@ -90,16 +92,18 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 	// The case the check exists for: goose says version 1 is applied and skips
 	// it, and the database is on the old schema.
 	t.Run("a database on an older baseline is refused although goose says current", func(t *testing.T) {
-		d := testutil.NewIsolatedDB(t)
-		d.Exec(t, `ALTER TABLE expenses DROP COLUMN ownership`)
+		d := testutil.NewTestDB(t)
+		if _, err := d.DB.Exec(`DROP INDEX expenses_household_live_idx`); err != nil {
+			t.Fatal(err)
+		}
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{DatabaseURL: d.DSN, AutoMigrate: true})
-		var mm *postgres.MismatchError
+		err := prepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB)
+		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
 		}
-		if !strings.Contains(err.Error(), "ownership") {
-			t.Errorf("the refusal does not name the column: %v", err)
+		if !strings.Contains(err.Error(), "expenses_household_live_idx") {
+			t.Errorf("the refusal does not name the index: %v", err)
 		}
 	})
 }

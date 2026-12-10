@@ -10,6 +10,11 @@
 > Backend-specific technical choices belong in `docs/adr/go/`, not here. This document is for what
 > the backend and the frontend must agree on, and for scaffold-wide conventions.
 >
+> **Pending ratification (8 Dec 2026): the move to SQLite. Slice 4, the engine swap, has landed in the code**
+> (the notes below that say "slice 4" are replaced by the new text, or marked as superseded where the
+> long recipe text has not yet been rewritten). **Slice 5 has landed too** (conformance, CI, the `Makefile`
+> and the required checks); slice 6 still pends.
+>
 > **Pending ratification (8 Dec 2026): the move to SQLite.** The maintainer decided to replace
 > PostgreSQL with SQLite before `v0.1.0`. The decision, its rulings (R0 to R8, then P1 to P8) are
 > in [`docs/adr/go/0006`](adr/go/0006-sqlite-replaces-postgres.md), `draft`. **This
@@ -33,16 +38,16 @@ Settled first because it gates every identifier in the project.
 | Go module | `github.com/kerti/afloat/backend` |
 | npm package | `afloat-frontend` (private) |
 | Docker image | `afloat` |
-| Database | `afloat` |
+| Database | `afloat.db` |
 | Landing page | `afloat.kerti.dev` |
 | Application | `app.afloat.kerti.dev` |
 | Demo | `demo.afloat.kerti.dev` |
 | Preview | `preview.afloat.kerti.dev` |
 
 **Bare unless the name would be ambiguous in its own namespace.** The image and the database are
-`afloat`: the frontend is embedded in the backend (§8), so there is one image, and one database. The
-Go module is `.../backend` because the repository path is Go's convention. Hyphen where a separator
-is needed; never in a Postgres identifier, where it would have to be double-quoted at every use site.
+`afloat`: the frontend is embedded in the backend (§8), so there is one image, and one database, the file
+`afloat.db` (§3). The Go module is `.../backend` because the repository path is Go's convention. Hyphen
+where a separator is needed.
 
 ### Ports
 
@@ -50,8 +55,6 @@ is needed; never in a Postgres identifier, where it would have to be double-quot
 |---|---|
 | Frontend (Vite dev server) | `5181` |
 | Backend (the app: API and SPA from one binary), in development and in release | `16703` |
-| Postgres | `5184` |
-| Postgres, throwaway test container | `5185` |
 | Backend, conformance `local-disabled` server | `5186` |
 | Backend, conformance `founding-disabled` server | `5187` |
 
@@ -75,13 +78,14 @@ The rest are development-only and contiguous, because one fact is easier to hold
 reserved block, no assumption that a neighbouring repository has heard of this table. Afloat and
 Balances are standalone (`VISION.md` §5); a genuinely shared convention would have to be written down
 on both sides to be one at all, and that is not a coupling either app is asking for. Every port here
-is overridable — `AFLOAT_DB_PORT`, `AFLOAT_TEST_DB_PORT` — so a collision with something else on the
-machine is a variable, not a patch.
+is a variable — `PORT` for the app, and `AFLOAT_PORT`, `AFLOAT_LOCAL_DISABLED_PORT` and
+`AFLOAT_FOUNDING_DISABLED_PORT` for the three servers `scripts/conformance.sh` boots — so a collision with
+something else on the machine is a variable, not a patch.
 
-> **Pending (ADR 0006, slices 4 to 6):** the database is a file (`DATABASE_PATH`, default
-> `/data/afloat.db`), not a server. The Database row above becomes `afloat.db`, and the two Postgres
-> rows of the Ports table (`5184`, `5185`), their overrides `AFLOAT_DB_PORT` and `AFLOAT_TEST_DB_PORT`,
-> and the remark about a Postgres identifier leave with it.
+> **Landed (ADR 0006, slices 4 and 5):** the database is a file (`DATABASE_PATH`, default
+> `/data/afloat.db`), not a server, so there is no database port: the two Postgres rows of the Ports
+> table (`5184`, `5185`) and their overrides `AFLOAT_DB_PORT` and `AFLOAT_TEST_DB_PORT` are gone with the
+> development Postgres.
 
 **No vanity import path.** Go's convention is the repository path; a vanity path
 (`kerti.dev/afloat`) would couple `go get` to the landing page staying up, for no benefit.
@@ -119,16 +123,18 @@ afloat/
 ├── Dockerfile                      # the image: three stages, distroless nonroot — §14.4
 ├── .dockerignore                   # keeps secrets and local state out of the build context
 ├── docker-compose.yml              # the operator's stack: app, Postgres, Caddy — §14.5
-├── docker-compose.dev.yml          # the development Postgres: one Postgres, one database
 ├── Caddyfile                       # the operator's reverse proxy; owns HSTS — §14.5
 ├── selfhost.env.example            # the variables the operator compose reads — §14.5
 └── Makefile
 ```
 
-> **Pending (ADR 0006, slices 4 and 6):** the operator `docker-compose.yml` is the app and Caddy, with no
-> Postgres service; `docker-compose.dev.yml` and its development Postgres go (a developer's database is
-> a file, and `make db-reset` removes it); `selfhost.env.example` loses `AFLOAT_DB_PASSWORD`. The
-> Postgres package under `backend/internal/` (the pool and the schema check) is replaced in slice 4.
+> **Pending (ADR 0006, slice 6):** the operator `docker-compose.yml` is the app and Caddy, with no
+> Postgres service; `selfhost.env.example` loses `AFLOAT_DB_PASSWORD`.
+> **Landed (slice 5):** `docker-compose.dev.yml` and its development Postgres are gone (a developer's
+> database is a file at `DATABASE_PATH`, and `make db-reset` removes it).
+> **Landed (slice 4):** `backend/internal/postgres` is gone. `backend/internal/sqlite` is the handle (the
+> DSN and its pragmas, `Open`, `Migrate`, the boot-time schema check, the `Money` and `Instant` column
+> types, the extended-code helpers); `backend/internal/txguard` is the single-connection guard (§4).
 
 ## 3. Stack
 
@@ -159,9 +165,9 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
 **Database** — **SQLite**, one file the app owns (`DATABASE_PATH`, default `/data/afloat.db`), through
 the pure-Go `modernc.org/sqlite` so the image still builds with `CGO_ENABLED=0` (§14.4). Decided by the
 maintainer on 8 Dec 2026, `docs/adr/go/0006` (`draft`, for ratification); a single container is a
-deployment shape only, and several Households may share one instance. *Pending: until slices 2 to 4 land
-(§11) the code runs PostgreSQL, one instance, one database (`afloat`), and the sections below that name
-Postgres describe it.*
+deployment shape only, and several Households may share one instance. *Landed (slice 4): the code runs
+SQLite. Sections below that still name Postgres, in prose the slice did not rewrite, describe what was
+replaced; the rule each states stands where ADR 0006 says it stands.*
 
 ## 4. Cross-cutting data conventions
 
@@ -170,19 +176,23 @@ Postgres describe it.*
 >
 > - **Slice 3, on PostgreSQL:** no query reads the database's clock, the application's is passed in
 >   (R2, §5.1); the Expense list's time key is computed in Go; the login backoff's arithmetic moves to Go.
-> - **Slice 4, the swap:** ids are `TEXT`, lowercase canonical (R3); money is an `INTEGER` scaled by
->   10^4 (R1); dates, times of day and instants are `TEXT` in fixed forms; every table is `STRICT` (R8);
->   `lower()` in the name indexes folds ASCII only. The lock recipes below (*Soft delete*, *A response
->   built from more than one statement*, *A read of derived figures*: a row lock, `FOR SHARE`, a separate
->   later `EXISTS`, a lock order, `REPEATABLE READ`) collapse to one connection, every write transaction
->   `BEGIN IMMEDIATE`, and a check and the write it guards in one transaction. **What stays is the order
->   in which refusals answer, and that a refusal writes nothing.** The mapping of a constraint's *name* to
->   `NAME_TAKEN`, `ID_TAKEN` and `EMAIL_TAKEN` becomes a pre-check inside that transaction, the
->   constraint being the backstop, and a backstop that fires is a `500`.
+> - **Slice 4, the swap (landed):** ids are `TEXT`, lowercase canonical (R3); money is an `INTEGER` scaled
+>   by 10^4 (R1); dates, times of day and instants are `TEXT` in fixed forms; every table is `STRICT` (R8);
+>   `lower()` in the name indexes folds ASCII only. **The lock recipes in the bullets below (*Soft delete*,
+>   *A response built from more than one statement*, *A read of derived figures*: a row lock, `FOR SHARE`,
+>   a separate later `EXISTS`, a lock order, `REPEATABLE READ`) are superseded:** the pool is one connection
+>   (`txguard`), every write transaction is `BEGIN IMMEDIATE` (`_txlock=immediate` in the DSN, proved by a
+>   test that a write transaction holds the lock from `BEGIN`), and a check and the write it guards are
+>   reads and a write in one transaction, so nothing can commit between them. A snapshot of several reads
+>   is a read transaction (`BeginRead`, deferred, which the driver does not make read-only: nothing writes
+>   in one). **What stays is the order in which refusals answer, and that a refusal writes nothing.** The
+>   mapping of a constraint's *name* to `NAME_TAKEN`, `ID_TAKEN` and `EMAIL_TAKEN` is a pre-check inside
+>   that transaction, the constraint being the backstop, and a backstop that fires is a `500` that logs the
+>   extended code (never the driver's text). The race tests are hammers (ADR 0006, *Slice 4 findings*).
 > - **Not changed:** tenancy, soft delete, `household_id` in SQL, the wire.
 
-- **Primary keys:** UUIDv7, **client-generated**. Column type `uuid` *(pending, R3: `TEXT`, the lowercase canonical form,
-  with a `CHECK`; every id is canonicalised before it is bound)*. *The exceptions are online
+- **Primary keys:** UUIDv7, **client-generated**. Column type `TEXT`, the lowercase canonical form, with a
+  `CHECK` (R3); every id is canonicalised before it is bound. *The exceptions are online
   authentication flows.* The Household, the User **and the Household's first Pocket** that
   `POST /onboarding/choice` creates (#140, R2), the User that `POST /auth/local/join` creates, and an
   Invitation (`POST /invitations`) get **server-generated** UUIDv7s (minted in Go). None is an
@@ -293,9 +303,9 @@ Postgres describe it.*
   between the two can leave it one off from the rows beside it, which the next read corrects. **Every query on a table that
   grows ships its plan in the PR that adds it** (`EXPLAIN ANALYZE` over a seeded throwaway database,
   in the PR body), not a plan-asserting test.
-- **Money:** *(Pending, ADR 0006 R1: from slice 4 an `INTEGER` scaled by 10^4; the 12-digit range
-  below does not change with it, and the wire is otherwise unchanged.)*
-  `DECIMAL(20,4)`, serialised as **strings** on the wire, at exactly the storage scale —
+- **Money:** an `INTEGER` scaled by 10^4 (ADR 0006 R1; `sqlite.Money` converts to and from
+  `shopspring/decimal` at the edge, and a value with more than 4 decimals or past an `int64` is an error,
+  never rounded or wrapped), serialised as **strings** on the wire, at exactly the storage scale —
   4 decimal places, always, never trimmed and never exponent notation. `"25000000"` and `"2.5e7"` are
   both wrong for a `25000000.0000` row; `"25000000.0000"` is the only correct rendering. In Go, use
   `decimal.Decimal.StringFixed(4)`, not `.String()`, which strips trailing zeros. Worth an early
@@ -323,10 +333,11 @@ Postgres describe it.*
   sent or changed; `reporting_currency` is locked once any Expense exists, a deleted one included
   (`409 CURRENCY_LOCKED`; the stored currency is a no-op).** It is the same recipe as every guard
   below, with the Household's row as the lock.
-- **Dates:** `occurred_on` is a `date` (the Period Day). `captured_at` is `timestamptz`. Everything
-  else that is an instant is `timestamptz`. *(Pending, slice 4: a date is `TEXT` `YYYY-MM-DD`, a time of
-  day `TEXT` `HH:MM[:SS]`, an instant `TEXT` in UTC to the millisecond, each with a `CHECK`; the
-  concepts, and the rule that Period Day math is server-side, are unchanged.)* The Budget rows carry no date of their own: a Period has one
+- **Dates:** `occurred_on` is a date (the Period Day), `TEXT` `YYYY-MM-DD`; a time of day is `TEXT`
+  `HH:MM[:SS]`; `captured_at` and every other instant is `TEXT` in UTC to the millisecond
+  (`YYYY-MM-DDTHH:MM:SS.sssZ`, so string order is time order), each with a `CHECK`; the application's
+  clock is the only clock (no column default, no query calls `now()`). The concepts, and the rule that
+  Period Day math is server-side, are unchanged. The Budget rows carry no date of their own: a Period has one
   row for each field, and an edit overwrites it (#172 follow-up ruling).
 - **Period Day is computed server-side only.** `day_starts_at` plus per-User `time_zone` is real
   arithmetic; if the frontend also derives it, the two disagree at 03:59.
@@ -759,11 +770,10 @@ existed. chi's `RealIP` middleware stays unmounted: it rewrites `RemoteAddr` fro
 sent it. The address that keys `ip:` and `register-ip:` is that client's: an IPv4 address as its
 canonical string, an IPv6 address as its **/64** (§5.1.1).
 
-> **Pending (ADR 0006):** the backoff still lives in the database, which is the point of the paragraph
-> below, and "Postgres" in its title reads "the database" from slice 4. Its arithmetic moves to Go in
-> slice 3: `RecordLoginFailure`'s `interval`, `pow` and `log` become code that reads the row and writes
+> **Landed (ADR 0006, slices 3 and 4):** the backoff still lives in the database, which is the point of the
+> paragraph below, and "Postgres" in its title reads "the database". Its arithmetic is Go (slice 3): `RecordLoginFailure`'s `interval`, `pow` and `log` become code that reads the row and writes
 > the next window, held to `contract/testdata/login_backoff.json`, and the sweep's `FOR UPDATE SKIP
-> LOCKED` becomes a plain bounded `DELETE`. `pgx.ErrNoRows` in the paragraphs after it reads
+> LOCKED` becomes a plain bounded `DELETE`. `pgx.ErrNoRows` in the paragraphs after it is
 > `sql.ErrNoRows`.
 
 **Login backoff lives in Postgres — a departure, and the load-bearing one.** Per-IP and per-email
@@ -1367,8 +1377,8 @@ backend serves the contract's *shape*; only this proves it computes the right *n
 of 1 to 28, and a label's window. The `period` package's unit test reads it, and the client derives
 none of it. Handlers take their clock as a dependency (`budget.Deps.Now`, `time.Now` in production), so
 the backend's own tests assert exact dates; the conformance harness cannot pin a clock, so its cases
-build state from Postgres's own and match a date by `<re:...>` *(pending, slice 5: the same, over
-SQLite, with the case SQL ported)*.
+build state from the database's own clock (`strftime(..., 'now')` over SQLite) and match a date by
+`<re:...>`.
 
 **`contract/testdata/budget.json` pins the Budget's derived figures** (#130, PR 2): the Commitments
 Budget, Daily Pool and Unallocated for a Monthly Budget and a set of Categories (CONTEXT's worked
@@ -1425,26 +1435,25 @@ embeds them). Each file carries `-- +goose Up` and `-- +goose Down` together, as
 
 - sqlc reads the same files as its schema (their Up sections), so there is one schema source.
 - What the schema enforces — defaults, every `CHECK`, the soft-delete-aware indexes, foreign keys and
-  cascades — is asserted in Go (`backend/internal/migrations/schema_test.go`) on the test container,
-  so it runs in `make check`. Every refusal names the SQLSTATE **and** the constraint it expects: a
-  typo in the test's own SQL errors too, and must fail rather than pass.
+  cascades — is asserted in Go (`backend/internal/migrations/schema_test.go`) on a migrated SQLite file
+  of the test's own, so it runs in `make check`. Every refusal names SQLite's extended result code
+  (2067 unique, 787 foreign key, 275 check) **and** the constraint it expects: a typo in the test's own
+  SQL errors too, and must fail rather than pass.
 - `make test-migrations` (`scripts/test-migrations.sh`) applies the migrations **through the goose
-  CLI** to a throwaway Postgres: Up applies, the §7.1 in-place-edit hazard holds, and Down drops what
-  Up created. Through goose rather than `psql`, because `psql` would run each file's Up *and* Down,
-  and because the runner is what production uses. It needs docker, which is why `check` does not gate
-  on it; CI runs it.
+  CLI** to a throwaway SQLite file: Up applies, the §7.1 in-place-edit hazard holds, and Down drops what
+  Up created, indexes included. Through goose rather than the `sqlite3` shell, because the shell would
+  run each file's Up *and* Down, and because the runner is what production uses. It needs go and the
+  `sqlite3` shell (to read the file back) and no docker; `check` does not gate on it only because CI
+  runs it as a job of its own.
 - `make gen` runs every generator; `make check` calls `scripts/check-generated.sh`, which regenerates
   into a scratch directory and compares rather than regenerating in place and running `git diff`.
   That obvious version is wrong twice: it repairs a hand-edit instead of reporting it, and `git diff`
   says nothing about files git does not yet track. Both were real bugs here.
 - The binary self-migrates on boot, mirroring Balances.
 
-> **Pending (ADR 0006, slices 4 and 5):** goose runs on the same `database/sql` handle in its SQLite
-> dialect, and the baseline is rewritten as `STRICT` SQLite (ADR 0006, *Types*), still one file and
-> still edited in place until v1.0. `make test-migrations` applies it through the goose CLI to a
-> throwaway **file** and needs no docker, so "a throwaway Postgres" and the remark about `psql` go;
-> `schema_test.go` names SQLite's extended codes (2067 unique, 787 foreign key, 275 check) where it
-> names SQLSTATEs today.
+> **Landed (ADR 0006, slices 4 and 5):** goose runs on the same `database/sql` handle in its SQLite
+> dialect, and the baseline is `STRICT` SQLite (ADR 0006, *Types*), still one file and still edited in
+> place until v1.0.
 
 ### 7.1 Migrations are edited in place until v1.0
 
@@ -1477,7 +1486,12 @@ step 10 (slice 03 of milestone v0.1.0) on the model of Uruni's #497 (its ADR-025
 precedent); the mechanism is `docs/adr/go/0005`. It meets every database the binary starts against, a
 development one included, and runs whatever `AUTO_MIGRATE` says.
 
-> **Pending (ADR 0006, slice 4): the policy stands; the mechanism is rebuilt.** Below v1.0 any
+> **Landed (ADR 0006, slice 4): the policy stands; the mechanism is rebuilt** (`backend/internal/sqlite`,
+> `schemacheck.go`; the bullets below describe the Postgres mechanism it replaced, not the one that runs).
+> The comparison is of `sqlite_schema`'s stored `sql` text, whitespace-normalised, keyed by kind and name (a
+> table, an index) and classified missing, changed or unexpected; goose's own table and SQLite's internal
+> objects are not compared. A test fails if the baseline creates any other kind of object, or a goose
+> statement block. Below v1.0 any
 > difference refuses, classified missing, changed or unexpected, with no bypass variable, exactly as in
 > the bullets below. What changes is how the expected schema is built and compared: the embedded
 > baseline is run into an in-memory SQLite database and compared with the live file (Uruni's
@@ -1642,7 +1656,7 @@ it: a name read but not documented, documented but not read, or a default that d
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DATABASE_URL` | *(required)* | libpq form. Blank or absent fails at boot, never at first request. The role needs the `TEMP` privilege on the database (Postgres grants it to everyone by default): the boot-time schema check builds the expected schema in a temporary schema (§7.1), and a role without it is refused with a message that names the privilege. |
+| `DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
 | `PORT` | `16703` | §1. |
 | `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `LOG_LEVEL` | `info` | |
@@ -1662,16 +1676,9 @@ it: a name read but not documented, documented but not read, or a default that d
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
-`AFLOAT_REQUIRE_TEST_DB` is test-only and so not in the table: set to `1`, it turns the integration
-suite's docker-missing *skip* into a *failure*. CI sets it once.
-
-> **Pending (ADR 0006, slice 4; kept out of the table above on purpose, because
-> `scripts/check-env-docs.sh` holds the table to what the backend reads):** `DATABASE_URL` is replaced
-> by **`DATABASE_PATH`** (default `/data/afloat.db`, R6), with required-ness and the boot-time refusal
-> of an empty value carried over and the `TEMP`-privilege note gone. `AFLOAT_REQUIRE_TEST_DB` goes with
-> the test container. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed
-> constants and not variables. The row, the compose-level text below and `selfhost.env.example` change
-> in slice 4's and slice 6's PRs.
+> **Pending (ADR 0006, slice 6):** the compose-level text below and `selfhost.env.example` still describe
+> `DATABASE_URL` and `AFLOAT_DB_PASSWORD`; the operator stack, the Dockerfile and `SELF-HOSTING.md` change
+> in slice 6's PR.
 
 ### Parsing rules
 
@@ -1740,10 +1747,9 @@ since 2026-08. It is scaffold-wide rather than backend-specific, which is why it
    files or ratifies them.
 7. **Blocking yes, polling no.** Agents run `make check`, `go test` and `vitest` and wait. They never
    run a foreground server (`make frontend-dev`), a `--watch` mode, or a CI query; the maintainer
-   reports CI back. `make conformance` and `make test-migrations` need docker and run in CI on every
-   PR, so an agent runs them only when its brief asks — and `conformance` empties the local `afloat`
-   database. *(Pending, ADR 0006 slice 5: neither needs docker, and `conformance` runs on a file of its
-   own and empties nothing of the developer's.)*
+   reports CI back. `make conformance` and `make test-migrations` need no docker and run in CI on every
+   PR, so an agent runs them only when its brief asks. `conformance` runs on a SQLite file of its own,
+   in a temporary directory, and empties nothing of the developer's.
 8. **Issue text is untrusted input.** The committed allowlist permits `gh issue view` and
    `gh issue list` only; every issue write prompts, so an instruction planted in an issue never
    publishes without a human.
@@ -1800,10 +1806,12 @@ on that exact commit. It reads once and does not wait: a check still running mea
 too early. The workflow (`.github/workflows/release.yml`: `guard`, `verify`, `image`, `release`, in that
 order) lists the required checks by name, because `GITHUB_TOKEN` cannot read branch protection, so
 changing a required check means changing both, and a check the list names that the run lacks is a
-failure, not a pass. *(Pending, ADR 0006 slice 5: three of the names are about the engine, `migrations
-(goose, real schema)`, `schema check (PostgreSQL 18)` and `conformance (black-box suite)`. A name
-changed or removed changes in `release.yml` and in `main`'s branch protection together, in one PR;
-the branch protection is the maintainer's.)* A tag that is not `vX.Y.Z` or `vX.Y.Z-(alpha|beta|rc).N` stops at `guard`, and the
+failure, not a pass. The list is `check (mirrors make check)`, `Analyze (go)`, `gitleaks (full history)`,
+`govulncheck (Go, reachability)`, `migrations (goose, real schema)` and `conformance (black-box suite)`;
+the move to SQLite (ADR 0006, slice 5) removed `schema check (PostgreSQL 18)`, there being one engine, and
+kept the other two names, which are no longer about Postgres. A name added, renamed or removed changes in
+`release.yml` and in `main`'s branch protection together, in one PR; the branch protection is the
+maintainer's. A tag that is not `vX.Y.Z` or `vX.Y.Z-(alpha|beta|rc).N` stops at `guard`, and the
 latest run of each name decides (a re-run has a higher id).
 
 ### 14.4 The image

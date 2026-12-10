@@ -8,11 +8,10 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/kerti/afloat/backend/internal/api"
-	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // DeletePocket and RestorePocket against a real Postgres, no t.Parallel
@@ -111,13 +110,17 @@ func wireOfRestore(t *testing.T, resp api.RestorePocketResponseObject) (int, str
 // columns a restore must not touch.
 func (f fixture) rowWithout(t *testing.T, id uuid.UUID, columns ...string) string {
 	t.Helper()
-	expr := "to_jsonb(p)"
-	for _, c := range columns {
-		expr += fmt.Sprintf(" - '%s'", c)
+	expr := "p.j"
+	if len(columns) > 0 {
+		paths := make([]string, len(columns))
+		for i, c := range columns {
+			paths[i] = fmt.Sprintf("'$.%s'", c)
+		}
+		expr = "json_remove(p.j, " + strings.Join(paths, ", ") + ")"
 	}
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (`+expr+`)::text FROM pockets p WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT `+expr+` FROM pockets_j p WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return s
@@ -127,7 +130,7 @@ func (f fixture) isDeleted(t *testing.T, id uuid.UUID) bool {
 	t.Helper()
 	var deleted bool
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT deleted_at IS NOT NULL FROM pockets WHERE id = $1`, id).Scan(&deleted); err != nil {
+		`SELECT deleted_at IS NOT NULL FROM pockets WHERE id = ?1`, id).Scan(&deleted); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return deleted
@@ -206,11 +209,11 @@ func TestDeletingADeletedPocketIs204AndKeepsTheFirstInstant(t *testing.T) {
 
 	// Against a deleted_at the clock cannot reproduce: it is the stored value
 	// that is kept, not one that happens to be recent.
-	f.exec(t, `UPDATE pockets SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = $1`, id)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1`, id)
 	assertDeleted(t, f.del(ctx, t, id))
 	var kept bool
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT deleted_at = '2026-01-01T00:00:00Z' FROM pockets WHERE id = $1`, id).Scan(&kept); err != nil {
+		`SELECT deleted_at = '2026-01-01T00:00:00.000Z' FROM pockets WHERE id = ?1`, id).Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
 	if !kept {
@@ -400,7 +403,7 @@ func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 		}
 		var live int
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM pockets WHERE lower(pocket_display_name) = lower($1) AND deleted_at IS NULL`, name).Scan(&live); err != nil {
+			`SELECT count(*) FROM pockets WHERE lower(pocket_display_name) = lower(?1) AND deleted_at IS NULL`, name).Scan(&live); err != nil {
 			t.Fatal(err)
 		}
 		if live != 1 {
@@ -585,36 +588,27 @@ func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
 
 // ---- failure ---------------------------------------------------------------
 
-type deleteBreakable struct {
-	db.Querier
-	restore func(context.Context, db.RestorePocketParams) (db.Pocket, error)
-}
-
-func (b deleteBreakable) RestorePocket(ctx context.Context, p db.RestorePocketParams) (db.Pocket, error) {
-	return b.restore(ctx, p)
-}
-
-func TestARestoreErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
+// A restore that fails for any reason but the Pocket not being there or its name
+// being held is a 500: an outage, or a unique violation the pre-check did not
+// see (the constraint is the backstop, and logs only its code).
+func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		err  error
+		tx   hookTx
 		want string
 	}{
-		{"an outage", errOutage, "500"},
-		{"a 23505 on another index", &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}, "500"},
-		{"a 23505 on the primary key", &pgconn.PgError{Code: "23505", ConstraintName: "pockets_pkey"}, "500"},
-		{"a 23505 on the name index", &pgconn.PgError{Code: "23505", ConstraintName: "pockets_household_name_idx"}, "409 NAME_TAKEN"},
-		{"ErrNoRows", pgx.ErrNoRows, "404 NOT_FOUND"},
-		{"ErrNoRows wrapped", fmt.Errorf("scan: %w", pgx.ErrNoRows), "404 NOT_FOUND"},
+		{"an outage", hookTx{FailOn: testutil.Marker("RestorePocket")}, "500"},
+		{"a unique violation on the name index", hookTx{Before: conflictBefore("RestorePocket")}, "500"},
+		{"no such Pocket", hookTx{}, "404 NOT_FOUND"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return deleteBreakable{Querier: q, restore: func(context.Context, db.RestorePocketParams) (db.Pocket, error) {
-					return db.Pocket{}, tc.err
-				}}
-			})
-			_, ctx := f.member(t, "Home", "a@example.com")
-			if got := restoreStatus(f.restore(ctx, t, newID(t))); got != tc.want {
+			f := newFixtureHooked(t, nil, tc.tx)
+			householdID, ctx := f.member(t, "Home", "a@example.com")
+			id := newID(t)
+			if tc.want != "404 NOT_FOUND" {
+				f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, 'OVO', ?3, ?3, ?3)`, id, householdID, testutil.Stamp)
+			}
+			if got := restoreStatus(f.restore(ctx, t, id)); got != tc.want {
 				t.Errorf("RestorePocket = %s, want %s", got, tc.want)
 			}
 		})
@@ -625,22 +619,24 @@ func TestARestoreErrorThatIsNotNoRowsOrTheNameIndexIsA500(t *testing.T) {
 // id, and nothing else. The delete's statements run in a transaction and are
 // checked in pocket_last_integration_test.go.
 func TestTheRestoreStatementCarriesTheSessionsHouseholdAndThePathsId(t *testing.T) {
-	var gotRestore db.RestorePocketParams
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return deleteBreakable{
-			Querier: q,
-			restore: func(_ context.Context, p db.RestorePocketParams) (db.Pocket, error) {
-				gotRestore = p
-				return db.Pocket{}, pgx.ErrNoRows
-			},
+	var got []any
+	f := newFixtureHooked(t, nil, hookTx{Before: func(_ txguard.Tx, query string, args []any) {
+		if strings.Contains(query, testutil.Marker("RestorePocket")) {
+			got = args
 		}
-	})
+	}})
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
+	f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, 'OVO', ?3, ?3, ?3)`, id, householdID, testutil.Stamp)
 	f.restore(ctx, t, id)
 
-	if gotRestore.HouseholdID != householdID || gotRestore.ID.Bytes != id {
-		t.Errorf("restore params = %+v, want the caller's household and %v", gotRestore, id)
+	var hasHousehold, hasID bool
+	for _, a := range got {
+		hasHousehold = hasHousehold || a == householdID
+		hasID = hasID || a == id
+	}
+	if !hasHousehold || !hasID {
+		t.Errorf("restore args = %v, want the caller's household %v and %v", got, householdID, id)
 	}
 }
 
@@ -678,7 +674,7 @@ func TestConcurrentRestoreAndCreateOfOneNameAnswerOneWinnerAndNameTaken(t *testi
 		}
 		var live int
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT count(*) FROM pockets WHERE lower(pocket_display_name) = lower($1) AND deleted_at IS NULL`, name).Scan(&live); err != nil {
+			`SELECT count(*) FROM pockets WHERE lower(pocket_display_name) = lower(?1) AND deleted_at IS NULL`, name).Scan(&live); err != nil {
 			t.Fatal(err)
 		}
 		if live != 1 {

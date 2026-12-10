@@ -8,28 +8,31 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const createPocket = `-- name: CreatePocket :one
 INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $4)
+VALUES (?1, ?2, ?3, ?4, ?4)
 ON CONFLICT (id) DO NOTHING
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
 type CreatePocketParams struct {
-	ID                pgtype.UUID
-	HouseholdID       pgtype.UUID
+	ID                uuid.UUID
+	HouseholdID       uuid.UUID
 	PocketDisplayName string
-	Now               pgtype.Timestamptz
+	Now               sqlite.Instant
 }
 
 // ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 // row is the id already being held (see GetLivePocket). A name clash is not
-// arbitrated and still raises 23505 on pockets_household_name_idx.
+// arbitrated: the handler checks the name inside the transaction first, and
+// pockets_household_name_idx is the backstop (a 500, never a guessed
+// NAME_TAKEN).
 func (q *Queries) CreatePocket(ctx context.Context, arg CreatePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, createPocket,
+	row := q.db.QueryRowContext(ctx, createPocket,
 		arg.ID,
 		arg.HouseholdID,
 		arg.PocketDisplayName,
@@ -48,21 +51,39 @@ func (q *Queries) CreatePocket(ctx context.Context, arg CreatePocketParams) (Poc
 	return i, err
 }
 
+const getLiveHouseholdID = `-- name: GetLiveHouseholdID :one
+SELECT id FROM households
+WHERE id = ?1 AND deleted_at IS NULL
+`
+
+// The Household's own row, read FIRST by every writer that can take a Pocket out
+// of the active set (delete, and PATCH with active = false), and by the currency
+// change (PATCH /household, #140 R12): "a Household always keeps one active
+// Pocket" (PRD S10, R1 of #140) is a count over several rows, and under the one
+// writer the count that follows this read is the count the write sees. No row is
+// a Household that is gone, which a live session cannot have.
+func (q *Queries) GetLiveHouseholdID(ctx context.Context, householdID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRowContext(ctx, getLiveHouseholdID, householdID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getLivePocket = `-- name: GetLivePocket :one
 SELECT id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at FROM pockets
-WHERE id = $1 AND household_id = $2 AND deleted_at IS NULL
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
 `
 
 type GetLivePocketParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // The read-back of a create that found its id taken: a replay when the row is
 // the caller's own live Pocket, and no row for anything else (another
 // Household's, or a deleted one).
 func (q *Queries) GetLivePocket(ctx context.Context, arg GetLivePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, getLivePocket, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, getLivePocket, arg.ID, arg.HouseholdID)
 	var i Pocket
 	err := row.Scan(
 		&i.ID,
@@ -76,21 +97,66 @@ func (q *Queries) GetLivePocket(ctx context.Context, arg GetLivePocketParams) (P
 	return i, err
 }
 
+const getPocketName = `-- name: GetPocketName :one
+SELECT pocket_display_name FROM pockets
+WHERE id = ?1 AND household_id = ?2
+`
+
+type GetPocketNameParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+// The name a deleted Pocket will be restored under: the one it holds. Any state,
+// scoped to the Household, like GetPocketState.
+func (q *Queries) GetPocketName(ctx context.Context, arg GetPocketNameParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, getPocketName, arg.ID, arg.HouseholdID)
+	var pocket_display_name string
+	err := row.Scan(&pocket_display_name)
+	return pocket_display_name, err
+}
+
+const getPocketState = `-- name: GetPocketState :one
+SELECT deleted_at, active FROM pockets
+WHERE id = ?1 AND household_id = ?2
+`
+
+type GetPocketStateParams struct {
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+type GetPocketStateRow struct {
+	DeletedAt sqlite.Instant
+	Active    bool
+}
+
+// The Pocket's own row, after GetLiveHouseholdID, and what the writer decides
+// on: deleted or live, active or not. Another Household's or an unknown id is
+// no row (404). This is the one read of a deleted Pocket on purpose, because
+// deleting a deleted one is the idempotent success and is never refused.
+func (q *Queries) GetPocketState(ctx context.Context, arg GetPocketStateParams) (GetPocketStateRow, error) {
+	row := q.db.QueryRowContext(ctx, getPocketState, arg.ID, arg.HouseholdID)
+	var i GetPocketStateRow
+	err := row.Scan(&i.DeletedAt, &i.Active)
+	return i, err
+}
+
 const listPockets = `-- name: ListPockets :many
 
 SELECT id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at FROM pockets
-WHERE household_id = $1 AND deleted_at IS NULL
+WHERE household_id = ?1 AND deleted_at IS NULL
 ORDER BY created_at, id
 `
 
 // Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 // authenticated User's household_id, never anything the request supplied
-// (BOOTSTRAP.md §4).
+// (BOOTSTRAP.md section 4).
 // Every Pocket not deleted, inactive ones included. created_at then id: a
 // rename or a deactivation must not reshuffle the list, and the order is
 // independent of the database's collation.
-func (q *Queries) ListPockets(ctx context.Context, householdID pgtype.UUID) ([]Pocket, error) {
-	rows, err := q.db.Query(ctx, listPockets, householdID)
+func (q *Queries) ListPockets(ctx context.Context, householdID uuid.UUID) ([]Pocket, error) {
+	rows, err := q.db.QueryContext(ctx, listPockets, householdID)
 	if err != nil {
 		return nil, err
 	}
@@ -111,120 +177,110 @@ func (q *Queries) ListPockets(ctx context.Context, householdID pgtype.UUID) ([]P
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	return items, nil
 }
 
-const lockHousehold = `-- name: LockHousehold :one
-SELECT id FROM households
-WHERE id = $1 AND deleted_at IS NULL
-FOR NO KEY UPDATE
-`
-
-// The Household's row lock, taken FIRST by every writer that can take a Pocket
-// out of the active set (delete, and PATCH with active = false): "a Household
-// always keeps one active Pocket" (PRD S10, R1 of #140) is a count over several
-// rows, and two removals of the last two would each count the other still there
-// and both write. FOR NO KEY UPDATE serialises them: the second waits here, and
-// its count, a later statement, starts after the first has committed
-// (BOOTSTRAP.md §4). NO KEY UPDATE and not UPDATE, on purpose: an insert that
-// carries an FK to this row takes FOR KEY SHARE on it, which FOR UPDATE would
-// block, and a writer already holding FOR SHARE on a Pocket would deadlock with
-// a removal waiting on that Pocket. NO KEY UPDATE still conflicts with FOR SHARE
-// and with itself, and not with KEY SHARE. No row is a Household that is gone,
-// which a live session cannot have.
-//
-// It is also the lock of CURRENCY_LOCKED (PATCH /household, #140 R12), which
-// conflicts with the FOR SHARE every Expense create takes on this row while it
-// stamps the Household's currency (LockHouseholdShared). The lock order, for every
-// writer, is Household, then Pocket, then Category.
-func (q *Queries) LockHousehold(ctx context.Context, householdID pgtype.UUID) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, lockHousehold, householdID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
-const lockPocket = `-- name: LockPocket :one
-SELECT deleted_at, active FROM pockets
-WHERE id = $1 AND household_id = $2
-FOR NO KEY UPDATE
-`
-
-type LockPocketParams struct {
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
-}
-
-type LockPocketRow struct {
-	DeletedAt pgtype.Timestamptz
-	Active    bool
-}
-
-// The Pocket's own row lock, after LockHousehold, and what the writer decides
-// on: deleted or live, active or not. FOR NO KEY UPDATE for the reason given on
-// LockHousehold. Another Household's or an unknown id is
-// no row (404). This is the one read of a deleted Pocket on purpose, because
-// deleting a deleted one is the idempotent success and is never refused.
-func (q *Queries) LockPocket(ctx context.Context, arg LockPocketParams) (LockPocketRow, error) {
-	row := q.db.QueryRow(ctx, lockPocket, arg.ID, arg.HouseholdID)
-	var i LockPocketRow
-	err := row.Scan(&i.DeletedAt, &i.Active)
-	return i, err
-}
-
 const otherActivePocketExists = `-- name: OtherActivePocketExists :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM pockets
-    WHERE household_id = $1
-      AND id <> $2
-      AND active
+    WHERE household_id = ?1
+      AND id <> ?2
+      AND active = 1
       AND deleted_at IS NULL
-)
+) AS BOOLEAN) AS other_exists
 `
 
 type OtherActivePocketExistsParams struct {
-	HouseholdID pgtype.UUID
-	ID          pgtype.UUID
+	HouseholdID uuid.UUID
+	ID          uuid.UUID
 }
 
 // Does the Household hold an active, live Pocket other than this one? A SEPARATE
-// statement run after LockHousehold, never part of the write (see the comment
-// on SoftDeletePocket). False means removing this Pocket would leave none:
-// 409 LAST_POCKET.
+// statement run after GetLiveHouseholdID, never part of the write (see the
+// comment on SoftDeletePocket). False means removing this Pocket would leave
+// none: 409 LAST_POCKET.
 func (q *Queries) OtherActivePocketExists(ctx context.Context, arg OtherActivePocketExistsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, otherActivePocketExists, arg.HouseholdID, arg.ID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+	row := q.db.QueryRowContext(ctx, otherActivePocketExists, arg.HouseholdID, arg.ID)
+	var other_exists bool
+	err := row.Scan(&other_exists)
+	return other_exists, err
+}
+
+const pocketIDHeld = `-- name: PocketIDHeld :one
+SELECT CAST(EXISTS (SELECT 1 FROM pockets WHERE id = ?1) AS BOOLEAN) AS held
+`
+
+// Does any Pocket, of any Household and in any state, hold the id? An id names
+// one Pocket for ever, so a create under a held id that is not the caller's own
+// live Pocket is ID_TAKEN. The one read in this file that is not scoped to a
+// Household, because the primary key is not, and it answers nothing but whether
+// the id is spoken for.
+func (q *Queries) PocketIDHeld(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, pocketIDHeld, id)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
+const pocketNameHeld = `-- name: PocketNameHeld :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM pockets
+    WHERE household_id = ?1
+      AND lower(pocket_display_name) = lower(?2)
+      AND id <> ?3
+      AND deleted_at IS NULL
+) AS BOOLEAN) AS held
+`
+
+type PocketNameHeldParams struct {
+	HouseholdID uuid.UUID
+	Name        string
+	ExceptID    uuid.UUID
+}
+
+// Is the name held by a live Pocket of the Household other than except_id?
+// The same comparison as pockets_household_name_idx (the lower() of the name,
+// live rows only), asked inside the writer's own transaction before the write
+// that would trip the index, so NAME_TAKEN is decided by a read and the index is
+// only the backstop (docs/adr/go/0006, Mechanics). A create passes its own id as
+// except_id, so a replay of it is not a clash with itself.
+func (q *Queries) PocketNameHeld(ctx context.Context, arg PocketNameHeldParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, pocketNameHeld, arg.HouseholdID, arg.Name, arg.ExceptID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const restorePocket = `-- name: RestorePocket :one
 UPDATE pockets SET
     deleted_at = NULL,
-    updated_at = CASE WHEN deleted_at IS NOT NULL THEN $1::timestamptz ELSE updated_at END
-WHERE id = $2 AND household_id = $3
+    updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?2 AND household_id = ?3
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
 type RestorePocketParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
 // The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
 // as it was. Idempotent: a Pocket that is not deleted is a row and comes back
 // unchanged (updated_at moves only when this statement restored). A row that is
-// another Household's or unknown is no row. Re-entering the partial unique
-// index is what a held name trips: 23505 on pockets_household_name_idx, which
-// the caller answers NAME_TAKEN with the row still deleted. The index, not a
-// lookup, decides it, so two concurrent restores into one name cannot both
-// win and cannot 500.
+// another Household's or unknown is no row. A held name is what re-entering the
+// partial unique index would trip: the handler looks the name up first, inside
+// the transaction, and answers NAME_TAKEN with the row still deleted (two
+// restores into one name are serialised by the one writer, so the second finds
+// the first's row, and the index is only the backstop).
 func (q *Queries) RestorePocket(ctx context.Context, arg RestorePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, restorePocket, arg.Now, arg.ID, arg.HouseholdID)
+	row := q.db.QueryRowContext(ctx, restorePocket, arg.Now, arg.ID, arg.HouseholdID)
 	var i Pocket
 	err := row.Scan(
 		&i.ID,
@@ -240,18 +296,18 @@ func (q *Queries) RestorePocket(ctx context.Context, arg RestorePocketParams) (P
 
 const softDeletePocket = `-- name: SoftDeletePocket :execrows
 UPDATE pockets SET
-    deleted_at = coalesce(deleted_at, $1::timestamptz),
-    updated_at = CASE WHEN deleted_at IS NULL THEN $1::timestamptz ELSE updated_at END
-WHERE id = $2 AND household_id = $3
+    deleted_at = coalesce(deleted_at, CAST(?1 AS TEXT_INSTANT)),
+    updated_at = CASE WHEN deleted_at IS NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?2 AND household_id = ?3
 `
 
 type SoftDeletePocketParams struct {
-	Now         pgtype.Timestamptz
-	ID          pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	ID          uuid.UUID
+	HouseholdID uuid.UUID
 }
 
-// A soft delete (BOOTSTRAP.md §4): the row stays. Idempotent on the caller's own
+// A soft delete (BOOTSTRAP.md section 4): the row stays. Idempotent on the caller's own
 // Pocket and keeping the FIRST deletion instant, in one statement: coalesce
 // leaves an existing deleted_at alone, and updated_at moves only when this
 // statement is the one that deleted (a repeat changes no column). A row that
@@ -259,60 +315,57 @@ type SoftDeletePocketParams struct {
 // a deleted one of the caller's own is a row, which is what makes a repeat a
 // success. No hard-delete statement exists in this directory, on purpose.
 //
-// The guards are NOT here, and none may be folded in as a NOT EXISTS in the
-// WHERE: under READ COMMITTED an UPDATE that waits for a lock proceeds on the
-// row's new version without re-running its subquery, so a row committed during
-// the wait is never seen. The handler calls this last, in one transaction of
-// statements in this order (BOOTSTRAP.md §4): LockHousehold, LockPocket, then the
-// guards as SEPARATE later statements, whose snapshots are taken only after the
-// locks were granted: OtherActivePocketExists (409 LAST_POCKET) and
+// The guards are NOT here: the handler calls this last, in one write transaction
+// (BEGIN IMMEDIATE, so what the guards read cannot change before this write), of
+// statements in this order (BOOTSTRAP.md section 4): GetLiveHouseholdID,
+// GetPocketState, then the guards: OtherActivePocketExists (409 LAST_POCKET) and
 // PocketHasExpenses (409 POCKET_IN_USE, any Expense, live or deleted), then this
-// write. Every Expense create share-locks the Household and then the Pocket
-// first (expense.sql), so an Expense that committed before the delete's guard is
-// seen by it, and one that comes after finds the Pocket deleted and is refused.
+// write. An Expense create runs in a write transaction too, so one that
+// committed before the delete is seen by the guard, and one that comes after
+// finds the Pocket deleted and is refused.
 func (q *Queries) SoftDeletePocket(ctx context.Context, arg SoftDeletePocketParams) (int64, error) {
-	result, err := q.db.Exec(ctx, softDeletePocket, arg.Now, arg.ID, arg.HouseholdID)
+	result, err := q.db.ExecContext(ctx, softDeletePocket, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const updatePocket = `-- name: UpdatePocket :one
 UPDATE pockets SET
-    pocket_display_name = coalesce($1, pocket_display_name),
-    active              = coalesce($2, active),
+    pocket_display_name = coalesce(?1, pocket_display_name),
+    active              = coalesce(CAST(?2 AS INTEGER_NULLBOOL), active),
     updated_at          = CASE WHEN (pocket_display_name, active)
-                                    IS DISTINCT FROM (
-                                        coalesce($1, pocket_display_name),
-                                        coalesce($2, active)
+                                    IS NOT (
+                                        coalesce(?1, pocket_display_name),
+                                        coalesce(CAST(?2 AS INTEGER_NULLBOOL), active)
                                     )
-                               THEN $3::timestamptz ELSE updated_at END
-WHERE id = $4 AND household_id = $5 AND deleted_at IS NULL
+                               THEN CAST(?3 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?4 AND household_id = ?5 AND deleted_at IS NULL
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
 type UpdatePocketParams struct {
 	PocketDisplayName *string
 	Active            *bool
-	Now               pgtype.Timestamptz
-	ID                pgtype.UUID
-	HouseholdID       pgtype.UUID
+	Now               sqlite.Instant
+	ID                uuid.UUID
+	HouseholdID       uuid.UUID
 }
 
-// Merge semantics (BOOTSTRAP.md §4): a NULL argument leaves its column alone,
+// Merge semantics (BOOTSTRAP.md section 4): a NULL argument leaves its column alone,
 // in one statement, so a rename and a deactivation sent by two writers both
 // land. Both arguments are sqlc.narg so that a false for active is a value
 // and not "absent". Neither column is nullable, so coalesce cannot be mistaken
 // for "clear". A row that is another Household's, unknown or deleted is no row:
-// the caller answers all three NOT_FOUND. A 23505 on pockets_household_name_idx
-// is a rename into a held name.
+// the caller answers all three NOT_FOUND. A rename into a held name is refused
+// by the handler before this statement runs.
 //
-// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
+// updated_at moves only when a column's value does (#137; the row-wise IS NOT
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
+// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdatePocket(ctx context.Context, arg UpdatePocketParams) (Pocket, error) {
-	row := q.db.QueryRow(ctx, updatePocket,
+	row := q.db.QueryRowContext(ctx, updatePocket,
 		arg.PocketDisplayName,
 		arg.Active,
 		arg.Now,

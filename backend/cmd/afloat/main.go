@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -34,8 +35,9 @@ import (
 	"github.com/kerti/afloat/backend/internal/httpserver"
 	"github.com/kerti/afloat/backend/internal/invitation"
 	"github.com/kerti/afloat/backend/internal/pocket"
-	"github.com/kerti/afloat/backend/internal/postgres"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/system"
+	"github.com/kerti/afloat/backend/internal/txguard"
 	"github.com/kerti/afloat/backend/internal/web"
 )
 
@@ -120,16 +122,29 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := prepareSchema(ctx, cfg); err != nil {
+	if err := sqlite.CheckWritableDir(cfg.DatabasePath); err != nil {
+		return err
+	}
+	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := sqlDB.Close(); err != nil {
+			slog.Warn("close the database", "err", err)
+		}
+	}()
+
+	if err := prepareSchema(ctx, cfg, sqlDB); err != nil {
 		return err
 	}
 
-	pool, err := postgres.Connect(ctx, cfg.DatabaseURL)
-	if err != nil {
-		return fmt.Errorf("connect: %w", err)
-	}
-	defer pool.Close()
-
+	// The one connection (internal/sqlite) means a call to the pool from inside
+	// a transaction would wait for the connection its own caller holds. The
+	// Querier is wrapped so such a call is an error, and the same wrapper is the
+	// Beginner, which refuses a second transaction on a marked context
+	// (internal/txguard).
+	pool := txguard.Wrap(sqlDB)
 	queries := db.New(pool)
 
 	// nil when the binary was built without `make frontend-build`.
@@ -204,15 +219,15 @@ func run() error {
 // (BOOTSTRAP.md section 7.1): goose records version numbers and nothing else,
 // so it cannot tell a database on an older baseline from a current one. A
 // mismatch is an error and the server does not start.
-func prepareSchema(ctx context.Context, cfg config.Config) error {
+func prepareSchema(ctx context.Context, cfg config.Config, sqlDB *sql.DB) error {
 	if cfg.AutoMigrate {
-		if err := postgres.Migrate(ctx, cfg.DatabaseURL); err != nil {
+		if err := sqlite.Migrate(ctx, sqlDB); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	} else {
 		slog.Warn("AUTO_MIGRATE is off; migrations are not applied, but the schema is still checked")
 	}
-	if err := postgres.CheckSchema(ctx, cfg.DatabaseURL); err != nil {
+	if err := sqlite.CheckSchema(ctx, sqlDB); err != nil {
 		return err
 	}
 	slog.Info("schema matches this version")

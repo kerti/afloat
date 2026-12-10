@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kerti/afloat/backend/internal/sqlite"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -429,13 +430,13 @@ type emailLookupSpy struct {
 	called *bool
 }
 
-func (emailLookupSpy) GetLoginBackoff(context.Context, []string) (pgtype.Timestamptz, error) {
-	return pgtype.Timestamptz{}, pgx.ErrNoRows
+func (emailLookupSpy) GetLoginBackoff(context.Context, []string) (sqlite.Instant, error) {
+	return sqlite.Instant{}, sql.ErrNoRows
 }
 
 func (s emailLookupSpy) GetUserByEmail(context.Context, string) (db.User, error) {
 	*s.called = true
-	return db.User{}, pgx.ErrNoRows
+	return db.User{}, sql.ErrNoRows
 }
 
 // postLoginToSpy sends body to a server whose Querier is an emailLookupSpy,

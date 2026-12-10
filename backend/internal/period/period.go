@@ -78,6 +78,32 @@ func ParseDayStartsAt(s string) (time.Duration, error) {
 	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
 }
 
+// ParseTimeOfDay reads a time-of-day column as the database stores it, HH:MM or
+// HH:MM:SS (households.day_starts_at, expenses.occurred_time), as the time after
+// local midnight. The wire's input is the stricter HH:MM (ParseDayStartsAt).
+func ParseTimeOfDay(s string) (time.Duration, error) {
+	layout := "15:04:05"
+	switch len(s) {
+	case 5:
+		layout = "15:04"
+	case 8:
+	default:
+		return 0, fmt.Errorf("period: %q is not an HH:MM or HH:MM:SS time of day", s)
+	}
+	t, err := time.Parse(layout, s)
+	if err != nil {
+		return 0, fmt.Errorf("period: %q is not an HH:MM or HH:MM:SS time of day", s)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second, nil
+}
+
+// FormatHHMM is d, an offset after local midnight, as HH:MM: the wire's
+// spelling and the form a time of day is stored in. Seconds are dropped.
+func FormatHHMM(d time.Duration) string {
+	minutes := int64(d / time.Minute)
+	return fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+}
+
 // Today is the Period Day containing now: the date on the wall clock of the
 // User's zone, less one day while that wall clock still reads earlier than
 // dayStartsAt (CONTEXT.md §Time). 01:00 local with a 04:00 start is still

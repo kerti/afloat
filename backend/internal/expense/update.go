@@ -2,11 +2,14 @@ package expense
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -27,23 +30,21 @@ var errNotFound = errors.New("no such expense")
 // so a foreign id with a bad body answers what an unknown one does. Then one
 // transaction of statements in this order:
 //
-//  1. Read the Expense FOR NO KEY UPDATE, scoped by household_id. No row is
-//     `404`, the one answer for unknown, another Household's and deleted.
-//  2. Lock, FOR SHARE and in the create's order (Household, Pocket, Category,
-//     owner), each reference the body names AND that differs from what is
-//     stored, each with its liveness predicate in the locking statement. A
-//     reference left as stored is not looked at, so the amount of an Expense in
-//     a Pocket deactivated since can still be fixed. Refusals are collected and
-//     the least (field, rule) is reported, as at creation.
+//  1. Read the Expense, scoped by household_id. No row is `404`, the one
+//     answer for unknown, another Household's and deleted.
+//  2. Read, in the create's order (Household, Pocket, Category, owner), each
+//     reference the body names AND that differs from what is stored, each with
+//     its liveness predicate in the reading statement. A reference left as
+//     stored is not looked at, so the amount of an Expense in a Pocket
+//     deactivated since can still be fixed. Refusals are collected and the least
+//     (field, rule) is reported, as at creation.
 //  3. One UPDATE, which merges column by column and leaves updated_at alone when
 //     nothing changed.
 //
-// The shared locks are what POCKET_IN_USE and CATEGORY_IN_USE rely on in the
-// other direction: a delete that locked the Pocket first is waited for, and an
-// edit that came first is seen by the delete's EXISTS. The Expense's own row
-// lock is for step 2's comparison with the stored value (see
-// GetLiveExpenseForUpdate); it is taken first, so it is never held while
-// waiting on a row a removal holds and needs nothing of an Expense.
+// It is all one write transaction (BEGIN IMMEDIATE), so what steps 1 and 2 read
+// cannot change before step 3, and a Pocket or Category delete that came first
+// is seen by step 2 while one that comes after sees this edit in its EXISTS
+// (POCKET_IN_USE, CATEGORY_IN_USE).
 //
 // Nothing here logs an amount or a description.
 func (h *Handlers) UpdateExpense(ctx context.Context, request api.UpdateExpenseRequestObject) (api.UpdateExpenseResponseObject, error) {
@@ -67,19 +68,19 @@ func (h *Handlers) UpdateExpense(ctx context.Context, request api.UpdateExpenseR
 		return api.UpdateExpense400JSONResponse{BadRequestJSONResponse: badRequest(*bad)}, nil
 	}
 
-	id := pgtype.UUID{Bytes: request.Id, Valid: true}
-	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
+	id := request.Id
+	now := sqlite.NewInstant(h.now())
 	var row db.Expense
-	err := h.inTx(ctx, func(q *db.Queries) error {
-		stored, err := q.GetLiveExpenseForUpdate(ctx, db.GetLiveExpenseForUpdateParams{ID: id, HouseholdID: user.HouseholdID})
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		stored, err := q.GetLiveExpense(ctx, db.GetLiveExpenseParams{ID: id, HouseholdID: user.HouseholdID})
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
 			return errNotFound
 		case err != nil:
 			return opaque("read the expense", err)
 		}
 
-		if f, err := lockChanged(ctx, q, user.HouseholdID, stored, edit); err != nil {
+		if f, err := checkChanged(ctx, q, user.HouseholdID, stored, edit); err != nil {
 			return err
 		} else if f != nil {
 			return refusal{*f}
@@ -89,8 +90,8 @@ func (h *Handlers) UpdateExpense(ctx context.Context, request api.UpdateExpenseR
 		params.ID, params.HouseholdID, params.Now = id, user.HouseholdID, now
 		row, err = q.UpdateExpense(ctx, params)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			// The row is locked and was read a statement ago, so this is not a
+		case errors.Is(err, sql.ErrNoRows):
+			// The row was read a statement ago in this transaction, so this is not a
 			// race, but the answer for no row is the same either way.
 			return errNotFound
 		case err != nil:
@@ -124,7 +125,7 @@ type edit struct {
 	params db.UpdateExpenseParams
 	// pocket and category are set when the body sent a value (not null, not
 	// absent); owner when it sent a sole_owner pair.
-	pocket, category, owner pgtype.UUID
+	pocket, category, owner uuid.NullUUID
 }
 
 // checkEdit is every rule of an edit's body that the contract cannot state,
@@ -142,16 +143,19 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 		case amount.IsZero():
 			failures = append(failures, failure{"amount", ruleNonzero})
 		default:
-			e.params.Amount = decimal.NullDecimal{Decimal: amount, Valid: true}
+			e.params.Amount = sqlite.Money{Decimal: amount, Valid: true}
 		}
 	}
 
 	if body.OccurredOn != nil {
 		date, err := period.ParseDate(*body.OccurredOn)
+		// time.Parse reads year 0000; the wire refuses it (a date with no year),
+		// though the column could hold it.
 		if err != nil || date.Year < 1 {
 			failures = append(failures, failure{"occurred_on", "invalid"})
 		} else {
-			e.params.OccurredOn = pgtype.Date{Time: date.Time(), Valid: true}
+			on := date.String()
+			e.params.OccurredOn = &on
 		}
 	}
 
@@ -162,20 +166,21 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 			if err != nil {
 				failures = append(failures, failure{"occurred_time", "pattern"})
 			} else {
-				e.params.OccurredTime = pgtype.Time{Microseconds: d.Microseconds(), Valid: true}
+				t := period.FormatHHMM(d)
+				e.params.OccurredTime = &t
 			}
 		}
 	}
 
 	if body.PocketId != nil {
-		e.pocket = pgtype.UUID{Bytes: *body.PocketId, Valid: true}
+		e.pocket = uuid.NullUUID{UUID: *body.PocketId, Valid: true}
 		e.params.PocketID = e.pocket
 	}
 
 	if body.CategoryId.IsSpecified() {
 		e.params.SetCategoryID = true
 		if !body.CategoryId.IsNull() {
-			e.category = pgtype.UUID{Bytes: body.CategoryId.MustGet(), Valid: true}
+			e.category = uuid.NullUUID{UUID: body.CategoryId.MustGet(), Valid: true}
 			e.params.CategoryID = e.category
 		}
 	}
@@ -203,7 +208,7 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 		ownership := string(api.SoleOwner)
 		e.params.Ownership = &ownership
 		e.params.SetOwnerUserID = true
-		e.owner = pgtype.UUID{Bytes: *body.OwnerUserId, Valid: true}
+		e.owner = uuid.NullUUID{UUID: *body.OwnerUserId, Valid: true}
 		e.params.OwnerUserID = e.owner
 	case body.Ownership != nil && *body.Ownership == api.Joint && body.OwnerUserId == nil:
 		ownership := string(api.Joint)
@@ -220,25 +225,25 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 	return e, nil
 }
 
-// lockChanged share-locks the references the edit moves to a different row than
-// the stored one and judges them, in the create's order: the Household (only
-// when something needs locking), then the Pocket, the Category and the owner.
-// It answers the least failure, or nil.
-func lockChanged(ctx context.Context, q *db.Queries, household pgtype.UUID, stored db.Expense, e edit) (*failure, error) {
-	pocket := e.pocket.Valid && e.pocket != stored.PocketID
+// checkChanged reads the references the edit moves to a different row than the
+// stored one and judges them, in the create's order: the Household (only when
+// something needs reading), then the Pocket, the Category and the owner. It
+// answers the least failure, or nil.
+func checkChanged(ctx context.Context, q *db.Queries, household uuid.UUID, stored db.Expense, e edit) (*failure, error) {
+	pocket := e.pocket.Valid && e.pocket.UUID != stored.PocketID
 	category := e.category.Valid && e.category != stored.CategoryID
 	owner := e.owner.Valid && e.owner != stored.OwnerUserID
 	if !pocket && !category && !owner {
 		return nil, nil
 	}
 
-	if _, err := q.LockHouseholdShared(ctx, household); err != nil {
-		return nil, opaque("lock the household", err)
+	if _, err := q.GetHouseholdCurrency(ctx, household); err != nil {
+		return nil, opaque("read the household", err)
 	}
 	var refused []failure
 	if pocket {
-		if f, err := lockReference("pocket_id", func() (bool, error) {
-			return q.LockLivePocketShared(ctx, db.LockLivePocketSharedParams{ID: e.pocket, HouseholdID: household})
+		if f, err := checkReference("pocket_id", func() (bool, error) {
+			return q.GetLivePocketActive(ctx, db.GetLivePocketActiveParams{ID: e.pocket.UUID, HouseholdID: household})
 		}); err != nil {
 			return nil, err
 		} else if f != nil {
@@ -246,8 +251,8 @@ func lockChanged(ctx context.Context, q *db.Queries, household pgtype.UUID, stor
 		}
 	}
 	if category {
-		if f, err := lockReference("category_id", func() (bool, error) {
-			return q.LockLiveCategoryShared(ctx, db.LockLiveCategorySharedParams{ID: e.category, HouseholdID: household})
+		if f, err := checkReference("category_id", func() (bool, error) {
+			return q.GetLiveCategoryActive(ctx, db.GetLiveCategoryActiveParams{ID: e.category.UUID, HouseholdID: household})
 		}); err != nil {
 			return nil, err
 		} else if f != nil {
@@ -255,12 +260,12 @@ func lockChanged(ctx context.Context, q *db.Queries, household pgtype.UUID, stor
 		}
 	}
 	if owner {
-		_, err := q.LockLiveUserShared(ctx, db.LockLiveUserSharedParams{ID: e.owner, HouseholdID: household})
+		_, err := q.GetLiveUserID(ctx, db.GetLiveUserIDParams{ID: e.owner.UUID, HouseholdID: household})
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
 			refused = append(refused, failure{"owner_user_id", "invalid"})
 		case err != nil:
-			return nil, opaque("lock the owner", err)
+			return nil, opaque("read the owner", err)
 		}
 	}
 	if len(refused) > 0 {

@@ -280,7 +280,7 @@
       method: POST
       path: /no-such-route
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - TRACE star answers like an unregistered path
@@ -335,7 +335,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 # The two credential-gated routes (#119) take POST and nothing else, and /me
@@ -355,7 +355,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - PUT on change-password is method not allowed
@@ -369,7 +369,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - PATCH on change-password is method not allowed
@@ -383,7 +383,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - DELETE on change-password is method not allowed
@@ -397,7 +397,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - GET on change-email is method not allowed
@@ -411,7 +411,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - PUT on change-email is method not allowed
@@ -425,7 +425,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - PATCH on change-email is method not allowed
@@ -439,7 +439,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 - name: http methods - DELETE on change-email is method not allowed
@@ -453,7 +453,7 @@
     headers:
       Allow: POST
     rows:
-      - sql: SELECT (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{sessions: 0, attempts: 0}]
 
 # PATCH and DELETE are the verbs /pockets/{id} serves (#121, PRs 2 and 3), and
@@ -473,7 +473,7 @@
 - name: http methods - PUT on a Pocket is method not allowed and writes nothing
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -492,7 +492,7 @@
     body_empty: true
     rows:
       - sql: SELECT pocket_display_name AS name, active FROM pockets
-        rows: [{name: OVO, active: true}]
+        rows: [{name: OVO, active: 1}]
 
 
 - name: http methods - GET on restore is method not allowed
@@ -507,7 +507,7 @@
 - name: http methods - PUT on restore is method not allowed and writes nothing
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', now())
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -523,12 +523,12 @@
     body_empty: true
     rows:
       - sql: SELECT pocket_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM pockets
-        rows: [{name: OVO, deleted: true}]
+        rows: [{name: OVO, deleted: 1}]
 
 - name: http methods - PATCH on restore is method not allowed and writes nothing
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', now())
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -547,14 +547,14 @@
     body_empty: true
     rows:
       - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM pockets
-        rows: [{name: OVO, active: true, deleted: true}]
+        rows: [{name: OVO, active: 1, deleted: 1}]
 
 # A DELETE on restore must not delete anything, and in particular must not be
 # read as a DELETE of the Pocket: the row is live and stays live.
 - name: http methods - DELETE on restore is method not allowed and deletes nothing
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -570,14 +570,14 @@
     body_empty: true
     rows:
       - sql: SELECT pocket_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM pockets
-        rows: [{name: OVO, deleted: false}]
+        rows: [{name: OVO, deleted: 0}]
 
 # POST on the Pocket itself is not create (that is POST /pockets) and not
 # restore: 405, and the row is as it was.
 - name: http methods - POST on a Pocket is method not allowed and writes nothing
   issue: "121"
   given:
-    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', now())
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -593,7 +593,7 @@
     body_empty: true
     rows:
       - sql: SELECT pocket_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM pockets
-        rows: [{name: OVO, deleted: true}]
+        rows: [{name: OVO, deleted: 1}]
 
 # /budget serves GET (and HEAD, which answers like it) and PATCH (#130). There
 # is one Budget per Period and it is the server's to create, so POST creates
@@ -619,7 +619,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: http methods - PUT on the Budget is method not allowed and writes nothing
@@ -642,7 +642,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 - name: http methods - DELETE on the Budget is method not allowed and writes nothing
@@ -665,7 +665,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM monthly_budgets)::int AS versions
+      - sql: SELECT (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM monthly_budgets) AS versions
         rows: [{budgets: 0, versions: 0}]
 
 # /categories serves GET (and HEAD, which answers like it) and POST (#130). The
@@ -693,7 +693,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 - name: http methods - PATCH on the Categories collection is method not allowed and writes nothing
@@ -716,7 +716,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 - name: http methods - DELETE on the Categories collection is method not allowed and writes nothing
@@ -739,7 +739,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: SELECT (SELECT count(*) FROM categories)::int AS categories, (SELECT count(*) FROM budgets)::int AS budgets, (SELECT count(*) FROM allocations)::int AS allocations
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 # /categories/{id} serves PATCH (#130, PR 3) and DELETE (PR 4), and
@@ -748,7 +748,7 @@
 - name: http methods - PUT on a Category is method not allowed and changes nothing
   issue: "130"
   given: &category-one
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment')
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -767,7 +767,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: false}]
+        rows: [{name: Rent, active: 1, deleted: 0}]
 
 - name: http methods - DELETE on a Category is served, and deletes it softly
   issue: "130"
@@ -780,7 +780,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: http methods - GET on a Category is method not allowed
   issue: "130"
@@ -793,7 +793,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{name: Rent, active: true}]
+        rows: [{name: Rent, active: 1}]
 
 - name: http methods - POST on a Category is method not allowed and changes nothing
   issue: "130"
@@ -809,12 +809,12 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active FROM categories
-        rows: [{name: Rent, active: true}]
+        rows: [{name: Rent, active: 1}]
 
 - name: http methods - GET on a Category's restore path is method not allowed and changes nothing
   issue: "130"
   given: &category-deleted
-    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', now())
+    - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -830,7 +830,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: http methods - PUT on a Category's restore path is method not allowed and changes nothing
   issue: "130"
@@ -846,7 +846,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: http methods - PATCH on a Category's restore path is method not allowed and changes nothing
   issue: "130"
@@ -862,7 +862,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 - name: http methods - DELETE on a Category's restore path is method not allowed and changes nothing
   issue: "130"
@@ -875,7 +875,7 @@
     body_empty: true
     rows:
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
-        rows: [{name: Rent, active: true, deleted: true}]
+        rows: [{name: Rent, active: 1, deleted: 1}]
 
 # /expenses serves GET (and HEAD, which answers like it) and POST (#140). The verbs
 # that act on one Expense are served at /expenses/{id}; a collection never replaces,
@@ -885,7 +885,7 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PUT", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\":\"0192f0a0-0000-7000-8004-000000000001\",\"amount\":\"1\",\"pocket_id\":\"0192f0a0-0000-7000-8001-000000000001\"}"}
@@ -893,14 +893,14 @@
     status: 405
     body_empty: true
     rows:
-      - sql: "SELECT count(*)::int AS n FROM expenses"
+      - sql: "SELECT count(*) AS n FROM expenses"
         rows: [{"n": 0}]
 
 - name: "http methods - PATCH on the Expenses collection is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PATCH", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\":\"0192f0a0-0000-7000-8004-000000000001\",\"amount\":\"1\",\"pocket_id\":\"0192f0a0-0000-7000-8001-000000000001\"}"}
@@ -908,14 +908,14 @@
     status: 405
     body_empty: true
     rows:
-      - sql: "SELECT count(*)::int AS n FROM expenses"
+      - sql: "SELECT count(*) AS n FROM expenses"
         rows: [{"n": 0}]
 
 - name: "http methods - DELETE on the Expenses collection is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "DELETE", "path": "/expenses", "headers": {"Content-Type": "application/json"}, "body": "{\"id\":\"0192f0a0-0000-7000-8004-000000000001\",\"amount\":\"1\",\"pocket_id\":\"0192f0a0-0000-7000-8001-000000000001\"}"}
@@ -923,7 +923,7 @@
     status: 405
     body_empty: true
     rows:
-      - sql: "SELECT count(*)::int AS n FROM expenses"
+      - sql: "SELECT count(*) AS n FROM expenses"
         rows: [{"n": 0}]
 
 # /expenses/{id} serves GET (#140, PR 4), PATCH (PR 3b) and DELETE (PR 5; the soft
@@ -935,8 +935,8 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PUT", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Content-Type": "application/json"}, "body": "{\"amount\":\"1\"}"}
@@ -944,15 +944,15 @@
     status: 405
     body_empty: true
     rows:
-      - sql: "SELECT amount::text AS amount, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"amount": "25000.0000", "untouched": true}]
+      - sql: "SELECT moneystr(amount) AS amount, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"amount": "25000.0000", "untouched": 1}]
 
 - name: "http methods - POST on one Expense is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "POST", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001", "headers": {"Content-Type": "application/json"}, "body": "{\"amount\":\"1\"}"}
@@ -960,8 +960,8 @@
     status: 405
     body_empty: true
     rows:
-      - sql: "SELECT amount::text AS amount, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"amount": "25000.0000", "untouched": true}]
+      - sql: "SELECT moneystr(amount) AS amount, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"amount": "25000.0000", "untouched": 1}]
 
 # /expenses/{id}/restore serves POST alone (#140, PR 5; expenses-restore.yaml): the
 # Undo of a delete is an act, never a read, a replacement, an edit or another delete.
@@ -970,8 +970,8 @@
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "GET", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
@@ -980,15 +980,15 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]
 
 - name: "http methods - PUT on the restore path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PUT", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
@@ -997,15 +997,15 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]
 
 - name: "http methods - PATCH on the restore path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "PATCH", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
@@ -1014,15 +1014,15 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]
 
 - name: "http methods - DELETE on the restore path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
-        INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO');
-        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', 25000, 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z')
+        INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
   request: {"method": "DELETE", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
@@ -1031,5 +1031,5 @@
     body_empty: true
     cookies: {}
     rows:
-      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00Z') AS untouched FROM expenses"
-        rows: [{"deleted": true, "untouched": true}]
+      - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
+        rows: [{"deleted": 1, "untouched": 1}]

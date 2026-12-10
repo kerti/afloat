@@ -2,10 +2,11 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 )
@@ -33,7 +34,7 @@ func (h *Handlers) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.Get
 	// User, never from anything the request supplied.
 	household, err := h.q.GetHouseholdByID(ctx, user.HouseholdID)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			// A User whose Household is gone cannot be served coherently.
 			slog.Error("me: household missing for user", "household_id", user.HouseholdID)
 		} else {
@@ -44,7 +45,7 @@ func (h *Handlers) GetMe(ctx context.Context, _ api.GetMeRequestObject) (api.Get
 
 	me, err := h.meResponse(user, household, h.now())
 	if err != nil {
-		slog.Error("me: work out today", "err", err)
+		slog.Error("me: work out today", sqlite.ErrAttr(err))
 		return internalError[api.GetMeResponseObject]()
 	}
 	return api.GetMe200JSONResponse(me), nil

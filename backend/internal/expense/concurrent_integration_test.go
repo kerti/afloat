@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
 // N concurrent POSTs of one id: one 201, the rest 200, one row (BOOTSTRAP.md §4,
@@ -58,7 +58,7 @@ func TestASelectThenInsertCreateLosesTheRace(t *testing.T) {
 	arrived, all := 0, make(chan struct{})
 	statuses := race(4, func(int) string {
 		var exists bool
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM expenses WHERE id = $1)`, id).Scan(&exists); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM expenses WHERE id = ?1)`, id).Scan(&exists); err != nil {
 			return "read: " + err.Error()
 		}
 		mu.Lock()
@@ -75,9 +75,9 @@ func TestASelectThenInsertCreateLosesTheRace(t *testing.T) {
 			return "200"
 		}
 		_, err := f.tdb.Pool.Exec(context.Background(),
-			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id) VALUES ($1, $2, '2026-11-25', 1, 'IDR', $3)`,
+			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, captured_at, created_at, updated_at) VALUES (?1, ?2, '2026-11-25', money(1), 'IDR', ?3, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			id, household, pocket)
-		if pgErr, ok := err.(*pgconn.PgError); ok && pgErr.Code == "23505" {
+		if sqlite.IsConstraint(err, sqlite.CodeConstraintPrimaryKey) {
 			return "500"
 		}
 		if err != nil {
@@ -90,60 +90,60 @@ func TestASelectThenInsertCreateLosesTheRace(t *testing.T) {
 	}
 }
 
-// Expenses (recorded and re-pointed), Pocket deletions and deactivations, Category deletions and currency
-// changes run together on one Household must never deadlock (40P01 is a 500) and
-// never leave the data wrong. The lock order is Household, then Pocket, then
-// Category, for every writer, in the modes BOOTSTRAP.md §4 names (a removal's
-// FOR NO KEY UPDATE and an Expense's FOR SHARE).
+// Expenses (recorded and re-pointed), Pocket deletions and deactivations,
+// Category deletions and currency changes run together on one Household must
+// never fail (a 500 is a failed transaction) and never leave the data wrong. One
+// writer at a time (ADR 0006): each is a write transaction begun IMMEDIATE, so
+// the others wait their turn on the busy timeout.
 func TestEveryWriterTogetherNeverDeadlocksAndNeverLeavesTheDataWrong(t *testing.T) {
 	for round := range 5 {
-		w := newWorld(t, identity, identity)
+		w := newWorld(t, func(tdb *testutil.TestDB) testutil.HookBeginner { return raceBeginner(tdb, nil, false) })
 		extra := w.tdb.CreatePocket(t, w.household, "Wallet")
 
 		ops := []func(i int) string{
 			func(int) string {
-				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: w.pocket.Bytes})
+				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: w.pocket})
 			},
 			func(int) string {
-				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: extra.Bytes})
+				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: extra})
 			},
 			func(int) string {
-				c := uuid.UUID(w.category.Bytes)
-				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: w.keeper.Bytes, CategoryId: &c})
+				c := uuid.UUID(w.category)
+				return w.create(t, api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "1", PocketId: w.keeper, CategoryId: &c})
 			},
 			// An edit is the create's twin: Expenses made on the keeper Pocket and
 			// then re-pointed at the Pocket, the Category and the extra Pocket the
 			// removals are after, and a Category cleared.
 			func(int) string {
 				id := uuid.Must(uuid.NewV7())
-				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper.Bytes})
-				return w.edit(t, pgtype.UUID{Bytes: id, Valid: true}, api.UpdateExpenseRequest{PocketId: idPtr(w.pocket)})
+				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper})
+				return w.edit(t, id, api.UpdateExpenseRequest{PocketId: idPtr(w.pocket)})
 			},
 			func(int) string {
 				id := uuid.Must(uuid.NewV7())
-				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper.Bytes})
-				c := uuid.UUID(w.category.Bytes)
-				return w.edit(t, pgtype.UUID{Bytes: id, Valid: true}, api.UpdateExpenseRequest{PocketId: idPtr(extra), CategoryId: valueOf(c)})
+				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper})
+				c := uuid.UUID(w.category)
+				return w.edit(t, id, api.UpdateExpenseRequest{PocketId: idPtr(extra), CategoryId: valueOf(c)})
 			},
 			func(int) string {
 				id := uuid.Must(uuid.NewV7())
-				c := uuid.UUID(w.category.Bytes)
-				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper.Bytes, CategoryId: &c})
-				return w.edit(t, pgtype.UUID{Bytes: id, Valid: true}, api.UpdateExpenseRequest{CategoryId: nullOf[uuid.UUID](), Amount: amount("2")})
+				c := uuid.UUID(w.category)
+				w.create(t, api.CreateExpenseRequest{Id: id, Amount: "1", PocketId: w.keeper, CategoryId: &c})
+				return w.edit(t, id, api.UpdateExpenseRequest{CategoryId: nullOf[uuid.UUID](), Amount: amount("2")})
 			},
 			func(int) string { // the last two active Pockets are w.pocket and w.keeper and extra: remove two of three
-				resp, _ := w.pockets.DeletePocket(w.ctx, api.DeletePocketRequestObject{Id: w.pocket.Bytes})
+				resp, _ := w.pockets.DeletePocket(w.ctx, api.DeletePocketRequestObject{Id: w.pocket})
 				return removalStatus(resp)
 			},
 			func(int) string {
-				resp, _ := w.pockets.UpdatePocket(w.ctx, api.UpdatePocketRequestObject{Id: extra.Bytes, Body: &api.UpdatePocketRequest{Active: ptr(false)}})
+				resp, _ := w.pockets.UpdatePocket(w.ctx, api.UpdatePocketRequestObject{Id: extra, Body: &api.UpdatePocketRequest{Active: ptr(false)}})
 				if _, ok := resp.(api.UpdatePocket200JSONResponse); ok {
 					return "200"
 				}
 				return "refused"
 			},
 			func(int) string {
-				resp, _ := w.categories.DeleteCategory(w.ctx, api.DeleteCategoryRequestObject{Id: w.category.Bytes})
+				resp, _ := w.categories.DeleteCategory(w.ctx, api.DeleteCategoryRequestObject{Id: w.category})
 				return removalStatus(resp)
 			},
 			func(int) string {

@@ -2,10 +2,10 @@ package expense
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -36,9 +36,9 @@ func (h *Handlers) DeleteExpense(ctx context.Context, request api.DeleteExpenseR
 	}
 
 	n, err := h.q.SoftDeleteExpense(ctx, db.SoftDeleteExpenseParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
+		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
-		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:         sqlite.Instant{Time: h.now(), Valid: true},
 	})
 	switch {
 	case err != nil:
@@ -68,23 +68,19 @@ var errBrokenReference = errors.New("a deleted expense references a deleted row"
 // deactivated since is no reason (history keeps its label, and only a NEW
 // reference is judged inactive, #140 R10, R11 "no new restore refusal"), and one
 // that was deleted cannot be, since a deleted Expense counts against the delete.
-// The restore still takes the two rows FOR SHARE, as every writer of a
-// referencing row does, so it cannot bring back a reference to a row deleted
-// while the Expense was in the bin; were one found deleted, the invariant that
-// forbids it is broken and the answer is 500 with nothing written, never a
-// quiet resurrection. It is one transaction of statements in this order:
+// The restore still reads the two rows, so it cannot bring back a reference to
+// a row deleted while the Expense was in the bin; were one found deleted, the
+// invariant that forbids it is broken and the answer is 500 with nothing
+// written, never a quiet resurrection. It is one write transaction of
+// statements in this order:
 //
-//  1. GetExpenseForUpdate: the Expense in any state, FOR NO KEY UPDATE, scoped
-//     by household_id. No row is the one 404. A live one is answered as it
-//     stands, and nothing else is looked at.
-//  2. LockLivePocketShared, then LockLiveCategoryShared when it has one: the
+//  1. GetExpense: the Expense in any state, scoped by household_id. No row is
+//     the one 404. A live one is answered as it stands, and nothing else is
+//     looked at.
+//  2. GetLivePocketActive, then GetLiveCategoryActive when it has one: the
 //     create's own statements, in the create's order (the Pocket before the
-//     Category). There is no Household lock: a restore reads no currency, and
-//     nothing it writes is counted by a guard that takes the Household.
+//     Category). A restore reads no currency.
 //  3. RestoreExpense.
-//
-// Nothing a removal holds ever waits on an Expense row (a delete of a Pocket or
-// Category only reads expenses), so taking the Expense first adds no cycle.
 func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpenseRequestObject) (api.RestoreExpenseResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -93,13 +89,13 @@ func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpens
 		}, nil
 	}
 
-	id := pgtype.UUID{Bytes: request.Id, Valid: true}
-	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
+	id := request.Id
+	now := sqlite.NewInstant(h.now())
 	var row db.Expense
-	err := h.inTx(ctx, func(q *db.Queries) error {
-		stored, err := q.GetExpenseForUpdate(ctx, db.GetExpenseForUpdateParams{ID: id, HouseholdID: user.HouseholdID})
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		stored, err := q.GetExpense(ctx, db.GetExpenseParams{ID: id, HouseholdID: user.HouseholdID})
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
 			return errNotFound
 		case err != nil:
 			return opaque("read the expense", err)
@@ -109,23 +105,23 @@ func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpens
 			return nil
 		}
 
-		if _, err := q.LockLivePocketShared(ctx, db.LockLivePocketSharedParams{ID: stored.PocketID, HouseholdID: user.HouseholdID}); errors.Is(err, pgx.ErrNoRows) {
+		if _, err := q.GetLivePocketActive(ctx, db.GetLivePocketActiveParams{ID: stored.PocketID, HouseholdID: user.HouseholdID}); errors.Is(err, sql.ErrNoRows) {
 			return errBrokenReference
 		} else if err != nil {
-			return opaque("lock the pocket", err)
+			return opaque("read the pocket", err)
 		}
 		if stored.CategoryID.Valid {
-			if _, err := q.LockLiveCategoryShared(ctx, db.LockLiveCategorySharedParams{ID: stored.CategoryID, HouseholdID: user.HouseholdID}); errors.Is(err, pgx.ErrNoRows) {
+			if _, err := q.GetLiveCategoryActive(ctx, db.GetLiveCategoryActiveParams{ID: stored.CategoryID.UUID, HouseholdID: user.HouseholdID}); errors.Is(err, sql.ErrNoRows) {
 				return errBrokenReference
 			} else if err != nil {
-				return opaque("lock the category", err)
+				return opaque("read the category", err)
 			}
 		}
 
 		row, err = q.RestoreExpense(ctx, db.RestoreExpenseParams{ID: id, HouseholdID: user.HouseholdID, Now: now})
 		if err != nil {
-			// The row is locked and was read deleted a statement ago, so no
-			// row is not a race: a statement that disagrees with its own lock
+			// The row was read deleted a statement ago in this transaction, so no
+			// row is not a race: a statement that disagrees with its own read
 			// is a failure, and so is any other error.
 			return opaque("restore", err)
 		}

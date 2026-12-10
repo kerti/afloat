@@ -6,28 +6,24 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/pocket"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // A Household always keeps at least one active, live Pocket (#140 R1, PRD S10):
 // a delete, or a deactivation, that would leave none is 409 LAST_POCKET. Real
-// Postgres, no t.Parallel (ADR-0004).
+// SQLite, no t.Parallel (ADR-0004).
 
 // A Household whose only active Pocket is `last`, plus whatever the test adds.
-func (f fixture) lastOnly(t *testing.T) (ctx context.Context, householdID pgtype.UUID, last uuid.UUID) {
+func (f fixture) lastOnly(t *testing.T) (ctx context.Context, householdID uuid.UUID, last uuid.UUID) {
 	t.Helper()
 	householdID, ctx = f.member(t, "Home", "a@example.com")
 	last = newID(t)
@@ -180,9 +176,9 @@ func TestDeletingAnInactivePocketInAHouseholdWithNoActiveOneIsStillNotRefused(t 
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	id := f.tdb.CreatePocket(t, householdID, "Old")
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, id)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, id)
 
-	assertDeleted(t, f.del(ctx, t, uuid.UUID(id.Bytes)))
+	assertDeleted(t, f.del(ctx, t, uuid.UUID(id)))
 }
 
 // A repeat delete of a deleted Pocket is 204 and writes nothing, even when the
@@ -284,111 +280,76 @@ func TestARenameIntoAHeldNameBesideADeactivationIsNameTakenAndNothingApplies(t *
 // ---- the race ----------------------------------------------------------------
 //
 // Two removals of a Household's last two active Pockets, run together, must
-// leave one active (#140 R1; BOOTSTRAP.md §4's recipe: lock the Household row,
-// count in a later statement, write). Each handler's transaction is held, by a
-// Beginner wrapper, right after its count and until the other has counted too
-// (or 500ms pass), which is the interleaving the lock exists to prevent: both
-// count the other still active. With the lock the second removal cannot reach
-// its count until the first has committed, so the wait times out and the count
-// that follows sees the truth.
-
-// meet makes n callers wait for each other, up to a deadline.
-type meet struct {
-	mu      sync.Mutex
-	arrived int
-	n       int
-	all     chan struct{}
-}
-
-func newMeet(n int) *meet { return &meet{n: n, all: make(chan struct{})} }
-
-func (m *meet) arrive() {
-	m.mu.Lock()
-	m.arrived++
-	if m.arrived == m.n {
-		close(m.all)
-	}
-	m.mu.Unlock()
-	select {
-	case <-m.all:
-	case <-time.After(500 * time.Millisecond):
-	}
-}
+// leave one active (#140 R1; docs/adr/go/0006: one write transaction, begun
+// IMMEDIATE, reads the count and writes). Each handler's transaction is held, by
+// a Beginner wrapper, right after its count and until the other has counted too
+// (or 500ms pass), which is the interleaving the guard exists to prevent: both
+// count the other still active. The second removal cannot begin until the first
+// has committed, so the wait times out and the count that follows sees the
+// truth.
 
 // The statements are found by the name comment sqlc leaves at the head of each
 // one, so a reflow of the SQL under it does not silently stop a marker matching.
 const (
-	lockHouseholdQuery = "-- name: LockHousehold"
-	lockPocketQuery    = "-- name: LockPocket"
+	householdQuery     = "-- name: GetLiveHouseholdID"
+	pocketStateQuery   = "-- name: GetPocketState"
 	countsOtherPockets = "-- name: OtherActivePocketExists"
 	softDeleteQuery    = "-- name: SoftDeletePocket"
 	updatePocketQuery  = "-- name: UpdatePocket"
-	// What the lock clause is; the red proof strips it.
-	householdLockClause = "FOR NO KEY UPDATE"
 )
 
-// matchesAny reports whether sql carries any of on's "|"-separated markers.
-func matchesAny(sql, on string) bool {
-	for _, m := range strings.Split(on, "|") {
-		if strings.Contains(sql, m) {
-			return true
-		}
-	}
-	return false
-}
+type (
+	hookTx       = testutil.HookTx
+	hookBeginner = testutil.HookBeginner
+)
 
-// racingTx pauses each handler's transaction after its count of the other
-// active Pockets. With dropLock it also removes the lock clause from the
-// Household lock, which is the "no lock" variant the red proof runs.
-type racingTx struct {
-	pgx.Tx
-	m        *meet
-	dropLock bool
-}
-
-type pausingRow struct {
-	pgx.Row
-	after func()
-}
-
-func (r pausingRow) Scan(dest ...any) error {
-	err := r.Row.Scan(dest...)
-	r.after()
-	return err
-}
-
-func (tx racingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if tx.dropLock && strings.Contains(sql, lockHouseholdQuery) {
-		if !strings.Contains(sql, householdLockClause) {
-			panic("the Household lock no longer carries " + householdLockClause + ": the red proof's marker is stale")
-		}
-		sql = strings.Replace(sql, householdLockClause, "", 1)
-	}
-	row := tx.Tx.QueryRow(ctx, sql, args...)
-	if strings.Contains(sql, countsOtherPockets) {
-		return pausingRow{Row: row, after: tx.m.arrive}
-	}
-	return row
-}
-
-type racingBeginner struct {
-	auth.Beginner
-	m        *meet
-	dropLock bool
-}
-
-func (b racingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return racingTx{Tx: tx, m: b.m, dropLock: b.dropLock}, nil
-}
-
-func newFixtureTx(t *testing.T, wrap func(auth.Beginner) auth.Beginner) fixture {
+func newFixtureTx(t *testing.T, wrap func(tdb *testutil.TestDB) auth.Beginner) fixture {
 	t.Helper()
 	tdb := testutil.NewTestDB(t)
-	return fixture{tdb: tdb, handlers: pocket.New(pocket.Deps{Querier: tdb.Queries, Beginner: wrap(tdb.Pool)})}
+	return fixture{tdb: tdb, handlers: pocket.New(pocket.Deps{Querier: tdb.Queries, Beginner: wrap(tdb)})}
+}
+
+// newFixtureHooked is a fixture whose Querier is wrapped (for the calls that
+// run outside a transaction) and whose transactions are wrapped by tx.
+func newFixtureHooked(t *testing.T, wrapQ func(db.Querier) db.Querier, tx hookTx) fixture {
+	t.Helper()
+	tdb := testutil.NewTestDB(t)
+	var q db.Querier = tdb.Queries
+	if wrapQ != nil {
+		q = wrapQ(q)
+	}
+	return fixture{tdb: tdb, handlers: pocket.New(pocket.Deps{Querier: q, Beginner: hookBeginner{Inner: tdb.Pool, Raw: tdb.DB, Tx: tx}})}
+}
+
+// conflictBefore runs, inside the handler's own transaction and just before the
+// statement named, an insert of a live Pocket under the same name: the handler's
+// pre-check has passed by then, so the statement meets the unique index itself.
+func conflictBefore(statement string) func(txguard.Tx, string, []any) {
+	return func(raw txguard.Tx, query string, _ []any) {
+		if !strings.Contains(query, testutil.Marker(statement)) {
+			return
+		}
+		if _, err := raw.ExecContext(context.Background(),
+			`INSERT INTO pockets (id, household_id, pocket_display_name, active, created_at, updated_at)
+			 SELECT ?1, id, ?2, 1, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z' FROM households`,
+			newIDNoT(), "OVO"); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// racing pauses each removal after its count of the other active Pockets, just
+// before its write.
+func racing(m *testutil.Meet, unserialised bool) func(*testutil.TestDB) auth.Beginner {
+	return func(tdb *testutil.TestDB) auth.Beginner {
+		return hookBeginner{Inner: tdb.Pool, Raw: tdb.DB, Unserialised: unserialised, Tx: hookTx{
+			Before: func(_ txguard.Tx, query string, _ []any) {
+				if testutil.MatchesAny(query, softDeleteQuery+"|"+updatePocketQuery) {
+					m.Arrive()
+				}
+			},
+		}}
+	}
 }
 
 type removal struct {
@@ -431,8 +392,7 @@ func TestTwoRemovalsOfTheLastTwoActivePocketsCannotBothSucceed(t *testing.T) {
 		for _, second := range removals {
 			t.Run(first.name+" and "+second.name, func(t *testing.T) {
 				for round := range 3 {
-					m := newMeet(2)
-					f := newFixtureTx(t, func(b auth.Beginner) auth.Beginner { return racingBeginner{Beginner: b, m: m} })
+					f := newFixtureTx(t, racing(testutil.NewMeet(2), false))
 					statuses, left := f.raceTheLastTwo(t, first, second)
 
 					if left != 1 {
@@ -458,151 +418,23 @@ func TestTwoRemovalsOfTheLastTwoActivePocketsCannotBothSucceed(t *testing.T) {
 	}
 }
 
-// The red proof, kept: the same race with the Household lock taken off (the
-// statement is run without its lock clause, so nothing orders the two) leaves the
+// The red proof, kept: the same race with the handler's count and write not one
+// transaction (each statement autocommits, so nothing orders the two) leaves the
 // Household with no active Pocket. If this ever stops failing the guard, the
-// lock is no longer what holds the invariant and the handler needs a rethink,
-// not a quiet deletion.
-func TestWithoutTheHouseholdLockTwoRemovalsLeaveNoActivePocket(t *testing.T) {
+// transaction is no longer what holds the invariant and the handler needs a
+// rethink, not a quiet deletion.
+func TestWithoutATransactionTwoRemovalsLeaveNoActivePocket(t *testing.T) {
 	for _, first := range removals {
 		for _, second := range removals {
 			t.Run(first.name+" and "+second.name, func(t *testing.T) {
-				m := newMeet(2)
-				f := newFixtureTx(t, func(b auth.Beginner) auth.Beginner { return racingBeginner{Beginner: b, m: m, dropLock: true} })
+				f := newFixtureTx(t, racing(testutil.NewMeet(2), true))
 				statuses, left := f.raceTheLastTwo(t, first, second)
 
 				if left != 0 {
-					t.Errorf("%v leave %d active Pockets: without the lock both removals were expected to pass their count and leave none", statuses, left)
+					t.Errorf("%v leave %d active Pockets: without the transaction both removals were expected to pass their count and leave none", statuses, left)
 				}
 			})
 		}
-	}
-}
-
-// ---- the lock's mode ---------------------------------------------------------
-//
-// The removals' locks are FOR NO KEY UPDATE, not FOR UPDATE, because the FK
-// check of any insert takes FOR KEY SHARE on its parent row, which FOR UPDATE
-// blocks. A writer that holds FOR SHARE on a Pocket (an Expense create, the next
-// slice) and then inserts would wait at its FK check behind a removal that holds
-// the Household and waits on that Pocket: a 40P01 deadlock, answered 500.
-
-// holdingTheHouseholdLock opens a transaction that has taken the removals' real
-// Household lock, and releases it with the test.
-func (f fixture) holdingTheHouseholdLock(t *testing.T, householdID pgtype.UUID) pgx.Tx {
-	t.Helper()
-	tx, err := f.tdb.Pool.Begin(context.Background())
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	if _, err := f.tdb.Queries.WithTx(tx).LockHousehold(context.Background(), householdID); err != nil {
-		t.Fatalf("LockHousehold: %v", err)
-	}
-	return tx
-}
-
-func TestAnInsertCarryingAForeignKeyToTheHouseholdIsNotBlockedByARemovalsLock(t *testing.T) {
-	f := newFixture(t)
-	ctx, householdID, _ := f.lastOnly(t)
-	f.holdingTheHouseholdLock(t, householdID)
-
-	// A Pocket create inserts a row whose household_id references the locked
-	// row. It must finish while the lock is held, not wait for it.
-	done := make(chan api.CreatePocketResponseObject, 1)
-	go func() {
-		resp, err := f.handlers.CreatePocket(ctx, api.CreatePocketRequestObject{
-			Body: &api.CreatePocketRequest{Id: newID(t), PocketDisplayName: "Wallet"},
-		})
-		if err != nil {
-			t.Errorf("CreatePocket returned an error: %v", err)
-		}
-		done <- resp
-	}()
-	select {
-	case resp := <-done:
-		assertCreated(t, resp)
-	case <-time.After(3 * time.Second):
-		t.Fatal("a Pocket create is blocked behind a removal's Household lock: the lock takes more than FOR NO KEY UPDATE")
-	}
-}
-
-// The control for the test above: a FOR UPDATE on the same row does block the
-// same insert, so a pass there is the mode and not an insert that never needed
-// the row.
-func TestControlAForUpdateLockOnTheHouseholdBlocksTheSameInsert(t *testing.T) {
-	f := newFixture(t)
-	_, householdID, _ := f.lastOnly(t)
-	tx, err := f.tdb.Pool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	if _, err := tx.Exec(context.Background(), `SELECT id FROM households WHERE id = $1 FOR UPDATE`, householdID); err != nil {
-		t.Fatal(err)
-	}
-
-	blocked, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	_, err = f.tdb.Pool.Exec(blocked,
-		`INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ($1, $2, 'Wallet')`, newID(t), householdID)
-	if err == nil {
-		t.Fatal("the insert finished under FOR UPDATE: the control does not discriminate")
-	}
-}
-
-// The deadlock itself, with the real queries: a writer holds FOR SHARE on a
-// Pocket and inserts a row that references the Household, while a removal
-// holds the Household and waits on that Pocket. Both must finish.
-func TestAShareLockingWriterAndARemovalDoNotDeadlock(t *testing.T) {
-	f := newFixture(t)
-	_, householdID, p := f.lastOnly(t)
-	pocketID := pgtype.UUID{Bytes: p, Valid: true}
-	bg := context.Background()
-
-	writer, err := f.tdb.Pool.Begin(bg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = writer.Rollback(bg) })
-	if _, err := writer.Exec(bg, `SELECT 1 FROM pockets WHERE id = $1 FOR SHARE`, pocketID); err != nil {
-		t.Fatal(err)
-	}
-
-	removal := make(chan error, 1)
-	go func() {
-		tx, err := f.tdb.Pool.Begin(bg)
-		if err != nil {
-			removal <- err
-			return
-		}
-		defer func() { _ = tx.Rollback(bg) }()
-		q := f.tdb.Queries.WithTx(tx)
-		if _, err := q.LockHousehold(bg, householdID); err != nil {
-			removal <- err
-			return
-		}
-		// Waits here until the writer commits.
-		_, err = q.LockPocket(bg, db.LockPocketParams{ID: pocketID, HouseholdID: householdID})
-		removal <- err
-	}()
-	// Let the removal reach the Pocket lock and wait on the writer's FOR SHARE.
-	time.Sleep(300 * time.Millisecond)
-
-	if _, err := writer.Exec(bg,
-		`INSERT INTO pockets (id, household_id, pocket_display_name) VALUES ($1, $2, 'Wallet')`, newID(t), householdID); err != nil {
-		t.Fatalf("the writer's insert failed (a deadlock is 40P01): %v", err)
-	}
-	if err := writer.Commit(bg); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-removal:
-		if err != nil {
-			t.Errorf("the removal failed: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the removal never got the Pocket after the writer committed")
 	}
 }
 
@@ -613,38 +445,10 @@ type recordedStatement struct {
 	args []any
 }
 
-type recordingTx struct {
-	pgx.Tx
-	seen *[]recordedStatement
-}
-
-func (tx recordingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	*tx.seen = append(*tx.seen, recordedStatement{sql, args})
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func (tx recordingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	*tx.seen = append(*tx.seen, recordedStatement{sql, args})
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-type recordingBeginner struct {
-	auth.Beginner
-	seen *[]recordedStatement
-}
-
-func (b recordingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return recordingTx{Tx: tx, seen: b.seen}, nil
-}
-
 // The guarded transaction's statements, in order, each carrying the session's
-// Household (and the path's id where it names a Pocket): the lock, the count
-// as a statement of its own, then the write.
-func TestTheGuardedTransactionRunsLockCountWriteInOrderScopedToTheHousehold(t *testing.T) {
+// Household (and the path's id where it names a Pocket): the Household read, the
+// Pocket read, the count as a statement of its own, then the write.
+func TestTheGuardedTransactionRunsReadReadCountWriteInOrderScopedToTheHousehold(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		write   string
@@ -655,21 +459,28 @@ func TestTheGuardedTransactionRunsLockCountWriteInOrderScopedToTheHousehold(t *t
 		{"deactivate", updatePocketQuery, func(t *testing.T, f fixture, ctx context.Context, id uuid.UUID) {
 			assertUpdated(t, f.update(ctx, t, id, ptr("  Renamed "), ptr(false)))
 		}, func(args []any) bool {
-			// UpdatePocketParams, in the order of the statement: the trimmed
-			// name, active = false (a value, not "absent"), the clock's instant,
-			// the id, the Household.
-			if len(args) != 5 {
-				return false
+			// The trimmed name and active = false (a value, not "absent") are
+			// among the write's arguments.
+			var name, active bool
+			for _, a := range args {
+				switch v := a.(type) {
+				case *string:
+					name = name || (v != nil && *v == "Renamed")
+				case *bool:
+					active = active || (v != nil && !*v)
+				}
 			}
-			name, okName := args[0].(*string)
-			active, okActive := args[1].(*bool)
-			return okName && name != nil && *name == "Renamed" && okActive && active != nil && !*active
+			return name && active
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			markers := []string{lockHouseholdQuery, lockPocketQuery, countsOtherPockets, tc.write}
+			markers := []string{householdQuery, pocketStateQuery, countsOtherPockets, tc.write}
 			var seen []recordedStatement
-			f := newFixtureTx(t, func(b auth.Beginner) auth.Beginner { return recordingBeginner{Beginner: b, seen: &seen} })
+			f := newFixtureTx(t, func(tdb *testutil.TestDB) auth.Beginner {
+				return hookBeginner{Inner: tdb.Pool, Raw: tdb.DB, Tx: hookTx{Before: func(_ txguard.Tx, query string, args []any) {
+					seen = append(seen, recordedStatement{query, args})
+				}}}
+			})
 			ctx, householdID, a := f.lastOnly(t)
 			assertCreated(t, f.create(ctx, t, newID(t), "Wallet"))
 			seen = nil
@@ -688,7 +499,7 @@ func TestTheGuardedTransactionRunsLockCountWriteInOrderScopedToTheHousehold(t *t
 						if arg == householdID {
 							hasHousehold = true
 						}
-						if p, ok := arg.(pgtype.UUID); ok && p.Bytes == a {
+						if p, ok := arg.(uuid.UUID); ok && p == a {
 							hasID = true
 						}
 					}
@@ -712,93 +523,36 @@ func TestTheGuardedTransactionRunsLockCountWriteInOrderScopedToTheHousehold(t *t
 				}
 			}
 			if fmt.Sprint(order) != "[0 1 2 3]" {
-				t.Errorf("statements ran in order %v, want the Household lock, the Pocket lock, the count, then the write ([0 1 2 3])", order)
-			}
-			for _, r := range seen[:min(2, len(seen))] {
-				if !strings.Contains(r.sql, householdLockClause) {
-					t.Errorf("the lock statement is %q, want %s", r.sql, householdLockClause)
-				}
+				t.Errorf("statements ran in order %v, want the Household read, the Pocket read, the count, then the write ([0 1 2 3])", order)
 			}
 		})
 	}
 }
 
-type failingTx struct {
-	pgx.Tx
-	on         string
-	zeroRows   bool
-	failCommit bool
-}
-
-type errRow struct{ err error }
-
-func (r errRow) Scan(...any) error { return r.err }
-
-func (tx failingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if tx.on != "" && matchesAny(sql, tx.on) {
-		return errRow{errOutage}
-	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func (tx failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if tx.zeroRows && matchesAny(sql, softDeleteQuery+"|"+updatePocketQuery) {
-		return pgconn.NewCommandTag("UPDATE 0"), nil
-	}
-	if tx.on != "" && matchesAny(sql, tx.on) {
-		return pgconn.CommandTag{}, errOutage
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-func (tx failingTx) Commit(ctx context.Context) error {
-	if tx.failCommit {
-		_ = tx.Rollback(ctx)
-		return errOutage
-	}
-	return tx.Tx.Commit(ctx)
-}
-
-type failingBeginner struct {
-	auth.Beginner
-	failBegin bool
-	tx        failingTx
-}
-
-func (b failingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	if b.failBegin {
-		return nil, errOutage
-	}
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	t := b.tx
-	t.Tx = tx
-	return t, nil
-}
-
 // A failure at any step of the guarded transaction is a 500 that changes
-// nothing and logs no name. The 404 is the Pocket lock finding no row, and only
+// nothing and logs no name. The 404 is the Pocket read finding no row, and only
 // that; LAST_POCKET is the count saying so, and only that.
 func TestAFailureAnywhereInTheGuardedTransactionIsA500AndChangesNothing(t *testing.T) {
 	for _, step := range []struct {
 		name string
-		b    failingBeginner
+		b    hookBeginner
 	}{
-		{"begin", failingBeginner{failBegin: true}},
-		{"the Household lock", failingBeginner{tx: failingTx{on: lockHouseholdQuery}}},
-		{"the Pocket lock", failingBeginner{tx: failingTx{on: lockPocketQuery}}},
-		{"the count", failingBeginner{tx: failingTx{on: countsOtherPockets}}},
-		{"the write", failingBeginner{tx: failingTx{on: softDeleteQuery + "|" + updatePocketQuery}}},
-		{"commit", failingBeginner{tx: failingTx{failCommit: true}}},
+		{"begin", hookBeginner{FailBegin: true}},
+		{"the Household read", hookBeginner{Tx: hookTx{FailOn: householdQuery}}},
+		{"the Pocket read", hookBeginner{Tx: hookTx{FailOn: pocketStateQuery}}},
+		{"the count", hookBeginner{Tx: hookTx{FailOn: countsOtherPockets}}},
+		{"the write", hookBeginner{Tx: hookTx{FailOn: softDeleteQuery + "|" + updatePocketQuery}}},
+		{"commit", hookBeginner{Tx: hookTx{FailCommit: true}}},
 	} {
 		for _, op := range removals {
 			t.Run(step.name+", "+op.name, func(t *testing.T) {
 				b := step.b
-				f := newFixtureTx(t, func(inner auth.Beginner) auth.Beginner { b.Beginner = inner; return b })
+				armed := false
+				b.Armed = &armed
+				f := newFixtureTx(t, func(tdb *testutil.TestDB) auth.Beginner { b.Inner = tdb.Pool; b.Raw = tdb.DB; return b })
 				ctx, _, a := f.lastOnly(t)
 				assertCreated(t, f.create(ctx, t, newID(t), "Wallet"))
+				armed = true
 				before := f.row(t, a)
 				var buf bytes.Buffer
 				previous := slog.Default()
@@ -822,10 +576,10 @@ func TestAFailureAnywhereInTheGuardedTransactionIsA500AndChangesNothing(t *testi
 	}
 }
 
-// The write touching no row after its own lock is a failure, not a 404.
-func TestAWriteThatTouchesNoRowAfterTheLockIsA500(t *testing.T) {
-	f := newFixtureTx(t, func(inner auth.Beginner) auth.Beginner {
-		return failingBeginner{Beginner: inner, tx: failingTx{zeroRows: true}}
+// The write touching no row after its own read is a failure, not a 404.
+func TestAWriteThatTouchesNoRowAfterTheReadIsA500(t *testing.T) {
+	f := newFixtureTx(t, func(tdb *testutil.TestDB) auth.Beginner {
+		return hookBeginner{Inner: tdb.Pool, Raw: tdb.DB, Tx: hookTx{ZeroRowsOn: softDeleteQuery}}
 	})
 	ctx, _, a := f.lastOnly(t)
 	assertCreated(t, f.create(ctx, t, newID(t), "Wallet"))
@@ -837,4 +591,12 @@ func TestAWriteThatTouchesNoRowAfterTheLockIsA500(t *testing.T) {
 	if f.isDeleted(t, a) {
 		t.Error("the Pocket was deleted")
 	}
+}
+
+func newIDNoT() uuid.UUID {
+	id, err := uuid.NewV7()
+	if err != nil {
+		panic(err)
+	}
+	return id
 }

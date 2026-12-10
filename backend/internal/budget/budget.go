@@ -10,30 +10,34 @@ package budget
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // Beginner is the slice of the pool this package needs to run a transaction,
 // as auth's is: it keeps the handlers testable without a pool and makes the
-// places that need atomicity or one snapshot obvious. Begin is for a write;
-// BeginTx is for the one read that must see a single snapshot (see GetBudget).
+// places that need atomicity or one snapshot obvious. Begin is for a write
+// (BEGIN IMMEDIATE); BeginRead is for the one read that must see a single
+// snapshot (see GetBudget), which takes no write lock.
 type Beginner interface {
-	Begin(ctx context.Context) (pgx.Tx, error)
-	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+	Begin(ctx context.Context) (txguard.Tx, error)
+	BeginRead(ctx context.Context) (txguard.Tx, error)
 }
 
 // Handlers implements the Budget half of api.StrictServerInterface.
@@ -86,7 +90,7 @@ func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestOb
 	now := h.now()
 	at, household, err := LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
-		slog.Error("get budget: resolve the period", "err", err)
+		slog.Error("get budget: resolve the period", sqlite.ErrAttr(err))
 		return getInternalError(), nil
 	}
 	// Refused before anything is written, the current Period's bringing into
@@ -96,19 +100,19 @@ func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestOb
 	case errors.Is(err, ErrInvalidPeriod):
 		return getInvalidPeriod(), nil
 	case err != nil:
-		slog.Error("get budget: name the period", "err", err)
+		slog.Error("get budget: name the period", sqlite.ErrAttr(err))
 		return getInternalError(), nil
 	}
 
 	if where.Period.YearMonth == at.Period.YearMonth {
 		if err := EnsurePeriod(ctx, h.q, h.tx, user.HouseholdID, where.Period, now); err != nil {
-			slog.Error("get budget: ensure the period", "err", err)
+			slog.Error("get budget: ensure the period", sqlite.ErrAttr(err))
 			return getInternalError(), nil
 		}
 	}
 	out, err := h.readSnapshot(ctx, user.HouseholdID, where)
 	if err != nil {
-		slog.Error("get budget", "err", err)
+		slog.Error("get budget", sqlite.ErrAttr(err))
 		return getInternalError(), nil
 	}
 	return api.GetBudget200JSONResponse(out), nil
@@ -118,17 +122,17 @@ func (h *Handlers) GetBudget(ctx context.Context, request api.GetBudgetRequestOb
 // several statements (the Monthly Budget, then the allocations), and a
 // concurrent edit that commits between two of them would otherwise be half in
 // the answer: the old Monthly Budget with the
-// new allocations, a Budget that never existed. REPEATABLE READ gives every
-// statement of the transaction the first one's snapshot, and READ ONLY means it
-// can never fail to serialise or hold a lock a writer would wait on.
-func (h *Handlers) readSnapshot(ctx context.Context, householdID pgtype.UUID, at Position) (api.Budget, error) {
-	tx, err := h.tx.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+// new allocations, a Budget that never existed. The one connection is held for
+// the whole read transaction, so no writer runs between its statements; and a
+// read-only transaction begins deferred, so it takes no write lock.
+func (h *Handlers) readSnapshot(ctx context.Context, householdID uuid.UUID, at Position) (api.Budget, error) {
+	tx, err := h.tx.BeginRead(ctx)
 	if err != nil {
 		return api.Budget{}, fmt.Errorf("begin: %w", err)
 	}
-	// Nothing was written, so ending it is the same either way; the rollback is
-	// detached from ctx so a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	ctx = txguard.Mark(ctx)
+	// Nothing was written, so ending it is the same either way.
+	defer func() { _ = tx.Rollback() }()
 	return read(ctx, db.New(tx), householdID, at)
 }
 
@@ -190,7 +194,7 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 	now := h.now()
 	at, household, err := LocateHousehold(ctx, h.q, now, user)
 	if err != nil {
-		slog.Error("update budget: resolve the period", "err", err)
+		slog.Error("update budget: resolve the period", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 	where, err := Named(ctx, h.q, user.HouseholdID, at, int(household.PeriodStartDay), request.Params.Period)
@@ -198,30 +202,26 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 	case errors.Is(err, ErrInvalidPeriod):
 		return updateValidation("period", "invalid"), nil
 	case err != nil:
-		slog.Error("update budget: name the period", "err", err)
+		slog.Error("update budget: name the period", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 
 	changes, refusal, err := h.checkAllocations(ctx, user, body.Allocations)
 	if err != nil {
-		slog.Error("update budget: check the allocations", "err", err)
+		slog.Error("update budget: check the allocations", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 	if refusal != nil {
 		return refusal, nil
 	}
 
-	err = h.inTx(ctx, func(q *db.Queries) error {
+	err = h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
 		// Named, above, ran outside this transaction, so a period_start_day
 		// change that committed since can have moved Today's Period and every
-		// window. Take the Household's row FOR SHARE (a settings change updates
-		// it, which conflicts, and waits for this commit), then work Today and the
-		// label out again from what is now committed: a label that is no longer
+		// window. This transaction is the one writer, so work Today and the label
+		// out again from what is now committed: a label that is no longer
 		// nameable is refused with nothing written, one whose window moved is
 		// written at its new window, and no change can land after the check.
-		if _, err := q.LockHouseholdShared(ctx, user.HouseholdID); err != nil {
-			return fmt.Errorf("lock household: %w", err)
-		}
 		at, household, err := LocateHousehold(ctx, q, now, user)
 		if err != nil {
 			return err
@@ -237,8 +237,8 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 			if err := q.UpsertMonthlyBudget(ctx, db.UpsertMonthlyBudgetParams{
 				HouseholdID:   user.HouseholdID,
 				YearMonth:     where.Period.YearMonth,
-				MonthlyBudget: *monthly,
-				Now:           pgtype.Timestamptz{Time: now, Valid: true},
+				MonthlyBudget: sqlite.NewMoney(*monthly),
+				Now:           sqlite.Instant{Time: now, Valid: true},
 			}); err != nil {
 				return fmt.Errorf("upsert monthly budget: %w", err)
 			}
@@ -261,14 +261,14 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		return updateValidation("category_id", "invalid"), nil
 	case err != nil:
 		// Never the request's body or an amount in the log.
-		slog.Error("update budget", "err", err)
+		slog.Error("update budget", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 	out, err := h.readSnapshot(ctx, user.HouseholdID, where)
 	if err != nil {
 		// The change is committed. Not a rollback, and not a 200 either: the
 		// caller is told the answer failed and may repeat the request.
-		slog.Error("update budget: read the answer", "err", err)
+		slog.Error("update budget: read the answer", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 	return api.UpdateBudget200JSONResponse(out), nil
@@ -277,8 +277,8 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 // allocationChange is one checked item of a request: a Category and what it is
 // now planned at, none being an invalid NullDecimal.
 type allocationChange struct {
-	categoryID pgtype.UUID
-	amount     decimal.NullDecimal
+	categoryID uuid.UUID
+	amount     sqlite.Money
 }
 
 // checkAllocations is the handler's half of the request's rules, run after the
@@ -312,7 +312,7 @@ func (h *Handlers) checkAllocations(ctx context.Context, user db.User, items *[]
 	}
 	bucketOf := make(map[[16]byte]string, len(categories))
 	for _, c := range categories {
-		bucketOf[c.ID.Bytes] = c.Bucket
+		bucketOf[c.ID] = c.Bucket
 	}
 
 	changes := make([]allocationChange, 0, len(*items))
@@ -321,7 +321,7 @@ func (h *Handlers) checkAllocations(ctx context.Context, user db.User, items *[]
 		if !live {
 			return nil, updateValidation("category_id", "invalid"), nil
 		}
-		change := allocationChange{categoryID: pgtype.UUID{Bytes: item.CategoryId, Valid: true}}
+		change := allocationChange{categoryID: item.CategoryId}
 		// The contract requires the key, so Get fails only for a null.
 		amount, getErr := item.Allocation.Get()
 		if getErr != nil {
@@ -334,12 +334,12 @@ func (h *Handlers) checkAllocations(ctx context.Context, user db.User, items *[]
 				// Unreachable: the contract's pattern admits only what parses.
 				return nil, updateValidation("allocation", "pattern"), nil
 			}
-			change.amount = decimal.NullDecimal{Decimal: d, Valid: true}
+			change.amount = sqlite.Money{Decimal: d, Valid: true}
 		}
 		changes = append(changes, change)
 	}
 	slices.SortFunc(changes, func(a, b allocationChange) int {
-		return bytes.Compare(a.categoryID.Bytes[:], b.categoryID.Bytes[:])
+		return bytes.Compare(a.categoryID[:], b.categoryID[:])
 	})
 	return changes, nil, nil
 }
@@ -376,10 +376,10 @@ func LocateHousehold(ctx context.Context, q db.Querier, now time.Time, user db.U
 	if err != nil {
 		return Position{}, db.Household{}, fmt.Errorf("load time zone: %w", err)
 	}
-	if !household.DayStartsAt.Valid {
-		return Position{}, db.Household{}, errors.New("household has no day_starts_at")
+	dayStartsAt, err := period.ParseTimeOfDay(household.DayStartsAt)
+	if err != nil {
+		return Position{}, db.Household{}, fmt.Errorf("read day_starts_at: %w", err)
 	}
-	dayStartsAt := time.Duration(household.DayStartsAt.Microseconds) * time.Microsecond
 
 	today := period.Today(now, loc, dayStartsAt)
 	p, err := period.Of(today, int(household.PeriodStartDay))
@@ -390,23 +390,23 @@ func LocateHousehold(ctx context.Context, q db.Querier, now time.Time, user db.U
 }
 
 // inTx is inTxOn the handlers' own Beginner.
-func (h *Handlers) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+func (h *Handlers) inTx(ctx context.Context, fn func(ctx context.Context, q *db.Queries) error) error {
 	return inTxOn(ctx, h.tx, fn)
 }
 
 // inTxOn runs fn in a transaction, committed only if fn returns nil.
-func inTxOn(ctx context.Context, b Beginner, fn func(q *db.Queries) error) error {
+func inTxOn(ctx context.Context, b Beginner, fn func(ctx context.Context, q *db.Queries) error) error {
 	tx, err := b.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(db.New(tx)); err != nil {
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(ctx, db.New(tx)); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
@@ -420,7 +420,7 @@ func inTxOn(ctx context.Context, b Beginner, fn func(q *db.Queries) error) error
 // (the dashboard's), so a Household that carried a Budget forward is never told
 // by one screen that it has none. The caller reads what it answers afterwards,
 // from a snapshot of its own.
-func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgtype.UUID, p period.Period, now time.Time) error {
+func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID uuid.UUID, p period.Period, now time.Time) error {
 	exists, err := q.BudgetExists(ctx, db.BudgetExistsParams{HouseholdID: householdID, YearMonth: p.YearMonth})
 	if err != nil {
 		return fmt.Errorf("look up the period: %w", err)
@@ -429,7 +429,7 @@ func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgt
 		return nil
 	}
 	// Only the marker and its copy, committed together.
-	err = inTxOn(ctx, b, func(q *db.Queries) error {
+	err = inTxOn(ctx, b, func(ctx context.Context, q *db.Queries) error {
 		return Materialise(ctx, q, householdID, p, now)
 	})
 	if err != nil {
@@ -464,12 +464,12 @@ func EnsurePeriod(ctx context.Context, q db.Querier, b Beginner, householdID pgt
 // The current Period's first read does not come here for a Period that has its
 // marker (EnsurePeriod looks at the marker alone, so a read never opens a write
 // transaction for a Household that carried nothing); a write to that Period does.
-func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period, now time.Time) error {
-	at := pgtype.Timestamptz{Time: now, Valid: true}
+func Materialise(ctx context.Context, q *db.Queries, householdID uuid.UUID, p period.Period, now time.Time) error {
+	at := sqlite.Instant{Time: now, Valid: true}
 	_, err := q.InsertBudget(ctx, db.InsertBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth, Now: at})
 	switch {
 	case err == nil:
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		// The marker was already there: only a gap still needs the copy.
 		has, err := q.HasMonthlyBudget(ctx, db.HasMonthlyBudgetParams{HouseholdID: householdID, YearMonth: p.YearMonth})
 		if err != nil {
@@ -482,7 +482,7 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 		return fmt.Errorf("insert budget: %w", err)
 	}
 	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth})
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		// Nothing earlier or later to carry (the Household's first Period),
 		// which is what its first read answers.
 		return nil
@@ -521,9 +521,9 @@ func Materialise(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p 
 // CopySource and CopyAllocationsForward, with the Category named. The caller
 // has materialised the Period in the same transaction (the allocations' foreign
 // key needs the marker) and holds the Category's row lock.
-func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype.UUID, p period.Period, categoryID pgtype.UUID, now time.Time) error {
-	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth, CategoryID: categoryID})
-	if errors.Is(err, pgx.ErrNoRows) {
+func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID uuid.UUID, p period.Period, categoryID uuid.UUID, now time.Time) error {
+	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth, CategoryID: uuid.NullUUID{UUID: categoryID, Valid: true}})
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -533,8 +533,8 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 		HouseholdID: householdID,
 		YearMonth:   p.YearMonth,
 		Source:      source,
-		CategoryID:  categoryID,
-		Now:         pgtype.Timestamptz{Time: now, Valid: true},
+		CategoryID:  uuid.NullUUID{UUID: categoryID, Valid: true},
+		Now:         sqlite.NewInstant(now),
 	}); err != nil {
 		return fmt.Errorf("carry the category forward: %w", err)
 	}
@@ -544,8 +544,8 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID pgtype
 // SetAllocation records a Category's allocation in the Period the writer is in,
 // which the caller has materialised in the same transaction: ChangeAllocation
 // for an amount.
-func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.Decimal, now time.Time) error {
-	return ChangeAllocation(ctx, q, householdID, at, categoryID, decimal.NullDecimal{Decimal: amount, Valid: true}, now)
+func SetAllocation(ctx context.Context, q *db.Queries, householdID uuid.UUID, at Position, categoryID uuid.UUID, amount decimal.Decimal, now time.Time) error {
+	return ChangeAllocation(ctx, q, householdID, at, categoryID, sqlite.Money{Decimal: amount, Valid: true}, now)
 }
 
 // ChangeAllocation records what a Category is planned at in the Period the
@@ -555,13 +555,13 @@ func SetAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, 
 // land. The statement checks the Category
 // is the Household's own and live, and share-locks it; zero rows is a Category
 // that is not.
-func ChangeAllocation(ctx context.Context, q *db.Queries, householdID pgtype.UUID, at Position, categoryID pgtype.UUID, amount decimal.NullDecimal, now time.Time) error {
+func ChangeAllocation(ctx context.Context, q *db.Queries, householdID uuid.UUID, at Position, categoryID uuid.UUID, amount sqlite.Money, now time.Time) error {
 	n, err := q.UpsertAllocation(ctx, db.UpsertAllocationParams{
 		HouseholdID: householdID,
 		YearMonth:   at.Period.YearMonth,
 		CategoryID:  categoryID,
 		Allocation:  amount,
-		Now:         pgtype.Timestamptz{Time: now, Valid: true},
+		Now:         sqlite.Instant{Time: now, Valid: true},
 	})
 	if err != nil {
 		return fmt.Errorf("upsert allocation: %w", err)
@@ -580,7 +580,7 @@ var ErrCategoryNotLive = errors.New("the Category is not a live Category of the 
 // allocation as they stand (ReadCurrent). The figures are computed
 // here, and the client derives none (PRD N5a). Every allocation figure is summed
 // from the one list that is sent, so the list and the sums cannot disagree.
-func read(ctx context.Context, q db.Querier, householdID pgtype.UUID, at Position) (api.Budget, error) {
+func read(ctx context.Context, q db.Querier, householdID uuid.UUID, at Position) (api.Budget, error) {
 	current, err := ReadCurrent(ctx, q, householdID, at.Period.YearMonth)
 	if err != nil {
 		return api.Budget{}, err
@@ -588,7 +588,7 @@ func read(ctx context.Context, q db.Querier, householdID pgtype.UUID, at Positio
 	allocations := make([]api.Allocation, 0, len(current.Allocations))
 	for _, row := range current.Allocations {
 		allocations = append(allocations, api.Allocation{
-			CategoryId: openapi_types.UUID(row.CategoryID.Bytes),
+			CategoryId: openapi_types.UUID(row.CategoryID),
 			Allocation: money(row.Allocation.Decimal),
 		})
 	}

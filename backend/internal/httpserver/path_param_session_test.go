@@ -1,14 +1,13 @@
 package httpserver
 
 import (
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -37,8 +36,8 @@ func TestEveryOperationWithAPathParameterAnswersTheSessionBeforeABadParameter(t 
 		wantCleared bool
 	}{
 		"no cookie":             {q: sessionStub{sessionErr: outage}, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED"},
-		"dead session":          {q: sessionStub{sessionErr: pgx.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
-		"session without user":  {q: sessionStub{userErr: pgx.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
+		"dead session":          {q: sessionStub{sessionErr: sql.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
+		"session without user":  {q: sessionStub{userErr: sql.ErrNoRows}, cookie: true, wantStatus: http.StatusUnauthorized, wantCode: "UNAUTHORIZED", wantCleared: true},
 		"session lookup outage": {q: sessionStub{sessionErr: outage}, cookie: true, wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL"},
 		"user lookup outage":    {q: sessionStub{userErr: outage}, cookie: true, wantStatus: http.StatusInternalServerError, wantCode: "INTERNAL"},
 	} {

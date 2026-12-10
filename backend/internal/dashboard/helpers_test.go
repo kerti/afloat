@@ -4,21 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The tests here talk to a real Postgres and none is parallel (ADR-0004): they
@@ -54,21 +53,21 @@ type countingBeginner struct {
 	budget.Beginner
 	mu    sync.Mutex
 	begun int
-	reads []pgx.TxOptions
+	reads int
 }
 
-func (b *countingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b *countingBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	b.mu.Lock()
 	b.begun++
 	b.mu.Unlock()
 	return b.Beginner.Begin(ctx)
 }
 
-func (b *countingBeginner) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+func (b *countingBeginner) BeginRead(ctx context.Context) (txguard.Tx, error) {
 	b.mu.Lock()
-	b.reads = append(b.reads, opts)
+	b.reads++
 	b.mu.Unlock()
-	return b.Beginner.BeginTx(ctx, opts)
+	return b.Beginner.BeginRead(ctx)
 }
 
 func (b *countingBeginner) writes() int {
@@ -77,10 +76,10 @@ func (b *countingBeginner) writes() int {
 	return b.begun
 }
 
-func (b *countingBeginner) snapshots() []pgx.TxOptions {
+func (b *countingBeginner) snapshots() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Clone(b.reads)
+	return b.reads
 }
 
 // 10:00 on 14 Nov 2026 in Jakarta, the User's zone unless a test moves them.
@@ -125,14 +124,14 @@ func newFixtureWith(t *testing.T, wrapQ func(db.Querier) db.Querier, wrapTx func
 // member creates a Household with one User (Asia/Jakarta, the default) and
 // returns the Household's id, the User's id and the context of a request that
 // User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	return householdID, f.ctxOf(t, userID)
 }
 
-func (f fixture) ctxOf(t *testing.T, userID pgtype.UUID) context.Context {
+func (f fixture) ctxOf(t *testing.T, userID uuid.UUID) context.Context {
 	t.Helper()
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
 	if err != nil {
@@ -172,12 +171,12 @@ func (f fixture) get(ctx context.Context, t *testing.T) api.Dashboard {
 
 // periodRows is every row that bringing a Period into being writes, whole, so
 // "nothing was written" is a byte comparison.
-func (f fixture) periodRows(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) periodRows(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	return f.scan(t, `
-		SELECT (SELECT coalesce(string_agg(to_jsonb(b)::text, ';' ORDER BY year_month), '') FROM budgets b WHERE household_id = $1) || '|' ||
-		       (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY year_month), '') FROM monthly_budgets m WHERE household_id = $1) || '|' ||
-		       (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = $1)`,
+		SELECT (SELECT coalesce(group_concat(b.j, ';' ORDER BY year_month), '') FROM budgets_j b WHERE household_id = ?1) || '|' ||
+		       (SELECT coalesce(group_concat(m.j, ';' ORDER BY year_month), '') FROM monthly_budgets_j m WHERE household_id = ?1) || '|' ||
+		       (SELECT coalesce(group_concat(a.j, ';' ORDER BY year_month, category_id), '') FROM allocations_j a WHERE household_id = ?1)`,
 		householdID)
 }
 
@@ -291,7 +290,7 @@ func loadFixture(t *testing.T) fixtureFile {
 // seeded is one fixture Household as it stands in the database.
 type seeded struct {
 	spec        fixtureHousehold
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	ctx         context.Context
 	// categoryKeys and pocketKeys name the ids the seeding minted, by their
 	// canonical spelling, so an answer's rows can be read in the fixture's terms.
@@ -310,45 +309,44 @@ func (f fixture) seed(t *testing.T, file fixtureFile) []seeded {
 		if mode == "" {
 			mode = "adaptive"
 		}
-		f.exec(t, `INSERT INTO households (id, household_display_name, reporting_currency, period_start_day, day_starts_at, allowance_mode)
-			VALUES ($1, $2, $3, $4, $5::time, $6)`,
+		f.exec(t, `INSERT INTO households (id, household_display_name, reporting_currency, period_start_day, day_starts_at, allowance_mode, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			householdID, h.Name, h.ReportingCurrency, h.PeriodStartDay, h.DayStartsAt, mode)
 		userID := testutil.NewUUID(t)
-		f.exec(t, `INSERT INTO users (id, household_id, email, user_display_name, time_zone) VALUES ($1, $2, $3, 'A', $4)`,
+		f.exec(t, `INSERT INTO users (id, household_id, email, user_display_name, time_zone, created_at, updated_at) VALUES (?1, ?2, ?3, 'A', ?4, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			userID, householdID, "user"+string(rune('a'+i))+"@example.com", h.TimeZone)
 
-		pockets := map[string]pgtype.UUID{}
+		pockets := map[string]uuid.UUID{}
 		pocketKeys, categoryKeys := map[string]string{}, map[string]string{}
 		for _, p := range h.Pockets {
 			id := testutil.NewUUID(t)
 			pockets[p.Key] = id
 			pocketKeys[uuidString(id)] = p.Key
-			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, active) VALUES ($1, $2, $3, $4)`,
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 				id, householdID, p.Name, p.Active == nil || *p.Active)
 		}
-		categories := map[string]pgtype.UUID{}
+		categories := map[string]uuid.UUID{}
 		for _, c := range h.Categories {
 			id := testutil.NewUUID(t)
 			categories[c.Key] = id
 			categoryKeys[uuidString(id)] = c.Key
-			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, active) VALUES ($1, $2, $3, $4, $5)`,
+			f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, active, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 				id, householdID, c.Name, c.Bucket, c.Active == nil || *c.Active)
 		}
 		periods := map[string]bool{}
 		mark := func(yearMonth string) {
 			if !periods[yearMonth] {
 				periods[yearMonth] = true
-				f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, householdID, yearMonth)
+				f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z')`, householdID, yearMonth)
 			}
 		}
 		for _, m := range h.MonthlyBudgets {
 			mark(m.YearMonth)
-			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, $3::numeric)`,
+			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, ?2, money(?3), '2026-11-23T00:00:00.000Z')`,
 				householdID, m.YearMonth, m.MonthlyBudget)
 		}
 		for _, a := range h.Allocations {
 			mark(a.YearMonth)
-			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, $2, $3, $4::numeric)`,
+			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, ?2, ?3, money(?4), '2026-11-23T00:00:00.000Z')`,
 				householdID, a.YearMonth, categories[a.Category], a.Allocation)
 		}
 		for _, e := range h.Expenses {
@@ -358,10 +356,13 @@ func (f fixture) seed(t *testing.T, file fixtureFile) []seeded {
 			}
 			var capturedAt any
 			if e.CapturedAt != "" {
-				capturedAt = e.CapturedAt
+				at, err := time.Parse(time.RFC3339, e.CapturedAt)
+				if err != nil {
+					t.Fatalf("captured_at %q: %v", e.CapturedAt, err)
+				}
+				capturedAt = sqlite.FormatInstant(at)
 			}
-			f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, captured_at, amount, currency, pocket_id, category_id, deleted_at)
-				VALUES ($1, $2, $3::date, coalesce($4::timestamptz, now()), $5::numeric, $6, $7, $8, CASE WHEN $9::boolean THEN now() END)`,
+			f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, captured_at, amount, currency, pocket_id, category_id, deleted_at, created_at, updated_at) VALUES (?1, ?2, ?3, coalesce(?4, '2026-11-23T00:00:00.000Z'), money(?5), ?6, ?7, ?8, CASE WHEN ?9 THEN '2026-11-23T00:00:00.000Z' END, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 				testutil.NewUUID(t), householdID, e.OccurredOn, capturedAt, e.Amount, h.ReportingCurrency, pockets[e.Pocket], category, e.Deleted)
 		}
 		out = append(out, seeded{spec: h, householdID: householdID, ctx: f.ctxOf(t, userID),
@@ -380,8 +381,8 @@ func mustUser(t *testing.T, h seeded) db.User {
 	return user
 }
 
-func uuidString(id pgtype.UUID) string {
-	return uuid.UUID(id.Bytes).String()
+func uuidString(id uuid.UUID) string {
+	return uuid.UUID(id).String()
 }
 
 // inFixtureTerms rewrites an answer's `categories`, `pockets` and `commitments.items` the way the

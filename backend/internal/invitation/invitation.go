@@ -15,16 +15,20 @@ package invitation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // ttl is how long an Invitation lives (BOOTSTRAP.md §5.1.2): fixed, not an
@@ -73,10 +77,10 @@ func (h *Handlers) ListInvitations(ctx context.Context, _ api.ListInvitationsReq
 
 	rows, err := h.q.ListPendingInvitations(ctx, db.ListPendingInvitationsParams{
 		HouseholdID: user.HouseholdID,
-		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:         sqlite.Instant{Time: h.now(), Valid: true},
 	})
 	if err != nil {
-		slog.Error("list invitations", "err", err)
+		slog.Error("list invitations", sqlite.ErrAttr(err))
 		return api.ListInvitations500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -122,26 +126,14 @@ func (h *Handlers) CreateInvitation(ctx context.Context, request api.CreateInvit
 	}
 	email := auth.NormalizeEmail(body.InvitedEmail)
 
-	// A soft-deleted User's address is free: the query is blind to them.
-	held, err := h.q.LiveUserHoldsEmail(ctx, email)
-	if err != nil {
-		slog.Error("create invitation: look up address", "err", err)
-		return createInternalError(), nil
-	}
-	if held {
-		return api.CreateInvitation409JSONResponse{
-			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.EMAILTAKEN},
-		}, nil
-	}
-
 	token, err := auth.NewOpaqueToken()
 	if err != nil {
-		slog.Error("create invitation: mint token", "err", err)
+		slog.Error("create invitation: mint token", sqlite.ErrAttr(err))
 		return createInternalError(), nil
 	}
 	id, err := auth.NewUUIDv7()
 	if err != nil {
-		slog.Error("create invitation: mint id", "err", err)
+		slog.Error("create invitation: mint id", sqlite.ErrAttr(err))
 		return createInternalError(), nil
 	}
 
@@ -154,11 +146,16 @@ func (h *Handlers) CreateInvitation(ctx context.Context, request api.CreateInvit
 		InvitedEmail: email,
 		TokenHash:    auth.HashToken(token),
 		CreatedBy:    user.ID,
-		Now:          pgtype.Timestamptz{Time: now, Valid: true},
-		ExpiresAt:    pgtype.Timestamptz{Time: now.Add(ttl), Valid: true},
+		Now:          sqlite.Instant{Time: now, Valid: true},
+		ExpiresAt:    sqlite.Instant{Time: now.Add(ttl), Valid: true},
 	})
+	if errors.Is(err, errEmailHeld) {
+		return api.CreateInvitation409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.EMAILTAKEN},
+		}, nil
+	}
 	if err != nil {
-		slog.Error("create invitation", "err", err)
+		slog.Error("create invitation", sqlite.ErrAttr(err))
 		return createInternalError(), nil
 	}
 
@@ -168,19 +165,32 @@ func (h *Handlers) CreateInvitation(ctx context.Context, request api.CreateInvit
 	}, nil
 }
 
-// store is the create's one transaction. All three statements filter on the
-// Household in SQL, and the sweep and the replace run before the insert so a
-// rolled-back create leaves the old link working.
+// errEmailHeld is store's answer when a live User already holds the address.
+var errEmailHeld = errors.New("a live user holds the address")
+
+// store is the create's one transaction. The address check shares it with the
+// write (ADR 0006), so a join or register that commits first is seen. The
+// sweep, the replace and the insert filter on the Household in SQL, and they
+// run in that order so a rolled-back create leaves the old link working.
 func (h *Handlers) store(ctx context.Context, params db.CreateInvitationParams) (db.CreateInvitationRow, error) {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return db.CreateInvitationRow{}, fmt.Errorf("begin: %w", err)
 	}
+	ctx = txguard.Mark(ctx)
 	// A no-op after Commit. Detached from ctx so a cancelled request still
 	// releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
+	// A soft-deleted User's address is free: the query is blind to them.
+	held, err := q.LiveUserHoldsEmail(ctx, params.InvitedEmail)
+	if err != nil {
+		return db.CreateInvitationRow{}, fmt.Errorf("look up address: %w", err)
+	}
+	if held {
+		return db.CreateInvitationRow{}, errEmailHeld
+	}
 	if err := q.SweepExpiredInvitations(ctx, db.SweepExpiredInvitationsParams{
 		HouseholdID: params.HouseholdID,
 		Now:         params.Now,
@@ -197,7 +207,7 @@ func (h *Handlers) store(ctx context.Context, params db.CreateInvitationParams) 
 	if err != nil {
 		return db.CreateInvitationRow{}, fmt.Errorf("insert: %w", err)
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return db.CreateInvitationRow{}, fmt.Errorf("commit: %w", err)
 	}
 	return row, nil
@@ -219,11 +229,11 @@ func (h *Handlers) RevokeInvitation(ctx context.Context, request api.RevokeInvit
 	}
 
 	n, err := h.q.RevokeInvitation(ctx, db.RevokeInvitationParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
+		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
 	})
 	if err != nil {
-		slog.Error("revoke invitation", "err", err)
+		slog.Error("revoke invitation", sqlite.ErrAttr(err))
 		return api.RevokeInvitation500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -242,9 +252,9 @@ func createInternalError() api.CreateInvitationResponseObject {
 	}
 }
 
-func wire(id pgtype.UUID, email string, createdAt, expiresAt pgtype.Timestamptz) api.Invitation {
+func wire(id uuid.UUID, email string, createdAt, expiresAt sqlite.Instant) api.Invitation {
 	return api.Invitation{
-		Id:           openapi_types.UUID(id.Bytes),
+		Id:           openapi_types.UUID(id),
 		InvitedEmail: email,
 		CreatedAt:    createdAt.Time.UTC(),
 		ExpiresAt:    expiresAt.Time.UTC(),

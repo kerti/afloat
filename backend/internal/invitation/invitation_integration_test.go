@@ -3,6 +3,7 @@ package invitation_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -13,15 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/invitation"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // Real Postgres, no t.Parallel (docs/adr/go/0004).
@@ -53,13 +53,13 @@ func newFixtureWith(t *testing.T, q func(db.Querier) db.Querier, b func(auth.Beg
 
 // member creates a Household with one User and returns the Household's id and
 // the context of a request that User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	return householdID, f.userIn(t, householdID, email)
 }
 
-func (f fixture) userIn(t *testing.T, householdID pgtype.UUID, email string) context.Context {
+func (f fixture) userIn(t *testing.T, householdID uuid.UUID, email string) context.Context {
 	t.Helper()
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
@@ -129,21 +129,20 @@ func (f fixture) count(t *testing.T, where string, args ...any) int {
 }
 
 // insert puts a row in by hand, with a hash made from the given token text.
-func (f fixture) insert(t *testing.T, householdID, createdBy pgtype.UUID, email, token, expiresAt string, accepted bool) pgtype.UUID {
+func (f fixture) insert(t *testing.T, householdID, createdBy uuid.UUID, email, token, expiresAt string, accepted bool) uuid.UUID {
 	t.Helper()
 	id := testutil.NewUUID(t)
 	var acceptedAt *string
 	if accepted {
-		now := "2026-01-01T00:00:00Z"
+		now := "2026-01-01T00:00:00.000Z"
 		acceptedAt = &now
 	}
-	f.exec(t, `INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at)
-		VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz)`,
+	f.exec(t, `INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, accepted_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '2026-11-23T00:00:00.000Z')`,
 		id, householdID, email, auth.HashToken(token), createdBy, expiresAt, acceptedAt)
 	return id
 }
 
-func (f fixture) userID(t *testing.T, email string) pgtype.UUID {
+func (f fixture) userID(t *testing.T, email string) uuid.UUID {
 	t.Helper()
 	u, err := f.tdb.Queries.GetUserByEmail(context.Background(), email)
 	if err != nil {
@@ -154,15 +153,15 @@ func (f fixture) userID(t *testing.T, email string) pgtype.UUID {
 
 func mustUUID(t *testing.T, s string) [16]byte {
 	t.Helper()
-	var u pgtype.UUID
+	var u uuid.UUID
 	if err := u.Scan(s); err != nil {
 		t.Fatalf("uuid %q: %v", s, err)
 	}
-	return u.Bytes
+	return u
 }
 
 func uuidString(u [16]byte) string {
-	return (&pgtype.UUID{Bytes: u, Valid: true}).String()
+	return uuid.UUID(u).String()
 }
 
 var tokenShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
@@ -171,8 +170,8 @@ var tokenShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 // a token looks like inside a log line (a 64-character hash does not match).
 var looseToken = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?:[^A-Za-z0-9_-]|$)`)
 
-const farFuture = "2999-01-01T00:00:00Z"
-const past = "2000-01-01T00:00:00Z"
+const farFuture = "2999-01-01T00:00:00.000Z"
+const past = "2000-01-01T00:00:00.000Z"
 
 // ---------------------------------------------------------------------------
 // Create
@@ -195,10 +194,10 @@ func TestCreateStoresOnlyTheHashAndAnswersTheTokenOnce(t *testing.T) {
 	}
 
 	var storedHash, storedEmail string
-	var storedHousehold, storedBy pgtype.UUID
+	var storedHousehold, storedBy uuid.UUID
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT token_hash, invited_email, household_id, created_by FROM invitations WHERE id = $1`,
-		pgtype.UUID{Bytes: got.Invitation.Id, Valid: true}).Scan(&storedHash, &storedEmail, &storedHousehold, &storedBy); err != nil {
+		`SELECT token_hash, invited_email, household_id, created_by FROM invitations WHERE id = ?1`,
+		got.Invitation.Id).Scan(&storedHash, &storedEmail, &storedHousehold, &storedBy); err != nil {
 		t.Fatalf("read the row: %v", err)
 	}
 	if storedHash != auth.HashToken(got.Token) {
@@ -216,14 +215,14 @@ func TestCreateStoresOnlyTheHashAndAnswersTheTokenOnce(t *testing.T) {
 	}
 
 	// The plaintext exists nowhere in the table: not in any column of any row.
-	if n := f.count(t, `to_jsonb(invitations)::text LIKE '%' || $1 || '%'`, got.Token); n != 0 {
+	if n := f.count(t, `id IN (SELECT id FROM invitations_j WHERE j LIKE '%' || ?1 || '%')`, got.Token); n != 0 {
 		t.Errorf("%d row(s) hold the plaintext token", n)
 	}
 }
 
 // expires_at is the database's now() plus 72 hours, on the same clock that set
 // created_at: the difference is exact, and the application's clock is not in it.
-func TestCreateExpiresSeventyTwoHoursAfterCreationOnTheDatabasesClock(t *testing.T) {
+func TestCreateExpiresSeventyTwoHoursAfterCreationOnTheApplicationsClock(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 
@@ -232,7 +231,7 @@ func TestCreateExpiresSeventyTwoHoursAfterCreationOnTheDatabasesClock(t *testing
 	if d := got.Invitation.ExpiresAt.Sub(got.Invitation.CreatedAt); d != 72*time.Hour {
 		t.Errorf("expires_at - created_at = %v, want 72h", d)
 	}
-	if n := f.count(t, `expires_at - created_at = interval '72 hours'`); n != 1 {
+	if n := f.count(t, `unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec') = 72 * 3600`); n != 1 {
 		t.Errorf("the stored row's expiry is not exactly 72 hours after its creation")
 	}
 }
@@ -255,10 +254,10 @@ func TestReplaceOnCreateKillsTheFirstToken(t *testing.T) {
 	first := f.created(ctx, t, "bob@example.com")
 	second := f.created(ctx, t, "  BOB@example.com")
 
-	if n := f.count(t, `token_hash = $1`, auth.HashToken(first.Token)); n != 0 {
+	if n := f.count(t, `token_hash = ?1`, auth.HashToken(first.Token)); n != 0 {
 		t.Errorf("the first token's row survives a second create for the address (%d)", n)
 	}
-	if n := f.count(t, `token_hash = $1`, auth.HashToken(second.Token)); n != 1 {
+	if n := f.count(t, `token_hash = ?1`, auth.HashToken(second.Token)); n != 1 {
 		t.Errorf("the second token's row is missing (%d)", n)
 	}
 	if n := f.count(t, `true`); n != 1 {
@@ -278,10 +277,10 @@ func TestReplaceOnCreateTouchesOnlyThisHouseholdsSameAddress(t *testing.T) {
 	b := f.created(ours, t, "carol@example.com")
 	f.created(ours, t, "bob@example.com")
 
-	if n := f.count(t, `token_hash = $1`, auth.HashToken(a.Token)); n != 1 {
+	if n := f.count(t, `token_hash = ?1`, auth.HashToken(a.Token)); n != 1 {
 		t.Error("another Household's Invitation to the same address was replaced")
 	}
-	if n := f.count(t, `token_hash = $1`, auth.HashToken(b.Token)); n != 1 {
+	if n := f.count(t, `token_hash = ?1`, auth.HashToken(b.Token)); n != 1 {
 		t.Error("this Household's Invitation to another address was replaced")
 	}
 }
@@ -314,11 +313,11 @@ func TestCreateSweepsThisHouseholdsExpiredUnjoinedRowsOnly(t *testing.T) {
 
 	f.created(ours, t, "new@example.com")
 
-	if n := f.count(t, `token_hash = $1`, auth.HashToken("ours-expired")); n != 0 {
+	if n := f.count(t, `token_hash = ?1`, auth.HashToken("ours-expired")); n != 0 {
 		t.Error("an expired unjoined row of this Household was not swept")
 	}
 	for _, kept := range []string{"ours-joined-expired", "ours-live", "theirs-expired"} {
-		if n := f.count(t, `token_hash = $1`, auth.HashToken(kept)); n != 1 {
+		if n := f.count(t, `token_hash = ?1`, auth.HashToken(kept)); n != 1 {
 			t.Errorf("row %q was swept, and must not be", kept)
 		}
 	}
@@ -347,7 +346,7 @@ func TestEmailTakenForALiveUsersAddressInAnyHouseholdAndNothingIsWritten(t *test
 		t.Errorf("a refused create changed the table: %d -> %d rows", before, after)
 	}
 	// The refusal comes first: it swept nothing either.
-	if n := f.count(t, `id = $1`, expired); n != 1 {
+	if n := f.count(t, `id = ?1`, expired); n != 1 {
 		t.Error("a refused create swept the Household's expired row")
 	}
 }
@@ -356,7 +355,7 @@ func TestASoftDeletedUsersAddressIsFree(t *testing.T) {
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	f.tdb.CreateUser(t, householdID, "gone@example.com", "Gone")
-	f.exec(t, `UPDATE users SET deleted_at = now() WHERE email = 'gone@example.com'`)
+	f.exec(t, `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE email = 'gone@example.com'`)
 
 	if _, ok := f.create(ctx, t, "gone@example.com").(api.CreateInvitation201JSONResponse); !ok {
 		t.Error("a soft-deleted User's address was refused")
@@ -400,7 +399,7 @@ func TestConcurrentCreatesForOneAddressLeaveALiveRowAndNoError(t *testing.T) {
 	for e := range errs {
 		t.Errorf("a concurrent create failed: %s", e)
 	}
-	live := f.count(t, `invited_email = 'bob@example.com' AND accepted_at IS NULL AND expires_at > now()`)
+	live := f.count(t, `invited_email = 'bob@example.com' AND accepted_at IS NULL AND expires_at > '2026-11-23T00:00:00.000Z'`)
 	if live < 1 || live > n {
 		t.Errorf("%d live rows, want at least one and at most %d", live, n)
 	}
@@ -413,7 +412,7 @@ func TestConcurrentCreatesForOneAddressLeaveALiveRowAndNoError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var h string
 		if err := rows.Scan(&h); err != nil {
@@ -461,10 +460,10 @@ func TestRevokeRacingReplaceOnCreateNeverFails(t *testing.T) {
 		default:
 			t.Fatalf("revoke raced with a create answered %#v, want 204 or 404", revokeResp)
 		}
-		if live := f.count(t, `accepted_at IS NULL AND expires_at > now()`); live > 1 {
+		if live := f.count(t, `accepted_at IS NULL AND expires_at > '2026-11-23T00:00:00.000Z'`); live > 1 {
 			t.Fatalf("%d live rows after the race, want one or none", live)
 		}
-		if n := f.count(t, `id = $1`, pgtype.UUID{Bytes: first.Invitation.Id, Valid: true}); n != 0 {
+		if n := f.count(t, `id = ?1`, first.Invitation.Id); n != 0 {
 			t.Fatalf("the replaced Invitation is still there")
 		}
 	}
@@ -482,17 +481,17 @@ func TestAFailedCreateLeavesThePendingRowAndTheSweepUndone(t *testing.T) {
 	resp := f.create(ctx, t, "bob@example.com")
 	assertCreateInternal(t, resp)
 
-	if n := f.count(t, `id = $1`, pending); n != 1 {
+	if n := f.count(t, `id = ?1`, pending); n != 1 {
 		t.Error("a failed create deleted the pending row it was to replace")
 	}
-	if n := f.count(t, `id = $1`, expired); n != 1 {
+	if n := f.count(t, `id = ?1`, expired); n != 1 {
 		t.Error("a failed create kept its sweep")
 	}
 }
 
 type failingInsertBeginner struct{ auth.Beginner }
 
-func (b failingInsertBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b failingInsertBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	tx, err := b.Beginner.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -500,18 +499,19 @@ func (b failingInsertBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 	return failingInsertTx{tx}, nil
 }
 
-type failingInsertTx struct{ pgx.Tx }
+type failingInsertTx struct{ txguard.Tx }
 
-func (tx failingInsertTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if strings.Contains(sql, "INSERT INTO invitations") {
-		return errRow{&pgconn.PgError{Code: "57P01", Message: "terminating connection"}}
+// QueryRowContext fails the insert's row read: *sql.Row has no constructor, so
+// the statement is run on a context that is already cancelled, and Scan reports
+// that.
+func (tx failingInsertTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if strings.Contains(query, "INSERT INTO invitations") {
+		dead, cancel := context.WithCancel(context.Background())
+		cancel()
+		return tx.Tx.QueryRowContext(dead, query, args...)
 	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
+	return tx.Tx.QueryRowContext(ctx, query, args...)
 }
-
-type errRow struct{ err error }
-
-func (r errRow) Scan(...any) error { return r.err }
 
 // ---------------------------------------------------------------------------
 // List
@@ -575,8 +575,8 @@ func TestListIsOldestFirstByCreatedAtThenId(t *testing.T) {
 	by := f.userID(t, "a@example.com")
 	late := f.insert(t, householdID, by, "late@example.com", "t1", farFuture, false)
 	early := f.insert(t, householdID, by, "early@example.com", "t2", farFuture, false)
-	f.exec(t, `UPDATE invitations SET created_at = '2026-01-02T00:00:00Z' WHERE id = $1`, late)
-	f.exec(t, `UPDATE invitations SET created_at = '2026-01-01T00:00:00Z' WHERE id = $1`, early)
+	f.exec(t, `UPDATE invitations SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = ?1`, late)
+	f.exec(t, `UPDATE invitations SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1`, early)
 
 	items := f.list(ctx, t)
 	if len(items) != 2 || items[0].InvitedEmail != "early@example.com" || items[1].InvitedEmail != "late@example.com" {
@@ -599,7 +599,7 @@ func TestListHidesExpiredJoinedAndNowJoinedRows(t *testing.T) {
 	// Household), or held it and was deleted, which frees it again.
 	f.tdb.CreateUser(t, f.tdb.CreateHousehold(t, "Elsewhere"), "Joined@Example.com", "J")
 	f.tdb.CreateUser(t, householdID, "freed@example.com", "F")
-	f.exec(t, `UPDATE users SET deleted_at = now() WHERE email = 'freed@example.com'`)
+	f.exec(t, `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE email = 'freed@example.com'`)
 
 	got := map[string]bool{}
 	for _, it := range f.list(ctx, t) {
@@ -611,7 +611,7 @@ func TestListHidesExpiredJoinedAndNowJoinedRows(t *testing.T) {
 }
 
 // This proves the list drops a row once its expiry has passed. It does not prove
-// whose clock decides: TestCreateExpiresSeventyTwoHoursAfterCreationOnTheDatabasesClock
+// whose clock decides: TestCreateExpiresSeventyTwoHoursAfterCreationOnTheApplicationsClock
 // is the guard on that.
 func TestAListedRowDropsOutOnceItsExpiryPasses(t *testing.T) {
 	f := newFixture(t)
@@ -622,7 +622,7 @@ func TestAListedRowDropsOutOnceItsExpiryPasses(t *testing.T) {
 		t.Fatalf("a live row is not listed (%d)", n)
 	}
 	// Moved into the past: the very next read drops it.
-	f.exec(t, `UPDATE invitations SET expires_at = now() - interval '1 second'`)
+	f.exec(t, `UPDATE invitations SET expires_at = '2000-01-01T00:00:00.000Z'`)
 	if n := len(f.list(ctx, t)); n != 0 {
 		t.Errorf("an expired row is listed (%d)", n)
 	}
@@ -655,7 +655,7 @@ func TestTwoHouseholdsNeverSeeOrRevokeEachOthers(t *testing.T) {
 	if foreignWire != unknownWire {
 		t.Errorf("a foreign id (%+v) and an unknown one (%+v) answer differently", foreignWire, unknownWire)
 	}
-	if n := f.count(t, `id = $1`, pgtype.UUID{Bytes: theirInvite.Invitation.Id, Valid: true}); n != 1 {
+	if n := f.count(t, `id = ?1`, theirInvite.Invitation.Id); n != 1 {
 		t.Error("another Household's Invitation was deleted")
 	}
 }
@@ -705,12 +705,12 @@ func TestRevokeOfAJoinedInvitationIsTheSame404AndKeepsTheRow(t *testing.T) {
 	by := f.userID(t, "a@example.com")
 	joined := f.insert(t, householdID, by, "bob@example.com", "t1", farFuture, true)
 
-	got := wire(t, f.revoke(ctx, t, uuidString(joined.Bytes)))
+	got := wire(t, f.revoke(ctx, t, uuidString(joined)))
 	unknown := wire(t, f.revoke(ctx, t, "0192f0a0-0000-7000-8000-00000000dead"))
 	if got.status != 404 || got != unknown {
 		t.Errorf("revoke of a joined id = %+v, want the unknown id's answer %+v", got, unknown)
 	}
-	if n := f.count(t, `id = $1`, joined); n != 1 {
+	if n := f.count(t, `id = ?1`, joined); n != 1 {
 		t.Error("a joined Invitation was deleted: accepted rows are kept")
 	}
 }
@@ -721,10 +721,10 @@ func TestRevokeOfAnExpiredUnjoinedRowIs204(t *testing.T) {
 	by := f.userID(t, "a@example.com")
 	stale := f.insert(t, householdID, by, "bob@example.com", "t1", past, false)
 
-	if got := wire(t, f.revoke(ctx, t, uuidString(stale.Bytes))); got.status != 204 {
+	if got := wire(t, f.revoke(ctx, t, uuidString(stale))); got.status != 204 {
 		t.Errorf("revoke of an expired unjoined row = %+v, want 204", got)
 	}
-	if n := f.count(t, `id = $1`, stale); n != 0 {
+	if n := f.count(t, `id = ?1`, stale); n != 0 {
 		t.Error("the expired row survived its revoke")
 	}
 }
@@ -766,17 +766,10 @@ func assertCreateInternal(t *testing.T, resp api.CreateInvitationResponseObject)
 
 type failingQuerier struct {
 	db.Querier
-	failLookup, failList, failRevoke bool
+	failList, failRevoke bool
 }
 
 var errDown = errors.New("connection reset by peer")
-
-func (q failingQuerier) LiveUserHoldsEmail(ctx context.Context, email string) (bool, error) {
-	if q.failLookup {
-		return false, errDown
-	}
-	return q.Querier.LiveUserHoldsEmail(ctx, email)
-}
 
 func (q failingQuerier) ListPendingInvitations(ctx context.Context, arg db.ListPendingInvitationsParams) ([]db.ListPendingInvitationsRow, error) {
 	if q.failList {
@@ -794,7 +787,7 @@ func (q failingQuerier) RevokeInvitation(ctx context.Context, arg db.RevokeInvit
 
 type failingBeginner struct{}
 
-func (failingBeginner) Begin(context.Context) (pgx.Tx, error) { return nil, errDown }
+func (failingBeginner) Begin(context.Context) (txguard.Tx, error) { return nil, errDown }
 
 func TestADatabaseFailureIs500InternalAndSaysNothingOfTheCause(t *testing.T) {
 	t.Run("list", func(t *testing.T) {
@@ -816,9 +809,16 @@ func TestADatabaseFailureIs500InternalAndSaysNothingOfTheCause(t *testing.T) {
 		}
 	})
 	t.Run("create, the address lookup", func(t *testing.T) {
-		f := newFixtureWith(t, func(q db.Querier) db.Querier { return failingQuerier{Querier: q, failLookup: true} }, nil)
+		// The lookup runs inside the create's transaction, so the outage is the
+		// transaction's statement, not the handler's querier.
+		f := newFixtureWith(t, nil, func(b auth.Beginner) auth.Beginner {
+			return testutil.HookBeginner{Inner: b, Tx: testutil.HookTx{FailOn: "-- name: LiveUserHoldsEmail"}}
+		})
 		_, ctx := f.member(t, "Home", "a@example.com")
 		assertCreateInternal(t, f.create(ctx, t, "bob@example.com"))
+		if n := f.count(t, `true`); n != 0 {
+			t.Errorf("%d rows after a failed lookup", n)
+		}
 	})
 	t.Run("create, the transaction cannot begin", func(t *testing.T) {
 		f := newFixtureWith(t, nil, func(auth.Beginner) auth.Beginner { return failingBeginner{} })

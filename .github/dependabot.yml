@@ -12,6 +12,25 @@ updates:
       interval: weekly
     labels: [dependencies]
     groups:
+      # modernc.org/sqlite is a transpilation against one version of
+      # modernc.org/libc: they move together or not at all (ADR 0006). Dependabot
+      # takes the first group that matches, so this one comes before the catch-all.
+      sqlite-and-libc:
+        patterns: ["modernc.org/sqlite", "modernc.org/libc"]
+      go-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
+  # The conformance harness is its own module with its own copy of the driver.
+  # The same group rule applies; its bumps land with the backend's (ADR 0006).
+  - package-ecosystem: gomod
+    directory: "/contract/conformance"
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      sqlite-and-libc:
+        patterns: ["modernc.org/sqlite", "modernc.org/libc"]
       go-minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/testutil"
@@ -14,15 +13,15 @@ import (
 // CATEGORY_IN_USE extended to Expenses (#130 C8, #140 R12): a Category that any
 // Expense references, live or in the Recycle Bin, is not deleted, whatever the
 // Budget holds. One code for both reasons. The race is in internal/expense
-// (race_integration_test.go). Real Postgres, no t.Parallel (ADR-0004).
+// (race_integration_test.go). Real SQLite, no t.Parallel (ADR-0004).
 
-func (f fixture) inUse(t *testing.T, householdID pgtype.UUID, id uuid.UUID, deleted bool) uuid.UUID {
+func (f fixture) inUse(t *testing.T, householdID uuid.UUID, id uuid.UUID, deleted bool) uuid.UUID {
 	t.Helper()
 	pocket := f.tdb.CreatePocket(t, householdID, "Cash "+uuid.NewString()[:8])
 	e := f.tdb.CreateExpense(t, householdID, pocket, testutil.ExpenseOpts{
-		Category: pgtype.UUID{Bytes: id, Valid: true}, Deleted: deleted,
+		Category: id, Deleted: deleted,
 	})
-	return uuid.UUID(e.Bytes)
+	return uuid.UUID(e)
 }
 
 func assertInUse(t *testing.T, resp api.DeleteCategoryResponseObject) {
@@ -73,10 +72,10 @@ func TestOnceNoExpenseReferencesTheCategoryItCanBeDeleted(t *testing.T) {
 
 	// Re-pointed, or made uncategorised (the edits that do so arrive with their
 	// slice).
-	f.exec(t, `UPDATE expenses SET category_id = $1 WHERE id = $2`, rent, e)
+	f.exec(t, `UPDATE expenses SET category_id = ?1 WHERE id = ?2`, rent, e)
 	assertDeleted(t, f.del(ctx, t, food))
 	assertInUse(t, f.del(ctx, t, rent))
-	f.exec(t, `UPDATE expenses SET category_id = NULL WHERE id = $1`, e)
+	f.exec(t, `UPDATE expenses SET category_id = NULL WHERE id = ?1`, e)
 	assertDeleted(t, f.del(ctx, t, rent))
 }
 

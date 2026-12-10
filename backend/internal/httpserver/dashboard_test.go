@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/dashboard"
@@ -31,7 +30,7 @@ import (
 type dashboardFixture struct {
 	tdb         *testutil.TestDB
 	srv         http.Handler
-	householdID pgtype.UUID
+	householdID uuid.UUID
 	cookie      string
 }
 
@@ -88,7 +87,7 @@ func (f dashboardFixture) markers(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(year_month, ',' ORDER BY year_month), '') FROM budgets WHERE household_id = $1`, f.householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(year_month, ',' ORDER BY year_month), '') FROM budgets WHERE household_id = ?1`, f.householdID).Scan(&s); err != nil {
 		t.Fatalf("read budgets: %v", err)
 	}
 	return s
@@ -263,8 +262,8 @@ func TestTheDashboardAnswersOnlyReads(t *testing.T) {
 // four-decimals string, never a number or an exponent.
 func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(3000000), '2026-11-23T00:00:00.000Z')`)
 
 	rec := f.do(http.MethodGet)
 
@@ -357,8 +356,8 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 // one. Nothing is cached between the two.
 func TestPatchingTheAllowanceModeChangesTheNextDashboardRead(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(3000000), '2026-11-23T00:00:00.000Z')`)
 
 	trajectory := func() map[string]any {
 		t.Helper()
@@ -408,15 +407,15 @@ func TestPatchingTheAllowanceModeChangesTheNextDashboardRead(t *testing.T) {
 // no variance: each absent, never null.
 func TestAFullyCommittedHouseholdsTrajectoryHasNoBaselineProperty(t *testing.T) {
 	f := newDashboardFixture(t)
-	var rent pgtype.UUID
+	var rent uuid.UUID
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`INSERT INTO categories (id, household_id, category_display_name, bucket) VALUES (gen_random_uuid(), $1, 'Rent', 'commitment') RETURNING id`, f.householdID).Scan(&rent); err != nil {
+		`INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (newid(), ?1, 'Rent', 'commitment', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z') RETURNING id`, f.householdID).Scan(&rent); err != nil {
 		t.Fatal(err)
 	}
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(3000000), '2026-11-23T00:00:00.000Z')`)
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, 3500000)`, f.householdID, rent); err != nil {
+		`INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-11', ?2, money(3500000), '2026-11-23T00:00:00.000Z')`, f.householdID, rent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -463,11 +462,11 @@ func (f dashboardFixture) mustExec(t *testing.T, sql string) {
 // spend, so `pockets` is omitted rather than empty.
 func TestTheAnswerWithABreakdownIsPR6sAnswerPlusItsOwnProperties(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(3000000), '2026-11-23T00:00:00.000Z')`)
 	food := f.tdb.CreateCategory(t, f.householdID, "Food", "daily")
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, 500000)`,
+		`INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-11', ?2, money(500000), '2026-11-23T00:00:00.000Z')`,
 		f.householdID, food); err != nil {
 		t.Fatal(err)
 	}
@@ -507,28 +506,28 @@ func TestTheAnswerWithABreakdownIsPR6sAnswerPlusItsOwnProperties(t *testing.T) {
 // declared it, and no `null` anywhere.
 func TestBothBreakdownsAreSpelledAsTheContractSaysAndOrderedOnTheServer(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(3000000), '2026-11-23T00:00:00.000Z')`)
 	wallet := f.tdb.CreatePocket(t, f.householdID, "Wallet")
 	card := f.tdb.CreatePocket(t, f.householdID, "Card")
 	food := f.tdb.CreateCategory(t, f.householdID, "Food", "daily")
 	rent := f.tdb.CreateCategory(t, f.householdID, "Rent", "commitment")
 	for _, e := range []struct {
-		pocket, category pgtype.UUID
+		pocket, category uuid.UUID
 		on, amount       string
 	}{
 		{wallet, food, "2026-11-05", "12000"},
-		{wallet, pgtype.UUID{}, "2026-11-06", "30000"},
+		{wallet, uuid.UUID{}, "2026-11-06", "30000"},
 		{card, food, "2026-11-07", "-2000"},
 		{card, rent, "2026-11-08", "900000"},
 		{wallet, food, "2026-11-20", "555"}, // after Today: in neither list
 	} {
 		var category any
-		if e.category.Valid {
+		if e.category != uuid.Nil {
 			category = e.category
 		}
 		if _, err := f.tdb.Pool.Exec(context.Background(),
-			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id) VALUES ($1, $2, $3::date, $4::numeric, 'IDR', $5, $6)`,
+			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, captured_at, created_at, updated_at) VALUES (?1, ?2, ?3, money(?4), 'IDR', ?5, ?6, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			testutil.NewUUID(t), f.householdID, e.on, e.amount, e.pocket, category); err != nil {
 			t.Fatal(err)
 		}
@@ -564,7 +563,7 @@ func TestBothBreakdownsAreSpelledAsTheContractSaysAndOrderedOnTheServer(t *testi
 	}
 }
 
-func uuidText(id pgtype.UUID) string { return uuid.UUID(id.Bytes).String() }
+func uuidText(id uuid.UUID) string { return uuid.UUID(id).String() }
 
 // PR 9's `commitments`, through the router and the spec validator: the totals
 // and every row at four decimals, a still due that is negative keeps its sign
@@ -575,21 +574,21 @@ func uuidText(id pgtype.UUID) string { return uuid.UUID(id.Bytes).String() }
 // Daily Category is in no row.
 func TestCommitmentsAreSpelledAsTheContractSaysAndKeepASignedStillDue(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-11', 6000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-11', money(6000000), '2026-11-23T00:00:00.000Z')`)
 	wallet := f.tdb.CreatePocket(t, f.householdID, "Wallet")
 	rent := f.tdb.CreateCategory(t, f.householdID, "Rent", "commitment")
 	tax := f.tdb.CreateCategory(t, f.householdID, "Tax", "commitment")
 	food := f.tdb.CreateCategory(t, f.householdID, "Food", "daily")
-	for category, allocation := range map[pgtype.UUID]string{rent: "2000000", tax: "1000000", food: "500000"} {
+	for category, allocation := range map[uuid.UUID]string{rent: "2000000", tax: "1000000", food: "500000"} {
 		if _, err := f.tdb.Pool.Exec(context.Background(),
-			`INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-11', $2, $3::numeric)`,
+			`INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-11', ?2, money(?3), '2026-11-23T00:00:00.000Z')`,
 			f.householdID, category, allocation); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, e := range []struct {
-		category   pgtype.UUID
+		category   uuid.UUID
 		on, amount string
 	}{
 		{rent, "2026-11-03", "2000000"},
@@ -598,7 +597,7 @@ func TestCommitmentsAreSpelledAsTheContractSaysAndKeepASignedStillDue(t *testing
 		{food, "2026-11-05", "12000"},
 	} {
 		if _, err := f.tdb.Pool.Exec(context.Background(),
-			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id) VALUES ($1, $2, $3::date, $4::numeric, 'IDR', $5, $6)`,
+			`INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, captured_at, created_at, updated_at) VALUES (?1, ?2, ?3, money(?4), 'IDR', ?5, ?6, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			testutil.NewUUID(t), f.householdID, e.on, e.amount, wallet, e.category); err != nil {
 			t.Fatal(err)
 		}
@@ -683,12 +682,12 @@ func TestAMalformedPeriodIsVALIDATIONPatternToASessionAndUnauthorizedToNoOne(t *
 // name one makes it, and only it.
 func TestNamingAnotherPeriodNeverWritesThroughTheRouterGetOrHead(t *testing.T) {
 	f := newDashboardFixture(t)
-	f.mustExec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`)
-	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 3000000), ($1, '2026-10', 3000000)`)
+	f.mustExec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`)
+	f.mustExec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-08', money(3000000), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(3000000), '2026-11-23T00:00:00.000Z')`)
 	rows := func() string {
 		var s string
 		if err := f.tdb.Pool.QueryRow(context.Background(),
-			`SELECT (SELECT count(*) FROM budgets)::text || '/' || (SELECT count(*) FROM monthly_budgets)::text || '/' || (SELECT count(*) FROM allocations)::text`).Scan(&s); err != nil {
+			`SELECT (SELECT count(*) FROM budgets) || '/' || (SELECT count(*) FROM monthly_budgets) || '/' || (SELECT count(*) FROM allocations)`).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s

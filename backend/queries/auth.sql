@@ -1,5 +1,5 @@
 -- Authentication queries. Instance-local auth state hard-deletes: revocation IS
--- the row delete (BOOTSTRAP.md §4).
+-- the row delete (BOOTSTRAP.md section 4).
 
 -- Email is the handle, never the identity. Matched case-insensitively against
 -- the same expression the unique index uses, so a lookup cannot disagree with
@@ -10,16 +10,16 @@ WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL;
 
 -- name: GetUserByID :one
 SELECT * FROM users
-WHERE id = $1 AND deleted_at IS NULL;
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: GetHouseholdByID :one
 SELECT * FROM households
-WHERE id = $1 AND deleted_at IS NULL;
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- A User with no row here is DORMANT: present, owns data, cannot yet
 -- authenticate. A legitimate state, so this returning no rows is not an error.
 -- name: GetCredentialByUserID :one
-SELECT * FROM credentials WHERE user_id = $1;
+SELECT * FROM credentials WHERE user_id = sqlc.arg(user_id);
 
 -- name: UpsertCredential :exec
 INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
@@ -42,7 +42,7 @@ WHERE user_id = sqlc.arg(user_id) AND password_hash = sqlc.arg(verified_password
 --
 -- Both lifetimes are enforced here rather than in Go, so a caller cannot forget
 -- one: expires_at is the sliding window, created_at the absolute cap that stops
--- a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1). Both are
+-- a stolen cookie living forever on repeated use (BOOTSTRAP.md section 5.1). Both are
 -- compared with instants the caller computed from its one clock: now, and
 -- created_after, which is now less the absolute lifetime (ADR 0006 R2).
 -- name: GetLiveSession :one
@@ -61,22 +61,22 @@ UPDATE sessions SET last_seen_at = sqlc.arg(now), expires_at = sqlc.arg(expires_
 WHERE id = sqlc.arg(id);
 
 -- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = $1;
+DELETE FROM sessions WHERE id = sqlc.arg(id);
 
 -- Revoke every session a User holds. Run on a password change, inside the same
 -- transaction as the credential write and before the caller's new session is
 -- minted, so the change boots every other session, and the one that made the
--- request, before the new one exists — the "reset because compromised"
--- guarantee (BOOTSTRAP.md §5.1).
+-- request, before the new one exists - the "reset because compromised"
+-- guarantee (BOOTSTRAP.md section 5.1).
 -- name: DeleteSessionsForUser :exec
-DELETE FROM sessions WHERE user_id = $1;
+DELETE FROM sessions WHERE user_id = sqlc.arg(user_id);
 
 -- name: DeleteExpiredSessions :exec
 DELETE FROM sessions WHERE expires_at <= sqlc.arg(now);
 
 -- Login backoff lives in the database, not process memory, so it survives a
 -- restart and is shared by every process serving the instance (BOOTSTRAP.md
--- §5.1).
+-- section 5.1).
 --
 -- The latest backoff_until among the keys, or no row when none of them has one.
 -- Go subtracts its own clock from it, the one clock that also wrote the window
@@ -85,30 +85,29 @@ DELETE FROM sessions WHERE expires_at <= sqlc.arg(now);
 -- name: GetLoginBackoff :one
 SELECT backoff_until
 FROM login_attempts
-WHERE key = ANY(sqlc.arg(keys)::text[]) AND backoff_until IS NOT NULL
+WHERE key IN (sqlc.slice(keys)) AND backoff_until IS NOT NULL
 ORDER BY backoff_until DESC
 LIMIT 1;
 
--- The row of one key, locked for the read-modify-write of a failure
--- (auth/backoff.go, recordFailureTx). The lock is what makes concurrent
--- failures on one key count N: each waits here for the one before it, and then
--- reads the count that one wrote. No row is a key's first failure.
--- name: LockLoginAttempt :one
+-- The row of one key, for the read-modify-write of a failure
+-- (auth/backoff.go, recordFailureTx). It runs inside the failure's own write
+-- transaction (BEGIN IMMEDIATE), so no other writer can change the row between
+-- this read and the write that follows: concurrent failures on one key count N
+-- because they are serialised, not because a row is locked. No row is a key's
+-- first failure.
+-- name: GetLoginAttempt :one
 SELECT key, failure_count, backoff_until, updated_at
 FROM login_attempts
-WHERE key = sqlc.arg(key)
-FOR UPDATE;
+WHERE key = sqlc.arg(key);
 
--- A key's first failure. ON CONFLICT DO NOTHING, so that two first failures on
--- one key do not fail one of them with a unique violation: the loser gets no row
--- back, once the winner has committed, and re-reads the row under its lock
--- (recordFailureTx). Rows written: 1 for the winner, 0 for the loser.
--- name: InsertLoginAttempt :execrows
+-- A key's first failure, in the same transaction as the read that found no row.
+-- Plain INSERT: nothing can have written the key since, so a conflict is a bug
+-- and answers 500.
+-- name: InsertLoginAttempt :exec
 INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-VALUES (sqlc.arg(key), 1, sqlc.arg(backoff_until), sqlc.arg(now))
-ON CONFLICT (key) DO NOTHING;
+VALUES (sqlc.arg(key), 1, sqlc.arg(backoff_until), sqlc.arg(now));
 
--- The next count and window of a key whose row is locked. The arithmetic is Go's
+-- The next count and window of a key whose row was just read. The arithmetic is Go's
 -- (auth/backoff.go), held to contract/testdata/login_backoff.json: this only
 -- writes what it worked out.
 -- name: UpdateLoginAttempt :exec
@@ -121,33 +120,26 @@ WHERE key = sqlc.arg(key);
 -- The sweep: deletes the rows whose backoff ended before `cutoff`, which is
 -- the caller's now less the retention, for every key kind (ip:, email:,
 -- register-ip:, current-password:), so the table does not grow for the life of
--- the instance and register's count decays (BOOTSTRAP.md §5.1.1, #110). It runs
+-- the instance and register's count decays (BOOTSTRAP.md section 5.1.1, #110). It runs
 -- on the write path, after a failure is recorded and the Argon2 permit is given
 -- back (PRD Q-09: no scheduler).
--- Bounded: at most `batch` rows, so one request never holds a long lock. The
--- subselect's ORDER BY chooses which rows, not the order they are locked in
--- (that is the plan's). Two sweeps cannot deadlock on it all the same: a stale
--- row is never updated in place (an update makes it live), so they meet the
--- rows in one heap order, and a failure write holds one row at a time. The
--- outer predicate repeats the subselect's on purpose: after waiting on a row a
--- concurrent failure has just armed, it is re-checked against the new version
--- and the row is kept, where the subselect's snapshot alone would delete it.
--- Every row written has a backoff_until, so the predicate is served by the
--- partial index login_attempts_backoff_until_idx.
+-- Bounded: at most `batch` rows, so one request never holds the one writer for
+-- long. A plain DELETE: nothing else can hold those rows. Every row written has
+-- a backoff_until, so the predicate is served by the partial index
+-- login_attempts_backoff_until_idx.
 -- name: SweepLoginAttempts :execrows
 DELETE FROM login_attempts
-WHERE login_attempts.backoff_until < sqlc.arg(cutoff)
-  AND login_attempts.key IN (
+WHERE key IN (
     SELECT la.key FROM login_attempts la
     WHERE la.backoff_until < sqlc.arg(cutoff)
     ORDER BY la.key
-    LIMIT sqlc.arg(batch)::int
+    LIMIT sqlc.arg(batch)
 );
 
 -- name: ClearLoginAttempts :exec
-DELETE FROM login_attempts WHERE key = ANY(sqlc.arg(keys)::text[]);
+DELETE FROM login_attempts WHERE key IN (sqlc.slice(keys));
 
--- Onboarding handshakes (BOOTSTRAP.md §5.1): the gap between registering a
+-- Onboarding handshakes (BOOTSTRAP.md section 5.1): the gap between registering a
 -- credential and having an account. Instance-local auth state, so it
 -- hard-deletes. id is the SHA-256 of the cookie's token, like sessions.id.
 
@@ -168,8 +160,8 @@ SELECT * FROM onboarding_handshakes
 WHERE id = sqlc.arg(id) AND expires_at > sqlc.arg(now);
 
 -- The commit's claim. Run inside the founding transaction: a second concurrent
--- commit on the same handshake blocks on this row's lock until the first
--- commits, then finds it gone and gets no row, so only one of them can found.
+-- commit on the same handshake queues for the one writer until the first
+-- commits, then finds the row gone and gets no row, so only one of them can found.
 -- name: ClaimOnboardingHandshake :one
 DELETE FROM onboarding_handshakes
 WHERE id = sqlc.arg(id) AND expires_at > sqlc.arg(now)
@@ -178,7 +170,7 @@ RETURNING *;
 -- name: DeleteExpiredOnboardingHandshakes :exec
 DELETE FROM onboarding_handshakes WHERE expires_at <= sqlc.arg(now);
 
--- Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md §4): founding is
+-- Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md section 4): founding is
 -- an online auth flow, not an offline-capable write. Defaults the schema owns
 -- (currency, period start, time zone) are left to it.
 -- name: CreateHousehold :one

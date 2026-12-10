@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -72,7 +72,7 @@ func (a Assembly) RemainingDailyPool() decimal.Decimal {
 // nothing in the future, the outcome is read by trajectory.Settled instead of
 // Calculate, and only the Commitments that hold an allocation in that Period
 // are listed (ruling 12).
-func Assemble(ctx context.Context, q db.Querier, householdID pgtype.UUID, at budget.Position, mode trajectory.Mode) (a Assembly, ok bool, err error) {
+func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budget.Position, mode trajectory.Mode) (a Assembly, ok bool, err error) {
 	current, err := budget.ReadCurrent(ctx, q, householdID, at.Period.YearMonth)
 	if err != nil {
 		return Assembly{}, false, err
@@ -160,7 +160,7 @@ func Assemble(ctx context.Context, q db.Querier, householdID pgtype.UUID, at bud
 // in no Commitment total, so the rows are dropped with it: FoldCommitments
 // refuses an Expense that names a Commitment it was not given.
 func withAllocatedCommitments(categories []db.Category, rows []db.PeriodSpendRow, allocations []db.CurrentAllocationsRow) ([]db.Category, []db.PeriodSpendRow) {
-	held := make(map[pgtype.UUID]bool, len(allocations))
+	held := make(map[uuid.UUID]bool, len(allocations))
 	for _, a := range allocations {
 		if a.Allocation.Valid {
 			held[a.CategoryID] = true
@@ -175,7 +175,7 @@ func withAllocatedCommitments(categories []db.Category, rows []db.PeriodSpendRow
 	}
 	keptRows := make([]db.PeriodSpendRow, 0, len(rows))
 	for _, r := range rows {
-		if api.Bucket(r.Bucket) == api.Commitment && !held[r.CategoryID] {
+		if api.Bucket(r.Bucket) == api.Commitment && !held[r.CategoryID.UUID] {
 			continue
 		}
 		keptRows = append(keptRows, r)

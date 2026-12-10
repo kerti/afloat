@@ -12,36 +12,27 @@ package category
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // maxCategoryDisplayNameCodePoints caps a Category's name, in code points, on
 // the trimmed name: the same 60 as a Pocket's and a Household's.
 const maxCategoryDisplayNameCodePoints = 60
-
-// nameIndex is the partial unique index on a Household's live Category names,
-// across both buckets. A 23505 on it is NAME_TAKEN; it is matched by this name,
-// never by the SQLSTATE alone, because the primary key can raise 23505 too.
-const nameIndex = "categories_household_name_idx"
-
-// householdIDKey is the unique constraint on (household_id, id), which the
-// composite foreign key from allocations needs. It is a second unique index on
-// the id, and ON CONFLICT (id) does not arbitrate it: see isIDKeyClash.
-const householdIDKey = "categories_household_id_id_key"
 
 // Handlers implements the Category half of api.StrictServerInterface.
 type Handlers struct {
@@ -85,7 +76,7 @@ func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesReque
 
 	rows, err := h.q.ListCategories(ctx, user.HouseholdID)
 	if err != nil {
-		slog.Error("list categories", "err", err)
+		slog.Error("list categories", sqlite.ErrAttr(err))
 		return api.ListCategories500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -98,7 +89,7 @@ func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesReque
 }
 
 // CreateCategory creates a Category, idempotently on the client's id
-// (BOOTSTRAP.md §4), as CreatePocket does: one INSERT ... ON CONFLICT (id) DO
+// (BOOTSTRAP.md §4), as CreatePocket does: INSERT ... ON CONFLICT (id) DO
 // NOTHING, a row back is a create (201), no row means the id is held and the
 // read-back decides (the caller's own live Category is a replay, 200, as stored,
 // the rest of the body neither compared nor applied; anything else is ID_TAKEN).
@@ -107,11 +98,13 @@ func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesReque
 // allocation (PRD S8: required, `null` is as absent, "0" is an allocation), then
 // the database. A body that is invalid is refused whatever the id holds.
 //
-// With an allocation the Category and the allocation are one transaction, with
-// the Period it lands in materialised in it (PRD S13): a failure at any step
-// leaves neither. It runs on the request's context, so a client that goes away
-// rolls it back and retrying with the same id is the recovery. A replay applies
-// no allocation: the transaction that finds the id held writes nothing.
+// The whole create is one write transaction: the name is read (NAME_TAKEN is a
+// read, and the unique index is the backstop), then the insert, and with an
+// allocation the Period it lands in is materialised and the allocation written
+// in it (PRD S13): a failure at any step leaves nothing. It runs on the
+// request's context, so a client that goes away rolls it back and retrying with
+// the same id is the recovery. A replay applies no allocation: the transaction
+// that finds the id held writes nothing.
 func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategoryRequestObject) (api.CreateCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -147,7 +140,7 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 		return validation("allocation", "required"), nil
 	}
 
-	id := pgtype.UUID{Bytes: body.Id, Valid: true}
+	id := body.Id
 	// The request's one clock: the row's created_at and updated_at, and with an
 	// allocation the Period Day and what materialising stamps.
 	now := h.now()
@@ -156,38 +149,58 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 		HouseholdID:         user.HouseholdID,
 		CategoryDisplayName: name,
 		Bucket:              string(body.Bucket),
-		Now:                 pgtype.Timestamptz{Time: now, Valid: true},
+		Now:                 sqlite.NewInstant(now),
 	}
 
 	var row db.Category
-	var err error
-	if allocation == nil {
-		row, err = h.q.CreateCategory(ctx, params)
-	} else {
-		row, err = h.createWithAllocation(ctx, user, params, *allocation, now)
-	}
+	var replayed bool
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		held, err := q.CategoryNameHeld(ctx, db.CategoryNameHeldParams{HouseholdID: user.HouseholdID, Name: name, ExceptID: id})
+		if err != nil {
+			return opaque("check the name", err)
+		}
+		if held {
+			// Another live Category holds the name. The id is answered first: a
+			// replay of this id, or a held id that is not the caller's, is not a
+			// name clash.
+			return readBack(ctx, q, user, id, errNameTaken, &row, &replayed)
+		}
+		row, err = q.CreateCategory(ctx, params)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The id is held; a replay applies no allocation.
+			return readBack(ctx, q, user, id, errIDTaken, &row, &replayed)
+		}
+		if err != nil {
+			return opaque("insert", err)
+		}
+		if allocation == nil {
+			return nil
+		}
+		at, err := budget.Locate(ctx, q, now, user)
+		if err != nil {
+			return opaque("resolve the period", err)
+		}
+		if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, now); err != nil {
+			return opaque("materialise the period", err)
+		}
+		if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, row.ID, *allocation, now); err != nil {
+			return opaque("set the allocation", err)
+		}
+		return nil
+	})
 	switch {
+	case err == nil && replayed:
+		return api.CreateCategory200JSONResponse(response(row)), nil
 	case err == nil:
 		return api.CreateCategory201JSONResponse(response(row)), nil
-	case errors.Is(err, pgx.ErrNoRows):
-		// The id is held.
-		return h.replayOr(ctx, user, id, api.IDTAKEN), nil
-	case isNameTaken(err):
-		// Usually a different Category holds the name. But a concurrent replay
-		// of this very id can raise it too (see CreatePocket): the first insert
-		// has committed by the time the error is raised, so the read-back tells
-		// the two apart.
-		return h.replayOr(ctx, user, id, api.NAMETAKEN), nil
-	case isIDKeyClash(err):
-		// Only a concurrent replay of this very id: see isIDKeyClash. The first
-		// insert has committed by the time the error is raised, so the
-		// read-back finds its Category (200), or finds nothing because it was
-		// deleted in the meantime (an id names one Category for ever).
-		return h.replayOr(ctx, user, id, api.IDTAKEN), nil
+	case errors.Is(err, errNameTaken):
+		return conflict(api.NAMETAKEN), nil
+	case errors.Is(err, errIDTaken):
+		return conflict(api.IDTAKEN), nil
 	default:
 		// Never the request's body: a Category's name is user content, and an
 		// allocation is an amount.
-		slog.Error("create category", "err", err)
+		slog.Error("create category", sqlite.ErrAttr(err))
 		return createInternalError(), nil
 	}
 }
@@ -204,8 +217,9 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 // another Household's or deleted is no row and answers one NOT_FOUND, `{}`
 // included: nothing here confirms another Household's id. The contract's rules
 // and the name rule run before the statement, so a foreign id with a bad body
-// answers what an unknown one does. No transaction: the answer is the row the
-// UPDATE returns.
+// answers what an unknown one does. Without a name it is the one statement and
+// the answer is the row the UPDATE returns; a rename is a write transaction, as
+// a Pocket's.
 func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategoryRequestObject) (api.UpdateCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -227,10 +241,10 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 	}
 
 	params := db.UpdateCategoryParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
+		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
 		Active:      body.Active,
-		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:         sqlite.Instant{Time: h.now(), Valid: true},
 	}
 	if body.CategoryDisplayName != nil {
 		name, rule := auth.CheckBoundedName(*body.CategoryDisplayName, maxCategoryDisplayNameCodePoints)
@@ -245,21 +259,53 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 		params.CategoryDisplayName = &name
 	}
 
-	row, err := h.q.UpdateCategory(ctx, params)
+	var row db.Category
+	var err error
+	if params.CategoryDisplayName == nil {
+		row, err = h.q.UpdateCategory(ctx, params)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errNotFound
+		}
+	} else {
+		// A rename decides before it writes: NOT_FOUND, then a held name.
+		err = h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+			if _, err := q.GetCategoryState(ctx, db.GetCategoryStateParams{ID: params.ID, HouseholdID: user.HouseholdID}); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errNotFound
+				}
+				return opaque("read the category", err)
+			}
+			held, err := q.CategoryNameHeld(ctx, db.CategoryNameHeldParams{HouseholdID: user.HouseholdID, Name: *params.CategoryDisplayName, ExceptID: params.ID})
+			if err != nil {
+				return opaque("check the name", err)
+			}
+			if held {
+				return errNameTaken
+			}
+			row, err = q.UpdateCategory(ctx, params)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound
+			}
+			if err != nil {
+				return opaque("update", err)
+			}
+			return nil
+		})
+	}
 	switch {
 	case err == nil:
 		return api.UpdateCategory200JSONResponse(response(row)), nil
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, errNotFound):
 		return api.UpdateCategory404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
-	case isNameTaken(err):
+	case errors.Is(err, errNameTaken):
 		return api.UpdateCategory409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.NAMETAKEN},
 		}, nil
 	default:
 		// Never the request's body: a Category's name is user content.
-		slog.Error("update category", "err", err)
+		slog.Error("update category", sqlite.ErrAttr(err))
 		return api.UpdateCategory500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -277,18 +323,12 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 // allocation, a non-null amount, in a Budget Period other than the one the
 // caller is in, or while any Expense, live or deleted, references it. One code
 // for both, and the allocations are asked first. Three steps, in this order,
-// in one transaction: lock the row (FOR UPDATE), ask whether another Period holds
-// an allocation or any Expense references it, delete. The
-// guard is NOT folded into the UPDATE's WHERE, and that is the point: under
-// READ COMMITTED an UPDATE that waits for a lock does not re-run its subquery
-// against what committed while it waited, so a single `UPDATE ... WHERE NOT
-// EXISTS` would delete a Category whose allocation for the next Period was being
-// written (or carried forward by a first read of it) at that moment. Taking the
-// lock first makes the second statement start after every writer that holds the
-// row has committed or rolled back, and every allocation write share-locks the
-// row (UpsertAllocation, CopyAllocationsForward) so it cannot start after the
-// lock without finding the Category deleted. A writer that lost the race then
-// answers the same "not live" the rest of the Budget does.
+// in one write transaction: read the row, ask whether another Period holds an
+// allocation or any Expense references it, delete. BEGIN IMMEDIATE is what
+// orders this against every allocation and Expense write: the one writer at a
+// time means what the guard reads cannot change before the delete, and a writer
+// that lost the race then answers the same "not live" the rest of the Budget
+// does.
 //
 // Nothing here touches an allocation: a delete drops the Category out of every
 // figure of the current Period because reads join live Categories, and a
@@ -306,15 +346,15 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 		}, nil
 	}
 
-	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	id := request.Id
 	now := h.now()
-	err := h.inTx(ctx, func(q *db.Queries) error {
-		deletedAt, err := q.LockCategory(ctx, db.LockCategoryParams{ID: id, HouseholdID: user.HouseholdID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		deletedAt, err := q.GetCategoryState(ctx, db.GetCategoryStateParams{ID: id, HouseholdID: user.HouseholdID})
+		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
-			return opaque("lock", err)
+			return opaque("read the category", err)
 		}
 		if deletedAt.Valid {
 			// Already deleted: the idempotent success, and the guard does not
@@ -339,24 +379,24 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 		}
 		// An Expense, live or in the Recycle Bin, is part of the Household's
 		// records too (#140 R12). Like the allocations, it is a SEPARATE
-		// statement after the lock: every Expense create share-locks the
-		// Category, so one that committed first is seen here and one that comes
-		// after finds the Category deleted and is refused.
-		used, err := q.CategoryHasExpenses(ctx, db.CategoryHasExpensesParams{HouseholdID: user.HouseholdID, CategoryID: id})
+		// statement in the same write transaction: an Expense create that
+		// committed first is seen here, and one that comes after finds the
+		// Category deleted and is refused.
+		used, err := q.CategoryHasExpenses(ctx, db.CategoryHasExpensesParams{HouseholdID: user.HouseholdID, CategoryID: uuid.NullUUID{UUID: id, Valid: true}})
 		if err != nil {
 			return opaque("check the expenses", err)
 		}
 		if used {
 			return errInUse
 		}
-		n, err := q.SoftDeleteCategory(ctx, db.SoftDeleteCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: pgtype.Timestamptz{Time: now, Valid: true}})
+		n, err := q.SoftDeleteCategory(ctx, db.SoftDeleteCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: sqlite.Instant{Time: now, Valid: true}})
 		if err != nil {
 			return opaque("delete", err)
 		}
 		if n == 0 {
-			// The row was locked a statement ago, so this is not a race: a
-			// statement that disagrees with its own lock is a failure.
-			return errors.New("delete: the locked row was not updated")
+			// The row was read a statement ago in the same transaction, so this is
+			// not a race: a statement that disagrees with its own read is a failure.
+			return errors.New("delete: the row read a statement ago was not updated")
 		}
 		return nil
 	})
@@ -368,13 +408,13 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.CATEGORYINUSE},
 		}, nil
 	case errors.Is(err, errNotFound):
-		// An unknown id, or another Household's: LockCategory found no row. The
+		// An unknown id, or another Household's: GetCategoryState found no row. The
 		// later statements' errors are opaque, so only that one can mean this.
 		return api.DeleteCategory404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
 	default:
-		slog.Error("delete category", "err", err)
+		slog.Error("delete category", sqlite.ErrAttr(err))
 		return api.DeleteCategory500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -386,12 +426,12 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 // deleted" (#130 C8, the maintainer's ruling on a restore). A Category that is not
 // deleted is 200, unchanged, and nothing else happens. An id that is unknown or
 // another Household's is the one NOT_FOUND. A name that another live Category of
-// the Household now holds is a 23505 on the name index, which is NAME_TAKEN with
-// the Category still deleted and nothing written: the index decides it, so two
-// concurrent restores into one name answer one 200 and one 409, never a 500.
+// the Household now holds is NAME_TAKEN with the Category still deleted and
+// nothing written: it is read before the write, and two concurrent restores into
+// one name are serialised, so one answers 200 and the other 409, never a 500.
 //
-// One transaction. It locks the row (FOR UPDATE, as the delete does, so a restore
-// and a delete of one Category are ordered), clears deleted_at, and then does what
+// One write transaction, so a restore and a delete of one Category are ordered.
+// It reads the row, clears deleted_at, and then does what
 // the Period's carry-forward skipped while the Category was deleted: it brings the
 // current Period into being if no request has yet (then the ordinary copy takes the
 // Category, now live), and carries it forward with budget.CarryCategoryForward, the
@@ -400,13 +440,9 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 // a Daily Category whose allocation there is "none", or that never had one, gets none,
 // and so does one that no other Period holds an allocation for.
 //
-// The order is the deadlock-free one. A request materialising the Period copies
-// only Categories that are live, and the one being restored is still deleted to
-// every snapshot but this transaction's, so the materialiser never waits on a row
-// this one holds, while this one may wait on the materialiser's marker. Whichever
-// of the two commits first, the Category ends with exactly one row for the
-// Period: ON CONFLICT DO NOTHING on the natural key and the copy's NOT EXISTS
-// see to it.
+// Whichever of this and a request materialising the Period runs first, the
+// Category ends with exactly one row for the Period: ON CONFLICT DO NOTHING on
+// the natural key and the copy's NOT EXISTS see to it.
 func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCategoryRequestObject) (api.RestoreCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -415,23 +451,35 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 		}, nil
 	}
 
-	id := pgtype.UUID{Bytes: request.Id, Valid: true}
+	id := request.Id
 	now := h.now()
 	var row db.Category
-	err := h.inTx(ctx, func(q *db.Queries) error {
-		deletedAt, err := q.LockCategory(ctx, db.LockCategoryParams{ID: id, HouseholdID: user.HouseholdID})
-		if errors.Is(err, pgx.ErrNoRows) {
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		deletedAt, err := q.GetCategoryState(ctx, db.GetCategoryStateParams{ID: id, HouseholdID: user.HouseholdID})
+		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
-			return opaque("lock", err)
+			return opaque("read the category", err)
 		}
-		row, err = q.RestoreCategory(ctx, db.RestoreCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: pgtype.Timestamptz{Time: now, Valid: true}})
+		if deletedAt.Valid {
+			// Re-entering the name index is what a held name would trip.
+			current, err := q.GetCategoryName(ctx, db.GetCategoryNameParams{ID: id, HouseholdID: user.HouseholdID})
+			if err != nil {
+				return opaque("read the name", err)
+			}
+			held, err := q.CategoryNameHeld(ctx, db.CategoryNameHeldParams{HouseholdID: user.HouseholdID, Name: current, ExceptID: id})
+			if err != nil {
+				return opaque("check the name", err)
+			}
+			if held {
+				return errNameTaken
+			}
+		}
+		row, err = q.RestoreCategory(ctx, db.RestoreCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: sqlite.NewInstant(now)})
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, sql.ErrNoRows):
 			return errNotFound
-		case isNameTaken(err):
-			return errNameTaken
 		case err != nil:
 			return opaque("restore", err)
 		}
@@ -463,7 +511,7 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 		}, nil
 	default:
 		// Never the Category's name: it is user content.
-		slog.Error("restore category", "err", err)
+		slog.Error("restore category", sqlite.ErrAttr(err))
 		return api.RestoreCategory500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -475,114 +523,82 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 // released).
 var errInUse = errors.New("the Category holds an allocation in another Budget Period, or an Expense references it")
 
-// errNotFound is LockCategory finding no row.
+// errNotFound is no live Category of the caller's Household under the id.
 var errNotFound = errors.New("no such Category in the Household")
 
-// errNameTaken is a restore into a name another live Category holds.
+// errNameTaken is a name another live Category holds.
 var errNameTaken = errors.New("the name is held by another Category")
+
+// errIDTaken is an id the caller does not own a live Category under.
+var errIDTaken = errors.New("the id is held")
 
 // inTx runs fn in a transaction, committed only if fn returns nil. An error
 // comes back as fn returned it.
-func (h *Handlers) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+func (h *Handlers) inTx(ctx context.Context, fn func(ctx context.Context, q *db.Queries) error) error {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return opaque("begin", err)
 	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(db.New(tx)); err != nil {
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(ctx, db.New(tx)); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return opaque("commit", err)
 	}
 	return nil
 }
 
-// createWithAllocation inserts the Category, brings the current Period into
-// being if this is the first request to find it missing, and records the
-// allocation dated the writer's Today, in one transaction. The error is the
-// insert's own when that is what failed (pgx.ErrNoRows for a held id, a 23505
-// for a name), so CreateCategory classifies it as it does the single statement's.
-func (h *Handlers) createWithAllocation(ctx context.Context, user db.User, params db.CreateCategoryParams, allocation decimal.Decimal, now time.Time) (db.Category, error) {
-	tx, err := h.tx.Begin(ctx)
-	if err != nil {
-		return db.Category{}, opaque("begin", err)
-	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	q := db.New(tx)
-
-	row, err := q.CreateCategory(ctx, params)
-	if err != nil {
-		return db.Category{}, err
-	}
-	at, err := budget.Locate(ctx, q, now, user)
-	if err != nil {
-		return db.Category{}, opaque("resolve the period", err)
-	}
-	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, now); err != nil {
-		return db.Category{}, opaque("materialise the period", err)
-	}
-	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, row.ID, allocation, now); err != nil {
-		return db.Category{}, opaque("set the allocation", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return db.Category{}, opaque("commit", err)
-	}
-	return row, nil
-}
-
 // opaque keeps an error's text and drops its chain. CreateCategory reads
-// pgx.ErrNoRows as "the id is held" and a 23505 on the name index as a name
-// clash, and only the INSERT's own error may mean either: the same error from a
-// later step is a failure, a 500.
+// sql.ErrNoRows as "the id is held", and only the INSERT's own error may mean
+// it: the same error from a later step is a failure, a 500.
 func opaque(step string, err error) error {
-	return fmt.Errorf("%s: %v", step, err)
+	return sqlite.Opaque(step, err)
 }
 
-// replayOr is the read-back of a create that did not insert: the caller's own
-// live Category under the id is a replay (200, as stored); no row is the given
-// conflict; any other error is a 500, never a conflict.
-func (h *Handlers) replayOr(ctx context.Context, user db.User, id pgtype.UUID, conflictCode api.ErrorCode) api.CreateCategoryResponseObject {
-	row, err := h.q.GetLiveCategory(ctx, db.GetLiveCategoryParams{ID: id, HouseholdID: user.HouseholdID})
-	switch {
-	case err == nil:
-		return api.CreateCategory200JSONResponse(response(row))
-	case errors.Is(err, pgx.ErrNoRows):
-		return api.CreateCategory409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse{Code: conflictCode}}
-	default:
-		slog.Error("create category: read back", "err", err)
-		return createInternalError()
+// readBack is the read of a create that did not insert, inside its transaction:
+// the caller's own live Category under the id is a replay (stored in row,
+// replayed set); an id held by anything else is errIDTaken; an id nothing holds
+// is the refusal the caller named (a held name).
+func readBack(ctx context.Context, q *db.Queries, user db.User, id uuid.UUID, otherwise error, row *db.Category, replayed *bool) error {
+	got, err := q.GetLiveCategory(ctx, db.GetLiveCategoryParams{ID: id, HouseholdID: user.HouseholdID})
+	if err == nil {
+		*row = got
+		*replayed = true
+		return nil
 	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return opaque("read back", err)
+	}
+	held, err := q.CategoryIDHeld(ctx, id)
+	if err != nil {
+		return opaque("read back the id", err)
+	}
+	if held {
+		return errIDTaken
+	}
+	if errors.Is(otherwise, errIDTaken) {
+		// The INSERT found the id held and the read finds nobody holding it: the
+		// row went between two statements of one transaction, which cannot
+		// happen. A failure, never a guessed conflict.
+		return errors.New("read back: the id was held and is not")
+	}
+	return otherwise
 }
 
 func response(row db.Category) api.Category {
 	return api.Category{
-		Id:                  openapi_types.UUID(row.ID.Bytes),
+		Id:                  openapi_types.UUID(row.ID),
 		CategoryDisplayName: row.CategoryDisplayName,
 		Bucket:              api.Bucket(row.Bucket),
 		Active:              row.Active,
 	}
 }
 
-func isNameTaken(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == nameIndex
-}
-
-// isIDKeyClash is the same race as a name clash, on the other index that is not
-// the arbiter. A Category's id is unique twice (the primary key, and
-// (household_id, id) for the allocations' foreign key), and ON CONFLICT (id)
-// arbitrates only the first: a concurrent replay of one id passes the arbiter's
-// pre-check while the first insert is uncommitted, inserts its tuple, and trips
-// over the first's entry in the second index once it commits. Left alone it is
-// a 500 for a request that should have been a 200.
-func isIDKeyClash(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == householdIDKey
+func conflict(code api.ErrorCode) api.CreateCategoryResponseObject {
+	return api.CreateCategory409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse{Code: code}}
 }
 
 func validation(field, rule string) api.CreateCategoryResponseObject {

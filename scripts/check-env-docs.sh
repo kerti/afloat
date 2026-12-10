@@ -32,9 +32,9 @@ report() {
   fi
 }
 
-# DATABASE_URL has no default; it is required. It still has to appear under its
-# documented NAME.
-default_exempt=" DATABASE_URL "
+# Every variable has a default the table documents, or documents none (an empty
+# cell); none is exempt from the comparison.
+default_exempt=" "
 
 # --- the documented contract -------------------------------------------------
 # Rows of the §12 "Backend configuration" table: | `NAME` | `default` | notes |

@@ -120,12 +120,12 @@ func TestLoadRejectsUnusableCases(t *testing.T) {
 		{
 			name: "given step with neither request nor sql",
 			yaml: "- name: x\n  given: [{status: 204}]\n  request: {method: GET, path: /me}\n  expect: {status: 200}\n",
-			want: "none of request, sql or outage",
+			want: "neither request nor sql",
 		},
 		{
 			name: "given step that is both request and sql",
 			yaml: "- name: x\n  given: [{request: {method: GET, path: /me}, status: 200, sql: SELECT 1}]\n  request: {method: GET, path: /me}\n  expect: {status: 200}\n",
-			want: "not several",
+			want: "not both",
 		},
 		{
 			// A setup login that silently failed would make every assertion
@@ -143,11 +143,6 @@ func TestLoadRejectsUnusableCases(t *testing.T) {
 			name: "status on an sql step",
 			yaml: "- name: x\n  given: [{sql: SELECT 1, status: 200}]\n  request: {method: GET, path: /me}\n  expect: {status: 200}\n",
 			want: "belongs to a request step",
-		},
-		{
-			name: "outage before another step",
-			yaml: "- name: x\n  given: [{outage: true}, {sql: SELECT 1}]\n  request: {method: GET, path: /me}\n  expect: {status: 200}\n",
-			want: "must be the last given step",
 		},
 		{
 			name: "cookie with neither value nor pattern",

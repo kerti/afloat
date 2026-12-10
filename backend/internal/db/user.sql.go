@@ -8,18 +8,43 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
+
+const emailHeldByOther = `-- name: EmailHeldByOther :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM users
+    WHERE lower(email) = lower(?1) AND id <> ?2 AND deleted_at IS NULL
+) AS BOOLEAN) AS held
+`
+
+type EmailHeldByOtherParams struct {
+	Email  string
+	UserID uuid.UUID
+}
+
+// Is the address held by a live User other than this one? The change of address
+// asks it inside its write transaction, before UpdateUserEmail: the caller's own
+// current address is their own row and no conflict, and the match is on the
+// expression the unique index uses. Across the whole instance, like
+// LiveUserHoldsEmail, because users_email_idx is.
+func (q *Queries) EmailHeldByOther(ctx context.Context, arg EmailHeldByOtherParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, emailHeldByOther, arg.Email, arg.UserID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
 
 const listUsersByHousehold = `-- name: ListUsersByHousehold :many
 SELECT id, user_display_name
 FROM users
-WHERE household_id = $1 AND deleted_at IS NULL
+WHERE household_id = ?1 AND deleted_at IS NULL
 ORDER BY created_at, id
 `
 
 type ListUsersByHouseholdRow struct {
-	ID              pgtype.UUID
+	ID              uuid.UUID
 	UserDisplayName string
 }
 
@@ -29,8 +54,8 @@ type ListUsersByHouseholdRow struct {
 // rename never reorders the list. Never selects email: the list's wire shape
 // has none (D14 of #199), and the row type would otherwise carry one to the
 // handler for nothing.
-func (q *Queries) ListUsersByHousehold(ctx context.Context, householdID pgtype.UUID) ([]ListUsersByHouseholdRow, error) {
-	rows, err := q.db.Query(ctx, listUsersByHousehold, householdID)
+func (q *Queries) ListUsersByHousehold(ctx context.Context, householdID uuid.UUID) ([]ListUsersByHouseholdRow, error) {
+	rows, err := q.db.QueryContext(ctx, listUsersByHousehold, householdID)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +68,9 @@ func (q *Queries) ListUsersByHousehold(ctx context.Context, householdID pgtype.U
 		}
 		items = append(items, i)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -52,19 +80,19 @@ func (q *Queries) ListUsersByHousehold(ctx context.Context, householdID pgtype.U
 const updateUser = `-- name: UpdateUser :one
 
 UPDATE users SET
-    user_display_name = coalesce($1, user_display_name),
-    locale            = coalesce($2, locale),
-    time_zone         = coalesce($3, time_zone),
-    appearance        = coalesce($4, appearance),
+    user_display_name = coalesce(?1, user_display_name),
+    locale            = coalesce(?2, locale),
+    time_zone         = coalesce(?3, time_zone),
+    appearance        = coalesce(?4, appearance),
     updated_at        = CASE WHEN (user_display_name, locale, time_zone, appearance)
-                              IS DISTINCT FROM (
-                                  coalesce($1, user_display_name),
-                                  coalesce($2, locale),
-                                  coalesce($3, time_zone),
-                                  coalesce($4, appearance)
+                              IS NOT (
+                                  coalesce(?1, user_display_name),
+                                  coalesce(?2, locale),
+                                  coalesce(?3, time_zone),
+                                  coalesce(?4, appearance)
                               )
-                         THEN $5::timestamptz ELSE updated_at END
-WHERE id = $6 AND household_id = $7 AND deleted_at IS NULL
+                         THEN CAST(?5 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?6 AND household_id = ?7 AND deleted_at IS NULL
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
@@ -73,25 +101,25 @@ type UpdateUserParams struct {
 	Locale          *string
 	TimeZone        *string
 	Appearance      *string
-	Now             pgtype.Timestamptz
-	UserID          pgtype.UUID
-	HouseholdID     pgtype.UUID
+	Now             sqlite.Instant
+	UserID          uuid.UUID
+	HouseholdID     uuid.UUID
 }
 
 // User settings (PRD S4). A User changes only their own row, so every statement
 // here filters on BOTH ids in SQL: users is Household-scoped, and a query that
 // filtered on household_id alone would rewrite every member's row once a
-// Household has more than one (BOOTSTRAP.md §4). Both ids come from the
+// Household has more than one (BOOTSTRAP.md section 4). Both ids come from the
 // authenticated User, never from the request.
-// Merge semantics (BOOTSTRAP.md §4): a NULL argument leaves its column alone,
+// Merge semantics (BOOTSTRAP.md section 4): a NULL argument leaves its column alone,
 // in one statement, so two writers of different fields both land. None of the
 // four columns is nullable, so coalesce cannot be mistaken for "clear".
 //
-// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
+// updated_at moves only when a column's value does (#137; the row-wise IS NOT
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
+// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, updateUser,
+	row := q.db.QueryRowContext(ctx, updateUser,
 		arg.UserDisplayName,
 		arg.Locale,
 		arg.TimeZone,
@@ -118,24 +146,25 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 
 const updateUserEmail = `-- name: UpdateUserEmail :one
 UPDATE users SET
-    email      = $1,
-    updated_at = $2
-WHERE id = $3 AND household_id = $4 AND deleted_at IS NULL
+    email      = ?1,
+    updated_at = ?2
+WHERE id = ?3 AND household_id = ?4 AND deleted_at IS NULL
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
 type UpdateUserEmailParams struct {
 	Email       string
-	Now         pgtype.Timestamptz
-	UserID      pgtype.UUID
-	HouseholdID pgtype.UUID
+	Now         sqlite.Instant
+	UserID      uuid.UUID
+	HouseholdID uuid.UUID
 }
 
-// The sign-in handle. The unique index users_email_idx (lower(email), live rows
-// only) is the race-free answer to "is it taken": a violation is EMAIL_TAKEN,
-// and there is no lookup beforehand for it to race (BOOTSTRAP.md §5.1.1).
+// The sign-in handle. Whether the address is taken is read inside the write
+// transaction first (LiveUserHoldsEmail), where nothing can change it before this
+// statement; the unique index users_email_idx (lower(email), live rows only) is
+// the backstop (BOOTSTRAP.md section 5.1.1).
 func (q *Queries) UpdateUserEmail(ctx context.Context, arg UpdateUserEmailParams) (User, error) {
-	row := q.db.QueryRow(ctx, updateUserEmail,
+	row := q.db.QueryRowContext(ctx, updateUserEmail,
 		arg.Email,
 		arg.Now,
 		arg.UserID,

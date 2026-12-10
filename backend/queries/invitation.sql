@@ -1,10 +1,10 @@
 -- Is the address a live User's? Soft-deleted Users are invisible, as in
 -- GetUserByEmail, and the match is on the expression the unique index uses.
 -- name: LiveUserHoldsEmail :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM users
     WHERE lower(email) = lower(sqlc.arg(email)) AND deleted_at IS NULL
-);
+) AS BOOLEAN) AS held;
 
 -- The sweep: this Household's Invitations that lapsed unjoined. A joined row is
 -- kept (accepted_at is the record that it was used).
@@ -22,7 +22,7 @@ WHERE household_id = sqlc.arg(household_id)
   AND invited_email = sqlc.arg(invited_email)
   AND accepted_at IS NULL;
 
--- The id is minted by the server (BOOTSTRAP.md §4), the expiry is the caller's
+-- The id is minted by the server (BOOTSTRAP.md section 4), the expiry is the caller's
 -- clock plus the TTL, worked out in Go, and the token itself never reaches this
 -- statement: only its hash does. RETURNING names the columns the wire carries,
 -- so the hash never comes back to the handler either.
@@ -64,7 +64,7 @@ WHERE id = sqlc.arg(id)
 -- the inviter's name the invitee's page shows. Liveness is the caller's clock.
 -- Advisory for a join: ConsumeInvitationByTokenHash decides.
 --
--- TENANCY EXCEPTION (BOOTSTRAP.md §4, §5.1.2), the named one: no Household id
+-- TENANCY EXCEPTION (BOOTSTRAP.md section 4, section 5.1.2), the named one: no Household id
 -- goes in and one comes out, because the token is all the caller has. The
 -- Household is read from the row and is never one the request supplied. The
 -- inviter's name is read whether or not that User has since been soft-deleted,
@@ -103,10 +103,10 @@ RETURNING id, household_id, invited_email, created_by;
 
 -- About this file (kept last: sqlc attaches a file's leading comment to its first
 -- query's generated function). Invitations, the inviter's side (PRD S2b,
--- BOOTSTRAP.md §5.1.2): create, list and revoke, and the two token lookups the invitee's side makes (the lookup and the join, whose handlers live in auth).
+-- BOOTSTRAP.md section 5.1.2): create, list and revoke, and the two token lookups the invitee's side makes (the lookup and the join, whose handlers live in auth).
 --
 -- invitations is instance-local auth state, so it hard-deletes (BOOTSTRAP.md
--- §4). Every statement in it filters on the authenticated User's household_id,
+-- section 4). Every statement in it filters on the authenticated User's household_id,
 -- never one the request supplied, with named exceptions: LiveUserHoldsEmail
 -- asks about an address across the whole instance, because users_email_idx is
 -- unique across it and an address held in another Household is as taken as one

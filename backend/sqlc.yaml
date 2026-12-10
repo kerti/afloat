@@ -1,41 +1,209 @@
-# Generates typed query methods from hand-written SQL (docs/adr/go/0002).
+# Generates typed query methods from hand-written SQL (docs/adr/go/0002, 0006).
 #
 # The schema source is the canonical goose migrations (BOOTSTRAP.md §7); sqlc
 # reads their Up sections and ignores Down. One schema source, and the
 # generator reads it, so a column rename is a generation error rather than a
 # runtime surprise.
+#
+# SQLite, every table STRICT, so a column's Go type is not inferred from its
+# declared type: STRICT forbids UUID, BOOLEAN, DATE and TIMESTAMP, and a TEXT or
+# an INTEGER says nothing of what it holds. Each id, instant, money and boolean
+# column is named below (ADR 0006 R8). A column added to the baseline without an
+# entry here comes out as a plain string or int64, which a type error at the
+# handler then shows.
 version: "2"
 sql:
-  - engine: postgresql
+  - engine: sqlite
     schema: "internal/migrations"
     queries: "queries"
     gen:
       go:
         package: db
         out: "internal/db"
-        sql_package: "pgx/v5"
         emit_pointers_for_null_types: true
         emit_db_tags: false
         emit_prepared_queries: false
         emit_interface: true
         emit_empty_slices: true
         overrides:
-          # DECIMAL(20,4) is money (BOOTSTRAP.md §4). pgtype.Numeric is awkward
-          # to do arithmetic with and easy to serialise wrongly; shopspring is
-          # what the trajectory calculation will need in step 9, and it
-          # round-trips to a string rather than a float.
-          # Both overrides spell the import the same way (the struct form):
-          # sqlc emits one import line per spelling, so the string form beside
-          # the struct form is two imports of one package and does not compile
-          # once a model has both a numeric and a nullable numeric column.
-          - db_type: "pg_catalog.numeric"
+          # Parameters and expressions are not columns, so a column override
+          # cannot type them (a nullable parameter of a NOT NULL column, a
+          # LEFT JOINed column, an aggregate). The queries spell the Go type in
+          # a CAST to one of the names below. SQLite accepts any type name in a
+          # CAST and picks the affinity from the name (INT first, then TEXT), so
+          # each name starts with the storage class it stands for and none holds
+          # the letters INT by accident: TEXT_* binds and compares as TEXT,
+          # INTEGER_* as INTEGER, and the value is untouched. Never CAST AS
+          # UUID: SQLite reads that as NUMERIC and would corrupt a hex id.
+          - db_type: "text_uuid"
+            go_type: "github.com/google/uuid.UUID"
+          - db_type: "text_nulluuid"
+            go_type: "github.com/google/uuid.NullUUID"
+          - db_type: "text_nulluuid"
+            nullable: true
+            go_type: "github.com/google/uuid.NullUUID"
+          - db_type: "text_instant"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - db_type: "text_instant"
+            nullable: true
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - db_type: "text_nullstring"
             go_type:
-              import: "github.com/shopspring/decimal"
-              package: "decimal"
-              type: "Decimal"
-          - db_type: "pg_catalog.numeric"
+              type: "string"
+              pointer: true
+          - db_type: "text_nullstring"
             nullable: true
             go_type:
-              import: "github.com/shopspring/decimal"
-              package: "decimal"
-              type: "NullDecimal"
+              type: "string"
+              pointer: true
+          - db_type: "integer_money"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          - db_type: "integer_money"
+            nullable: true
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          - db_type: "integer_nullbool"
+            go_type:
+              type: "bool"
+              pointer: true
+          - db_type: "integer_nullbool"
+            nullable: true
+            go_type:
+              type: "bool"
+              pointer: true
+          - db_type: "integer_nullint32"
+            go_type:
+              type: "int32"
+              pointer: true
+          - db_type: "integer_nullint32"
+            nullable: true
+            go_type:
+              type: "int32"
+              pointer: true
+          # Ids: the lowercase canonical UUID in a TEXT column (ADR 0006 R3).
+          # uuid.UUID binds as its String(), which is canonical, and a nullable
+          # id is uuid.NullUUID.
+          - column: "households.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "users.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "users.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "credentials.user_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "sessions.user_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "invitations.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "invitations.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "invitations.created_by"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "pockets.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "pockets.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "categories.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "categories.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "budgets.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "monthly_budgets.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "allocations.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "allocations.category_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "expenses.id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "expenses.household_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "expenses.pocket_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "expenses.category_id"
+            go_type: "github.com/google/uuid.NullUUID"
+          - column: "expenses.owner_user_id"
+            go_type: "github.com/google/uuid.NullUUID"
+          # Money: an INTEGER scaled by 10^4 (ADR 0006 R1), one type that
+          # converts to and from shopspring/decimal at the edge.
+          - column: "households.expected_monthly_income"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          - column: "monthly_budgets.monthly_budget"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          - column: "allocations.allocation"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          - column: "expenses.amount"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Money"
+          # Instants: TEXT, UTC to the millisecond (ADR 0006 P2), one type.
+          - column: "households.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "households.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "households.deleted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "users.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "users.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "users.deleted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "credentials.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "credentials.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "sessions.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "sessions.expires_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "sessions.last_seen_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "onboarding_handshakes.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "onboarding_handshakes.expires_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "invitations.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "invitations.expires_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "invitations.accepted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "login_attempts.backoff_until"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "login_attempts.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "pockets.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "pockets.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "pockets.deleted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "categories.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "categories.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "categories.deleted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "budgets.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "monthly_budgets.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "allocations.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "expenses.captured_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "expenses.created_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "expenses.updated_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "expenses.deleted_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          # Booleans: INTEGER 0 or 1.
+          - column: "pockets.active"
+            go_type: bool
+          - column: "categories.active"
+            go_type: bool
+          # The two small counts keep the int32 they had.
+          - column: "households.period_start_day"
+            go_type: int32
+          - column: "login_attempts.failure_count"
+            go_type: int32

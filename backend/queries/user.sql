@@ -1,16 +1,16 @@
 -- User settings (PRD S4). A User changes only their own row, so every statement
 -- here filters on BOTH ids in SQL: users is Household-scoped, and a query that
 -- filtered on household_id alone would rewrite every member's row once a
--- Household has more than one (BOOTSTRAP.md §4). Both ids come from the
+-- Household has more than one (BOOTSTRAP.md section 4). Both ids come from the
 -- authenticated User, never from the request.
 
--- Merge semantics (BOOTSTRAP.md §4): a NULL argument leaves its column alone,
+-- Merge semantics (BOOTSTRAP.md section 4): a NULL argument leaves its column alone,
 -- in one statement, so two writers of different fields both land. None of the
 -- four columns is nullable, so coalesce cannot be mistaken for "clear".
 --
--- updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
+-- updated_at moves only when a column's value does (#137; the row-wise IS NOT
 -- as in UpdateExpense), so a {} or a resend of the stored values is a no-op
--- (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
+-- (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
 -- name: UpdateUser :one
 UPDATE users SET
     user_display_name = coalesce(sqlc.narg(user_display_name), user_display_name),
@@ -18,19 +18,20 @@ UPDATE users SET
     time_zone         = coalesce(sqlc.narg(time_zone), time_zone),
     appearance        = coalesce(sqlc.narg(appearance), appearance),
     updated_at        = CASE WHEN (user_display_name, locale, time_zone, appearance)
-                              IS DISTINCT FROM (
+                              IS NOT (
                                   coalesce(sqlc.narg(user_display_name), user_display_name),
                                   coalesce(sqlc.narg(locale), locale),
                                   coalesce(sqlc.narg(time_zone), time_zone),
                                   coalesce(sqlc.narg(appearance), appearance)
                               )
-                         THEN sqlc.arg(now)::timestamptz ELSE updated_at END
+                         THEN CAST(sqlc.arg(now) AS TEXT_INSTANT) ELSE updated_at END
 WHERE id = sqlc.arg(user_id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
--- The sign-in handle. The unique index users_email_idx (lower(email), live rows
--- only) is the race-free answer to "is it taken": a violation is EMAIL_TAKEN,
--- and there is no lookup beforehand for it to race (BOOTSTRAP.md §5.1.1).
+-- The sign-in handle. Whether the address is taken is read inside the write
+-- transaction first (LiveUserHoldsEmail), where nothing can change it before this
+-- statement; the unique index users_email_idx (lower(email), live rows only) is
+-- the backstop (BOOTSTRAP.md section 5.1.1).
 -- name: UpdateUserEmail :one
 UPDATE users SET
     email      = sqlc.arg(email),
@@ -49,3 +50,14 @@ SELECT id, user_display_name
 FROM users
 WHERE household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 ORDER BY created_at, id;
+
+-- Is the address held by a live User other than this one? The change of address
+-- asks it inside its write transaction, before UpdateUserEmail: the caller's own
+-- current address is their own row and no conflict, and the match is on the
+-- expression the unique index uses. Across the whole instance, like
+-- LiveUserHoldsEmail, because users_email_idx is.
+-- name: EmailHeldByOther :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM users
+    WHERE lower(email) = lower(sqlc.arg(email)) AND id <> sqlc.arg(user_id) AND deleted_at IS NULL
+) AS BOOLEAN) AS held;

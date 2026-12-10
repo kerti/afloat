@@ -3,6 +3,7 @@ package expense_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -10,14 +11,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/oapi-codegen/nullable"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/expense"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // PATCH /expenses/{id} (#140 X9, R9) against a real Postgres, at the handler:
@@ -25,9 +26,9 @@ import (
 // unknown property) belong to the router and are in internal/httpserver and the
 // conformance suite.
 
-func (f fixture) update(ctx context.Context, t *testing.T, id pgtype.UUID, req api.UpdateExpenseRequest) api.UpdateExpenseResponseObject {
+func (f fixture) update(ctx context.Context, t *testing.T, id uuid.UUID, req api.UpdateExpenseRequest) api.UpdateExpenseResponseObject {
 	t.Helper()
-	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id.Bytes, Body: &req})
+	resp, err := f.handlers.UpdateExpense(ctx, api.UpdateExpenseRequestObject{Id: id, Body: &req})
 	if err != nil {
 		t.Fatalf("UpdateExpense returned an error: %v", err)
 	}
@@ -51,35 +52,35 @@ func valueOf[T any](v T) nullable.Nullable[T] {
 }
 
 // updatedAt reads the column the answer does not carry.
-func (f fixture) updatedAt(t *testing.T, id pgtype.UUID) time.Time {
+func (f fixture) updatedAt(t *testing.T, id uuid.UUID) time.Time {
 	t.Helper()
-	var at time.Time
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at FROM expenses WHERE id = $1`, id).Scan(&at); err != nil {
+	var at sqlite.Instant
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT updated_at FROM expenses WHERE id = ?1`, id).Scan(&at); err != nil {
 		t.Fatalf("read updated_at: %v", err)
 	}
-	return at
+	return at.Time
 }
 
 // long ago, so a bump is never mistaken for the fixture's own insert time.
-func (f fixture) backdate(t *testing.T, id pgtype.UUID) time.Time {
+func (f fixture) backdate(t *testing.T, id uuid.UUID) time.Time {
 	t.Helper()
-	f.exec(t, `UPDATE expenses SET updated_at = '2020-01-02 03:04:05+00' WHERE id = $1`, id)
+	f.exec(t, `UPDATE expenses SET updated_at = '2020-01-02T03:04:05.000Z' WHERE id = ?1`, id)
 	return f.updatedAt(t, id)
 }
 
 // stored is a live Expense with every optional property set, so a test sees each
 // one cleared, kept or replaced.
-func (f fixture) stored(ctx context.Context, t *testing.T, pocket pgtype.UUID, category pgtype.UUID) (pgtype.UUID, api.Expense) {
+func (f fixture) stored(ctx context.Context, t *testing.T, pocket uuid.UUID, category uuid.UUID) (uuid.UUID, api.Expense) {
 	t.Helper()
 	req := body(pocket)
-	if category.Valid {
+	if category != uuid.Nil {
 		req.CategoryId = idPtr(category)
 	}
 	req.OccurredOn = ptr("2026-11-20")
 	req.OccurredTime = ptr("19:05")
 	req.Description = ptr("Lunch")
 	created := assertCreated(t, f.create(ctx, t, req))
-	return pgtype.UUID{Bytes: created.Id, Valid: true}, created
+	return created.Id, created
 }
 
 // ---- merge, clear, absent ---------------------------------------------------------
@@ -142,11 +143,11 @@ func TestEveryEditableFieldIsEditable(t *testing.T) {
 		"a decimal amount":       {api.UpdateExpenseRequest{Amount: amount("1.5")}, func(e api.Expense) bool { return e.Amount == "1.5000" }},
 		"a future date":          {api.UpdateExpenseRequest{OccurredOn: ptr("2999-12-31")}, func(e api.Expense) bool { return e.OccurredOn.Format("2006-01-02") == "2999-12-31" }},
 		"a time":                 {api.UpdateExpenseRequest{OccurredTime: valueOf("04:00")}, func(e api.Expense) bool { return e.OccurredTime != nil && *e.OccurredTime == "04:00" }},
-		"another Pocket":         {api.UpdateExpenseRequest{PocketId: idPtr(otherPocket)}, func(e api.Expense) bool { return e.PocketId == otherPocket.Bytes }},
-		"another Category":       {api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(otherCategory.Bytes))}, func(e api.Expense) bool { return *e.CategoryId == otherCategory.Bytes }},
+		"another Pocket":         {api.UpdateExpenseRequest{PocketId: idPtr(otherPocket)}, func(e api.Expense) bool { return e.PocketId == otherPocket }},
+		"another Category":       {api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(otherCategory))}, func(e api.Expense) bool { return *e.CategoryId == otherCategory }},
 		"a description, trimmed": {api.UpdateExpenseRequest{Description: valueOf("  Dinner  ")}, func(e api.Expense) bool { return *e.Description == "Dinner" }},
 		"a sole owner": {api.UpdateExpenseRequest{Ownership: &sole, OwnerUserId: idPtr(colleague)}, func(e api.Expense) bool {
-			return e.Ownership == api.SoleOwner && e.OwnerUserId != nil && *e.OwnerUserId == colleague.Bytes
+			return e.Ownership == api.SoleOwner && e.OwnerUserId != nil && *e.OwnerUserId == colleague
 		}},
 		"joint again clears the owner": {api.UpdateExpenseRequest{Ownership: &joint}, func(e api.Expense) bool { return e.Ownership == api.Joint && e.OwnerUserId == nil }},
 	} {
@@ -156,11 +157,11 @@ func TestEveryEditableFieldIsEditable(t *testing.T) {
 		}
 		// And what the answer says is what is stored: the answer is the row.
 		var stored string
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT to_jsonb(e)::text FROM expenses e WHERE id = $1`, id).Scan(&stored); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT moneystr(amount) FROM expenses WHERE id = ?1`, id).Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(stored, got.Amount) {
-			t.Errorf("%s: the stored row %s does not carry the answer's amount %s", name, stored, got.Amount)
+		if stored != got.Amount {
+			t.Errorf("%s: the stored amount %s is not the answer's %s", name, stored, got.Amount)
 		}
 	}
 	if n := f.count(t); n != 1 {
@@ -173,7 +174,7 @@ func TestEveryEditableFieldIsEditable(t *testing.T) {
 func TestAClearableFieldIsAbsentNullOrAValue(t *testing.T) {
 	type state struct {
 		name string
-		req  func(newCategory pgtype.UUID) api.UpdateExpenseRequest
+		req  func(newCategory uuid.UUID) api.UpdateExpenseRequest
 	}
 	for field, cases := range map[string]struct {
 		states []state
@@ -185,11 +186,11 @@ func TestAClearableFieldIsAbsentNullOrAValue(t *testing.T) {
 			read:   func(e api.Expense) string { return ptrOr(e.OccurredTime) },
 			stored: "19:05",
 			states: []state{
-				{"absent", func(pgtype.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
-				{"null", func(pgtype.UUID) api.UpdateExpenseRequest {
+				{"absent", func(uuid.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
+				{"null", func(uuid.UUID) api.UpdateExpenseRequest {
 					return api.UpdateExpenseRequest{OccurredTime: nullOf[string]()}
 				}},
-				{"value", func(pgtype.UUID) api.UpdateExpenseRequest {
+				{"value", func(uuid.UUID) api.UpdateExpenseRequest {
 					return api.UpdateExpenseRequest{OccurredTime: valueOf("07:30")}
 				}},
 			},
@@ -199,12 +200,12 @@ func TestAClearableFieldIsAbsentNullOrAValue(t *testing.T) {
 			read:   func(e api.Expense) string { return idOr(e.CategoryId) },
 			stored: "stored",
 			states: []state{
-				{"absent", func(pgtype.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
-				{"null", func(pgtype.UUID) api.UpdateExpenseRequest {
+				{"absent", func(uuid.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
+				{"null", func(uuid.UUID) api.UpdateExpenseRequest {
 					return api.UpdateExpenseRequest{CategoryId: nullOf[uuid.UUID]()}
 				}},
-				{"value", func(c pgtype.UUID) api.UpdateExpenseRequest {
-					return api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(c.Bytes))}
+				{"value", func(c uuid.UUID) api.UpdateExpenseRequest {
+					return api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(c))}
 				}},
 			},
 			after: map[string]string{"absent": "stored", "null": "", "value": "new"},
@@ -213,11 +214,11 @@ func TestAClearableFieldIsAbsentNullOrAValue(t *testing.T) {
 			read:   func(e api.Expense) string { return ptrOr(e.Description) },
 			stored: "Lunch",
 			states: []state{
-				{"absent", func(pgtype.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
-				{"null", func(pgtype.UUID) api.UpdateExpenseRequest {
+				{"absent", func(uuid.UUID) api.UpdateExpenseRequest { return api.UpdateExpenseRequest{Amount: amount("2")} }},
+				{"null", func(uuid.UUID) api.UpdateExpenseRequest {
 					return api.UpdateExpenseRequest{Description: nullOf[string]()}
 				}},
-				{"value", func(pgtype.UUID) api.UpdateExpenseRequest {
+				{"value", func(uuid.UUID) api.UpdateExpenseRequest {
 					return api.UpdateExpenseRequest{Description: valueOf("Dinner")}
 				}},
 			},
@@ -359,7 +360,7 @@ func TestAnIdThatIsNotTheCallersLiveExpenseIsOne404(t *testing.T) {
 		"an unknown pocket": {PocketId: idPtr(testutil.NewUUID(t))},
 	} {
 		var answers []string
-		for _, id := range []pgtype.UUID{testutil.NewUUID(t), theirs, deleted} {
+		for _, id := range []uuid.UUID{testutil.NewUUID(t), theirs, deleted} {
 			resp := f.update(ctx, t, id, req)
 			assertStatus(t, resp, "NOT_FOUND")
 			answers = append(answers, wire(t, resp))
@@ -383,7 +384,7 @@ func TestABadBodyIsRefusedWhateverTheIdHoldsOnAnEdit(t *testing.T) {
 	theirs := f.tdb.CreateExpense(t, other, f.tdb.CreatePocket(t, other, "Theirs"), testutil.ExpenseOpts{})
 
 	var answers []string
-	for _, id := range []pgtype.UUID{testutil.NewUUID(t), theirs, mine} {
+	for _, id := range []uuid.UUID{testutil.NewUUID(t), theirs, mine} {
 		resp := f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("0")})
 		assertStatus(t, resp, "VALIDATION amount nonzero")
 		answers = append(answers, wire(t, resp))
@@ -425,24 +426,24 @@ func TestAReferenceLeftAsStoredIsNotLookedAtAgain(t *testing.T) {
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
 	id, _ := f.stored(ctx, t, pocket, category)
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, pocket)
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, category)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, pocket)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, category)
 
 	got := assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("52000")}))
-	if got.Amount != "52000.0000" || got.PocketId != pocket.Bytes {
+	if got.Amount != "52000.0000" || got.PocketId != pocket {
 		t.Errorf("answered %s", wire(t, got))
 	}
 	// The stored references, sent again, beside a change.
 	got = assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{
-		Amount: amount("1"), PocketId: idPtr(pocket), CategoryId: valueOf(uuid.UUID(category.Bytes)),
+		Amount: amount("1"), PocketId: idPtr(pocket), CategoryId: valueOf(uuid.UUID(category)),
 	}))
-	if got.Amount != "1.0000" || got.PocketId != pocket.Bytes || *got.CategoryId != category.Bytes {
+	if got.Amount != "1.0000" || got.PocketId != pocket || *got.CategoryId != category {
 		t.Errorf("answered %s", wire(t, got))
 	}
 	// A new reference to the same inactive rows is what is refused: the contrast.
 	other := f.tdb.CreatePocket(t, household, "Wallet")
 	moved := assertUpdated(t, f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(other)}))
-	if moved.PocketId != other.Bytes {
+	if moved.PocketId != other {
 		t.Fatalf("moved to %s", wire(t, moved))
 	}
 	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(pocket)}), "VALIDATION pocket_id inactive")
@@ -459,21 +460,21 @@ func TestAChangedReferenceIsJudgedAsAtCreation(t *testing.T) {
 	goneCategory := f.tdb.CreateCategory(t, household, "Gone", "daily")
 	idlePocket := f.tdb.CreatePocket(t, household, "Idle")
 	idleCategory := f.tdb.CreateCategory(t, household, "Idle", "daily")
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, gonePocket)
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, goneCategory)
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, idlePocket)
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, idleCategory)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gonePocket)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, goneCategory)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, idlePocket)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, idleCategory)
 	before := f.rows(t)
 
 	// Unknown, another Household's and deleted: the same bytes.
 	var pockets, categories []string
-	for _, p := range []pgtype.UUID{testutil.NewUUID(t), theirPocket, gonePocket} {
+	for _, p := range []uuid.UUID{testutil.NewUUID(t), theirPocket, gonePocket} {
 		resp := f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(p)})
 		assertStatus(t, resp, "VALIDATION pocket_id invalid")
 		pockets = append(pockets, wire(t, resp))
 	}
-	for _, c := range []pgtype.UUID{testutil.NewUUID(t), theirCategory, goneCategory} {
-		resp := f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(c.Bytes))})
+	for _, c := range []uuid.UUID{testutil.NewUUID(t), theirCategory, goneCategory} {
+		resp := f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(c))})
 		assertStatus(t, resp, "VALIDATION category_id invalid")
 		categories = append(categories, wire(t, resp))
 	}
@@ -482,9 +483,9 @@ func TestAChangedReferenceIsJudgedAsAtCreation(t *testing.T) {
 	}
 	// The caller's own inactive row says so (R10: a Category as a Pocket).
 	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(idlePocket)}), "VALIDATION pocket_id inactive")
-	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(idleCategory.Bytes))}), "VALIDATION category_id inactive")
+	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(idleCategory))}), "VALIDATION category_id inactive")
 	// Both at once: the least, category_id.
-	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(idlePocket), CategoryId: valueOf(uuid.UUID(idleCategory.Bytes))}), "VALIDATION category_id inactive")
+	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{PocketId: idPtr(idlePocket), CategoryId: valueOf(uuid.UUID(idleCategory))}), "VALIDATION category_id inactive")
 	// A refused reference writes nothing, the valid half of the body included.
 	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("7"), PocketId: idPtr(idlePocket)}), "VALIDATION pocket_id inactive")
 	if after := f.rows(t); after != before {
@@ -499,12 +500,12 @@ func TestAnOwnerIsJudgedOnlyWhenItChanges(t *testing.T) {
 	owner := f.tdb.CreateUser(t, household, "b@example.com", "B")
 	foreign := f.tdb.CreateUser(t, f.tdb.CreateHousehold(t, "Elsewhere"), "c@example.com", "C")
 	sole := api.SoleOwner
-	id := pgtype.UUID{Bytes: assertCreated(t, f.create(ctx, t, func() api.CreateExpenseRequest {
+	id := assertCreated(t, f.create(ctx, t, func() api.CreateExpenseRequest {
 		r := body(pocket)
 		r.Ownership, r.OwnerUserId = &sole, idPtr(owner)
 		return r
-	}())).Id, Valid: true}
-	f.exec(t, `UPDATE users SET deleted_at = now() WHERE id = $1`, owner)
+	}())).Id
+	f.exec(t, `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, owner)
 
 	// The stored owner left the Household; the amount can still be fixed and the
 	// same pair sent again is not refused.
@@ -524,12 +525,12 @@ func TestUpdatedAtMovesOnlyWhenSomethingDoes(t *testing.T) {
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
 	// A second Expense, with nothing optional, for the clears of what is not there.
 	bare := assertCreated(t, f.create(ctx, t, body(pocket)))
-	bareID := pgtype.UUID{Bytes: bare.Id, Valid: true}
+	bareID := bare.Id
 	id, _ := f.stored(ctx, t, pocket, category)
 	joint := api.Joint
 
 	for name, tc := range map[string]struct {
-		id  pgtype.UUID
+		id  uuid.UUID
 		req api.UpdateExpenseRequest
 	}{
 		"{}":                       {id, api.UpdateExpenseRequest{}},
@@ -537,7 +538,7 @@ func TestUpdatedAtMovesOnlyWhenSomethingDoes(t *testing.T) {
 		"the same amount, spelled": {id, api.UpdateExpenseRequest{Amount: amount("25000.0")}},
 		"every stored value": {id, api.UpdateExpenseRequest{
 			Amount: amount("25000"), OccurredOn: ptr("2026-11-20"), OccurredTime: valueOf("19:05"), PocketId: idPtr(pocket),
-			CategoryId: valueOf(uuid.UUID(category.Bytes)), Description: valueOf("Lunch"), Ownership: &joint,
+			CategoryId: valueOf(uuid.UUID(category)), Description: valueOf("Lunch"), Ownership: &joint,
 		}},
 		"a clear of what is not there": {bareID, api.UpdateExpenseRequest{
 			OccurredTime: nullOf[string](), CategoryId: nullOf[uuid.UUID](), Description: nullOf[string](),
@@ -562,7 +563,7 @@ func TestUpdatedAtMovesOnlyWhenSomethingDoes(t *testing.T) {
 		"a clear of a text":     {Description: nullOf[string]()},
 		"a clear of a Category": {CategoryId: nullOf[uuid.UUID]()},
 	} {
-		f.exec(t, `UPDATE expenses SET occurred_time = '19:05', category_id = $2, description = 'Lunch', amount = 25000, occurred_on = '2026-11-20' WHERE id = $1`, id, category)
+		f.exec(t, `UPDATE expenses SET occurred_time = '19:05', category_id = ?2, description = 'Lunch', amount = 25000, occurred_on = '2026-11-20' WHERE id = ?1`, id, category)
 		old := f.backdate(t, id)
 		assertUpdated(t, f.update(ctx, t, id, req))
 		if got := f.updatedAt(t, id); !got.After(old) {
@@ -579,29 +580,35 @@ func TestAFailedEditLogsNeitherTheAmountNorTheDescription(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	leaky := &pgconn.PgError{
-		Severity: "ERROR", Code: "23514", ConstraintName: "expenses_description_not_blank",
-		Message: "violates check constraint on (Secret Description, 31337.0000)",
-		Detail:  "Failing row contains (Secret Description, 31337.0000).",
-	}
+	// A real driver error: a constraint violation, whose text is the driver's own.
 	f := newFixtureWith(t, func(tx db.DBTX) db.DBTX {
 		return hooked{DBTX: tx, fail: func(sql string) error {
 			if strings.Contains(sql, marker(updateQuery)) {
-				return leaky
+				return substitute{}
 			}
 			return nil
 		}}
 	})
+	_, leaky := f.tdb.DB.ExecContext(context.Background(), failing)
+	code, ok := sqlite.ExtendedCode(leaky)
+	if !ok || !strings.Contains(leaky.Error(), "CHECK") {
+		t.Fatalf("the stand-in error is %v, want a driver CHECK error", leaky)
+	}
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 
 	assertStatus(t, f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("31337"), Description: valueOf("Secret Description")}), "500")
 
-	want := `msg="update expense" sqlstate=23514 constraint=expenses_description_not_blank`
-	if !strings.Contains(buf.String(), want) {
-		t.Errorf("the log has no line %q: %s", want, buf.String())
+	var line string
+	for _, l := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(l, `msg="update expense"`) {
+			line = l
+		}
 	}
-	for _, secret := range []string{"Secret Description", "31337", "err="} {
+	if !strings.Contains(line, fmt.Sprintf("sqlite_code=%d", code)) {
+		t.Errorf("the log has no update expense line with sqlite_code=%d: %s", code, buf.String())
+	}
+	for _, secret := range []string{"Secret Description", "31337", "constraint failed", "CHECK"} {
 		if strings.Contains(buf.String(), secret) {
 			t.Errorf("%q reached the log: %s", secret, buf.String())
 		}
@@ -635,7 +642,7 @@ func TestAReplayedCreateThenAnEditReconcilesToWhatIsOnScreen(t *testing.T) {
 	if got := assertReplayed(t, f.create(ctx, t, retried)); got.Amount != "25000.0000" {
 		t.Fatalf("the replay answered %s, want the stored 25000.0000", got.Amount)
 	}
-	got := assertUpdated(t, f.update(ctx, t, pgtype.UUID{Bytes: first.Id, Valid: true}, api.UpdateExpenseRequest{Amount: amount("52000")}))
+	got := assertUpdated(t, f.update(ctx, t, first.Id, api.UpdateExpenseRequest{Amount: amount("52000")}))
 	if got.Amount != "52000.0000" {
 		t.Errorf("the edit answered %s", got.Amount)
 	}
@@ -653,13 +660,13 @@ func TestConcurrentEditsOfDifferentFieldsBothLand(t *testing.T) {
 		f := newFixture(t)
 		household, pocket, ctx := f.member(t, "Home", "a@example.com")
 		category := f.tdb.CreateCategory(t, household, "Food", "daily")
-		id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+		id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 
 		statuses := race(2, func(i int) string {
 			if i == 0 {
 				return status(f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("52000")}))
 			}
-			return status(f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(category.Bytes))}))
+			return status(f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(category))}))
 		})
 		for _, s := range statuses {
 			if s != "200" {
@@ -668,55 +675,31 @@ func TestConcurrentEditsOfDifferentFieldsBothLand(t *testing.T) {
 		}
 		var amountNow string
 		var categoryNow *uuid.UUID
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT amount::text, category_id FROM expenses WHERE id = $1`, id).Scan(&amountNow, &categoryNow); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT moneystr(amount), category_id FROM expenses WHERE id = ?1`, id).Scan(&amountNow, &categoryNow); err != nil {
 			t.Fatal(err)
 		}
-		if amountNow != "52000.0000" || categoryNow == nil || *categoryNow != uuid.UUID(category.Bytes) {
+		if amountNow != "52000.0000" || categoryNow == nil || *categoryNow != uuid.UUID(category) {
 			t.Errorf("round %d: amount %s, category %v: one edit was lost", round, amountNow, categoryNow)
 		}
 	}
 }
 
-// The statement merges by itself, whatever serialises the callers: the same
-// race with the Expense's row lock taken off still lands both, which is what
-// "one UPDATE of coalesce and flags" buys. The red proof beside it is the
-// read-modify-write the rule forbids, run on the same interleaving: each
-// writer reads the whole row, both wait until both have read, and each writes
-// every column back. One edit is lost.
-func TestTheStatementMergesWithoutTheRowLockAndAReadModifyWriteLosesAnEdit(t *testing.T) {
-	noRowLock := func(tx db.DBTX) db.DBTX {
-		return hooked{DBTX: tx, rewrite: func(sql string) string { return strip(sql, "FOR NO KEY UPDATE", "GetLiveExpenseForUpdate") }}
-	}
-	f := newFixtureWith(t, noRowLock)
+// The red proof, kept, for the rule that an edit is one UPDATE of coalesce and
+// flags and never a read-modify-write: the read-modify-write run on the same
+// interleaving (each writer reads the whole row, both wait until both have read,
+// and each writes every column back) loses an edit. The test above is the
+// statement keeping both.
+func TestAReadModifyWriteLosesAnEditWhereTheMergeStatementDoesNot(t *testing.T) {
+	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
-
-	for round := range 5 {
-		id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
-		race(2, func(i int) string {
-			if i == 0 {
-				return status(f.update(ctx, t, id, api.UpdateExpenseRequest{Amount: amount("52000")}))
-			}
-			return status(f.update(ctx, t, id, api.UpdateExpenseRequest{CategoryId: valueOf(uuid.UUID(category.Bytes))}))
-		})
-		var amountNow string
-		var categoryNow *uuid.UUID
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT amount::text, category_id FROM expenses WHERE id = $1`, id).Scan(&amountNow, &categoryNow); err != nil {
-			t.Fatal(err)
-		}
-		if amountNow != "52000.0000" || categoryNow == nil {
-			t.Errorf("round %d: amount %s, category %v: the statement lost an edit", round, amountNow, categoryNow)
-		}
-	}
-
-	// The red proof: a read-modify-write.
-	id, _ := f.stored(ctx, t, pocket, pgtype.UUID{})
+	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	var mu sync.Mutex
 	read, all := 0, make(chan struct{})
 	race(2, func(i int) string {
 		var amountNow string
 		var categoryNow *uuid.UUID
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT amount::text, category_id FROM expenses WHERE id = $1`, id).Scan(&amountNow, &categoryNow); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT moneystr(amount), category_id FROM expenses WHERE id = ?1`, id).Scan(&amountNow, &categoryNow); err != nil {
 			return err.Error()
 		}
 		mu.Lock()
@@ -729,17 +712,17 @@ func TestTheStatementMergesWithoutTheRowLockAndAReadModifyWriteLosesAnEdit(t *te
 		if i == 0 {
 			amountNow = "52000"
 		} else {
-			c := uuid.UUID(category.Bytes)
+			c := uuid.UUID(category)
 			categoryNow = &c
 		}
-		if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE expenses SET amount = $2::numeric, category_id = $3 WHERE id = $1`, id, amountNow, categoryNow); err != nil {
+		if _, err := f.tdb.Pool.Exec(context.Background(), `UPDATE expenses SET amount = money(?2), category_id = ?3 WHERE id = ?1`, id, amountNow, categoryNow); err != nil {
 			return err.Error()
 		}
 		return "ok"
 	})
 	var amountNow string
 	var categoryNow *uuid.UUID
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT amount::text, category_id FROM expenses WHERE id = $1`, id).Scan(&amountNow, &categoryNow); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT moneystr(amount), category_id FROM expenses WHERE id = ?1`, id).Scan(&amountNow, &categoryNow); err != nil {
 		t.Fatal(err)
 	}
 	if amountNow == "52000.0000" && categoryNow != nil {
@@ -751,27 +734,34 @@ func TestTheStatementMergesWithoutTheRowLockAndAReadModifyWriteLosesAnEdit(t *te
 
 // "Only a reference that differs from the stored one is judged" is decided from
 // a read, so the read has to be of what the row is when the write lands. Three
-// writers, one Expense on Pocket A: an edit that sends pocket_id A (so it takes
-// no lock on A), another edit that moves the Expense to B, and a delete of A. If
-// the first reads before the second commits and writes after the delete, the
-// Expense references a deleted Pocket. The Expense's row lock makes the second
-// wait for the first, so the delete sees the Expense still on A (POCKET_IN_USE).
+// writers, one Expense on Pocket A: an edit that sends pocket_id A (so it judges
+// nothing about A), another edit that moves the Expense to B, and a delete of A.
+// If the first reads before the second commits and writes after the delete, the
+// Expense references a deleted Pocket. Under ADR 0006 the first edit's read and
+// write are one write transaction, so the other two wait for it, and the delete
+// sees the Expense still on A (POCKET_IN_USE) or already moved.
 func TestAnEditThatLeavesAReferenceAloneCannotReattachADeletedOne(t *testing.T) {
-	scenario := func(t *testing.T, rowLock bool) (deleted, moved string, violated int) {
+	scenario := func(t *testing.T, unserialised bool) (deleted, moved string, violated int) {
 		t.Helper()
-		held := newGate()
-		first := func(tx db.DBTX) db.DBTX {
-			h := hooked{DBTX: tx, before: func(sql string) {
-				if strings.Contains(sql, marker(updateQuery)) {
-					held.pause()
-				}
+		reached, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		first := func(tdb *testutil.TestDB) testutil.HookBeginner {
+			return testutil.HookBeginner{Inner: tdb.Pool, Raw: tdb.DB, Unserialised: unserialised, Tx: testutil.HookTx{
+				Before: func(_ txguard.Tx, query string, _ []any) {
+					if !strings.Contains(query, marker(updateQuery)) {
+						return
+					}
+					once.Do(func() {
+						close(reached)
+						select {
+						case <-release:
+						case <-time.After(10 * time.Second):
+						}
+					})
+				},
 			}}
-			if !rowLock {
-				h.rewrite = func(sql string) string { return strip(sql, "FOR NO KEY UPDATE", "GetLiveExpenseForUpdate") }
-			}
-			return h
 		}
-		w := newWorld(t, first, identity)
+		w := newWorld(t, first)
 		other := expense.New(expense.Deps{Querier: w.tdb.Queries, Beginner: w.tdb.Pool, Now: func() time.Time { return wednesday }})
 		onA := w.tdb.CreateExpense(t, w.household, w.pocket, testutil.ExpenseOpts{})
 
@@ -779,37 +769,54 @@ func TestAnEditThatLeavesAReferenceAloneCannotReattachADeletedOne(t *testing.T) 
 		go func() {
 			firstDone <- w.edit(t, onA, api.UpdateExpenseRequest{PocketId: idPtr(w.pocket), Amount: amount("7")})
 		}()
-		held.waitReached(t)
+		select {
+		case <-reached:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the first edit never reached its write")
+		}
 
-		movedCh := make(chan string, 1)
+		movedCh, deletedCh := make(chan string, 1), make(chan string, 1)
 		go func() {
-			resp, _ := other.UpdateExpense(w.ctx, api.UpdateExpenseRequestObject{Id: onA.Bytes, Body: &api.UpdateExpenseRequest{PocketId: idPtr(w.keeper)}})
+			resp, _ := other.UpdateExpense(w.ctx, api.UpdateExpenseRequestObject{Id: onA, Body: &api.UpdateExpenseRequest{PocketId: idPtr(w.keeper)}})
 			movedCh <- status(resp)
 		}()
-		moved, movedFinished := within(movedCh, blockedFor)
+		moved, movedFinished := within(movedCh, 400*time.Millisecond)
+		if movedFinished {
+			go func() { deletedCh <- guards[0].remove(t, w) }()
+			deleted, _ = within(deletedCh, 5*time.Second)
+		} else {
+			go func() { deletedCh <- guards[0].remove(t, w) }()
+		}
 
-		deletedCh := make(chan string, 1)
-		go func() { deletedCh <- guards[0].remove(t, w) }()
-		deleted, _ = within(deletedCh, 5*time.Second)
-
-		held.let()
+		close(release)
 		within(firstDone, 10*time.Second)
 		if !movedFinished {
 			moved, _ = within(movedCh, 10*time.Second)
+			deleted, _ = within(deletedCh, 10*time.Second)
 		}
 		return deleted, moved, scalarInt(t, w, `SELECT count(*) FROM expenses e JOIN pockets p ON p.id = e.pocket_id WHERE p.deleted_at IS NOT NULL`)
 	}
 
-	t.Run("with the row lock", func(t *testing.T) {
-		deleted, moved, violated := scenario(t, true)
-		if violated != 0 || deleted != "POCKET_IN_USE" || moved != "200" {
-			t.Errorf("delete %s, move %s, %d Expense(s) on a deleted Pocket; want POCKET_IN_USE, 200 and none", deleted, moved, violated)
+	t.Run("with the transaction", func(t *testing.T) {
+		deleted, moved, violated := scenario(t, false)
+		if violated != 0 || (deleted != "POCKET_IN_USE" && deleted != "204") || moved != "200" {
+			t.Errorf("delete %s, move %s, %d Expense(s) on a deleted Pocket; want POCKET_IN_USE or 204, 200 and none", deleted, moved, violated)
 		}
 	})
 	t.Run("without it the Expense ends on a deleted Pocket", func(t *testing.T) {
-		deleted, moved, violated := scenario(t, false)
+		deleted, moved, violated := scenario(t, true)
 		if violated == 0 {
-			t.Errorf("delete %s, move %s: nothing is wrong, so the row lock is not what holds this", deleted, moved)
+			t.Errorf("delete %s, move %s: nothing is wrong, so the transaction is not what holds this", deleted, moved)
 		}
 	})
+}
+
+// within waits for a goroutine's answer, saying whether it was there in time.
+func within(ch <-chan string, d time.Duration) (string, bool) {
+	select {
+	case s := <-ch:
+		return s, true
+	case <-time.After(d):
+		return "", false
+	}
 }

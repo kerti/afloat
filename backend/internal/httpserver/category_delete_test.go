@@ -27,7 +27,7 @@ func (f budgetFixture) restoreCategory(id string, mutate ...func(*http.Request))
 func (f budgetFixture) categoryDeleted(t *testing.T, id string) (set bool) {
 	t.Helper()
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT deleted_at IS NOT NULL FROM categories WHERE id = $1`, id).Scan(&set); err != nil {
+		`SELECT deleted_at IS NOT NULL FROM categories WHERE id = ?1`, id).Scan(&set); err != nil {
 		t.Fatalf("read category: %v", err)
 	}
 	return set
@@ -128,12 +128,11 @@ func TestDeleteACategoryHeldInAnotherPeriodIs409ThroughTheRouter(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	for _, q := range []string{
-		`INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`,
-		`INSERT INTO allocations (household_id, year_month, category_id, allocation)
-		 VALUES ($1, '2026-10', $2, 2900000)`,
+		`INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`,
+		`INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-10', ?2, money(2900000), '2026-11-23T00:00:00.000Z')`,
 	} {
 		args := []any{f.householdID}
-		if strings.Contains(q, "$2") {
+		if strings.Contains(q, "?2") {
 			args = append(args, catV7)
 		}
 		if _, err := f.tdb.Pool.Exec(context.Background(), q, args...); err != nil {
@@ -163,7 +162,7 @@ func (f budgetFixture) allocationRows(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY a.year_month, a.category_id), '') FROM allocations a`).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(a.j, ';' ORDER BY a.year_month, a.category_id), '') FROM allocations_j a`).Scan(&s); err != nil {
 		t.Fatalf("read allocations: %v", err)
 	}
 	return s
@@ -176,7 +175,7 @@ func TestCategoryDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 	other := f.tdb.CreateHousehold(t, "Other")
 	theirsID := f.tdb.CreateCategory(t, other, "Theirs", "daily")
 	var theirs string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id::text FROM categories WHERE id = $1`, theirsID).Scan(&theirs); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM categories WHERE id = ?1`, theirsID).Scan(&theirs); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	before := f.categoryRow(t, theirs)

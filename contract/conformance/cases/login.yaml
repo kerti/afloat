@@ -31,16 +31,16 @@
     rows:
       # SESSION_TTL=720h. last_seen_at starts at created_at.
       - sql: |
-          SELECT user_id::text, user_agent,
-                 round(extract(epoch FROM expires_at - created_at))::int AS ttl_seconds,
+          SELECT user_id, user_agent,
+                 CAST(round(unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec')) AS INTEGER) AS ttl_seconds,
                  last_seen_at = created_at AS unseen
           FROM sessions
         rows:
           - user_id: 0192f0a0-0000-7000-8000-0000000000a1
             user_agent: conformance/1.0
             ttl_seconds: 2592000
-            unseen: true
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+            unseen: 1
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
 # #18: trim, then validate. Case-insensitive, as the unique index is.
@@ -58,7 +58,7 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT user_id::text FROM sessions
+      - sql: SELECT user_id FROM sessions
         rows: [{user_id: 0192f0a0-0000-7000-8000-0000000000a1}]
 
 # No User-Agent is NULL. The runner sends no header at all when a case sets it
@@ -95,13 +95,13 @@
     rows: &first-failure
       # One failure: a 1s window (first_backoff, BOOTSTRAP.md §5.1).
       - sql: |
-          SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count,
-                 round(extract(epoch FROM backoff_until - updated_at))::int AS window_seconds
+          SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count,
+                 CAST(round(unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec')) AS INTEGER) AS window_seconds
           FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:alice@example.com", failure_count: 1, window_seconds: 1}
           - {key: "ip:*", failure_count: 1, window_seconds: 1}
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 # The key is the normalised address, so a padded or upper-cased retry lands
@@ -132,7 +132,7 @@
     body_json: {code: INVALID_CREDENTIALS}
     cookies: {}
     rows:
-      - sql: SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count FROM login_attempts ORDER BY 1
+      - sql: SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:nobody@example.com", failure_count: 1}
           - {key: "ip:*", failure_count: 1}
@@ -149,7 +149,7 @@
     body_json: {code: INVALID_CREDENTIALS}
     cookies: {}
     rows:
-      - sql: SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count FROM login_attempts ORDER BY 1
+      - sql: SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:bob@example.com", failure_count: 1}
           - {key: "ip:*", failure_count: 1}
@@ -168,7 +168,7 @@
     body_json: {code: INVALID_CREDENTIALS}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 # Inside the window even the right password is refused, and Retry-After is
@@ -221,11 +221,11 @@
     body_json: {code: TOO_MANY_ATTEMPTS}
     cookies: {}
     rows:
-      - sql: SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count FROM login_attempts ORDER BY 1
+      - sql: SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:nobody@example.com", failure_count: 1}
           - {key: "ip:*", failure_count: 1}
-      - sql: SELECT count(*)::int AS n FROM sessions
+      - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 0}]
 
 # The window doubles per failure. The given SQL ends the first window rather
@@ -239,7 +239,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"not the password"}'
       status: 401
-    - sql: UPDATE login_attempts SET backoff_until = now() - interval '1 second'
+    - sql: UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: POST
     path: /auth/local/login
@@ -252,8 +252,8 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count,
-                 round(extract(epoch FROM backoff_until - updated_at))::int AS window_seconds
+          SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count,
+                 CAST(round(unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec')) AS INTEGER) AS window_seconds
           FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:alice@example.com", failure_count: 2, window_seconds: 2}
@@ -276,7 +276,7 @@
           X-Forwarded-For: 6.6.6.6
         body: '{"email":"alice@example.com","password":"not the password"}'
       status: 401
-    - sql: UPDATE login_attempts SET backoff_until = now() - interval '1 second'
+    - sql: UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: POST
     path: /auth/local/login
@@ -289,14 +289,14 @@
     body_json: {code: INVALID_CREDENTIALS}
     cookies: {}
     rows:
-      - sql: SELECT regexp_replace(key, '^ip:.*', 'ip:*') AS key, failure_count FROM login_attempts ORDER BY 1
+      - sql: SELECT CASE WHEN key LIKE 'ip:%' THEN 'ip:*' ELSE key END AS key, failure_count FROM login_attempts ORDER BY 1
         rows:
           - {key: "email:alice@example.com", failure_count: 1}
           - {key: "email:nobody@example.com", failure_count: 1}
           - {key: "ip:*", failure_count: 2}
       - sql: |
-          SELECT count(*)::int AS n FROM login_attempts
-          WHERE key ~ '(6\.6\.6\.6|7\.7\.7\.7|8\.8\.8\.8)'
+          SELECT count(*) AS n FROM login_attempts
+          WHERE key LIKE '%6.6.6.6%' OR key LIKE '%7.7.7.7%' OR key LIKE '%8.8.8.8%'
         rows: [{n: 0}]
 
 # A success clears both keys, so a bad evening does not throttle the
@@ -310,7 +310,7 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"not the password"}'
       status: 401
-    - sql: UPDATE login_attempts SET backoff_until = now() - interval '1 second'
+    - sql: UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: POST
     path: /auth/local/login
@@ -323,5 +323,5 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT count(*)::int AS n FROM login_attempts
+      - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]

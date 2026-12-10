@@ -2,21 +2,21 @@ package budget_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // PATCH /budget's `allocations` (#130 R1, R2, R10): what a Category is planned
@@ -25,8 +25,8 @@ import (
 // category package.
 
 // alloc is one item of a request: amount "" is the JSON `null` (none).
-func alloc(categoryID pgtype.UUID, amount string) api.AllocationChange {
-	c := api.AllocationChange{CategoryId: categoryID.Bytes}
+func alloc(categoryID uuid.UUID, amount string) api.AllocationChange {
+	c := api.AllocationChange{CategoryId: categoryID}
 	c.Allocation = nullable.NewNullNullable[string]()
 	if amount != "" {
 		c.Allocation = nullable.NewNullableWithValue(amount)
@@ -77,9 +77,9 @@ func (f fixture) everything(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT (SELECT coalesce(string_agg(to_jsonb(b)::text, ';' ORDER BY household_id, year_month), '') FROM budgets b) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(m)::text, ';' ORDER BY household_id, year_month), '') FROM monthly_budgets m) || '|' ||
-		        (SELECT coalesce(string_agg(to_jsonb(a)::text, ';' ORDER BY household_id, year_month, category_id), '') FROM allocations a)`).Scan(&s); err != nil {
+		`SELECT (SELECT coalesce(group_concat(b.j, ';' ORDER BY household_id, year_month), '') FROM budgets_j b) || '|' ||
+		        (SELECT coalesce(group_concat(m.j, ';' ORDER BY household_id, year_month), '') FROM monthly_budgets_j m) || '|' ||
+		        (SELECT coalesce(group_concat(a.j, ';' ORDER BY household_id, year_month, category_id), '') FROM allocations_j a)`).Scan(&s); err != nil {
 		t.Fatalf("read everything: %v", err)
 	}
 	return s
@@ -176,7 +176,7 @@ func TestNullForACommitmentIsRefusedAndWritesNothing(t *testing.T) {
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	food := f.category(t, householdID, "Food", "daily")
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, rent)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, rent)
 	before := f.everything(t)
 
 	resp := f.patchAllocs(ctx, t, "9000000", alloc(food, "1000000"), alloc(rent, ""))
@@ -217,13 +217,13 @@ func TestAnUnknownForeignOrDeletedCategoryIsOneAnswerAndWritesNothing(t *testing
 	theirs, _, _ := f.member(t, "Other", "b@example.com")
 	food := f.category(t, mine, "Food", "daily")
 	gone := f.category(t, mine, "Gone", "daily")
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 	foreign := f.category(t, theirs, "Foreign", "daily")
 	foreignRent := f.category(t, theirs, "Their rent", "commitment")
 	unknown := testutil.NewUUID(t)
 	before := f.everything(t)
 
-	for name, id := range map[string]pgtype.UUID{"unknown": unknown, "deleted": gone, "foreign": foreign, "foreign Commitment": foreignRent} {
+	for name, id := range map[string]uuid.UUID{"unknown": unknown, "deleted": gone, "foreign": foreign, "foreign Commitment": foreignRent} {
 		// An amount, and a null (which for a foreign Commitment must not turn
 		// into the Commitment rule: nothing may tell the foreign bucket).
 		for _, amount := range []string{"5", ""} {
@@ -269,10 +269,10 @@ func TestTheHandlersRulesAreAppliedInAFixedOrder(t *testing.T) {
 // request survives, the marker of a fresh Period included.
 func TestACategoryDeletedBetweenTheCheckAndTheWriteRollsTheWholeRequestBack(t *testing.T) {
 	var f fixture
-	var doomed pgtype.UUID
+	var doomed uuid.UUID
 	f = newFixtureWith(t, func(q db.Querier) db.Querier {
 		return deletingQuerier{Querier: q, after: func() {
-			f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, doomed)
+			f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, doomed)
 		}}
 	}, nil)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
@@ -297,7 +297,7 @@ type deletingQuerier struct {
 	after func()
 }
 
-func (q deletingQuerier) ListCategories(ctx context.Context, householdID pgtype.UUID) ([]db.Category, error) {
+func (q deletingQuerier) ListCategories(ctx context.Context, householdID uuid.UUID) ([]db.Category, error) {
 	rows, err := q.Querier.ListCategories(ctx, householdID)
 	if err == nil {
 		q.after()
@@ -376,7 +376,7 @@ func TestAnInactiveCategoryKeepsItsAllocationAndCanBeFreed(t *testing.T) {
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"))
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, rent)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, rent)
 
 	if got := f.get(ctx, t); got.CommitmentsBudget != "3000000.0000" {
 		t.Errorf("deactivated: commitments = %s, want the allocation kept", got.CommitmentsBudget)
@@ -422,7 +422,7 @@ func TestConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.get(ctx, t)
 	const n = 8
-	ids := make([]pgtype.UUID, n)
+	ids := make([]uuid.UUID, n)
 	for i := range ids {
 		ids[i] = f.category(t, householdID, fmt.Sprintf("C%d", i), "daily")
 	}
@@ -471,16 +471,10 @@ func TestConcurrentPatchesOfDifferentFieldsAllLand(t *testing.T) {
 
 func ptrTo[T any](v T) *T { return &v }
 
-// barrierBeginner makes the first allocation upsert of every transaction wait
-// until `parties` transactions have done theirs (or the timeout, which keeps a
-// waiting test from hanging when the requests are ordered and the second one is
-// blocked behind the first). It turns "two requests touch the same two
-// Categories in opposite orders" from a race into a certainty.
-type barrierBeginner struct {
-	budget.Beginner
-	b *barrier
-}
-
+// barrier makes the first allocation upsert of every transaction wait until
+// `parties` transactions have done theirs (or the timeout, which keeps a waiting
+// test from hanging when the requests are ordered and the second one is blocked
+// behind the first).
 type barrier struct {
 	mu      sync.Mutex
 	parties int
@@ -506,38 +500,31 @@ func (b *barrier) wait() {
 	}
 }
 
-func (bb barrierBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := bb.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &barrierTx{Tx: tx, b: bb.b}, nil
-}
-
-type barrierTx struct {
-	pgx.Tx
-	b    *barrier
-	done bool
-}
-
-func (tx *barrierTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	tag, err := tx.Tx.Exec(ctx, sql, args...)
-	if err == nil && !tx.done && strings.Contains(sql, "INSERT INTO allocations") && strings.Contains(sql, "DO UPDATE SET allocation") {
-		tx.done = true
-		tx.b.wait()
-	}
-	return tag, err
+// barrierBeginner holds each transaction after its first allocation upsert.
+func barrierBeginner(b budget.Beginner, bar *barrier) budget.Beginner {
+	var mu sync.Mutex
+	seen := map[txguard.Tx]bool{}
+	return hookBeginner{Beginner: b, tx: testutil.HookTx{Before: func(raw txguard.Tx, query string, _ []any) {
+		if !strings.Contains(query, marker("UpsertAllocation")) {
+			return
+		}
+		mu.Lock()
+		first := !seen[raw]
+		seen[raw] = true
+		mu.Unlock()
+		if first {
+			bar.wait()
+		}
+	}}}
 }
 
 // Two requests that change the same two Categories, listed in opposite orders,
-// must not deadlock: each upsert holds its row until the transaction ends, so
-// written in the order sent, each request would hold the one the other wants
-// next. The transaction writes in Category-id order whatever the order sent.
-// Proven red against a loop that skips the sort: one of the two is aborted by
-// Postgres's deadlock detector and answers 500.
+// both land. Under ADR 0006 the second begins only when the first has committed,
+// so there is nothing to deadlock on and the barrier times out; the transaction
+// still writes in Category-id order whatever the order sent.
 func TestTwoRequestsListingTheSameCategoriesInOppositeOrdersDoNotDeadlock(t *testing.T) {
-	bar := newBarrier(2, 1500*time.Millisecond)
-	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { return barrierBeginner{Beginner: b, b: bar} })
+	bar := newBarrier(2, 200*time.Millisecond)
+	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { return barrierBeginner(b, bar) })
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	x := f.category(t, householdID, "X", "daily")
 	y := f.category(t, householdID, "Y", "daily")
@@ -574,7 +561,7 @@ func TestAFailedAllocationWriteChangesNothingAndLeaksNothing(t *testing.T) {
 		name string
 		brk  breakingBeginner
 	}{
-		{"the allocation write", breakingBeginner{failOn: "DO UPDATE SET allocation"}},
+		{"the allocation write", breakingBeginner{failOn: marker("UpsertAllocation")}},
 		{"commit", breakingBeginner{failCommit: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -616,7 +603,7 @@ func TestAFailureToListTheCategoriesIs500(t *testing.T) {
 
 type failingListQuerier struct{ db.Querier }
 
-func (failingListQuerier) ListCategories(context.Context, pgtype.UUID) ([]db.Category, error) {
+func (failingListQuerier) ListCategories(context.Context, uuid.UUID) ([]db.Category, error) {
 	return nil, errBoom
 }
 
@@ -647,76 +634,79 @@ func (q tearingQuerier) CurrentAllocations(ctx context.Context, arg db.CurrentAl
 	return q.Querier.CurrentAllocations(ctx, arg)
 }
 
-type tearingBeginner struct {
-	budget.Beginner
-	hook *tearHook
+// tearingBeginner fires the hook before the allocations read of a snapshot.
+func tearingBeginner(b budget.Beginner, hook *tearHook, raw *sql.DB, unserialised bool) budget.Beginner {
+	return hookBeginner{Beginner: b, raw: raw, unserialised: unserialised, tx: testutil.HookTx{Before: func(_ txguard.Tx, query string, _ []any) {
+		if strings.Contains(query, marker("CurrentAllocations")) {
+			hook.fire()
+		}
+	}}}
 }
 
-func (b tearingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
+// concurrentEdit is the hook of a tear test: at the moment between the answer's
+// two statements it starts an edit that changes the Monthly Budget and an
+// allocation together, on another goroutine, and gives it up to 500ms to finish.
+// With one writer and the read inside its transaction, the edit cannot begin and
+// the wait times out; read statement by statement it finishes within the gap.
+// The returned function waits for the edit to end.
+func concurrentEdit(ctx context.Context, t *testing.T, f fixture, hook *tearHook, rent uuid.UUID) (wait func()) {
+	t.Helper()
+	editor := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
+	done := make(chan struct{})
+	hook.fn = func() {
+		go func() {
+			defer close(done)
+			monthly := "12000000"
+			resp, err := editor.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
+				MonthlyBudget: &monthly,
+				Allocations:   &[]api.AllocationChange{alloc(rent, "4000000")},
+			}})
+			if _, ok := resp.(api.UpdateBudget200JSONResponse); err != nil || !ok {
+				t.Errorf("the concurrent edit = %#v %v", resp, err)
+			}
+		}()
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
-	return tearingTx{Tx: tx, hook: b.hook}, nil
-}
-
-func (b tearingBeginner) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
-	tx, err := b.Beginner.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
+	return func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the concurrent edit never finished")
+		}
 	}
-	return tearingTx{Tx: tx, hook: b.hook}, nil
 }
 
-type tearingTx struct {
-	pgx.Tx
-	hook *tearHook
-}
+var (
+	beforeTheEdit = [3]string{"9000000.0000", "3000000.0000", "6000000.0000"}
+	afterTheEdit  = [3]string{"12000000.0000", "4000000.0000", "8000000.0000"}
+)
 
-func (tx tearingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if strings.Contains(sql, "c.bucket, a.allocation") {
-		tx.hook.fire()
-	}
-	return tx.Tx.Query(ctx, sql, args...)
-}
-
-// A GET /budget is built from two statements, and an edit that commits between
-// them must not be half in the answer: the old Monthly Budget beside the new
-// Commitment is a Budget that never existed. The edit here changes both in one
-// transaction, between the statements; the answer must be wholly before or
-// wholly after it. Proven red against a read that is not one snapshot (READ
-// COMMITTED, the transaction's default): it answered a Monthly Budget of
-// 9000000 with a Commitments Budget of 4000000.
+// A GET /budget is built from two statements, and an edit between them must not
+// be half in the answer: the old Monthly Budget beside the new Commitment is a
+// Budget that never existed. The edit here changes both in one transaction,
+// started between the statements; the answer must be wholly before or wholly
+// after it. The read is one read transaction, and with one writer the edit
+// cannot begin until it ends.
 func TestAConcurrentEditCannotTearAGetBudget(t *testing.T) {
 	hook := &tearHook{}
 	f := newFixtureWith(t,
 		func(q db.Querier) db.Querier { return tearingQuerier{Querier: q, hook: hook} },
-		func(b budget.Beginner) budget.Beginner { return tearingBeginner{Beginner: b, hook: hook} })
+		func(b budget.Beginner) budget.Beginner { return tearingBeginner(b, hook, nil, false) })
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"))
-
-	// The editor is a separate handler on the plain pool, so its own writes are
-	// not caught by the hook.
-	editor := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
-	hook.fn = func() {
-		monthly := "12000000"
-		resp, err := editor.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
-			MonthlyBudget: &monthly,
-			Allocations:   &[]api.AllocationChange{alloc(rent, "4000000")},
-		}})
-		if _, ok := resp.(api.UpdateBudget200JSONResponse); err != nil || !ok {
-			t.Errorf("the concurrent edit = %#v %v", resp, err)
-		}
-	}
+	wait := concurrentEdit(ctx, t, f, hook, rent)
 
 	got := f.get(ctx, t)
+	wait()
 
-	before := [3]string{"9000000.0000", "3000000.0000", "6000000.0000"}
-	after := [3]string{"12000000.0000", "4000000.0000", "8000000.0000"}
 	have := [3]string{deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool)}
-	if have != before && have != after {
-		t.Errorf("torn: monthly %s, commitments %s, pool %s; want %v (before the edit) or %v (after)", have[0], have[1], have[2], before, after)
+	if have != beforeTheEdit {
+		t.Errorf("monthly %s, commitments %s, pool %s; want the answer from before the edit %v: the edit could not begin inside the read", have[0], have[1], have[2], beforeTheEdit)
 	}
 	// The edit did land, so the next read is after it.
 	if next := f.get(ctx, t); next.CommitmentsBudget != "4000000.0000" || deref(next.MonthlyBudget) != "12000000.0000" {
@@ -724,10 +714,36 @@ func TestAConcurrentEditCannotTearAGetBudget(t *testing.T) {
 	}
 }
 
+// The red proof, kept: the same edit against a read whose two statements are not
+// one transaction (each autocommits) tears the answer, the Monthly Budget of
+// before beside the Commitment of after. If this stops tearing, the read
+// transaction is no longer what makes the answer whole.
+func TestAnUnserialisedGetBudgetIsTornByAConcurrentEdit(t *testing.T) {
+	hook := &tearHook{}
+	f := newFixture(t)
+	f.handlers = budget.New(budget.Deps{
+		Querier:  tearingQuerier{Querier: f.tdb.Queries, hook: hook},
+		Beginner: tearingBeginner(f.tdb.Pool, hook, f.tdb.DB, true),
+		Now:      f.clock.now,
+	})
+	householdID, _, ctx := f.member(t, "Home", "a@example.com")
+	rent := f.category(t, householdID, "Rent", "commitment")
+	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"))
+	wait := concurrentEdit(ctx, t, f, hook, rent)
+
+	got := f.get(ctx, t)
+	wait()
+
+	have := [3]string{deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool)}
+	if have == beforeTheEdit || have == afterTheEdit {
+		t.Errorf("the answer is %v, whole: the unserialised read was expected to be torn", have)
+	}
+}
+
 // The answer is read after the write commits (the maintainer's ruling): a read
 // that fails is a 500, the change stands, and repeating the request is safe.
 func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.T) {
-	for _, failOn := range []string{"SELECT monthly_budget\nFROM monthly_budgets", "c.bucket, a.allocation"} {
+	for _, failOn := range []string{marker("CurrentMonthlyBudget"), marker("CurrentAllocations")} {
 		t.Run(failOn, func(t *testing.T) {
 			brk := breakingBeginner{failOn: failOn}
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })
@@ -775,42 +791,27 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 	}
 }
 
-// The answer to a PATCH can no more be torn than a GET's: an edit that commits
-// between the answer's two statements (here, one that changes the Monthly
-// Budget and an allocation together) is in the answer whole or not at all.
-// Proven red against an answer read inside the writing transaction at READ
-// COMMITTED, where it came back with the Monthly Budget of before the edit
-// beside the Commitment of after it.
+// The answer to a PATCH can no more be torn than a GET's: an edit that starts
+// between the answer's two statements (here, one that changes the Monthly Budget
+// and an allocation together) is in the answer whole or not at all.
 func TestAConcurrentEditCannotTearAPatchBudgetAnswer(t *testing.T) {
 	hook := &tearHook{}
 	f := newFixtureWith(t,
 		func(q db.Querier) db.Querier { return tearingQuerier{Querier: q, hook: hook} },
-		func(b budget.Beginner) budget.Beginner { return tearingBeginner{Beginner: b, hook: hook} })
+		func(b budget.Beginner) budget.Beginner { return tearingBeginner(b, hook, nil, false) })
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"))
-
-	editor := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
-	hook.fn = func() {
-		monthly := "12000000"
-		resp, err := editor.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
-			MonthlyBudget: &monthly,
-			Allocations:   &[]api.AllocationChange{alloc(rent, "4000000")},
-		}})
-		if _, ok := resp.(api.UpdateBudget200JSONResponse); err != nil || !ok {
-			t.Errorf("the concurrent edit = %#v %v", resp, err)
-		}
-	}
+	wait := concurrentEdit(ctx, t, f, hook, rent)
 
 	// The request under test changes something else, so its own write does not
 	// decide the values the edit changes.
 	food := f.category(t, householdID, "Food", "daily")
 	got := f.mustPatchAllocs(ctx, t, "", alloc(food, "1"))
+	wait()
 
-	before := [3]string{"9000000.0000", "3000000.0000", "6000000.0000"}
-	after := [3]string{"12000000.0000", "4000000.0000", "8000000.0000"}
 	have := [3]string{deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool)}
-	if have != before && have != after {
-		t.Errorf("torn: monthly %s, commitments %s, pool %s; want %v (before the edit) or %v (after)", have[0], have[1], have[2], before, after)
+	if have != beforeTheEdit && have != afterTheEdit {
+		t.Errorf("torn: monthly %s, commitments %s, pool %s; want %v (before the edit) or %v (after)", have[0], have[1], have[2], beforeTheEdit, afterTheEdit)
 	}
 }

@@ -8,32 +8,32 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	decimal "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const updateHousehold = `-- name: UpdateHousehold :one
 
 UPDATE households SET
-    household_display_name = coalesce($1, household_display_name),
-    reporting_currency     = coalesce($2, reporting_currency),
-    period_start_day       = coalesce($3, period_start_day),
-    allowance_mode         = coalesce($4, allowance_mode),
-    expected_monthly_income = CASE WHEN $5::boolean
-                                   THEN $6::numeric(20,4)
+    household_display_name = coalesce(?1, household_display_name),
+    reporting_currency     = coalesce(?2, reporting_currency),
+    period_start_day       = coalesce(CAST(?3 AS INTEGER_NULLINT32), period_start_day),
+    allowance_mode         = coalesce(?4, allowance_mode),
+    expected_monthly_income = CASE WHEN CAST(?5 AS BOOLEAN)
+                                   THEN CAST(?6 AS INTEGER_MONEY)
                                    ELSE expected_monthly_income END,
     updated_at             = CASE WHEN (household_display_name, reporting_currency, period_start_day, allowance_mode, expected_monthly_income)
-                                   IS DISTINCT FROM (
-                                       coalesce($1, household_display_name),
-                                       coalesce($2, reporting_currency),
-                                       coalesce($3, period_start_day),
-                                       coalesce($4, allowance_mode),
-                                       CASE WHEN $5::boolean
-                                            THEN $6::numeric(20,4)
+                                   IS NOT (
+                                       coalesce(?1, household_display_name),
+                                       coalesce(?2, reporting_currency),
+                                       coalesce(CAST(?3 AS INTEGER_NULLINT32), period_start_day),
+                                       coalesce(?4, allowance_mode),
+                                       CASE WHEN CAST(?5 AS BOOLEAN)
+                                            THEN CAST(?6 AS INTEGER_MONEY)
                                             ELSE expected_monthly_income END
                                    )
-                              THEN $7::timestamptz ELSE updated_at END
-WHERE id = $8 AND deleted_at IS NULL
+                              THEN CAST(?7 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?8 AND deleted_at IS NULL
 RETURNING id, household_display_name, reporting_currency, period_start_day, day_starts_at, expected_monthly_income, allowance_mode, created_at, updated_at, deleted_at
 `
 
@@ -43,15 +43,15 @@ type UpdateHouseholdParams struct {
 	PeriodStartDay           *int32
 	AllowanceMode            *string
 	SetExpectedMonthlyIncome bool
-	ExpectedMonthlyIncome    decimal.NullDecimal
-	Now                      pgtype.Timestamptz
-	HouseholdID              pgtype.UUID
+	ExpectedMonthlyIncome    sqlite.Money
+	Now                      sqlite.Instant
+	HouseholdID              uuid.UUID
 }
 
 // Household settings (PRD S3). Tenant-scoped in SQL: the id is the
 // authenticated User's household_id, never anything the request supplied
-// (BOOTSTRAP.md §4).
-// Merge semantics (BOOTSTRAP.md §4): a NULL argument leaves its column alone,
+// (BOOTSTRAP.md section 4).
+// Merge semantics (BOOTSTRAP.md section 4): a NULL argument leaves its column alone,
 // in one statement, so two writers of different fields both land. A
 // read-modify-write would let the second overwrite the first's field. None of
 // the other coalesce columns is nullable, so coalesce cannot be mistaken for "clear".
@@ -62,11 +62,11 @@ type UpdateHouseholdParams struct {
 // sent, and the value is then NULL for a clear. Same one statement, same
 // last-write-wins per field; the pattern for every later clearable column.
 //
-// updated_at moves only when a column's value does (#137; the row-wise IS DISTINCT FROM
+// updated_at moves only when a column's value does (#137; the row-wise IS NOT
 // as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md §4), and to the caller's clock (ADR 0006 R2).
+// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateHousehold(ctx context.Context, arg UpdateHouseholdParams) (Household, error) {
-	row := q.db.QueryRow(ctx, updateHousehold,
+	row := q.db.QueryRowContext(ctx, updateHousehold,
 		arg.HouseholdDisplayName,
 		arg.ReportingCurrency,
 		arg.PeriodStartDay,

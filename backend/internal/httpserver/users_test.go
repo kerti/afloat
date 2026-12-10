@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -60,11 +60,11 @@ func (f householdFixture) users(t *testing.T) (rec *httptest.ResponseRecorder, i
 
 // addUser inserts a User with a fixed created_at, so an order test does not rest
 // on the insert order or the clock.
-func (f householdFixture) addUser(t *testing.T, household pgtype.UUID, email, name, createdAt string) pgtype.UUID {
+func (f householdFixture) addUser(t *testing.T, household uuid.UUID, email, name, createdAt string) uuid.UUID {
 	t.Helper()
 	id := f.tdb.CreateUser(t, household, email, name)
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET created_at = $2::timestamptz WHERE id = $1`, id, createdAt); err != nil {
+		`UPDATE users SET created_at = ?2 WHERE id = ?1`, id, createdAt); err != nil {
 		t.Fatalf("set created_at: %v", err)
 	}
 	return id
@@ -81,9 +81,9 @@ func TestListUsersAHouseholdOfOneListsTheCaller(t *testing.T) {
 func TestListUsersAnswersOnlyTheCallersHousehold(t *testing.T) {
 	f := newHouseholdFixture(t)
 	other := f.tdb.CreateHousehold(t, "Other")
-	f.addUser(t, other, "x@example.com", "Xena", "2020-01-01T00:00:00Z")
-	f.addUser(t, other, "y@example.com", "Yuri", "2020-01-02T00:00:00Z")
-	mine := f.addUser(t, f.householdID, "b@example.com", "B", "2999-01-01T00:00:00Z")
+	f.addUser(t, other, "x@example.com", "Xena", "2020-01-01T00:00:00.000Z")
+	f.addUser(t, other, "y@example.com", "Yuri", "2020-01-02T00:00:00.000Z")
+	mine := f.addUser(t, f.householdID, "b@example.com", "B", "2999-01-01T00:00:00.000Z")
 
 	rec, items := f.users(t)
 	if len(items) != 2 {
@@ -103,7 +103,7 @@ func TestListUsersAnswersOnlyTheCallersHousehold(t *testing.T) {
 
 	// And the other Household sees only its own: sign in as one of its Users.
 	const token = "another-household-session-token-for-users"
-	otherUser := f.addUser(t, other, "z@example.com", "Zed", "2020-01-03T00:00:00Z")
+	otherUser := f.addUser(t, other, "z@example.com", "Zed", "2020-01-03T00:00:00.000Z")
 	if _, err := f.tdb.Queries.CreateSession(context.Background(), db.CreateSessionParams{
 		ID:        auth.HashToken(token),
 		Now:       pgtypeTimestamptz(time.Now()),
@@ -126,9 +126,9 @@ func TestListUsersAnswersOnlyTheCallersHousehold(t *testing.T) {
 
 func TestListUsersLeavesOutASoftDeletedUser(t *testing.T) {
 	f := newHouseholdFixture(t)
-	gone := f.addUser(t, f.householdID, "gone@example.com", "Gone", "2020-01-01T00:00:00Z")
+	gone := f.addUser(t, f.householdID, "gone@example.com", "Gone", "2020-01-01T00:00:00.000Z")
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET deleted_at = now() WHERE id = $1`, gone); err != nil {
+		`UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
 	_, items := f.users(t)
@@ -141,8 +141,8 @@ func TestListUsersLeavesOutASoftDeletedUser(t *testing.T) {
 func TestListUsersOrderIsOldestFirstThenIDAndStable(t *testing.T) {
 	f := newHouseholdFixture(t)
 	// The caller is created now. Two older Users share an instant: id decides.
-	first := f.addUser(t, f.householdID, "p@example.com", "Pat", "2020-01-01T00:00:00Z")
-	second := f.addUser(t, f.householdID, "q@example.com", "Quinn", "2020-01-01T00:00:00Z")
+	first := f.addUser(t, f.householdID, "p@example.com", "Pat", "2020-01-01T00:00:00.000Z")
+	second := f.addUser(t, f.householdID, "q@example.com", "Quinn", "2020-01-01T00:00:00.000Z")
 	wantFirst, wantSecond := first, second
 	if uuidText(second) < uuidText(first) {
 		wantFirst, wantSecond = second, first
@@ -161,7 +161,7 @@ func TestListUsersOrderIsOldestFirstThenIDAndStable(t *testing.T) {
 		t.Fatalf("order = %v, want %s, %s, then the caller", got, uuidText(wantFirst), uuidText(wantSecond))
 	}
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET user_display_name = 'Zzz', updated_at = now() WHERE id = $1`, wantFirst); err != nil {
+		`UPDATE users SET user_display_name = 'Zzz', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, wantFirst); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
 	again := order()
@@ -177,7 +177,7 @@ func TestListUsersOrderIsOldestFirstThenIDAndStable(t *testing.T) {
 // decoded struct.
 func TestListUsersNeverCarriesAnAddress(t *testing.T) {
 	f := newHouseholdFixture(t)
-	f.addUser(t, f.householdID, "second-member@example.com", "Second", "2020-01-01T00:00:00Z")
+	f.addUser(t, f.householdID, "second-member@example.com", "Second", "2020-01-01T00:00:00.000Z")
 	rec, _ := f.users(t)
 	body := rec.Body.String()
 	for _, leak := range []string{"@", "email", "a@example.com", "second-member"} {

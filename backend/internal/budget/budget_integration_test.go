@@ -7,15 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -23,6 +20,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/period"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The tests here talk to a real Postgres and none is parallel (ADR-0004): they
@@ -60,28 +58,28 @@ type fixture struct {
 }
 
 // countingBeginner counts the transactions a request opens: a request that
-// finds its Period already there must open none.
+// finds its Period already there must open no write transaction.
 type countingBeginner struct {
 	budget.Beginner
 	mu    sync.Mutex
 	n     int
-	reads []pgx.TxOptions
+	reads int
 }
 
-func (b *countingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b *countingBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	b.mu.Lock()
 	b.n++
 	b.mu.Unlock()
 	return b.Beginner.Begin(ctx)
 }
 
-// BeginTx is the snapshot read of GET /budget: counted apart from a write's
-// Begin, with the options it asked for.
-func (b *countingBeginner) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+// BeginRead is the snapshot read of GET /budget: counted apart from a write's
+// Begin.
+func (b *countingBeginner) BeginRead(ctx context.Context) (txguard.Tx, error) {
 	b.mu.Lock()
-	b.reads = append(b.reads, opts)
+	b.reads++
 	b.mu.Unlock()
-	return b.Beginner.BeginTx(ctx, opts)
+	return b.Beginner.BeginRead(ctx)
 }
 
 // count is the write transactions opened.
@@ -91,11 +89,11 @@ func (b *countingBeginner) count() int {
 	return b.n
 }
 
-// snapshots is the read transactions opened, with their options.
-func (b *countingBeginner) snapshots() []pgx.TxOptions {
+// snapshots is the read transactions opened.
+func (b *countingBeginner) snapshots() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.Clone(b.reads)
+	return b.reads
 }
 
 // 10:00 on 14 Nov 2026 in Jakarta, the User's zone unless a test moves them.
@@ -133,14 +131,14 @@ func newFixtureWith(t *testing.T, wrapQ func(db.Querier) db.Querier, wrapTx func
 // member creates a Household with one User (Asia/Jakarta, the default) and
 // returns the Household's id, the User's id and the context of a request that
 // User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	return householdID, userID, f.ctxOf(t, userID)
 }
 
-func (f fixture) ctxOf(t *testing.T, userID pgtype.UUID) context.Context {
+func (f fixture) ctxOf(t *testing.T, userID uuid.UUID) context.Context {
 	t.Helper()
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
 	if err != nil {
@@ -195,12 +193,12 @@ func (f fixture) patchResp(ctx context.Context, t *testing.T, monthly string) ap
 }
 
 // monthlyRows is the household's Monthly Budget rows, whole, ordered.
-func (f fixture) monthlyRows(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) monthlyRows(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(m)::text, E'\n' ORDER BY year_month), '')
-		 FROM monthly_budgets m WHERE household_id = $1`, householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(m.j, char(10) ORDER BY year_month), '')
+		 FROM monthly_budgets_j m WHERE household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read monthly budgets: %v", err)
 	}
 	return s
@@ -208,32 +206,32 @@ func (f fixture) monthlyRows(t *testing.T, householdID pgtype.UUID) string {
 
 // shape is the rows reduced to "year_month amount", for assertions
 // that care about what, not about every column.
-func (f fixture) shape(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) shape(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(year_month || ' ' || monthly_budget, '; ' ORDER BY year_month), '')
-		 FROM monthly_budgets WHERE household_id = $1`, householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(year_month || ' ' || moneystr(monthly_budget), '; ' ORDER BY year_month), '')
+		 FROM monthly_budgets WHERE household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read monthly budgets: %v", err)
 	}
 	return s
 }
 
-func (f fixture) markers(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) markers(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(b)::text, E'\n' ORDER BY year_month), '') FROM budgets b WHERE household_id = $1`, householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(b.j, char(10) ORDER BY year_month), '') FROM budgets_j b WHERE household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read budgets: %v", err)
 	}
 	return s
 }
 
-func (f fixture) markerLabels(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) markerLabels(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(year_month, ','  ORDER BY year_month), '') FROM budgets WHERE household_id = $1`, householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(year_month, ','  ORDER BY year_month), '') FROM budgets WHERE household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read budgets: %v", err)
 	}
 	return s
@@ -285,15 +283,15 @@ func TestAHouseholdsFirstReadMaterialisesItsPeriodAndHasNoMonthlyBudget(t *testi
 }
 
 // A request that finds its Period there writes nothing, so it opens no write
-// transaction; its one transaction is the snapshot it reads from, which is
-// REPEATABLE READ and READ ONLY (see TestAConcurrentEditCannotTearAGetBudget).
+// transaction; its one transaction is the snapshot it reads from, a read
+// transaction (see TestAConcurrentEditCannotTearAGetBudget).
 func TestARequestThatFindsThePeriodThereOpensNoWriteTransactionAndWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	f.get(ctx, t)
 	beforeMarkers := f.markers(t, householdID)
 	opened := f.begins.count()
-	snapshots := len(f.begins.snapshots())
+	snapshots := f.begins.snapshots()
 
 	f.get(ctx, t)
 	f.get(ctx, t)
@@ -301,10 +299,8 @@ func TestARequestThatFindsThePeriodThereOpensNoWriteTransactionAndWritesNothing(
 	if n := f.begins.count(); n != opened {
 		t.Errorf("write transactions opened by two reads of an existing Period = %d, want 0", n-opened)
 	}
-	got := f.begins.snapshots()[snapshots:]
-	want := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	if len(got) != 2 || got[0] != want || got[1] != want {
-		t.Errorf("snapshots opened by two reads = %+v, want two %+v", got, want)
+	if got := f.begins.snapshots() - snapshots; got != 2 {
+		t.Errorf("snapshots opened by two reads = %d, want 2", got)
 	}
 	if after := f.markers(t, householdID); after != beforeMarkers {
 		t.Errorf("marker changed by a read:\n%s\n%s", beforeMarkers, after)
@@ -330,10 +326,10 @@ func TestTheFirstMonthlyBudgetIsInForceFromDay1ForEveryMember(t *testing.T) {
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "9000000.0000", "9000000.0000", "9000000.0000")
 }
 
-func (f fixture) userInZone(t *testing.T, householdID pgtype.UUID, email, zone string) context.Context {
+func (f fixture) userInZone(t *testing.T, householdID uuid.UUID, email, zone string) context.Context {
 	t.Helper()
 	userID := f.tdb.CreateUser(t, householdID, email, "B")
-	f.exec(t, `UPDATE users SET time_zone = $1 WHERE id = $2`, zone, userID)
+	f.exec(t, `UPDATE users SET time_zone = ?1 WHERE id = ?2`, zone, userID)
 	return f.ctxOf(t, userID)
 }
 
@@ -523,7 +519,7 @@ func TestAMarkerOnlyPeriodIsNotASource(t *testing.T) {
 	f.patch(ctx, t, "4000000")
 	// November: carried (4M), so it is a source too. Make a marker-only one by
 	// inserting directly, as a Period whose copy found nothing would be.
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
 
 	f.clock.set(t, "2026-12-10T10:00:00+07:00")
 	got := f.get(ctx, t)
@@ -541,7 +537,7 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	f.patch(ctx, t, "6000000")
 	novBefore := f.monthlyRows(t, householdID)
 
-	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, householdID)
+	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, householdID)
 	got := f.get(ctx, t)
 
 	// 10 Nov is now in the Period that opened on 25 Oct. Nothing earlier holds
@@ -560,7 +556,7 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 	// A Period that already exists is never re-materialised, and keeps its
 	// older values: an edit of the Period that is now current does not reach it.
 	f.patch(ctx, t, "6600000")
-	f.exec(t, `UPDATE households SET period_start_day = 1 WHERE id = $1`, householdID)
+	f.exec(t, `UPDATE households SET period_start_day = 1 WHERE id = ?1`, householdID)
 	got = f.get(ctx, t)
 	assertBudget(t, got, "2026-11", "2026-11-01", "2026-11-30", "6000000.0000", "6000000.0000", "6000000.0000")
 }
@@ -568,9 +564,8 @@ func TestChangingPeriodStartDayMovesTheLabelAndKeepsEveryRow(t *testing.T) {
 func TestARelabelledPeriodPrefersTheNearestEarlierSourceOverALaterOne(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-09'), ($1, '2026-12')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-		($1, '2026-09', 1100000), ($1, '2026-12', 9000000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-09', '2026-11-23T00:00:00.000Z'), (?1, '2026-12', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-09', money(1100000), '2026-11-23T00:00:00.000Z'), (?1, '2026-12', money(9000000), '2026-11-23T00:00:00.000Z')`, householdID)
 
 	got := f.get(ctx, t) // 14 Nov: 2026-11, which has no row; 2026-09 is the nearest earlier.
 
@@ -615,7 +610,7 @@ func TestTodayFollowsTheCallersOwnTimeZone(t *testing.T) {
 		t.Errorf("Los Angeles: Period = %s, want 2026-11", got.Period.YearMonth)
 	}
 
-	f.exec(t, `UPDATE users SET time_zone = 'America/Los_Angeles' WHERE id = $1`, userID)
+	f.exec(t, `UPDATE users SET time_zone = 'America/Los_Angeles' WHERE id = ?1`, userID)
 	if got := f.get(f.ctxOf(t, userID), t); got.Period.YearMonth != "2026-11" {
 		t.Errorf("Jakarta User after moving to Los Angeles: Period = %s, want 2026-11", got.Period.YearMonth)
 	}
@@ -624,7 +619,7 @@ func TestTodayFollowsTheCallersOwnTimeZone(t *testing.T) {
 func TestDayStartsAtMovesTheBoundary(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `UPDATE households SET day_starts_at = '00:00' WHERE id = $1`, householdID)
+	f.exec(t, `UPDATE households SET day_starts_at = '00:00' WHERE id = ?1`, householdID)
 
 	f.clock.set(t, "2026-12-01T00:00:00+07:00")
 	if got := f.get(ctx, t); got.Period.YearMonth != "2026-12" {
@@ -692,9 +687,8 @@ func TestTheLaterSourceIsAlsoScopedToTheCallersHousehold(t *testing.T) {
 	f := newFixture(t)
 	mine, _, myCtx := f.member(t, "Home", "a@example.com")
 	theirs, _, _ := f.member(t, "Other", "b@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12'), ($2, '2026-11')`, mine, theirs)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES
-		($1, '2026-12', 2000000), ($2, '2026-11', 99999999)`, mine, theirs)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-12', '2026-11-23T00:00:00.000Z'), (?2, '2026-11', '2026-11-23T00:00:00.000Z')`, mine, theirs)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-12', money(2000000), '2026-11-23T00:00:00.000Z'), (?2, '2026-11', money(99999999), '2026-11-23T00:00:00.000Z')`, mine, theirs)
 
 	f.clock.set(t, "2026-10-10T10:00:00+07:00")
 	got := f.get(myCtx, t) // nothing earlier anywhere: my December, not their nearer November
@@ -812,7 +806,7 @@ func TestConcurrentFirstReadsAndChangesNeverShowAMarkerWithoutItsCopy(t *testing
 		t.Errorf("budgets = %q", labels)
 	}
 	var copies int
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM monthly_budgets WHERE household_id = $1`, householdID).Scan(&copies); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM monthly_budgets WHERE household_id = ?1`, householdID).Scan(&copies); err != nil {
 		t.Fatal(err)
 	}
 	if copies != 12 {
@@ -852,7 +846,7 @@ func TestConcurrentFirstChangesToOnePeriodAllLandAndTheLastWriterWins(t *testing
 		t.Errorf("budgets = %q, want one marker", labels)
 	}
 	var rows int
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM monthly_budgets WHERE household_id = $1`, householdID).Scan(&rows); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM monthly_budgets WHERE household_id = ?1`, householdID).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
 	if rows != 1 {
@@ -875,78 +869,7 @@ func TestADifferentHouseholdsFirstReadsDoNotWaitOnEachOther(t *testing.T) {
 	wg.Wait()
 }
 
-// A failure at any step changes nothing: the marker and its copy are one
-// transaction.
-type failingTx struct {
-	pgx.Tx
-	failOn     string // a substring of the statement to fail
-	failCommit bool
-}
-
-var errBoom = errors.New("boom")
-
-func (tx failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return pgconn.CommandTag{}, errBoom
-	}
-	return tx.Tx.Exec(ctx, sql, args...)
-}
-
-func (tx failingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return nil, errBoom
-	}
-	return tx.Tx.Query(ctx, sql, args...)
-}
-
-func (tx failingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if tx.failOn != "" && strings.Contains(sql, tx.failOn) {
-		return errRow{}
-	}
-	return tx.Tx.QueryRow(ctx, sql, args...)
-}
-
-func (tx failingTx) Commit(ctx context.Context) error {
-	if tx.failCommit {
-		_ = tx.Rollback(ctx)
-		return errBoom
-	}
-	return tx.Tx.Commit(ctx)
-}
-
-type errRow struct{}
-
-func (errRow) Scan(...any) error { return errBoom }
-
-type breakingBeginner struct {
-	budget.Beginner
-	failOn     string
-	failCommit bool
-	failBegin  bool
-}
-
-func (b breakingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
-	if b.failBegin {
-		return nil, errBoom
-	}
-	tx, err := b.Beginner.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return failingTx{Tx: tx, failOn: b.failOn, failCommit: b.failCommit}, nil
-}
-
-// BeginTx breaks the snapshot read of GET /budget the same way.
-func (b breakingBeginner) BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
-	if b.failBegin {
-		return nil, errBoom
-	}
-	tx, err := b.Beginner.BeginTx(ctx, opts)
-	if err != nil {
-		return nil, err
-	}
-	return failingTx{Tx: tx, failOn: b.failOn, failCommit: b.failCommit}, nil
-}
+var errBoom = testutil.ErrOutage
 
 // capturedLog collects what the handlers log, so a test can show that a 500
 // leaks no amount.
@@ -980,22 +903,22 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 		left string
 	}{
 		{"begin", breakingBeginner{failBegin: true}, true, nothing},
-		{"the copy", breakingBeginner{failOn: "FROM monthly_budgets m"}, true, nothing},
-		{"the choice of source", breakingBeginner{failOn: "FROM budgets b"}, true, nothing},
-		{"the allocation copy", breakingBeginner{failOn: "INSERT INTO allocations"}, true, nothing},
-		{"the marker", breakingBeginner{failOn: "INSERT INTO budgets"}, true, nothing},
+		{"the copy", breakingBeginner{failOn: marker("CopyMonthlyBudgetForward")}, true, nothing},
+		{"the choice of source", breakingBeginner{failOn: marker("CopySource")}, true, nothing},
+		{"the allocation copy", breakingBeginner{failOn: marker("CopyAllocationsForward")}, true, nothing},
+		{"the marker", breakingBeginner{failOn: marker("InsertBudget")}, true, nothing},
 		{"commit", breakingBeginner{failCommit: true}, true, nothing},
-		{"the Monthly Budget read", breakingBeginner{failOn: "SELECT monthly_budget\nFROM monthly_budgets"}, true, whole},
-		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}, true, whole},
-		{"the Monthly Budget write", breakingBeginner{failOn: "DO UPDATE SET monthly_budget"}, false, nothing},
+		{"the Monthly Budget read", breakingBeginner{failOn: marker("CurrentMonthlyBudget")}, true, whole},
+		{"the allocation read", breakingBeginner{failOn: marker("CurrentAllocations")}, true, whole},
+		{"the Monthly Budget write", breakingBeginner{failOn: marker("UpsertMonthlyBudget")}, false, nothing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			brk := tc.brk
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })
 			householdID, _, ctx := f.member(t, "Home", "a@example.com")
 			// A source Period exists, so the copy has something to copy.
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 123456)`, householdID)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+			f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(123456), '2026-11-23T00:00:00.000Z')`, householdID)
 			f.allocate(t, householdID, "2026-10", f.category(t, householdID, "Rent", "commitment"), "654321")
 			logs := capturedLog(t)
 
@@ -1060,14 +983,14 @@ func TestAFailureOfTheSnapshotReadIs500(t *testing.T) {
 		brk  breakingBeginner
 	}{
 		{"begin", breakingBeginner{failBegin: true}},
-		{"the Monthly Budget read", breakingBeginner{failOn: "SELECT monthly_budget\nFROM monthly_budgets"}},
-		{"the allocation read", breakingBeginner{failOn: "c.bucket, a.allocation"}},
+		{"the Monthly Budget read", breakingBeginner{failOn: marker("CurrentMonthlyBudget")}},
+		{"the allocation read", breakingBeginner{failOn: marker("CurrentAllocations")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			brk := tc.brk
 			f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { brk.Beginner = b; return brk })
 			householdID, _, ctx := f.member(t, "Home", "a@example.com")
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
 			logs := capturedLog(t)
 
 			resp, err := f.handlers.GetBudget(ctx, api.GetBudgetRequestObject{})
@@ -1087,7 +1010,7 @@ func TestAFailureOfTheSnapshotReadIs500(t *testing.T) {
 // A failure of the Monthly Budget write rolls back the marker and the copy with it.
 func TestAFailedChangeOnAFreshPeriodRollsBackItsMarker(t *testing.T) {
 	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner {
-		return breakingBeginner{Beginner: b, failOn: "DO UPDATE SET monthly_budget"}
+		return breakingBeginner{Beginner: b, failOn: marker("UpsertMonthlyBudget")}
 	})
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	capturedLog(t)
@@ -1108,7 +1031,7 @@ type brokenQuerier struct {
 	household, exists bool
 }
 
-func (q brokenQuerier) GetHouseholdByID(ctx context.Context, id pgtype.UUID) (db.Household, error) {
+func (q brokenQuerier) GetHouseholdByID(ctx context.Context, id uuid.UUID) (db.Household, error) {
 	if q.household {
 		return db.Household{}, errBoom
 	}
@@ -1137,7 +1060,7 @@ func TestADatabaseFailureIs500(t *testing.T) {
 			householdID, _, ctx := f.member(t, "Home", "a@example.com")
 			// The Period exists already, so a GET writes nothing and the
 			// failing statement is the only thing that can fail it.
-			f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-11')`, householdID)
+			f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-11', '2026-11-23T00:00:00.000Z')`, householdID)
 			logs := capturedLog(t)
 
 			resp, err := f.handlers.GetBudget(ctx, api.GetBudgetRequestObject{})
@@ -1162,7 +1085,7 @@ func TestADatabaseFailureIs500(t *testing.T) {
 func TestAnUnknownTimeZoneOnTheUserIs500NotAGuess(t *testing.T) {
 	f := newFixture(t)
 	_, userID, _ := f.member(t, "Home", "a@example.com")
-	f.exec(t, `UPDATE users SET time_zone = 'Mars/Olympus_Mons' WHERE id = $1`, userID)
+	f.exec(t, `UPDATE users SET time_zone = 'Mars/Olympus_Mons' WHERE id = ?1`, userID)
 	capturedLog(t)
 
 	resp, err := f.handlers.GetBudget(f.ctxOf(t, userID), api.GetBudgetRequestObject{})
@@ -1244,7 +1167,7 @@ func TestNewWithoutAClockUsesTheRealOne(t *testing.T) {
 func TestLocateHouseholdAnswersLocatesPositionAndTheHouseholdRowItRead(t *testing.T) {
 	f := newFixture(t)
 	householdID, userID, _ := f.member(t, "Home", "a@example.com")
-	f.exec(t, `UPDATE households SET reporting_currency = 'USD', allowance_mode = 'fixed', period_start_day = 25 WHERE id = $1`, householdID)
+	f.exec(t, `UPDATE households SET reporting_currency = 'USD', allowance_mode = 'fixed', period_start_day = 25 WHERE id = ?1`, householdID)
 	user, ok := auth.UserFromContext(f.ctxOf(t, userID))
 	if !ok {
 		t.Fatal("no User in the context")

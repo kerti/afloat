@@ -11,16 +11,16 @@ import (
 
 const ping = `-- name: Ping :one
 
-SELECT 1::int AS ok
+SELECT CAST(1 AS INTEGER) AS ok
 `
 
 // Readiness probe for GET /health. A round-trip through the pool proves more
-// than pgx's own Ping: it takes a connection from the pool, executes, and scans,
-// which is the path every real query takes. A pool that is exhausted or pointed
-// at a database the role cannot read fails here and passes a bare Ping.
-func (q *Queries) Ping(ctx context.Context) (int32, error) {
-	row := q.db.QueryRow(ctx, ping)
-	var ok int32
+// than a bare Ping: it takes the connection, executes, and scans, which is the
+// path every real query takes. A pool that is exhausted or pointed at a file the
+// process cannot read fails here and passes a bare Ping.
+func (q *Queries) Ping(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, ping)
+	var ok int64
 	err := row.Scan(&ok)
 	return ok, err
 }

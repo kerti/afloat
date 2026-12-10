@@ -67,7 +67,7 @@
   given:
     - request: *register-dewi
       status: 204
-    - sql: UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second'
+    - sql: UPDATE onboarding_handshakes SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: GET
     path: /onboarding/options
@@ -105,36 +105,36 @@
     rows:
       # The name stored trimmed; the schema's defaults for everything else.
       - sql: |
-          SELECT household_display_name, reporting_currency, period_start_day, to_char(day_starts_at, 'HH24:MI') AS day_starts_at,
-                 allowance_mode, substr(id::text, 15, 1) AS id_version
+          SELECT household_display_name, reporting_currency, period_start_day, substr(day_starts_at, 1, 5) AS day_starts_at,
+                 allowance_mode, substr(id, 15, 1) AS id_version
           FROM households WHERE id <> '0192f0a0-0000-7000-8000-000000000001'
         rows:
           - {household_display_name: Rumah Tangga Dewi, reporting_currency: IDR, period_start_day: 1, day_starts_at: "04:00",
              allowance_mode: adaptive, id_version: "7"}
       # The handshake's email, user_display_name and locale; time_zone is the default.
       - sql: |
-          SELECT email, user_display_name, locale, time_zone, substr(id::text, 15, 1) AS id_version,
+          SELECT email, user_display_name, locale, time_zone, substr(id, 15, 1) AS id_version,
                  household_id <> '0192f0a0-0000-7000-8000-000000000001' AS own_household
           FROM users WHERE email = 'dewi@example.com'
         rows:
-          - {email: dewi@example.com, user_display_name: Dewi Putri, locale: id-ID, time_zone: Asia/Jakarta, id_version: "7", own_household: true}
+          - {email: dewi@example.com, user_display_name: Dewi Putri, locale: id-ID, time_zone: Asia/Jakarta, id_version: "7", own_household: 1}
       # The first Pocket (#140 R2), created in the same transaction: exactly one,
       # the new Household's (the seeded Household has none), active and live, its
       # name stored trimmed, and its id server-minted, UUIDv7, like the other two.
       - sql: |
-          SELECT pocket_display_name, active, deleted_at IS NULL AS live, substr(id::text, 15, 1) AS id_version,
+          SELECT pocket_display_name, active, deleted_at IS NULL AS live, substr(id, 15, 1) AS id_version,
                  household_id = (SELECT household_id FROM users WHERE email = 'dewi@example.com') AS in_the_users_household
           FROM pockets
         rows:
-          - {pocket_display_name: Tunai, active: true, live: true, id_version: "7", in_the_users_household: true}
+          - {pocket_display_name: Tunai, active: 1, live: 1, id_version: "7", in_the_users_household: 1}
       # The credential is the registered one's hash, and the session is the new
       # User's. Nothing is left at the gate.
       - sql: |
-          SELECT (SELECT count(*) FROM credentials)::int AS credentials,
+          SELECT (SELECT count(*) FROM credentials) AS credentials,
                  (SELECT count(*) FROM credentials c JOIN users u ON u.id = c.user_id
-                   WHERE u.email = 'dewi@example.com' AND left(c.password_hash, 10) = '$argon2id$')::int AS new_credentials,
-                 (SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'dewi@example.com')::int AS sessions,
-                 (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes,
+                   WHERE u.email = 'dewi@example.com' AND substr(c.password_hash, 1, 10) = '$argon2id$') AS new_credentials,
+                 (SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'dewi@example.com') AS sessions,
+                 (SELECT count(*) FROM onboarding_handshakes) AS handshakes,
                  (SELECT user_agent FROM sessions) AS user_agent
         rows: [{credentials: 3, new_credentials: 1, sessions: 1, handshakes: 0, user_agent: conformance/1.0}]
 
@@ -207,8 +207,8 @@
     cookies: {}
     rows: &nothing-founded
       - sql: |
-          SELECT (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM users)::int AS users,
-                 (SELECT count(*) FROM credentials)::int AS credentials, (SELECT count(*) FROM sessions)::int AS sessions
+          SELECT (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM users) AS users,
+                 (SELECT count(*) FROM credentials) AS credentials, (SELECT count(*) FROM sessions) AS sessions
         rows: [{households: 1, users: 3, credentials: 2, sessions: 0}]
 
 - name: onboarding choice with an unknown handshake is UNAUTHORIZED and clears the cookie
@@ -234,7 +234,7 @@
   given:
     - request: *register-dewi
       status: 204
-    - sql: UPDATE onboarding_handshakes SET expires_at = now() - interval '1 second'
+    - sql: UPDATE onboarding_handshakes SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')
   request:
     method: POST
     path: /onboarding/choice
@@ -267,7 +267,7 @@
     cookies: {}
     rows: &handshake-kept
       - sql: |
-          SELECT (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes
+          SELECT (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM onboarding_handshakes) AS handshakes
         rows: [{households: 1, handshakes: 1}]
 
 - name: onboarding choice with a blank Household name is VALIDATION required
@@ -366,8 +366,8 @@
     cookies: {}
     rows: &handshake-and-no-pocket-kept
       - sql: |
-          SELECT (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes,
-                 (SELECT count(*) FROM pockets)::int AS pockets
+          SELECT (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM onboarding_handshakes) AS handshakes,
+                 (SELECT count(*) FROM pockets) AS pockets
         rows: [{households: 1, handshakes: 1, pockets: 0}]
 
 - name: onboarding choice with a blank Pocket name is VALIDATION required
@@ -447,7 +447,7 @@
         expires: max-age
       afloat_onboarding: *cleared-handshake
     rows:
-      - sql: SELECT char_length(pocket_display_name)::int AS code_points FROM pockets
+      - sql: SELECT length(pocket_display_name) AS code_points FROM pockets
         rows: [{code_points: 60}]
 
 # `found` is a boolean and the body declares nothing else: there is no join
@@ -494,8 +494,8 @@
     - request: *register-dewi
       status: 204
     - sql: |
-        INSERT INTO users (id, household_id, email, user_display_name)
-        VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000001', 'DEWI@example.com', 'Raced')
+        INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at)
+        VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000001', 'DEWI@example.com', 'Raced', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /onboarding/choice
@@ -508,9 +508,9 @@
     cookies: {}
     rows:
       - sql: |
-          SELECT (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM users)::int AS users,
-                 (SELECT count(*) FROM credentials)::int AS credentials, (SELECT count(*) FROM sessions)::int AS sessions,
-                 (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM pockets)::int AS pockets
+          SELECT (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM users) AS users,
+                 (SELECT count(*) FROM credentials) AS credentials, (SELECT count(*) FROM sessions) AS sessions,
+                 (SELECT count(*) FROM onboarding_handshakes) AS handshakes, (SELECT count(*) FROM pockets) AS pockets
         rows: [{households: 1, users: 4, credentials: 2, sessions: 0, handshakes: 1, pockets: 0}]
 
 - name: onboarding choice - a cross-site request is blocked
@@ -548,9 +548,9 @@
   profile: founding-disabled
   given:
     - sql: |
-        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
-        VALUES (encode(sha256('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'::bytea), 'hex'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
-                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', now() + interval '15 minutes')
+        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at, created_at)
+        VALUES (sha256hex('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
+                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: GET
     path: /onboarding/options
@@ -565,9 +565,9 @@
   profile: founding-disabled
   given:
     - sql: |
-        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at)
-        VALUES (encode(sha256('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'::bytea), 'hex'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
-                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', now() + interval '15 minutes')
+        INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at, created_at)
+        VALUES (sha256hex('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
+                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /onboarding/choice

@@ -76,7 +76,7 @@ func DefaultParameters() Parameters {
 }
 
 // Inputs are the daily-bucket aggregates for one read (CONTEXT.md §Symbols:
-// P, D, e, S_settled, S_today, S_future). Every money field is DECIMAL(20,4).
+// P, D, e, S_settled, S_today, S_future). Every money field is at the storage scale, four decimals.
 type Inputs struct {
 	DailyPool    decimal.Decimal // P: the Daily Pool in force, the Period's one Budget
 	PeriodDays   int             // D: Total Period Days
@@ -98,7 +98,7 @@ type Pace struct {
 }
 
 // Figures are every trajectory number for one read, at the storage scale
-// (DECIMAL(20,4), BOOTSTRAP.md §4). ForwardDailyRate is nil exactly when
+// (four decimals, BOOTSTRAP.md §4). ForwardDailyRate is nil exactly when
 // r = D - e = 1 — the last day of a Period — per CONTEXT.md's "undefined on
 // the last day" rule; a wire response renders that as "—".
 //
@@ -245,7 +245,7 @@ func decideState(daysElapsed int, params Parameters, v, b *big.Rat) State {
 	}
 }
 
-// scale4 is the money storage scale, DECIMAL(20,4) (BOOTSTRAP.md §4).
+// scale4 is the money storage scale, four decimals (BOOTSTRAP.md §4).
 var scale4 = big.NewInt(10000)
 
 // floorAt4dp rounds r toward negative infinity — not toward zero — to 4

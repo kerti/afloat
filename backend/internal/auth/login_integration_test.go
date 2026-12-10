@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -19,7 +21,7 @@ import (
 
 const goodPassword = "kucing oranye di atap"
 
-func (h harness) seedCredentialedUser(t *testing.T, email string) (pgtype.UUID, pgtype.UUID) {
+func (h harness) seedCredentialedUser(t *testing.T, email string) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	householdID := h.tdb.CreateHousehold(t, "Test Household")
 	userID := h.tdb.CreateUser(t, householdID, email, "Test User")
@@ -31,7 +33,7 @@ func (h harness) seedCredentialedUser(t *testing.T, email string) (pgtype.UUID, 
 	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 		UserID:       userID,
 		PasswordHash: hash,
-		Now:          pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:          sqlite.Instant{Time: h.now(), Valid: true},
 	}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}
@@ -74,7 +76,7 @@ func TestLoginSucceedsAndSetsASession(t *testing.T) {
 
 	var count int
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM sessions WHERE user_id = $1`, userID).Scan(&count); err != nil {
+		`SELECT count(*) FROM sessions WHERE user_id = ?1`, userID).Scan(&count); err != nil {
 		t.Fatalf("query: %v", err)
 	}
 	if count != 1 {
@@ -183,7 +185,7 @@ func TestBackoffExpiresAndTheCorrectPasswordWorks(t *testing.T) {
 
 	// Move the window into the past rather than sleeping for it.
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = now() - interval '1 second'`); err != nil {
+		`UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')`); err != nil {
 		t.Fatalf("expire backoff: %v", err)
 	}
 
@@ -201,7 +203,7 @@ func TestSuccessfulLoginClearsBackoff(t *testing.T) {
 
 	h.login(ctx, t, "a@example.com", "wrong")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = now() - interval '1 second'`); err != nil {
+		`UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')`); err != nil {
 		t.Fatalf("expire backoff: %v", err)
 	}
 	h.login(ctx, t, "a@example.com", goodPassword)
@@ -233,7 +235,7 @@ func TestBackoffRemainderIsTrueUnderAppClockSkew(t *testing.T) {
 	// runtime so the assertion below cannot race the real 1s default.
 	h.login(ctx, t, "a@example.com", "wrong")
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = $1`, h.now().Add(2*time.Minute)); err != nil {
+		`UPDATE login_attempts SET backoff_until = ?1`, h.now().Add(2*time.Minute)); err != nil {
 		t.Fatalf("widen backoff: %v", err)
 	}
 

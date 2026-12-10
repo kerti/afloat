@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -214,7 +214,7 @@ func TestACommitmentsSpendIsOnNoPointAndAnUncategorisedOneIs(t *testing.T) {
 	spend, err := dashboard.FoldSpend([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-03", food, "Food", true, "daily", wallet, "Wallet", "1000"),
 		spendRow(t, "2026-11-03", rent, "Rent", true, "commitment", wallet, "Wallet", "3000000"),
-		spendRow(t, "2026-11-04", pgtype.UUID{}, "", true, "daily", wallet, "Wallet", "250"),
+		spendRow(t, "2026-11-04", uuid.UUID{}, "", true, "daily", wallet, "Wallet", "250"),
 	}, at)
 	if err != nil {
 		t.Fatalf("FoldSpend: %v", err)

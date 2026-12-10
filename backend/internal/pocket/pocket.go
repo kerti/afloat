@@ -9,30 +9,21 @@ package pocket
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
-
-// nameIndex is the partial unique index on a Household's live Pocket names. A
-// 23505 on it is NAME_TAKEN; it is matched by this name, never by the SQLSTATE
-// alone, because the primary key can raise 23505 too.
-const nameIndex = "pockets_household_name_idx"
-
-// householdIDKey is the unique constraint on (household_id, id), which the
-// composite foreign key from expenses needs. It is a second unique index on the
-// id, and ON CONFLICT (id) does not arbitrate it: see isIDKeyClash.
-const householdIDKey = "pockets_household_id_id_key"
 
 // Handlers implements the Pocket half of api.StrictServerInterface.
 type Handlers struct {
@@ -41,9 +32,10 @@ type Handlers struct {
 	now func() time.Time
 }
 
-// Deps. Beginner is for the two writers that can take a Pocket out of the
-// active set (DeletePocket, and UpdatePocket with active = false), which run in
-// a transaction under the Household's row lock. Now is the clock every instant a
+// Deps. Beginner is for every write that decides before it writes (a create, a
+// rename, a restore, and the two that can take a Pocket out of the active set,
+// DeletePocket and UpdatePocket with active = false): each runs in one write
+// transaction, and a refusal writes nothing. Now is the clock every instant a
 // write sets comes from (ADR 0006 R2); nil means time.Now, and a test pins one.
 type Deps struct {
 	Querier  db.Querier
@@ -85,15 +77,16 @@ func (h *Handlers) ListPockets(ctx context.Context, _ api.ListPocketsRequestObje
 	// missed. A default that was deactivated in between is still listed, and the
 	// client treats it as the stale answer it is.
 	last, err := h.q.LastUsedPocket(ctx, user.HouseholdID)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		slog.Error("list pockets: last used", "err", err)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Error("list pockets: last used", sqlite.ErrAttr(err))
 		return api.ListPockets500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+	haveLast := err == nil
 	rows, err := h.q.ListPockets(ctx, user.HouseholdID)
 	if err != nil {
-		slog.Error("list pockets", "err", err)
+		slog.Error("list pockets", sqlite.ErrAttr(err))
 		return api.ListPockets500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -103,23 +96,23 @@ func (h *Handlers) ListPockets(ctx context.Context, _ api.ListPocketsRequestObje
 		items = append(items, response(row))
 	}
 	out := api.ListPockets200JSONResponse{Items: items}
-	if last.Valid {
-		id := openapi_types.UUID(last.Bytes)
+	if haveLast {
+		id := openapi_types.UUID(last)
 		out.DefaultPocketId = &id
 	}
 	return out, nil
 }
 
 // CreatePocket creates a Pocket, idempotently on the client's id (BOOTSTRAP.md
-// §4). One INSERT ... ON CONFLICT (id) DO NOTHING: a row back is a create
-// (201). No row means the id is held, and the read-back decides: the caller's
-// own live Pocket is a replay (200, the Pocket as stored, the rest of the body
-// neither compared nor applied); anything else, another Household's or the
-// caller's own deleted one, is ID_TAKEN. Only pgx.ErrNoRows means "the id is
-// held"; apart from the name clash, any other error is a 500 with nothing written.
-//
-// There is no transaction and no detached context: it is one statement, and
-// retrying with the same id is the recovery for a client that went away.
+// section 4), in one write transaction. The name is read first (NAME_TAKEN is a
+// read and not a guess at which index fired), then INSERT ... ON CONFLICT (id) DO
+// NOTHING: a row back is a create (201). No row means the id is held, and the
+// read-back decides: the caller's own live Pocket is a replay (200, the Pocket as
+// stored, the rest of the body neither compared nor applied); anything else,
+// another Household's or the caller's own deleted one, is ID_TAKEN. A held id is
+// answered before a held name, as it always was: the replay's own row is not a
+// name clash with itself. Any other error is a 500 with nothing written, and a
+// constraint that fires past these reads is one of them.
 func (h *Handlers) CreatePocket(ctx context.Context, request api.CreatePocketRequestObject) (api.CreatePocketResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -149,56 +142,80 @@ func (h *Handlers) CreatePocket(ctx context.Context, request api.CreatePocketReq
 		}, nil
 	}
 
-	id := pgtype.UUID{Bytes: body.Id, Valid: true}
-	row, err := h.q.CreatePocket(ctx, db.CreatePocketParams{
-		ID:                id,
-		HouseholdID:       user.HouseholdID,
-		PocketDisplayName: name,
-		Now:               pgtype.Timestamptz{Time: h.now(), Valid: true},
+	id := body.Id
+	now := sqlite.NewInstant(h.now())
+	var row db.Pocket
+	var replayed bool
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		nameHeld, err := q.PocketNameHeld(ctx, db.PocketNameHeldParams{HouseholdID: user.HouseholdID, Name: name, ExceptID: id})
+		if err != nil {
+			return opaque("check the name", err)
+		}
+		if nameHeld {
+			// Another live Pocket holds the name. The id is answered first: a
+			// replay of this id, or a held id that is not the caller's, is not a
+			// name clash.
+			return h.readBack(ctx, q, user, id, errNameTaken, &row, &replayed)
+		}
+		row, err = q.CreatePocket(ctx, db.CreatePocketParams{
+			ID:                id,
+			HouseholdID:       user.HouseholdID,
+			PocketDisplayName: name,
+			Now:               now,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			// The id is held.
+			return h.readBack(ctx, q, user, id, errIDTaken, &row, &replayed)
+		}
+		if err != nil {
+			return opaque("insert", err)
+		}
+		return nil
 	})
 	switch {
+	case err == nil && replayed:
+		return api.CreatePocket200JSONResponse(response(row)), nil
 	case err == nil:
 		return api.CreatePocket201JSONResponse(response(row)), nil
-	case errors.Is(err, pgx.ErrNoRows):
-		// The id is held.
-		return h.replayOr(ctx, user, id, api.IDTAKEN), nil
-	case isNameTaken(err):
-		// Usually a different Pocket holds the name. But a concurrent replay of
-		// this very id can raise it too: ON CONFLICT (id) arbitrates the primary
-		// key only, and when the first insert has not committed yet the second
-		// passes the arbiter's pre-check, inserts its tuple and then trips over
-		// the first's entry in the name index, which is not an arbiter. The first
-		// has committed by the time the error is raised, so the read-back tells
-		// the two apart: the id now names a live Pocket of this Household, and
-		// this was a replay (200), as it would have been a moment later.
-		return h.replayOr(ctx, user, id, api.NAMETAKEN), nil
-	case isIDKeyClash(err):
-		// Only a concurrent replay of this very id: see isIDKeyClash. The first
-		// insert has committed by the time the error is raised, so the read-back
-		// finds its Pocket (200), or finds nothing because it was deleted in the
-		// meantime (an id names one Pocket for ever).
-		return h.replayOr(ctx, user, id, api.IDTAKEN), nil
+	case errors.Is(err, errNameTaken):
+		return conflict(api.NAMETAKEN), nil
+	case errors.Is(err, errIDTaken):
+		return conflict(api.IDTAKEN), nil
 	default:
 		// Never the request's body: a Pocket's name is user content.
-		slog.Error("create pocket", "err", err)
+		slog.Error("create pocket", sqlite.ErrAttr(err))
 		return createInternalError(), nil
 	}
 }
 
-// replayOr is the read-back of a create that did not insert: the caller's own
-// live Pocket under the id is a replay (200, as stored); no row is the given
-// conflict; any other error is a 500, never a conflict.
-func (h *Handlers) replayOr(ctx context.Context, user db.User, id pgtype.UUID, conflictCode api.ErrorCode) api.CreatePocketResponseObject {
-	row, err := h.q.GetLivePocket(ctx, db.GetLivePocketParams{ID: id, HouseholdID: user.HouseholdID})
-	switch {
-	case err == nil:
-		return api.CreatePocket200JSONResponse(response(row))
-	case errors.Is(err, pgx.ErrNoRows):
-		return conflict(conflictCode)
-	default:
-		slog.Error("create pocket: read back", "err", err)
-		return createInternalError()
+// readBack is the read of a create that did not insert, inside its transaction:
+// the caller's own live Pocket under the id is a replay (stored in row, replayed
+// set); an id that is held by anything else is errIDTaken; an id nothing holds
+// is the refusal the caller named (a held name).
+func (h *Handlers) readBack(ctx context.Context, q *db.Queries, user db.User, id uuid.UUID, otherwise error, row *db.Pocket, replayed *bool) error {
+	got, err := q.GetLivePocket(ctx, db.GetLivePocketParams{ID: id, HouseholdID: user.HouseholdID})
+	if err == nil {
+		*row = got
+		*replayed = true
+		return nil
 	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return opaque("read back", err)
+	}
+	held, err := q.PocketIDHeld(ctx, id)
+	if err != nil {
+		return opaque("read back the id", err)
+	}
+	if held {
+		return errIDTaken
+	}
+	if errors.Is(otherwise, errIDTaken) {
+		// The INSERT found the id held and the read finds nobody holding it: the
+		// row went between two statements of one transaction, which cannot
+		// happen. A failure, never a guessed conflict.
+		return errors.New("read back: the id was held and is not")
+	}
+	return otherwise
 }
 
 // UpdatePocket renames, deactivates or reactivates a Pocket. Merge semantics,
@@ -213,13 +230,15 @@ func (h *Handlers) replayOr(ctx context.Context, user db.User, id pgtype.UUID, c
 // and the name rule run before the statement, so a foreign id with a bad body
 // answers what an unknown one does.
 //
-// A request that leaves the Pocket active (active absent or true) is that one
-// statement, and the answer is the row the UPDATE returns. `active: false` is
+// A request that leaves the Pocket active (active absent or true) and renames
+// nothing is that one statement, and the answer is the row the UPDATE returns. `active: false` is
 // the other half of the invariant that a Household always keeps one active
 // Pocket (#140 R1), so it runs the guarded transaction of removeFromActive: it is
 // refused with 409 LAST_POCKET, and nothing in the request applied, when this is
 // the Household's last active Pocket. NOT_FOUND is decided first, so LAST_POCKET
-// is only ever said about a Pocket of the caller's own Household.
+// is only ever said about a Pocket of the caller's own Household. A rename is a
+// transaction too: NOT_FOUND, then NAME_TAKEN (a read, the index is the
+// backstop), then the write.
 func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketRequestObject) (api.UpdatePocketResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -241,10 +260,10 @@ func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketReq
 	}
 
 	params := db.UpdatePocketParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
+		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
 		Active:      body.Active,
-		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+		Now:         sqlite.Instant{Time: h.now(), Valid: true},
 	}
 	if body.PocketDisplayName != nil {
 		name, rule := auth.CheckPocketDisplayName(*body.PocketDisplayName)
@@ -261,29 +280,50 @@ func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketReq
 
 	var row db.Pocket
 	var err error
-	if body.Active != nil && !*body.Active {
-		err = h.removeFromActive(ctx, user, params.ID, func(q *db.Queries) error {
+	switch {
+	case body.Active != nil && !*body.Active:
+		err = h.removeFromActive(ctx, user, params.ID, func(ctx context.Context, q *db.Queries) error {
+			if err := checkRename(ctx, q, user, params); err != nil {
+				return err
+			}
 			var uerr error
 			row, uerr = q.UpdatePocket(ctx, params)
 			switch {
-			case errors.Is(uerr, pgx.ErrNoRows):
-				// Locked a statement ago, so this is not a race, but the
-				// answer for no row is the same either way.
+			case errors.Is(uerr, sql.ErrNoRows):
+				// Read a statement ago in the same transaction, so this is not
+				// a race, but the answer for no row is the same either way.
 				return errNotFound
-			case isNameTaken(uerr):
-				return errNameTaken
 			case uerr != nil:
 				return opaque("update", uerr)
 			}
 			return nil
 		}, false)
-	} else {
+	case params.PocketDisplayName != nil:
+		// A rename decides before it writes: NOT_FOUND first, then a held name.
+		err = h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+			if _, err := q.GetLivePocket(ctx, db.GetLivePocketParams{ID: params.ID, HouseholdID: user.HouseholdID}); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errNotFound
+				}
+				return opaque("read the pocket", err)
+			}
+			if err := checkRename(ctx, q, user, params); err != nil {
+				return err
+			}
+			var uerr error
+			row, uerr = q.UpdatePocket(ctx, params)
+			switch {
+			case errors.Is(uerr, sql.ErrNoRows):
+				return errNotFound
+			case uerr != nil:
+				return opaque("update", uerr)
+			}
+			return nil
+		})
+	default:
 		row, err = h.q.UpdatePocket(ctx, params)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		if errors.Is(err, sql.ErrNoRows) {
 			err = errNotFound
-		case isNameTaken(err):
-			err = errNameTaken
 		}
 	}
 	switch {
@@ -303,7 +343,7 @@ func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketReq
 		}, nil
 	default:
 		// Never the request's body: a Pocket's name is user content.
-		slog.Error("update pocket", "err", err)
+		slog.Error("update pocket", sqlite.ErrAttr(err))
 		return api.UpdatePocket500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -328,10 +368,9 @@ func (h *Handlers) UpdatePocket(ctx context.Context, request api.UpdatePocketReq
 // POCKET_IN_USE (#121 R1, #140 R12): a Pocket that any Expense references, live
 // or in the Recycle Bin, is refused with 409 and nothing changed; the answer is
 // to deactivate it. It is the same recipe as LAST_POCKET's, in the same
-// transaction: the Pocket's row is already locked (FOR NO KEY UPDATE, which
-// conflicts with the FOR SHARE every Expense create holds on it), and
-// PocketHasExpenses is a SEPARATE later statement, so it sees every create that
-// held the lock and committed. The order of the refusals is NOT_FOUND, then the
+// transaction: the Pocket's row was read a statement ago, and
+// PocketHasExpenses is a SEPARATE later statement in the same write
+// transaction, so it sees every Expense create that committed before it. The order of the refusals is NOT_FOUND, then the
 // idempotent 204 of a Pocket already deleted, then LAST_POCKET, then
 // POCKET_IN_USE: a last active Pocket that is also in use answers LAST_POCKET,
 // since the Deactivate that POCKET_IN_USE offers would be refused for the same
@@ -348,9 +387,9 @@ func (h *Handlers) DeletePocket(ctx context.Context, request api.DeletePocketReq
 		}, nil
 	}
 
-	id := pgtype.UUID{Bytes: request.Id, Valid: true}
-	now := pgtype.Timestamptz{Time: h.now(), Valid: true}
-	err := h.removeFromActive(ctx, user, id, func(q *db.Queries) error {
+	id := request.Id
+	now := sqlite.Instant{Time: h.now(), Valid: true}
+	err := h.removeFromActive(ctx, user, id, func(ctx context.Context, q *db.Queries) error {
 		used, err := q.PocketHasExpenses(ctx, db.PocketHasExpensesParams{HouseholdID: user.HouseholdID, PocketID: id})
 		if err != nil {
 			return opaque("check the expenses", err)
@@ -363,9 +402,9 @@ func (h *Handlers) DeletePocket(ctx context.Context, request api.DeletePocketReq
 			return opaque("delete", err)
 		}
 		if n == 0 {
-			// The row was locked a statement ago, so this is not a race: a
-			// statement that disagrees with its own lock is a failure.
-			return errors.New("delete: the locked row was not updated")
+			// The row was read a statement ago in the same transaction, so this is
+			// not a race: a statement that disagrees with its own read is a failure.
+			return errors.New("delete: the row read a statement ago was not updated")
 		}
 		return nil
 	}, true)
@@ -385,49 +424,64 @@ func (h *Handlers) DeletePocket(ctx context.Context, request api.DeletePocketReq
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
 	default:
-		slog.Error("delete pocket", "err", err)
+		slog.Error("delete pocket", sqlite.ErrAttr(err))
 		return api.DeletePocket500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
 }
 
+// checkRename refuses a rename into a name another live Pocket holds, before
+// the write. A request with no name has nothing to check.
+func checkRename(ctx context.Context, q *db.Queries, user db.User, params db.UpdatePocketParams) error {
+	if params.PocketDisplayName == nil {
+		return nil
+	}
+	held, err := q.PocketNameHeld(ctx, db.PocketNameHeldParams{
+		HouseholdID: user.HouseholdID,
+		Name:        *params.PocketDisplayName,
+		ExceptID:    params.ID,
+	})
+	if err != nil {
+		return opaque("check the name", err)
+	}
+	if held {
+		return errNameTaken
+	}
+	return nil
+}
+
 // removeFromActive runs write, which takes the Pocket out of the active set, in
-// the one transaction that keeps "a Household always has an active Pocket"
-// true. Statements, in this order:
+// the one write transaction that keeps "a Household always has an active
+// Pocket" true. BEGIN IMMEDIATE is what orders two such writers: the second
+// waits at its BEGIN, so its count starts after the first has committed, and
+// what it reads cannot change before it writes. Statements, in this order:
 //
-//  1. LockHousehold: SELECT ... FOR NO KEY UPDATE on the Household's row. Every writer
-//     that can shrink the set takes it first, so two of them are ordered here
-//     and the second waits.
-//  2. LockPocket: the Pocket's own row, which says whether it is the caller's
-//     (no row is NOT_FOUND), deleted already, and active.
-//  3. OtherActivePocketExists, a SEPARATE statement: its snapshot is taken only
-//     after the lock in 1 was granted, so it sees everything the writer ahead of
-//     it committed. Folded into the write's WHERE it would have been evaluated
-//     before the wait ended, and two removals of the last two Pockets would each
-//     count the other still there (BOOTSTRAP.md §4; proven by the race tests).
+//  1. GetLiveHouseholdID: the Household's own row (no row is a Household that
+//     is gone, which a live session cannot have).
+//  2. GetPocketState: the Pocket's own row, which says whether it is the
+//     caller's (no row is NOT_FOUND), deleted already, and active.
+//  3. OtherActivePocketExists, a SEPARATE statement from the write.
 //  4. write.
 //
 // A Pocket that is already deleted is the idempotent success of a delete (the
 // guard does not apply to what is no longer there, and nothing is written:
-// idempotentWhenDeleted) and NOT_FOUND to a PATCH. An inactive Pocket skips step 3: taking it out of the active set changes
-// nothing about the count. Nothing is written before step 4, so a refusal
-// leaves no trace.
+// idempotentWhenDeleted) and NOT_FOUND to a PATCH. An inactive Pocket skips step
+// 3: taking it out of the active set changes nothing about the count. Nothing is
+// written before step 4, so a refusal leaves no trace.
 //
-// Restore and create only add Pockets to the set, so they take no lock: a count
-// that misses one that has not committed is conservative, and the answer is the
-// one a request ordered ahead of it would have got.
-func (h *Handlers) removeFromActive(ctx context.Context, user db.User, id pgtype.UUID, write func(q *db.Queries) error, idempotentWhenDeleted bool) error {
-	return h.inTx(ctx, func(q *db.Queries) error {
-		if _, err := q.LockHousehold(ctx, user.HouseholdID); err != nil {
-			return opaque("lock the household", err)
+// Restore and create only add Pockets to the set, so they need no guard.
+func (h *Handlers) removeFromActive(ctx context.Context, user db.User, id uuid.UUID, write func(ctx context.Context, q *db.Queries) error, idempotentWhenDeleted bool) error {
+	return h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		if _, err := q.GetLiveHouseholdID(ctx, user.HouseholdID); err != nil {
+			return opaque("read the household", err)
 		}
-		state, err := q.LockPocket(ctx, db.LockPocketParams{ID: id, HouseholdID: user.HouseholdID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		state, err := q.GetPocketState(ctx, db.GetPocketStateParams{ID: id, HouseholdID: user.HouseholdID})
+		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
-			return opaque("lock the pocket", err)
+			return opaque("read the pocket", err)
 		}
 		if state.DeletedAt.Valid {
 			if idempotentWhenDeleted {
@@ -447,7 +501,7 @@ func (h *Handlers) removeFromActive(ctx context.Context, user db.User, id pgtype
 				return errLastPocket
 			}
 		}
-		return write(q)
+		return write(ctx, q)
 	})
 }
 
@@ -459,42 +513,44 @@ var (
 	errPocketInUse = errors.New("an Expense references the Pocket")
 	// errNotFound is no live Pocket of the caller's Household under the id.
 	errNotFound = errors.New("no such Pocket in the Household")
-	// errNameTaken is a rename into a name another live Pocket holds.
+	// errNameTaken is a name another live Pocket holds.
 	errNameTaken = errors.New("the name is held by another Pocket")
+	// errIDTaken is an id the caller does not own a live Pocket under.
+	errIDTaken = errors.New("the id is held")
 )
 
-// opaque keeps an error's text and drops its chain, so a 23505 or ErrNoRows
-// from a later statement is never read as the one the INSERT or UPDATE raised.
+// opaque keeps an error's text and drops its chain, so an ErrNoRows from a later
+// statement is never read as the one the INSERT or UPDATE raised.
 func opaque(step string, err error) error {
-	return fmt.Errorf("%s: %v", step, err)
+	return sqlite.Opaque(step, err)
 }
 
 // inTx runs fn in a transaction, committed only if fn returns nil. An error
 // comes back as fn returned it.
-func (h *Handlers) inTx(ctx context.Context, fn func(q *db.Queries) error) error {
+func (h *Handlers) inTx(ctx context.Context, fn func(ctx context.Context, q *db.Queries) error) error {
 	tx, err := h.tx.Begin(ctx)
 	if err != nil {
 		return opaque("begin", err)
 	}
-	// A no-op after Commit. Every other return rolls back. Detached from ctx so
-	// a cancelled request still releases the connection.
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(db.New(tx)); err != nil {
+	ctx = txguard.Mark(ctx)
+	// A no-op after Commit. Every other return rolls back.
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(ctx, db.New(tx)); err != nil {
 		return err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := tx.Commit(); err != nil {
 		return opaque("commit", err)
 	}
 	return nil
 }
 
 // RestorePocket is the Undo of DeletePocket: it clears deleted_at and answers
-// the Pocket, active as it was. One statement, idempotent (a live Pocket is
-// 200, unchanged). An id that is unknown or another Household's is the one
-// NOT_FOUND. A name that another live Pocket of the Household now holds is a
-// 23505 on the name index, which is NAME_TAKEN with the Pocket still deleted:
-// the index decides it, so two concurrent restores into one name answer one 200
-// and one 409, never a 500.
+// the Pocket, active as it was. One write transaction, idempotent (a live Pocket
+// is 200, unchanged). An id that is unknown or another Household's is the one
+// NOT_FOUND. A name that another live Pocket of the Household now holds is
+// NAME_TAKEN with the Pocket still deleted: it is read before the write, and two
+// concurrent restores into one name are serialised, so one answers 200 and the
+// other 409, never a 500.
 func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketRequestObject) (api.RestorePocketResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -503,24 +559,49 @@ func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketR
 		}, nil
 	}
 
-	row, err := h.q.RestorePocket(ctx, db.RestorePocketParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
-		HouseholdID: user.HouseholdID,
-		Now:         pgtype.Timestamptz{Time: h.now(), Valid: true},
+	now := sqlite.NewInstant(h.now())
+	var row db.Pocket
+	err := h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		state, err := q.GetPocketState(ctx, db.GetPocketStateParams{ID: request.Id, HouseholdID: user.HouseholdID})
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return opaque("read the pocket", err)
+		}
+		if state.DeletedAt.Valid {
+			// Re-entering the name index is what a held name would trip.
+			current, err := q.GetPocketName(ctx, db.GetPocketNameParams{ID: request.Id, HouseholdID: user.HouseholdID})
+			if err != nil {
+				return opaque("read the name", err)
+			}
+			held, err := q.PocketNameHeld(ctx, db.PocketNameHeldParams{HouseholdID: user.HouseholdID, Name: current, ExceptID: request.Id})
+			if err != nil {
+				return opaque("check the name", err)
+			}
+			if held {
+				return errNameTaken
+			}
+		}
+		row, err = q.RestorePocket(ctx, db.RestorePocketParams{ID: request.Id, HouseholdID: user.HouseholdID, Now: now})
+		if err != nil {
+			return opaque("restore", err)
+		}
+		return nil
 	})
 	switch {
 	case err == nil:
 		return api.RestorePocket200JSONResponse(response(row)), nil
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, errNotFound):
 		return api.RestorePocket404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
-	case isNameTaken(err):
+	case errors.Is(err, errNameTaken):
 		return api.RestorePocket409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.NAMETAKEN},
 		}, nil
 	default:
-		slog.Error("restore pocket", "err", err)
+		slog.Error("restore pocket", sqlite.ErrAttr(err))
 		return api.RestorePocket500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -529,27 +610,10 @@ func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketR
 
 func response(row db.Pocket) api.Pocket {
 	return api.Pocket{
-		Id:                openapi_types.UUID(row.ID.Bytes),
+		Id:                openapi_types.UUID(row.ID),
 		PocketDisplayName: row.PocketDisplayName,
 		Active:            row.Active,
 	}
-}
-
-func isNameTaken(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == nameIndex
-}
-
-// isIDKeyClash is the same race as a name clash, on the other index that is not
-// the arbiter. A Pocket's id is unique twice (the primary key, and
-// (household_id, id) for the Expenses' foreign key), and ON CONFLICT (id)
-// arbitrates only the first: a concurrent replay of one id passes the arbiter's
-// pre-check while the first insert is uncommitted, inserts its tuple, and trips
-// over the first's entry in the second index once it commits. Left alone it is a
-// 500 for a request that should have been a 200 (BOOTSTRAP.md §4).
-func isIDKeyClash(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == householdIDKey
 }
 
 func conflict(code api.ErrorCode) api.CreatePocketResponseObject {

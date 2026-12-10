@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -28,10 +29,16 @@ type server struct {
 	db      *conformance.DB
 }
 
-// database is where the backend's database is. Every profile's server shares
-// it: scripts/conformance.sh boots them all against the one database.
-var database = struct{ envKey, fallback string }{
-	"AFLOAT_DATABASE_URL", "postgres://afloat:afloat@localhost:5184/afloat",
+// databasePathEnv names the SQLite file the servers use, and the one the runner
+// resets, seeds and reads. Every profile's server shares it:
+// scripts/conformance.sh boots them all against one file of its own making, in a
+// temporary directory, so no run touches a developer's database. With no
+// variable the runner looks for the file a bare `go test` would have no server
+// on, in the temporary directory.
+const databasePathEnv = "AFLOAT_DATABASE_PATH"
+
+func databasePath() string {
+	return env(databasePathEnv, filepath.Join(os.TempDir(), "afloat-conformance", "afloat.db"))
 }
 
 // servers is where each profile's server answers by default, and the
@@ -57,8 +64,8 @@ const (
 	// supposed to be starting and the wait is the point.
 	readinessLimitOptional = 2 * time.Second
 
-	// Longer than any pool's wait for a connection, so an outage case sees
-	// the backend's answer rather than the harness giving up first.
+	// Longer than the backend's own handler timeout, so a slow answer is the
+	// backend's and not the harness giving up first.
 	requestTimeout         = 45 * time.Second
 	readinessLimitRequired = 30 * time.Second
 )
@@ -80,9 +87,8 @@ func env(key, fallback string) string {
 // TestConformance is the whole harness. One test function, a subtest per
 // case, so a failure names the case.
 func TestConformance(t *testing.T) {
-	// Same shape as AFLOAT_REQUIRE_TEST_DB in the backend's suite: a machine
-	// that has the backend running must never report green on a run that never
-	// happened, and a machine that does not must not fail for it.
+	// A machine that has the backend running must never report green on a run
+	// that never happened, and a machine that does not must not fail for it.
 	required := os.Getenv("AFLOAT_REQUIRE_CONFORMANCE") == "1"
 	// `go test -short` runs the case-file tests and nothing that needs a
 	// server. That is what `make check` uses: the committed files are validated
@@ -105,15 +111,15 @@ func TestConformance(t *testing.T) {
 		limit = readinessLimitRequired
 	}
 	ctx := context.Background()
-	db, err := conformance.OpenDB(ctx, env(database.envKey, database.fallback))
+	db, err := conformance.OpenDB(ctx, databasePath())
 	if err != nil {
 		if required {
-			t.Fatalf("AFLOAT_REQUIRE_CONFORMANCE=1 but the database is not reachable at %s: %v", database.envKey, err)
+			t.Fatalf("AFLOAT_REQUIRE_CONFORMANCE=1 but the database is not reachable (%s): %v", databasePathEnv, err)
 		}
 		t.Skipf("skipping: the database is not reachable (%v). "+
 			"Run `make conformance`, or set AFLOAT_REQUIRE_CONFORMANCE=1 to make this a failure.", err)
 	}
-	t.Cleanup(func() { db.Close(ctx) })
+	t.Cleanup(db.Close)
 
 	serverFor := map[string]server{}
 	for _, c := range cases {
@@ -179,14 +185,6 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 	}
 
 	for i, g := range c.Given {
-		if g.Outage {
-			if err := b.db.Outage(ctx); err != nil {
-				return run{}, fmt.Errorf("given[%d] outage: %w", i, err)
-			}
-			// Restored before the rows are read, and on every early return.
-			defer func() { _ = b.db.Restore(ctx) }()
-			continue
-		}
 		if g.SQL != "" {
 			if err := b.db.Exec(ctx, g.SQL); err != nil {
 				return run{}, fmt.Errorf("given[%d] sql: %w", i, err)
@@ -206,17 +204,6 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 	var r run
 	if r.resp, err = do(client, b, c.Request); err != nil {
 		return run{}, err
-	}
-	if err := b.db.Restore(ctx); err != nil {
-		return run{}, fmt.Errorf("ending the outage: %w", err)
-	}
-	if slices.ContainsFunc(c.Given, func(g conformance.Step) bool { return g.Outage }) {
-		// A pool rebuilds its connections in its own time. The next case
-		// must not start while the server is still recovering, or it would
-		// fail for a reason that belongs to this one.
-		if err := waitHealthy(b, readinessLimitRequired); err != nil {
-			return run{}, fmt.Errorf("not healthy after the outage ended: %w", err)
-		}
 	}
 	for i, q := range c.Expect.Rows {
 		got, err := b.db.Query(ctx, q.SQL)
@@ -252,24 +239,6 @@ func waitReady(b server, limit time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return last
-}
-
-// waitHealthy waits for /health to answer 200, not merely to answer.
-func waitHealthy(b server, limit time.Duration) error {
-	deadline := time.Now().Add(limit)
-	status := 0
-	for time.Now().Before(deadline) {
-		resp, err := http.Get(b.baseURL + readinessPath)
-		if err == nil {
-			status = resp.StatusCode
-			_ = resp.Body.Close()
-			if status == http.StatusOK {
-				return nil
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return fmt.Errorf("/health still %d after %s", status, limit)
 }
 
 func do(client *http.Client, b server, r conformance.Request) (response, error) {

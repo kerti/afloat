@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -13,8 +14,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/db"
 )
@@ -50,14 +52,14 @@ func HashToken(plaintext string) string {
 // It returns the cookie rather than writing it: the contract declares Set-Cookie
 // on the login 204, so the generated strict response carries it and the handler
 // never touches a ResponseWriter.
-func (h *Handlers) IssueSession(ctx context.Context, userID pgtype.UUID, userAgent string) (*http.Cookie, error) {
+func (h *Handlers) IssueSession(ctx context.Context, userID uuid.UUID, userAgent string) (*http.Cookie, error) {
 	return h.issueSession(ctx, h.q, userID, userAgent, h.now())
 }
 
 // issueSession is IssueSession at an instant the caller read, through q: the
 // session's created_at, last_seen_at and expiry, and the cookie's Max-Age, are
 // all that one instant.
-func (h *Handlers) issueSession(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string, now time.Time) (*http.Cookie, error) {
+func (h *Handlers) issueSession(ctx context.Context, q db.Querier, userID uuid.UUID, userAgent string, now time.Time) (*http.Cookie, error) {
 	token, expiresAt, err := h.createSessionWith(ctx, q, userID, userAgent, now)
 	if err != nil {
 		return nil, err
@@ -72,7 +74,7 @@ func (h *Handlers) issueSession(ctx context.Context, q db.Querier, userID pgtype
 // atomically (change_password.go), and a session inserted on the pool would
 // survive a rollback of the revocation beside it. now is the caller's instant:
 // the session is created and last seen by it and expires a TTL after it.
-func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID pgtype.UUID, userAgent string, now time.Time) (string, time.Time, error) {
+func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID uuid.UUID, userAgent string, now time.Time) (string, time.Time, error) {
 	token, err := NewOpaqueToken()
 	if err != nil {
 		return "", time.Time{}, err
@@ -82,8 +84,8 @@ func (h *Handlers) createSessionWith(ctx context.Context, q db.Querier, userID p
 	if _, err := q.CreateSession(ctx, db.CreateSessionParams{
 		ID:        HashToken(token),
 		UserID:    userID,
-		Now:       pgtype.Timestamptz{Time: now, Valid: true},
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		Now:       sqlite.Instant{Time: now, Valid: true},
+		ExpiresAt: sqlite.Instant{Time: expiresAt, Valid: true},
 		UserAgent: nullString(userAgent),
 	}); err != nil {
 		return "", time.Time{}, fmt.Errorf("create session: %w", err)
@@ -173,11 +175,11 @@ func (h *Handlers) SessionMiddleware(next http.Handler) http.Handler {
 		// worked out here, from the one clock.
 		session, err := h.q.GetLiveSession(ctx, db.GetLiveSessionParams{
 			ID:           hashed,
-			Now:          pgtype.Timestamptz{Time: now, Valid: true},
-			CreatedAfter: pgtype.Timestamptz{Time: now.Add(-h.sessionMaxLifetime), Valid: true},
+			Now:          sqlite.Instant{Time: now, Valid: true},
+			CreatedAfter: sqlite.Instant{Time: now.Add(-h.sessionMaxLifetime), Valid: true},
 		})
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, sql.ErrNoRows) {
 				// Expired, revoked, or never existed. Clear it so the browser
 				// stops presenting a cookie that cannot work.
 				h.ClearSessionCookie(w)
@@ -191,7 +193,7 @@ func (h *Handlers) SessionMiddleware(next http.Handler) http.Handler {
 
 		user, err := h.q.GetUserByID(ctx, session.UserID)
 		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, sql.ErrNoRows) {
 				// The session outlived its User — soft-deleted, most likely.
 				h.ClearSessionCookie(w)
 			} else {
@@ -227,12 +229,12 @@ func (h *Handlers) touchIfStale(ctx context.Context, w http.ResponseWriter, sess
 	newExpiry := now.Add(h.sessionTTL)
 	if err := h.q.TouchSession(ctx, db.TouchSessionParams{
 		ID:        session.ID,
-		Now:       pgtype.Timestamptz{Time: now, Valid: true},
-		ExpiresAt: pgtype.Timestamptz{Time: newExpiry, Valid: true},
+		Now:       sqlite.Instant{Time: now, Valid: true},
+		ExpiresAt: sqlite.Instant{Time: newExpiry, Valid: true},
 	}); err != nil {
 		// A failed refresh is not worth failing the request: the session is
 		// still valid until its current expiry.
-		slog.Warn("touch session", "err", err)
+		slog.Warn("touch session", sqlite.ErrAttr(err))
 		return
 	}
 	// The cookie must keep the PLAINTEXT the client presented. Writing the

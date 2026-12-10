@@ -258,7 +258,7 @@ func TestChangePasswordBackoffGrowsOnLoginsCurve(t *testing.T) {
 
 	var seconds float64
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT extract(epoch FROM (backoff_until - now())) FROM login_attempts WHERE key = $1`, currentPasswordKey(m)).Scan(&seconds); err != nil {
+		`SELECT unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec') FROM login_attempts WHERE key = ?1`, currentPasswordKey(m)).Scan(&seconds); err != nil {
 		t.Fatal(err)
 	}
 	// LOGIN_FIRST_BACKOFF is 1s in the harness and doubles: the second window is

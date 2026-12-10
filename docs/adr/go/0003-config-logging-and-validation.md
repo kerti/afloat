@@ -62,3 +62,8 @@ handlers stay free of hand-written `if x == "" ` chains that drift from the spec
   for the no-telemetry ruling. N6 is the contract rule; the ruling is `PRD.md` §3 (Q-01), restated in
   §4 Out and `BOOTSTRAP.md` §10. The citation was corrected (found in #113). The decision itself is
   unchanged.
+- **2026-12-09** — "a server with no `DATABASE_URL`" is a server with an empty `DATABASE_PATH`
+  (ADR 0006 R6). The variable has a default (`/data/afloat.db`), so the absent case is the default and the
+  boot-time refusal is of a whitespace-only value and, in `main`, of a database directory the process
+  cannot write (`sqlite.CheckWritableDir`). The decision itself is unchanged: a bad configuration fails at
+  boot, never at the first request.

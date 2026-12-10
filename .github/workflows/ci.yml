@@ -3,11 +3,11 @@
 # green here, and a surface wired into one is wired into the other in the same
 # commit. As backends land, they gain steps in `make check` — not jobs here.
 #
-# `migrations`, `schema-pg18` and `conformance` are the exceptions, and
-# deliberately so: each needs docker and minutes, which is why `make check`
-# leaves them out locally. CI has all three, so nothing merges on an unproven
-# schema, on a boot-time schema check that holds on one Postgres and not the
-# other, or on a backend that answers the contract's cases wrongly.
+# `migrations` and `conformance` are the exceptions, and deliberately so: each
+# takes minutes (a goose run through its CLI; a build and three live servers),
+# which is why `make check` leaves them out locally. CI has both, so nothing
+# merges on an unproven schema or on a backend that answers the contract's cases
+# wrongly. Neither needs docker: the database is a SQLite file of the job's own.
 #
 # Every action is pinned to a commit SHA: a tag like `v5` is mutable, and a
 # compromised one runs with this workflow's token. The trailing `# vX.Y.Z`
@@ -30,11 +30,6 @@ jobs:
   check:
     name: check (mirrors make check)
     runs-on: ubuntu-latest
-    env:
-      # The integration suite skips itself when docker is missing, which on a
-      # runner that has docker would mean a green build that never ran
-      # (backend/internal/testutil/db.go).
-      AFLOAT_REQUIRE_TEST_DB: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -130,45 +125,26 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Ensure psql
+      # The script reads the migrated file back with the sqlite3 shell.
+      - name: Ensure sqlite3
         run: |
-          if ! command -v psql >/dev/null 2>&1; then
+          if ! command -v sqlite3 >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y postgresql-client
+            sudo apt-get install -y sqlite3
           fi
-          psql --version
+          sqlite3 --version
 
       # The goose CLI at go.mod's version: Up, the §7.1 in-place edit, Down. A
-      # throwaway container of its own. The schema's rules are Go tests in
-      # `check` (backend/internal/migrations/schema_test.go).
+      # throwaway file of its own. The schema's rules are Go tests in `check`
+      # (backend/internal/migrations/schema_test.go).
       - run: make test-migrations
-
-  # The boot-time schema check on PostgreSQL 18, the older of the two supported
-  # majors (docs/adr/go/0005). `check` runs every test on 19, the default
-  # container; PG 18 moved NOT NULL into pg_constraint, which is the kind of
-  # difference the check has to be immune to, so its tests run on the older
-  # major too. The target sets the image (AFLOAT_TEST_PG_IMAGE) and
-  # AFLOAT_REQUIRE_TEST_DB turns a missing docker into a failure.
-  schema-pg18:
-    name: schema check (PostgreSQL 18)
-    runs-on: ubuntu-latest
-    env:
-      AFLOAT_REQUIRE_TEST_DB: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-
-      - run: make test-pg18
 
   # The conformance harness (#28): the backend built and booted from this
   # commit, every case in contract/conformance/cases run against it, answers
-  # and persisted rows asserted. scripts/conformance.sh owns the lifecycle and
-  # sets AFLOAT_REQUIRE_CONFORMANCE=1, so a backend that never came up is a
-  # failure here, not a skip.
+  # and persisted rows asserted, against a SQLite file of the job's own.
+  # scripts/conformance.sh owns the lifecycle and sets
+  # AFLOAT_REQUIRE_CONFORMANCE=1, so a backend that never came up is a failure
+  # here, not a skip.
   conformance:
     name: conformance (black-box suite)
     runs-on: ubuntu-latest
@@ -184,7 +160,3 @@ jobs:
 
       # The script tails every backend's log itself when it fails.
       - run: make conformance
-
-      - name: Postgres logs
-        if: failure()
-        run: docker compose -f docker-compose.dev.yml logs --tail=50 postgres

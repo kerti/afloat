@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -112,24 +113,24 @@ func apiTypeName(e ast.Expr) string {
 // income is not a field at all, so "none supplied" is never read as zero.
 func TestHouseholdResponseRendersMoneyAtFourPlacesAndOmitsANull(t *testing.T) {
 	base := db.Household{
-		ID:                   pgtype.UUID{Bytes: [16]byte{1}, Valid: true},
+		ID:                   [16]byte{1},
 		HouseholdDisplayName: "Home",
 		ReportingCurrency:    "IDR",
 		PeriodStartDay:       25,
-		DayStartsAt:          pgtype.Time{Microseconds: (4*60 + 30) * 60 * 1_000_000, Valid: true},
+		DayStartsAt:          "04:30",
 		AllowanceMode:        "fixed",
 	}
 
 	for _, tc := range []struct {
 		name   string
-		income decimal.NullDecimal
+		income sqlite.Money
 		want   *string
 	}{
-		{"null is omitted", decimal.NullDecimal{}, nil},
-		{"zero is a real answer", decimal.NullDecimal{Decimal: decimal.Zero, Valid: true}, ptr("0.0000")},
-		{"whole number keeps its zeros", decimal.NullDecimal{Decimal: decimal.RequireFromString("25000000"), Valid: true}, ptr("25000000.0000")},
-		{"fraction", decimal.NullDecimal{Decimal: decimal.RequireFromString("1234.56"), Valid: true}, ptr("1234.5600")},
-		{"large value is not exponent notation", decimal.NullDecimal{Decimal: decimal.RequireFromString("100000000000000"), Valid: true}, ptr("100000000000000.0000")},
+		{"null is omitted", sqlite.Money{}, nil},
+		{"zero is a real answer", sqlite.Money{Decimal: decimal.Zero, Valid: true}, ptr("0.0000")},
+		{"whole number keeps its zeros", sqlite.Money{Decimal: decimal.RequireFromString("25000000"), Valid: true}, ptr("25000000.0000")},
+		{"fraction", sqlite.Money{Decimal: decimal.RequireFromString("1234.56"), Valid: true}, ptr("1234.5600")},
+		{"large value is not exponent notation", sqlite.Money{Decimal: decimal.RequireFromString("100000000000000"), Valid: true}, ptr("100000000000000.0000")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := base

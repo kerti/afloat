@@ -8,8 +8,8 @@ package db
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
-	decimal "github.com/shopspring/decimal"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const periodSpend = `-- name: PeriodSpend :many
@@ -17,51 +17,57 @@ const periodSpend = `-- name: PeriodSpend :many
 SELECT e.occurred_on,
        e.category_id,
        e.pocket_id,
-       coalesce(c.bucket, 'daily')::text AS bucket,
-       c.category_display_name,
-       c.active AS category_active,
+       CAST(coalesce(c.bucket, 'daily') AS TEXT) AS bucket,
+       CAST(c.category_display_name AS TEXT_NULLSTRING) AS category_display_name,
+       CAST(c.active AS INTEGER_NULLBOOL) AS category_active,
        p.pocket_display_name,
        p.active AS pocket_active,
-       sum(e.amount)::numeric AS amount
+       CAST(sum(e.amount) AS INTEGER_MONEY) AS amount
 FROM expenses e
 LEFT JOIN categories c ON c.household_id = e.household_id AND c.id = e.category_id
 JOIN pockets p ON p.household_id = e.household_id AND p.id = e.pocket_id
-WHERE e.household_id = $1
+WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
-  AND e.occurred_on BETWEEN $2 AND $3
+  AND e.occurred_on >= ?2
+  AND e.occurred_on <= ?3
 GROUP BY e.occurred_on, e.category_id, e.pocket_id,
          c.bucket, c.category_display_name, c.active,
          p.pocket_display_name, p.active
-ORDER BY e.occurred_on, e.category_id NULLS FIRST, e.pocket_id
+ORDER BY e.occurred_on, e.category_id, e.pocket_id
 `
 
 type PeriodSpendParams struct {
-	HouseholdID pgtype.UUID
-	StartsOn    pgtype.Date
-	EndsOn      pgtype.Date
+	HouseholdID uuid.UUID
+	StartsOn    string
+	EndsOn      string
 }
 
 type PeriodSpendRow struct {
-	OccurredOn          pgtype.Date
-	CategoryID          pgtype.UUID
-	PocketID            pgtype.UUID
+	OccurredOn          string
+	CategoryID          uuid.NullUUID
+	PocketID            uuid.UUID
 	Bucket              string
 	CategoryDisplayName *string
 	CategoryActive      *bool
 	PocketDisplayName   string
 	PocketActive        bool
-	Amount              decimal.Decimal
+	Amount              sqlite.Money
 }
 
 // The dashboard's reads (#155). Tenant-scoped in SQL, as every statement is:
 // household_id from the authenticated User, never anything the request
-// supplied (BOOTSTRAP.md §4). Every one runs inside the dashboard's one snapshot.
+// supplied (BOOTSTRAP.md section 4). Every one runs inside the dashboard's one snapshot.
 // The Period's spend, one statement (#155 T2.4): every live Expense whose
 // occurred_on is in the window, grouped by Period Day, Category and Pocket, so
 // Go can fold one result into every figure that reads Expenses and they cannot
 // disagree about one Expense. Only occurred_on decides the day and the Period;
 // captured_at is never read (CLAUDE.md rule 5). The window is inclusive at both
 // ends, so an Expense dated after the Period's last day is in no figure of it.
+//
+// The sum is SQLite's integer sum of the scaled amounts, and it raises "integer
+// overflow" rather than wrap: a group of 923 Expenses at the 12-digit cap or
+// more is an error, answered 500 (ADR 0006 P3). The aggregate is cast so sqlc
+// types it, and it never sums as a float.
 //
 // A refund is a negative amount and sums as one. No currency is read or
 // converted: every Expense is stamped with the Household's reporting_currency
@@ -76,7 +82,7 @@ type PeriodSpendRow struct {
 // a sound. Inactive Categories and Pockets count; active rides along for the
 // breakdowns. Both joins are on the composite key the foreign keys use.
 func (q *Queries) PeriodSpend(ctx context.Context, arg PeriodSpendParams) ([]PeriodSpendRow, error) {
-	rows, err := q.db.Query(ctx, periodSpend, arg.HouseholdID, arg.StartsOn, arg.EndsOn)
+	rows, err := q.db.QueryContext(ctx, periodSpend, arg.HouseholdID, arg.StartsOn, arg.EndsOn)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +104,9 @@ func (q *Queries) PeriodSpend(ctx context.Context, arg PeriodSpendParams) ([]Per
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

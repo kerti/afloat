@@ -32,8 +32,8 @@
     rows:
       - sql: |
           SELECT email, user_display_name, locale,
-                 round(extract(epoch FROM expires_at - created_at))::int AS ttl_seconds,
-                 left(password_hash, 31) AS hash_prefix,
+                 CAST(round(unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec')) AS INTEGER) AS ttl_seconds,
+                 substr(password_hash, 1, 31) AS hash_prefix,
                  length(id) AS id_length
           FROM onboarding_handshakes
         rows:
@@ -46,13 +46,13 @@
             id_length: 64
       # Nothing but the seed exists: no Household, User, credential or session.
       - sql: |
-          SELECT (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM users)::int AS users,
-                 (SELECT count(*) FROM credentials)::int AS credentials, (SELECT count(*) FROM sessions)::int AS sessions
+          SELECT (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM users) AS users,
+                 (SELECT count(*) FROM credentials) AS credentials, (SELECT count(*) FROM sessions) AS sessions
         rows: [{households: 1, users: 3, credentials: 2, sessions: 0}]
       # One attempt, under its own key and not login's `ip:`.
       - sql: |
-          SELECT regexp_replace(key, '^register-ip:.*', 'register-ip:*') AS key, failure_count,
-                 round(extract(epoch FROM backoff_until - updated_at))::int AS window_seconds
+          SELECT CASE WHEN key LIKE 'register-ip:%' THEN 'register-ip:*' ELSE key END AS key, failure_count,
+                 CAST(round(unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec')) AS INTEGER) AS window_seconds
           FROM login_attempts
         rows: [{key: "register-ip:*", failure_count: 1, window_seconds: 1}]
 
@@ -104,7 +104,7 @@
     body_json: {code: VALIDATION, args: {field: email, rule: email}}
     cookies: {}
     rows: &nothing-opened
-      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM login_attempts)::int AS attempts
+      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes) AS handshakes, (SELECT count(*) FROM login_attempts) AS attempts
         rows: [{handshakes: 0, attempts: 0}]
 
 - name: register - a missing password is VALIDATION required
@@ -406,9 +406,9 @@
   profile: founding-disabled
   given:
     - sql: |
-        INSERT INTO login_attempts (key, failure_count, backoff_until) VALUES
-          ('register-ip:127.0.0.1', 1, now() + interval '1 hour'),
-          ('register-ip:::/64', 1, now() + interval '1 hour')
+        INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES
+          ('register-ip:127.0.0.1', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('register-ip:::/64', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 hour'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /auth/local/register
@@ -420,5 +420,5 @@
     body_json: {code: FOUNDING_DISABLED}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT max(failure_count) FROM login_attempts)::int AS max_failures
+      - sql: SELECT (SELECT count(*) FROM onboarding_handshakes) AS handshakes, (SELECT count(*) FROM login_attempts) AS attempts, (SELECT max(failure_count) FROM login_attempts) AS max_failures
         rows: [{handshakes: 0, attempts: 2, max_failures: 1}]

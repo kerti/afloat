@@ -3,7 +3,7 @@ package dashboard
 import (
 	"fmt"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
 
@@ -16,7 +16,7 @@ import (
 // CommitmentRow is one live Commitment Category's row of PRD D6: what it is set
 // at, what has been paid against it, and the difference.
 type CommitmentRow struct {
-	ID     pgtype.UUID
+	ID     uuid.UUID
 	Name   string
 	Active bool
 	// Allocation is the allocation in force: the Category's latest.
@@ -53,7 +53,7 @@ type Commitments struct {
 // as the Daily Pool already reads it, and the row stays.
 func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.CurrentAllocationsRow, at budget.Position) (Commitments, error) {
 	var out Commitments
-	index := map[pgtype.UUID]int{}
+	index := map[uuid.UUID]int{}
 	for _, c := range categories {
 		switch api.Bucket(c.Bucket) {
 		case api.Commitment:
@@ -70,7 +70,10 @@ func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocat
 		}
 	}
 	for _, row := range rows {
-		day := period.DateOf(row.OccurredOn.Time)
+		day, err := period.ParseDate(row.OccurredOn)
+		if err != nil {
+			return Commitments{}, fmt.Errorf("period spend: %w", err)
+		}
 		if !at.Period.Contains(day) {
 			return Commitments{}, fmt.Errorf("period spend: a row dated %s is outside the Period %s..%s", day, at.Period.StartsOn, at.Period.EndsOn)
 		}
@@ -86,11 +89,11 @@ func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocat
 		}
 		// A Category cannot be deleted while any Expense references it, and both
 		// reads are of the one snapshot, so a Commitment Expense names a live one.
-		i, ok := index[row.CategoryID]
+		i, ok := index[row.CategoryID.UUID]
 		if !ok {
 			return Commitments{}, fmt.Errorf("period spend: a Commitment Expense names a Category that is not live")
 		}
-		out.Items[i].Paid = out.Items[i].Paid.Add(row.Amount)
+		out.Items[i].Paid = out.Items[i].Paid.Add(row.Amount.Decimal)
 	}
 	for i := range out.Items {
 		it := &out.Items[i]
@@ -111,7 +114,7 @@ func (c Commitments) onTheWire() *api.Commitments {
 	items := make([]api.CommitmentFigure, 0, len(c.Items))
 	for _, it := range c.Items {
 		items = append(items, api.CommitmentFigure{
-			CategoryId:          openapi_types.UUID(it.ID.Bytes),
+			CategoryId:          openapi_types.UUID(it.ID),
 			CategoryDisplayName: it.Name,
 			Active:              it.Active,
 			Allocation:          money(it.Allocation),

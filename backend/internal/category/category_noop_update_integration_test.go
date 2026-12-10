@@ -13,9 +13,9 @@ func TestAnUpdateThatChangesNothingLeavesUpdatedAtAlone(t *testing.T) {
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
-	f.exec(t, `UPDATE categories SET updated_at = '2020-01-01 00:00:00+00' WHERE id = $1`, id)
+	f.exec(t, `UPDATE categories SET updated_at = '2020-01-01T00:00:00.000Z' WHERE id = ?1`, id)
 	stored := func() string {
-		return f.scalar(t, `SELECT updated_at::text FROM categories WHERE id = $1`, id)
+		return f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id)
 	}
 	want := stored()
 

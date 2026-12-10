@@ -36,7 +36,7 @@ func TestGettingAnExpenseThatIsNotTheCallersIsOne404ThroughTheRouter(t *testing.
 	if rec := f.post(expenseBody(expenseV7, "25000")); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d", rec.Code)
 	}
-	f.exec(t, `UPDATE expenses SET deleted_at = now() WHERE id = $1`, expenseV7)
+	f.exec(t, `UPDATE expenses SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, expenseV7)
 
 	for name, id := range map[string]string{"deleted": expenseV7, "foreign": theirs.String(), "unknown": expenseV7b} {
 		rec := f.do(http.MethodGet, "/api/expenses/"+id, "")

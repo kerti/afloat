@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -15,29 +17,29 @@ import (
 // The fold itself, on rows built by hand: no database, so a case that would be
 // awkward to seed (a tie, an id the database never minted) is exact.
 
-func uid(last byte) pgtype.UUID {
+func uid(last byte) uuid.UUID {
 	var b [16]byte
 	b[6], b[8], b[15] = 0x70, 0x80, last // a UUIDv7's version and variant, so it is a plausible id
-	return pgtype.UUID{Bytes: b, Valid: true}
+	return b
 }
 
-func spendRow(t *testing.T, day string, category pgtype.UUID, name string, active bool, bucket string, pocket pgtype.UUID, pocketName string, amount string) db.PeriodSpendRow {
+func spendRow(t *testing.T, day string, category uuid.UUID, name string, active bool, bucket string, pocket uuid.UUID, pocketName string, amount string) db.PeriodSpendRow {
 	t.Helper()
 	r := db.PeriodSpendRow{
-		OccurredOn: pgd(t, day), CategoryID: category, PocketID: pocket, Bucket: bucket,
-		PocketDisplayName: pocketName, PocketActive: true, Amount: decimal.RequireFromString(amount),
+		OccurredOn: pgd(t, day), CategoryID: uuid.NullUUID{UUID: category, Valid: category != uuid.Nil}, PocketID: pocket, Bucket: bucket,
+		PocketDisplayName: pocketName, PocketActive: true, Amount: sqlite.NewMoney(decimal.RequireFromString(amount)),
 	}
-	if category.Valid {
+	if category != uuid.Nil {
 		r.CategoryDisplayName, r.CategoryActive = &name, &active
 	}
 	return r
 }
 
-func allocationRow(category pgtype.UUID, bucket, amount string) db.CurrentAllocationsRow {
-	return db.CurrentAllocationsRow{CategoryID: category, Bucket: bucket, Allocation: decimal.NullDecimal{Decimal: decimal.RequireFromString(amount), Valid: true}}
+func allocationRow(category uuid.UUID, bucket, amount string) db.CurrentAllocationsRow {
+	return db.CurrentAllocationsRow{CategoryID: category, Bucket: bucket, Allocation: sqlite.Money{Decimal: decimal.RequireFromString(amount), Valid: true}}
 }
 
-func liveCategory(id pgtype.UUID, name string, active bool) db.Category {
+func liveCategory(id uuid.UUID, name string, active bool) db.Category {
 	return db.Category{ID: id, CategoryDisplayName: name, Bucket: "daily", Active: active}
 }
 
@@ -67,7 +69,7 @@ func TestFoldBreakdownHasNoRowForACategoryOrPocketWhoseOnlySpendIsInTheFuture(t 
 	at := positionOf(t, "2026-11-14")
 	got, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-20", uid(1), "Food", true, "daily", uid(10), "Wallet", "50"),
-		spendRow(t, "2026-11-20", pgtype.UUID{}, "", false, "daily", uid(10), "Wallet", "5"),
+		spendRow(t, "2026-11-20", uuid.UUID{}, "", false, "daily", uid(10), "Wallet", "5"),
 	}, nil, nil, at)
 	if err != nil {
 		t.Fatalf("FoldBreakdown: %v", err)
@@ -88,7 +90,7 @@ func TestFoldBreakdownLeavesACommitmentOutOfCategoriesAndKeepsItInPockets(t *tes
 	if err != nil {
 		t.Fatalf("FoldBreakdown: %v", err)
 	}
-	if len(got.Categories) != 1 || got.Categories[0].ID != food {
+	if len(got.Categories) != 1 || got.Categories[0].ID != (uuid.NullUUID{UUID: food, Valid: true}) {
 		t.Errorf("categories = %+v, want Food alone: a Commitment is in the Commitments panel, not here", got.Categories)
 	}
 	if len(got.Pockets) != 2 || got.Pockets[0].ID != card || got.Pockets[0].Spent.String() != "3000" {
@@ -99,8 +101,8 @@ func TestFoldBreakdownLeavesACommitmentOutOfCategoriesAndKeepsItInPockets(t *tes
 func TestFoldBreakdownGivesUncategorisedSpendItsOwnRowWithNoIdentityAndNoAllocation(t *testing.T) {
 	at := positionOf(t, "2026-11-14")
 	got, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
-		spendRow(t, "2026-11-05", pgtype.UUID{}, "", false, "daily", uid(10), "Wallet", "20"),
-		spendRow(t, "2026-11-06", pgtype.UUID{}, "", false, "daily", uid(11), "Card", "25"),
+		spendRow(t, "2026-11-05", uuid.UUID{}, "", false, "daily", uid(10), "Wallet", "20"),
+		spendRow(t, "2026-11-06", uuid.UUID{}, "", false, "daily", uid(11), "Card", "25"),
 	}, nil, nil, at)
 	if err != nil {
 		t.Fatalf("FoldBreakdown: %v", err)
@@ -171,7 +173,7 @@ func TestFoldBreakdownOrdersBySpentThenIdAndTheUncategorisedRowLastOnATie(t *tes
 	// Handed over in an order that is neither by id nor by spend.
 	got, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
 		spendRow(t, "2026-11-05", c, "C", true, "daily", p3, "P3", "100"),
-		spendRow(t, "2026-11-05", pgtype.UUID{}, "", false, "daily", p2, "P2", "100"),
+		spendRow(t, "2026-11-05", uuid.UUID{}, "", false, "daily", p2, "P2", "100"),
 		spendRow(t, "2026-11-05", a, "A", true, "daily", p1, "P1", "100"),
 		spendRow(t, "2026-11-05", d, "D", true, "daily", p1, "P1", "-40"),
 		spendRow(t, "2026-11-05", b, "B", true, "daily", p2, "P2", "250"),
@@ -201,7 +203,7 @@ func TestFoldBreakdownOrdersBySpentThenIdAndTheUncategorisedRowLastOnATie(t *tes
 
 func TestFoldBreakdownTiesBreakOnIdWhateverTheOrderTheRowsCameIn(t *testing.T) {
 	at := positionOf(t, "2026-11-14")
-	ids := []pgtype.UUID{uid(9), uid(3), uid(7), uid(1)}
+	ids := []uuid.UUID{uid(9), uid(3), uid(7), uid(1)}
 	var rows []db.PeriodSpendRow
 	for _, id := range ids {
 		rows = append(rows, spendRow(t, "2026-11-05", id, "X", true, "daily", id, "P", "5"))
@@ -212,8 +214,8 @@ func TestFoldBreakdownTiesBreakOnIdWhateverTheOrderTheRowsCameIn(t *testing.T) {
 			t.Fatalf("FoldBreakdown: %v", err)
 		}
 		for i, want := range []byte{1, 3, 7, 9} {
-			if got.Categories[i].ID != uid(want) || got.Pockets[i].ID != uid(want) {
-				t.Fatalf("run %d: row %d is %v / %v, want id %d: equal spent is ordered by id ascending", run, i, got.Categories[i].ID.Bytes[15], got.Pockets[i].ID.Bytes[15], want)
+			if got.Categories[i].ID != (uuid.NullUUID{UUID: uid(want), Valid: true}) || got.Pockets[i].ID != uid(want) {
+				t.Fatalf("run %d: row %d is %v / %v, want id %d: equal spent is ordered by id ascending", run, i, got.Categories[i].ID.UUID[15], got.Pockets[i].ID[15], want)
 			}
 		}
 	}

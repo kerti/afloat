@@ -21,7 +21,7 @@ const healthcheckTimeout = 3 * time.Second
 
 // healthcheck is `afloat healthcheck`: one probe of this machine's server, for
 // a distroless image that has no shell and no curl to do it with. It reads
-// PORT and nothing else, so it works where DATABASE_URL is not set. Exit 0 only
+// PORT and nothing else, so it works where DATABASE_PATH is not set. Exit 0 only
 // when /api/health answers 200 with status "ok".
 func healthcheck() int {
 	return runHealthcheck(os.Stderr, config.LoadPort, healthcheckTimeout)

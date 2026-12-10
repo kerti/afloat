@@ -2,13 +2,15 @@ package auth_test
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/txguard"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -21,19 +23,19 @@ import (
 
 // member is a User with a credential, seeded into a Household.
 type member struct {
-	householdID, id pgtype.UUID
+	householdID, id uuid.UUID
 	email, password string
 }
 
 // seedMember adds a User with the given password to an existing Household.
-func (h harness) seedMember(t *testing.T, householdID pgtype.UUID, email, password string) member {
+func (h harness) seedMember(t *testing.T, householdID uuid.UUID, email, password string) member {
 	t.Helper()
 	id := h.tdb.CreateUser(t, householdID, email, "Name of "+email)
 	hash, err := auth.HashPassword(context.Background(), password)
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
-	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: id, PasswordHash: hash, Now: pgtype.Timestamptz{Time: h.now(), Valid: true}}); err != nil {
+	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: id, PasswordHash: hash, Now: sqlite.Instant{Time: h.now(), Valid: true}}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}
 	return member{householdID: householdID, id: id, email: email, password: password}
@@ -86,19 +88,19 @@ func (h harness) snapshot(t *testing.T, query string, args ...any) string {
 	return s
 }
 
-func (h harness) userRow(t *testing.T, id pgtype.UUID) string {
+func (h harness) userRow(t *testing.T, id uuid.UUID) string {
 	t.Helper()
-	return h.snapshot(t, `SELECT to_jsonb(u)::text FROM users u WHERE id = $1`, id)
+	return h.snapshot(t, `SELECT u.j FROM users_j u WHERE id = ?1`, id)
 }
 
-func (h harness) credentialRow(t *testing.T, userID pgtype.UUID) string {
+func (h harness) credentialRow(t *testing.T, userID uuid.UUID) string {
 	t.Helper()
-	return h.snapshot(t, `SELECT coalesce(jsonb_agg(to_jsonb(c))::text, '[]') FROM credentials c WHERE user_id = $1`, userID)
+	return h.snapshot(t, `SELECT coalesce(json_group_array(c.j), '[]') FROM credentials_j c WHERE user_id = ?1`, userID)
 }
 
-func (h harness) sessionRows(t *testing.T, userID pgtype.UUID) string {
+func (h harness) sessionRows(t *testing.T, userID uuid.UUID) string {
 	t.Helper()
-	return h.snapshot(t, `SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY id)::text, '[]') FROM sessions s WHERE user_id = $1`, userID)
+	return h.snapshot(t, `SELECT coalesce(json_group_array(s.j ORDER BY id), '[]') FROM sessions_j s WHERE user_id = ?1`, userID)
 }
 
 // failureCount is the recorded failures under a backoff key; 0 with no row.
@@ -106,7 +108,7 @@ func (h harness) failureCount(t *testing.T, key string) int {
 	t.Helper()
 	var n int
 	if err := h.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(max(failure_count), 0) FROM login_attempts WHERE key = $1`, key).Scan(&n); err != nil {
+		`SELECT coalesce(max(failure_count), 0) FROM login_attempts WHERE key = ?1`, key).Scan(&n); err != nil {
 		t.Fatalf("failure count: %v", err)
 	}
 	return n
@@ -117,7 +119,7 @@ func currentPasswordKey(m member) string {
 	return "current-password:" + uuidString(m.id)
 }
 
-func uuidString(id pgtype.UUID) string {
+func uuidString(id uuid.UUID) string {
 	return id.String()
 }
 
@@ -126,7 +128,7 @@ func uuidString(id pgtype.UUID) string {
 func (h harness) expireBackoff(t *testing.T) {
 	t.Helper()
 	if _, err := h.tdb.Pool.Exec(context.Background(),
-		`UPDATE login_attempts SET backoff_until = now() - interval '1 second'`); err != nil {
+		`UPDATE login_attempts SET backoff_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 second')`); err != nil {
 		t.Fatalf("expire backoff: %v", err)
 	}
 }
@@ -240,16 +242,16 @@ type breakingQuerier struct {
 	failGetCredential, failGetBackoff bool
 }
 
-func (b breakingQuerier) GetCredentialByUserID(ctx context.Context, id pgtype.UUID) (db.Credential, error) {
+func (b breakingQuerier) GetCredentialByUserID(ctx context.Context, id uuid.UUID) (db.Credential, error) {
 	if b.failGetCredential {
 		return db.Credential{}, errOutage
 	}
 	return b.Querier.GetCredentialByUserID(ctx, id)
 }
 
-func (b breakingQuerier) GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Timestamptz, error) {
+func (b breakingQuerier) GetLoginBackoff(ctx context.Context, keys []string) (sqlite.Instant, error) {
 	if b.failGetBackoff {
-		return pgtype.Timestamptz{}, errOutage
+		return sqlite.Instant{}, errOutage
 	}
 	return b.Querier.GetLoginBackoff(ctx, keys)
 }
@@ -269,7 +271,7 @@ type failingTxBeginner struct {
 	failCommit bool
 }
 
-func (b failingTxBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b failingTxBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	if b.failBegin {
 		return nil, errOutage
 	}
@@ -281,47 +283,54 @@ func (b failingTxBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 }
 
 type failingTx struct {
-	pgx.Tx
+	txguard.Tx
 	failOn     string
 	failCommit bool
 }
 
-func (t failingTx) fails(sql string) bool {
-	return t.failOn != "" && strings.Contains(sql, t.failOn)
+func (t failingTx) fails(query string) bool {
+	return t.failOn != "" && strings.Contains(query, t.failOn)
 }
 
-func (t failingTx) Commit(ctx context.Context) error {
+func (t failingTx) Commit() error {
 	if t.failCommit {
-		_ = t.Rollback(ctx)
+		_ = t.Rollback()
 		return errOutage
 	}
-	return t.Tx.Commit(ctx)
+	return t.Tx.Commit()
 }
 
-func (t failingTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if t.fails(sql) {
-		return pgconn.CommandTag{}, errOutage
-	}
-	return t.Tx.Exec(ctx, sql, args...)
-}
-
-func (t failingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if t.fails(sql) {
+func (t failingTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if t.fails(query) {
 		return nil, errOutage
 	}
-	return t.Tx.Query(ctx, sql, args...)
+	return t.Tx.ExecContext(ctx, query, args...)
 }
 
-func (t failingTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if t.fails(sql) {
-		return failingRow{}
+func (t failingTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if t.fails(query) {
+		return nil, errOutage
 	}
-	return t.Tx.QueryRow(ctx, sql, args...)
+	return t.Tx.QueryContext(ctx, query, args...)
 }
 
-type failingRow struct{}
+// QueryRowContext cannot return an error, and *sql.Row has no constructor, so a
+// failing statement is run on a context that is already cancelled: the row
+// reports that cause from Scan, and it is neither sql.ErrNoRows nor a result.
+func (t failingTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if t.fails(query) {
+		return t.Tx.QueryRowContext(outageContext(), query, args...)
+	}
+	return t.Tx.QueryRowContext(ctx, query, args...)
+}
 
-func (failingRow) Scan(...any) error { return errOutage }
+// outageContext is a context that is already cancelled, so any statement run on
+// it fails before it reaches the database.
+func outageContext() context.Context {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errOutage)
+	return ctx
+}
 
 // writeThenAnswerFailures are the four steps of a User-settings write that
 // answers with the Household: the transaction's begin, the UPDATE, the read of

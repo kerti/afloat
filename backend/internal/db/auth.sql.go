@@ -7,26 +7,28 @@ package db
 
 import (
 	"context"
+	"strings"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const claimOnboardingHandshake = `-- name: ClaimOnboardingHandshake :one
 DELETE FROM onboarding_handshakes
-WHERE id = $1 AND expires_at > $2
+WHERE id = ?1 AND expires_at > ?2
 RETURNING id, email, user_display_name, locale, password_hash, created_at, expires_at
 `
 
 type ClaimOnboardingHandshakeParams struct {
 	ID  string
-	Now pgtype.Timestamptz
+	Now sqlite.Instant
 }
 
 // The commit's claim. Run inside the founding transaction: a second concurrent
-// commit on the same handshake blocks on this row's lock until the first
-// commits, then finds it gone and gets no row, so only one of them can found.
+// commit on the same handshake queues for the one writer until the first
+// commits, then finds the row gone and gets no row, so only one of them can found.
 func (q *Queries) ClaimOnboardingHandshake(ctx context.Context, arg ClaimOnboardingHandshakeParams) (OnboardingHandshake, error) {
-	row := q.db.QueryRow(ctx, claimOnboardingHandshake, arg.ID, arg.Now)
+	row := q.db.QueryRowContext(ctx, claimOnboardingHandshake, arg.ID, arg.Now)
 	var i OnboardingHandshake
 	err := row.Scan(
 		&i.ID,
@@ -41,48 +43,58 @@ func (q *Queries) ClaimOnboardingHandshake(ctx context.Context, arg ClaimOnboard
 }
 
 const clearLoginAttempts = `-- name: ClearLoginAttempts :exec
-DELETE FROM login_attempts WHERE key = ANY($1::text[])
+DELETE FROM login_attempts WHERE key IN (/*SLICE:keys*/?)
 `
 
 func (q *Queries) ClearLoginAttempts(ctx context.Context, keys []string) error {
-	_, err := q.db.Exec(ctx, clearLoginAttempts, keys)
+	query := clearLoginAttempts
+	var queryParams []interface{}
+	if len(keys) > 0 {
+		for _, v := range keys {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:keys*/?", strings.Repeat(",?", len(keys))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:keys*/?", "NULL", 1)
+	}
+	_, err := q.db.ExecContext(ctx, query, queryParams...)
 	return err
 }
 
 const createCredential = `-- name: CreateCredential :exec
 INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
-VALUES ($1, $2, $3, $3)
+VALUES (?1, ?2, ?3, ?3)
 `
 
 type CreateCredentialParams struct {
-	UserID       pgtype.UUID
+	UserID       uuid.UUID
 	PasswordHash string
-	Now          pgtype.Timestamptz
+	Now          sqlite.Instant
 }
 
 // Plain INSERT, not UpsertCredential: a founding never overwrites one.
 func (q *Queries) CreateCredential(ctx context.Context, arg CreateCredentialParams) error {
-	_, err := q.db.Exec(ctx, createCredential, arg.UserID, arg.PasswordHash, arg.Now)
+	_, err := q.db.ExecContext(ctx, createCredential, arg.UserID, arg.PasswordHash, arg.Now)
 	return err
 }
 
 const createHousehold = `-- name: CreateHousehold :one
 INSERT INTO households (id, household_display_name, created_at, updated_at)
-VALUES ($1, $2, $3, $3)
+VALUES (?1, ?2, ?3, ?3)
 RETURNING id, household_display_name, reporting_currency, period_start_day, day_starts_at, expected_monthly_income, allowance_mode, created_at, updated_at, deleted_at
 `
 
 type CreateHouseholdParams struct {
-	ID                   pgtype.UUID
+	ID                   uuid.UUID
 	HouseholdDisplayName string
-	Now                  pgtype.Timestamptz
+	Now                  sqlite.Instant
 }
 
-// Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md §4): founding is
+// Founding. Ids are minted by the server, UUIDv7 (BOOTSTRAP.md section 4): founding is
 // an online auth flow, not an offline-capable write. Defaults the schema owns
 // (currency, period start, time zone) are left to it.
 func (q *Queries) CreateHousehold(ctx context.Context, arg CreateHouseholdParams) (Household, error) {
-	row := q.db.QueryRow(ctx, createHousehold, arg.ID, arg.HouseholdDisplayName, arg.Now)
+	row := q.db.QueryRowContext(ctx, createHousehold, arg.ID, arg.HouseholdDisplayName, arg.Now)
 	var i Household
 	err := row.Scan(
 		&i.ID,
@@ -103,8 +115,8 @@ const createOnboardingHandshake = `-- name: CreateOnboardingHandshake :one
 
 INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, created_at, expires_at)
 VALUES (
-    $1, $2, $3, $4,
-    $5, $6, $7
+    ?1, ?2, ?3, ?4,
+    ?5, ?6, ?7
 )
 RETURNING id, email, user_display_name, locale, password_hash, created_at, expires_at
 `
@@ -115,17 +127,17 @@ type CreateOnboardingHandshakeParams struct {
 	UserDisplayName string
 	Locale          string
 	PasswordHash    *string
-	Now             pgtype.Timestamptz
-	ExpiresAt       pgtype.Timestamptz
+	Now             sqlite.Instant
+	ExpiresAt       sqlite.Instant
 }
 
-// Onboarding handshakes (BOOTSTRAP.md §5.1): the gap between registering a
+// Onboarding handshakes (BOOTSTRAP.md section 5.1): the gap between registering a
 // credential and having an account. Instance-local auth state, so it
 // hard-deletes. id is the SHA-256 of the cookie's token, like sessions.id.
 // The expiry is the caller's clock plus the TTL, worked out in Go, and every
 // read below tests it against the same clock (ADR 0006 R2).
 func (q *Queries) CreateOnboardingHandshake(ctx context.Context, arg CreateOnboardingHandshakeParams) (OnboardingHandshake, error) {
-	row := q.db.QueryRow(ctx, createOnboardingHandshake,
+	row := q.db.QueryRowContext(ctx, createOnboardingHandshake,
 		arg.ID,
 		arg.Email,
 		arg.UserDisplayName,
@@ -149,20 +161,20 @@ func (q *Queries) CreateOnboardingHandshake(ctx context.Context, arg CreateOnboa
 
 const createSession = `-- name: CreateSession :one
 INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, user_agent)
-VALUES ($1, $2, $3, $4, $3, $5)
+VALUES (?1, ?2, ?3, ?4, ?3, ?5)
 RETURNING id, user_id, created_at, expires_at, last_seen_at, user_agent
 `
 
 type CreateSessionParams struct {
 	ID        string
-	UserID    pgtype.UUID
-	Now       pgtype.Timestamptz
-	ExpiresAt pgtype.Timestamptz
+	UserID    uuid.UUID
+	Now       sqlite.Instant
+	ExpiresAt sqlite.Instant
 	UserAgent *string
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
-	row := q.db.QueryRow(ctx, createSession,
+	row := q.db.QueryRowContext(ctx, createSession,
 		arg.ID,
 		arg.UserID,
 		arg.Now,
@@ -183,21 +195,21 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, household_id, email, user_display_name, locale, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
 RETURNING id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at
 `
 
 type CreateUserParams struct {
-	ID              pgtype.UUID
-	HouseholdID     pgtype.UUID
+	ID              uuid.UUID
+	HouseholdID     uuid.UUID
 	Email           string
 	UserDisplayName string
 	Locale          string
-	Now             pgtype.Timestamptz
+	Now             sqlite.Instant
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, createUser,
+	row := q.db.QueryRowContext(ctx, createUser,
 		arg.ID,
 		arg.HouseholdID,
 		arg.Email,
@@ -222,54 +234,54 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 }
 
 const deleteExpiredOnboardingHandshakes = `-- name: DeleteExpiredOnboardingHandshakes :exec
-DELETE FROM onboarding_handshakes WHERE expires_at <= $1
+DELETE FROM onboarding_handshakes WHERE expires_at <= ?1
 `
 
-func (q *Queries) DeleteExpiredOnboardingHandshakes(ctx context.Context, now pgtype.Timestamptz) error {
-	_, err := q.db.Exec(ctx, deleteExpiredOnboardingHandshakes, now)
+func (q *Queries) DeleteExpiredOnboardingHandshakes(ctx context.Context, now sqlite.Instant) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredOnboardingHandshakes, now)
 	return err
 }
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :exec
-DELETE FROM sessions WHERE expires_at <= $1
+DELETE FROM sessions WHERE expires_at <= ?1
 `
 
-func (q *Queries) DeleteExpiredSessions(ctx context.Context, now pgtype.Timestamptz) error {
-	_, err := q.db.Exec(ctx, deleteExpiredSessions, now)
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, now sqlite.Instant) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredSessions, now)
 	return err
 }
 
 const deleteSession = `-- name: DeleteSession :exec
-DELETE FROM sessions WHERE id = $1
+DELETE FROM sessions WHERE id = ?1
 `
 
 func (q *Queries) DeleteSession(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, deleteSession, id)
+	_, err := q.db.ExecContext(ctx, deleteSession, id)
 	return err
 }
 
 const deleteSessionsForUser = `-- name: DeleteSessionsForUser :exec
-DELETE FROM sessions WHERE user_id = $1
+DELETE FROM sessions WHERE user_id = ?1
 `
 
 // Revoke every session a User holds. Run on a password change, inside the same
 // transaction as the credential write and before the caller's new session is
 // minted, so the change boots every other session, and the one that made the
-// request, before the new one exists — the "reset because compromised"
-// guarantee (BOOTSTRAP.md §5.1).
-func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSessionsForUser, userID)
+// request, before the new one exists - the "reset because compromised"
+// guarantee (BOOTSTRAP.md section 5.1).
+func (q *Queries) DeleteSessionsForUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.ExecContext(ctx, deleteSessionsForUser, userID)
 	return err
 }
 
 const getCredentialByUserID = `-- name: GetCredentialByUserID :one
-SELECT user_id, password_hash, created_at, updated_at FROM credentials WHERE user_id = $1
+SELECT user_id, password_hash, created_at, updated_at FROM credentials WHERE user_id = ?1
 `
 
 // A User with no row here is DORMANT: present, owns data, cannot yet
 // authenticate. A legitimate state, so this returning no rows is not an error.
-func (q *Queries) GetCredentialByUserID(ctx context.Context, userID pgtype.UUID) (Credential, error) {
-	row := q.db.QueryRow(ctx, getCredentialByUserID, userID)
+func (q *Queries) GetCredentialByUserID(ctx context.Context, userID uuid.UUID) (Credential, error) {
+	row := q.db.QueryRowContext(ctx, getCredentialByUserID, userID)
 	var i Credential
 	err := row.Scan(
 		&i.UserID,
@@ -282,11 +294,11 @@ func (q *Queries) GetCredentialByUserID(ctx context.Context, userID pgtype.UUID)
 
 const getHouseholdByID = `-- name: GetHouseholdByID :one
 SELECT id, household_display_name, reporting_currency, period_start_day, day_starts_at, expected_monthly_income, allowance_mode, created_at, updated_at, deleted_at FROM households
-WHERE id = $1 AND deleted_at IS NULL
+WHERE id = ?1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetHouseholdByID(ctx context.Context, id pgtype.UUID) (Household, error) {
-	row := q.db.QueryRow(ctx, getHouseholdByID, id)
+func (q *Queries) GetHouseholdByID(ctx context.Context, id uuid.UUID) (Household, error) {
+	row := q.db.QueryRowContext(ctx, getHouseholdByID, id)
 	var i Household
 	err := row.Scan(
 		&i.ID,
@@ -305,18 +317,18 @@ func (q *Queries) GetHouseholdByID(ctx context.Context, id pgtype.UUID) (Househo
 
 const getLiveOnboardingHandshake = `-- name: GetLiveOnboardingHandshake :one
 SELECT id, email, user_display_name, locale, password_hash, created_at, expires_at FROM onboarding_handshakes
-WHERE id = $1 AND expires_at > $2
+WHERE id = ?1 AND expires_at > ?2
 `
 
 type GetLiveOnboardingHandshakeParams struct {
 	ID  string
-	Now pgtype.Timestamptz
+	Now sqlite.Instant
 }
 
 // A read, not a claim: it lets a request be refused (400, 403) without
 // spending the handshake. The commit's own claim is ClaimOnboardingHandshake.
 func (q *Queries) GetLiveOnboardingHandshake(ctx context.Context, arg GetLiveOnboardingHandshakeParams) (OnboardingHandshake, error) {
-	row := q.db.QueryRow(ctx, getLiveOnboardingHandshake, arg.ID, arg.Now)
+	row := q.db.QueryRowContext(ctx, getLiveOnboardingHandshake, arg.ID, arg.Now)
 	var i OnboardingHandshake
 	err := row.Scan(
 		&i.ID,
@@ -332,15 +344,15 @@ func (q *Queries) GetLiveOnboardingHandshake(ctx context.Context, arg GetLiveOnb
 
 const getLiveSession = `-- name: GetLiveSession :one
 SELECT id, user_id, created_at, expires_at, last_seen_at, user_agent FROM sessions
-WHERE id = $1
-  AND expires_at > $2
-  AND created_at > $3
+WHERE id = ?1
+  AND expires_at > ?2
+  AND created_at > ?3
 `
 
 type GetLiveSessionParams struct {
 	ID           string
-	Now          pgtype.Timestamptz
-	CreatedAfter pgtype.Timestamptz
+	Now          sqlite.Instant
+	CreatedAfter sqlite.Instant
 }
 
 // sessions.id is the SHA-256 of the bearer token, never the token. Callers hash
@@ -348,11 +360,11 @@ type GetLiveSessionParams struct {
 //
 // Both lifetimes are enforced here rather than in Go, so a caller cannot forget
 // one: expires_at is the sliding window, created_at the absolute cap that stops
-// a stolen cookie living forever on repeated use (BOOTSTRAP.md §5.1). Both are
+// a stolen cookie living forever on repeated use (BOOTSTRAP.md section 5.1). Both are
 // compared with instants the caller computed from its one clock: now, and
 // created_after, which is now less the absolute lifetime (ADR 0006 R2).
 func (q *Queries) GetLiveSession(ctx context.Context, arg GetLiveSessionParams) (Session, error) {
-	row := q.db.QueryRow(ctx, getLiveSession, arg.ID, arg.Now, arg.CreatedAfter)
+	row := q.db.QueryRowContext(ctx, getLiveSession, arg.ID, arg.Now, arg.CreatedAfter)
 	var i Session
 	err := row.Scan(
 		&i.ID,
@@ -365,25 +377,59 @@ func (q *Queries) GetLiveSession(ctx context.Context, arg GetLiveSessionParams) 
 	return i, err
 }
 
+const getLoginAttempt = `-- name: GetLoginAttempt :one
+SELECT key, failure_count, backoff_until, updated_at
+FROM login_attempts
+WHERE key = ?1
+`
+
+// The row of one key, for the read-modify-write of a failure
+// (auth/backoff.go, recordFailureTx). It runs inside the failure's own write
+// transaction (BEGIN IMMEDIATE), so no other writer can change the row between
+// this read and the write that follows: concurrent failures on one key count N
+// because they are serialised, not because a row is locked. No row is a key's
+// first failure.
+func (q *Queries) GetLoginAttempt(ctx context.Context, key string) (LoginAttempt, error) {
+	row := q.db.QueryRowContext(ctx, getLoginAttempt, key)
+	var i LoginAttempt
+	err := row.Scan(
+		&i.Key,
+		&i.FailureCount,
+		&i.BackoffUntil,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getLoginBackoff = `-- name: GetLoginBackoff :one
 SELECT backoff_until
 FROM login_attempts
-WHERE key = ANY($1::text[]) AND backoff_until IS NOT NULL
+WHERE key IN (/*SLICE:keys*/?) AND backoff_until IS NOT NULL
 ORDER BY backoff_until DESC
 LIMIT 1
 `
 
 // Login backoff lives in the database, not process memory, so it survives a
 // restart and is shared by every process serving the instance (BOOTSTRAP.md
-// §5.1).
+// section 5.1).
 //
 // The latest backoff_until among the keys, or no row when none of them has one.
 // Go subtracts its own clock from it, the one clock that also wrote the window
 // (ADR 0006 R2): a window is "active" when this is after now, and the seconds
 // left are the difference, both worked out in the caller (auth/backoff.go).
-func (q *Queries) GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Timestamptz, error) {
-	row := q.db.QueryRow(ctx, getLoginBackoff, keys)
-	var backoff_until pgtype.Timestamptz
+func (q *Queries) GetLoginBackoff(ctx context.Context, keys []string) (sqlite.Instant, error) {
+	query := getLoginBackoff
+	var queryParams []interface{}
+	if len(keys) > 0 {
+		for _, v := range keys {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:keys*/?", strings.Repeat(",?", len(keys))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:keys*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var backoff_until sqlite.Instant
 	err := row.Scan(&backoff_until)
 	return backoff_until, err
 }
@@ -391,16 +437,16 @@ func (q *Queries) GetLoginBackoff(ctx context.Context, keys []string) (pgtype.Ti
 const getUserByEmail = `-- name: GetUserByEmail :one
 
 SELECT id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at FROM users
-WHERE lower(email) = lower($1) AND deleted_at IS NULL
+WHERE lower(email) = lower(?1) AND deleted_at IS NULL
 `
 
 // Authentication queries. Instance-local auth state hard-deletes: revocation IS
-// the row delete (BOOTSTRAP.md §4).
+// the row delete (BOOTSTRAP.md section 4).
 // Email is the handle, never the identity. Matched case-insensitively against
 // the same expression the unique index uses, so a lookup cannot disagree with
 // what the index considers a duplicate. Soft-deleted Users are invisible here.
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByEmail, email)
+	row := q.db.QueryRowContext(ctx, getUserByEmail, email)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -419,11 +465,11 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 
 const getUserByID = `-- name: GetUserByID :one
 SELECT id, household_id, email, user_display_name, locale, time_zone, appearance, created_at, updated_at, deleted_at FROM users
-WHERE id = $1 AND deleted_at IS NULL
+WHERE id = ?1 AND deleted_at IS NULL
 `
 
-func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByID, id)
+func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRowContext(ctx, getUserByID, id)
 	var i User
 	err := row.Scan(
 		&i.ID,
@@ -440,63 +486,35 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	return i, err
 }
 
-const insertLoginAttempt = `-- name: InsertLoginAttempt :execrows
+const insertLoginAttempt = `-- name: InsertLoginAttempt :exec
 INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at)
-VALUES ($1, 1, $2, $3)
-ON CONFLICT (key) DO NOTHING
+VALUES (?1, 1, ?2, ?3)
 `
 
 type InsertLoginAttemptParams struct {
 	Key          string
-	BackoffUntil pgtype.Timestamptz
-	Now          pgtype.Timestamptz
+	BackoffUntil sqlite.Instant
+	Now          sqlite.Instant
 }
 
-// A key's first failure. ON CONFLICT DO NOTHING, so that two first failures on
-// one key do not fail one of them with a unique violation: the loser gets no row
-// back, once the winner has committed, and re-reads the row under its lock
-// (recordFailureTx). Rows written: 1 for the winner, 0 for the loser.
-func (q *Queries) InsertLoginAttempt(ctx context.Context, arg InsertLoginAttemptParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertLoginAttempt, arg.Key, arg.BackoffUntil, arg.Now)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const lockLoginAttempt = `-- name: LockLoginAttempt :one
-SELECT key, failure_count, backoff_until, updated_at
-FROM login_attempts
-WHERE key = $1
-FOR UPDATE
-`
-
-// The row of one key, locked for the read-modify-write of a failure
-// (auth/backoff.go, recordFailureTx). The lock is what makes concurrent
-// failures on one key count N: each waits here for the one before it, and then
-// reads the count that one wrote. No row is a key's first failure.
-func (q *Queries) LockLoginAttempt(ctx context.Context, key string) (LoginAttempt, error) {
-	row := q.db.QueryRow(ctx, lockLoginAttempt, key)
-	var i LoginAttempt
-	err := row.Scan(
-		&i.Key,
-		&i.FailureCount,
-		&i.BackoffUntil,
-		&i.UpdatedAt,
-	)
-	return i, err
+// A key's first failure, in the same transaction as the read that found no row.
+// Plain INSERT: nothing can have written the key since, so a conflict is a bug
+// and answers 500.
+func (q *Queries) InsertLoginAttempt(ctx context.Context, arg InsertLoginAttemptParams) error {
+	_, err := q.db.ExecContext(ctx, insertLoginAttempt, arg.Key, arg.BackoffUntil, arg.Now)
+	return err
 }
 
 const swapCredentialPasswordHash = `-- name: SwapCredentialPasswordHash :execrows
 UPDATE credentials
-SET password_hash = $1, updated_at = $2
-WHERE user_id = $3 AND password_hash = $4
+SET password_hash = ?1, updated_at = ?2
+WHERE user_id = ?3 AND password_hash = ?4
 `
 
 type SwapCredentialPasswordHashParams struct {
 	NewPasswordHash      string
-	Now                  pgtype.Timestamptz
-	UserID               pgtype.UUID
+	Now                  sqlite.Instant
+	UserID               uuid.UUID
 	VerifiedPasswordHash string
 }
 
@@ -506,7 +524,7 @@ type SwapCredentialPasswordHashParams struct {
 // same form cannot both win, and the loser's session revocation never runs.
 // Not UpsertCredential, which would let both through.
 func (q *Queries) SwapCredentialPasswordHash(ctx context.Context, arg SwapCredentialPasswordHashParams) (int64, error) {
-	result, err := q.db.Exec(ctx, swapCredentialPasswordHash,
+	result, err := q.db.ExecContext(ctx, swapCredentialPasswordHash,
 		arg.NewPasswordHash,
 		arg.Now,
 		arg.UserID,
@@ -515,85 +533,78 @@ func (q *Queries) SwapCredentialPasswordHash(ctx context.Context, arg SwapCreden
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const sweepLoginAttempts = `-- name: SweepLoginAttempts :execrows
 DELETE FROM login_attempts
-WHERE login_attempts.backoff_until < $1
-  AND login_attempts.key IN (
+WHERE key IN (
     SELECT la.key FROM login_attempts la
-    WHERE la.backoff_until < $1
+    WHERE la.backoff_until < ?1
     ORDER BY la.key
-    LIMIT $2::int
+    LIMIT ?2
 )
 `
 
 type SweepLoginAttemptsParams struct {
-	Cutoff pgtype.Timestamptz
-	Batch  int32
+	Cutoff sqlite.Instant
+	Batch  int64
 }
 
 // The sweep: deletes the rows whose backoff ended before `cutoff`, which is
 // the caller's now less the retention, for every key kind (ip:, email:,
 // register-ip:, current-password:), so the table does not grow for the life of
-// the instance and register's count decays (BOOTSTRAP.md §5.1.1, #110). It runs
+// the instance and register's count decays (BOOTSTRAP.md section 5.1.1, #110). It runs
 // on the write path, after a failure is recorded and the Argon2 permit is given
 // back (PRD Q-09: no scheduler).
-// Bounded: at most `batch` rows, so one request never holds a long lock. The
-// subselect's ORDER BY chooses which rows, not the order they are locked in
-// (that is the plan's). Two sweeps cannot deadlock on it all the same: a stale
-// row is never updated in place (an update makes it live), so they meet the
-// rows in one heap order, and a failure write holds one row at a time. The
-// outer predicate repeats the subselect's on purpose: after waiting on a row a
-// concurrent failure has just armed, it is re-checked against the new version
-// and the row is kept, where the subselect's snapshot alone would delete it.
-// Every row written has a backoff_until, so the predicate is served by the
-// partial index login_attempts_backoff_until_idx.
+// Bounded: at most `batch` rows, so one request never holds the one writer for
+// long. A plain DELETE: nothing else can hold those rows. Every row written has
+// a backoff_until, so the predicate is served by the partial index
+// login_attempts_backoff_until_idx.
 func (q *Queries) SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, sweepLoginAttempts, arg.Cutoff, arg.Batch)
+	result, err := q.db.ExecContext(ctx, sweepLoginAttempts, arg.Cutoff, arg.Batch)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected(), nil
+	return result.RowsAffected()
 }
 
 const touchSession = `-- name: TouchSession :exec
-UPDATE sessions SET last_seen_at = $1, expires_at = $2
-WHERE id = $3
+UPDATE sessions SET last_seen_at = ?1, expires_at = ?2
+WHERE id = ?3
 `
 
 type TouchSessionParams struct {
-	Now       pgtype.Timestamptz
-	ExpiresAt pgtype.Timestamptz
+	Now       sqlite.Instant
+	ExpiresAt sqlite.Instant
 	ID        string
 }
 
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
-	_, err := q.db.Exec(ctx, touchSession, arg.Now, arg.ExpiresAt, arg.ID)
+	_, err := q.db.ExecContext(ctx, touchSession, arg.Now, arg.ExpiresAt, arg.ID)
 	return err
 }
 
 const updateLoginAttempt = `-- name: UpdateLoginAttempt :exec
 UPDATE login_attempts
-SET failure_count = $1,
-    backoff_until = $2,
-    updated_at    = $3
-WHERE key = $4
+SET failure_count = ?1,
+    backoff_until = ?2,
+    updated_at    = ?3
+WHERE key = ?4
 `
 
 type UpdateLoginAttemptParams struct {
 	FailureCount int32
-	BackoffUntil pgtype.Timestamptz
-	Now          pgtype.Timestamptz
+	BackoffUntil sqlite.Instant
+	Now          sqlite.Instant
 	Key          string
 }
 
-// The next count and window of a key whose row is locked. The arithmetic is Go's
+// The next count and window of a key whose row was just read. The arithmetic is Go's
 // (auth/backoff.go), held to contract/testdata/login_backoff.json: this only
 // writes what it worked out.
 func (q *Queries) UpdateLoginAttempt(ctx context.Context, arg UpdateLoginAttemptParams) error {
-	_, err := q.db.Exec(ctx, updateLoginAttempt,
+	_, err := q.db.ExecContext(ctx, updateLoginAttempt,
 		arg.FailureCount,
 		arg.BackoffUntil,
 		arg.Now,
@@ -604,18 +615,18 @@ func (q *Queries) UpdateLoginAttempt(ctx context.Context, arg UpdateLoginAttempt
 
 const upsertCredential = `-- name: UpsertCredential :exec
 INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
-VALUES ($1, $2, $3, $3)
+VALUES (?1, ?2, ?3, ?3)
 ON CONFLICT (user_id) DO UPDATE
 SET password_hash = EXCLUDED.password_hash, updated_at = EXCLUDED.updated_at
 `
 
 type UpsertCredentialParams struct {
-	UserID       pgtype.UUID
+	UserID       uuid.UUID
 	PasswordHash string
-	Now          pgtype.Timestamptz
+	Now          sqlite.Instant
 }
 
 func (q *Queries) UpsertCredential(ctx context.Context, arg UpsertCredentialParams) error {
-	_, err := q.db.Exec(ctx, upsertCredential, arg.UserID, arg.PasswordHash, arg.Now)
+	_, err := q.db.ExecContext(ctx, upsertCredential, arg.UserID, arg.PasswordHash, arg.Now)
 	return err
 }

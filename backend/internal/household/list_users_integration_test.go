@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
@@ -33,7 +33,7 @@ func TestListUsersWithNoUserInContextIsUnauthorized(t *testing.T) {
 
 type failingListUsers struct{ db.Querier }
 
-func (failingListUsers) ListUsersByHousehold(context.Context, pgtype.UUID) ([]db.ListUsersByHouseholdRow, error) {
+func (failingListUsers) ListUsersByHousehold(context.Context, uuid.UUID) ([]db.ListUsersByHouseholdRow, error) {
 	return nil, errors.New("connection reset by peer")
 }
 

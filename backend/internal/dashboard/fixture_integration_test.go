@@ -151,10 +151,10 @@ func TestAnotherHouseholdsExpensesAreInNoFigureOfThisOne(t *testing.T) {
 		// Added up in SQL, in this Household alone, over the same window and
 		// the same bucket.
 		want := f.scan(t, `
-			SELECT coalesce(sum(e.amount), 0)::numeric(20,4)::text
+			SELECT moneystr(coalesce(sum(e.amount), 0))
 			FROM expenses e LEFT JOIN categories c ON c.id = e.category_id
-			WHERE e.household_id = $1 AND e.deleted_at IS NULL
-			  AND e.occurred_on BETWEEN $2::date AND $3::date
+			WHERE e.household_id = ?1 AND e.deleted_at IS NULL
+			  AND e.occurred_on BETWEEN ?2 AND ?3
 			  AND coalesce(c.bucket, 'daily') = 'daily'`,
 			h.householdID, at.Period.StartsOn.String(), at.Period.EndsOn.String())
 		got := spend.Settled.Add(spend.Today).Add(spend.Future).StringFixed(4)

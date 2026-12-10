@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/budget"
@@ -57,7 +57,7 @@ func wantInvalidPeriod(t *testing.T, resp api.GetDashboardResponseObject) {
 // no Household's Period is a statement about the whole table.
 func (f fixture) tableCounts(t *testing.T) string {
 	t.Helper()
-	return f.scan(t, `SELECT (SELECT count(*) FROM budgets)::text || '/' || (SELECT count(*) FROM monthly_budgets)::text || '/' || (SELECT count(*) FROM allocations)::text`)
+	return f.scan(t, `SELECT (SELECT count(*) FROM budgets) || '/' || (SELECT count(*) FROM monthly_budgets) || '/' || (SELECT count(*) FROM allocations)`)
 }
 
 func labels(periods []api.DashboardPeriod) []string {
@@ -76,9 +76,9 @@ func TestNamingAPastOrGapPeriodNeverWritesAndOnlyTheCurrentPeriodsFirstReadDoes(
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.tdb.CreateCategory(t, householdID, "Rent", "commitment")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 6000000)`, householdID)
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-10', $2, 2000000)`, householdID, rent)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-10', ?2, money(2000000), '2026-11-23T00:00:00.000Z')`, householdID, rent)
 	f.clock.set(t, "2026-12-02T10:00:00+07:00")
 	before, counts := f.periodRows(t, householdID), f.tableCounts(t)
 
@@ -109,7 +109,7 @@ func TestNamingAPastOrGapPeriodNeverWritesAndOnlyTheCurrentPeriodsFirstReadDoes(
 	if n := f.begins.writes(); n != 1 {
 		t.Errorf("write transactions opened by the current Period's first read = %d, want 1", n)
 	}
-	if got := f.scan(t, `SELECT string_agg(year_month, ',' ORDER BY year_month) FROM budgets WHERE household_id = $1`, householdID); got != "2026-10,2026-12" {
+	if got := f.scan(t, `SELECT group_concat(year_month, ',' ORDER BY year_month) FROM budgets WHERE household_id = ?1`, householdID); got != "2026-10,2026-12" {
 		t.Errorf("budgets = %q, want the October one and the new December one, and no November", got)
 	}
 	var hasBudget []bool
@@ -126,8 +126,8 @@ func TestNamingAPastOrGapPeriodNeverWritesAndOnlyTheCurrentPeriodsFirstReadDoes(
 func TestAPeriodThatIsNotListedIsInvalidAndWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 6000000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(6000000), '2026-11-23T00:00:00.000Z')`, householdID)
 	// Today is the 14th of November: the Period after is the future, and the one
 	// before October is before the first Period with a Monthly Budget.
 	counts := f.tableCounts(t)
@@ -151,8 +151,8 @@ func TestWithNoMonthlyBudgetOnlyTheCurrentPeriodCanBeNamed(t *testing.T) {
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.tdb.CreateCategory(t, householdID, "Rent", "commitment")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08')`, householdID)
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, '2026-08', $2, 1000000)`, householdID, rent)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-08', ?2, money(1000000), '2026-11-23T00:00:00.000Z')`, householdID, rent)
 
 	wantInvalidPeriod(t, f.getPeriod(ctx, t, "2026-08"))
 	wantInvalidPeriod(t, f.getPeriod(ctx, t, "2026-10"))
@@ -178,15 +178,15 @@ func TestAnotherHouseholdsPeriodsAreNeitherListedNorSelectable(t *testing.T) {
 	mine, myCtx := f.member(t, "Mine", "a@example.com")
 	theirs, theirCtx := f.member(t, "Theirs", "b@example.com")
 	for _, month := range []string{"2026-09", "2026-11"} {
-		f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, mine, month)
-		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, 3000000)`, mine, month)
+		f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z')`, mine, month)
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, ?2, money(3000000), '2026-11-23T00:00:00.000Z')`, mine, month)
 	}
 	for _, month := range []string{"2026-03", "2026-10", "2026-11"} {
-		f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2)`, theirs, month)
-		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, $2, 9000000)`, theirs, month)
+		f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z')`, theirs, month)
+		f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, ?2, money(9000000), '2026-11-23T00:00:00.000Z')`, theirs, month)
 	}
 	pocket := f.tdb.CreatePocket(t, theirs, "Wallet")
-	f.expense(t, theirs, pocket, pgtype.UUID{}, "2026-10-12", "700000")
+	f.expense(t, theirs, pocket, uuid.UUID{}, "2026-10-12", "700000")
 
 	got := f.okPeriod(myCtx, t, "2026-11")
 	if want := []string{"2026-09", "2026-10", "2026-11"}; !reflect.DeepEqual(labels(got.Periods), want) {
@@ -216,10 +216,10 @@ func TestAPastPeriodsWindowIsTheCurrentPeriodStartDays(t *testing.T) {
 	f := newFixture(t)
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	pocket := f.tdb.CreatePocket(t, householdID, "Wallet")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 3100000)`, householdID)
-	f.expense(t, householdID, pocket, pgtype.UUID{}, "2026-10-10", "100000")
-	f.expense(t, householdID, pocket, pgtype.UUID{}, "2026-10-26", "40000")
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(3100000), '2026-11-23T00:00:00.000Z')`, householdID)
+	f.expense(t, householdID, pocket, uuid.UUID{}, "2026-10-10", "100000")
+	f.expense(t, householdID, pocket, uuid.UUID{}, "2026-10-26", "40000")
 	f.clock.set(t, "2026-12-10T10:00:00+07:00") // after October under either start day
 
 	dates := func(p api.DashboardPeriod) string {
@@ -231,7 +231,7 @@ func TestAPastPeriodsWindowIsTheCurrentPeriodStartDays(t *testing.T) {
 		t.Errorf("start day 1: %s %+v, want 2026-10-01..2026-10-31 and 140000 spent", dates(got.Period), got.Outcome)
 	}
 
-	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, householdID)
+	f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, householdID)
 
 	got = f.okPeriod(ctx, t, "2026-10")
 	if dates(got.Period) != "2026-10-25..2026-11-24" || got.Outcome == nil || got.Outcome.SettledSpend != "40000.0000" {
@@ -252,8 +252,8 @@ func TestAPastPeriodAndItsLastDayAgreeOnWhatTheyShare(t *testing.T) {
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	pocket := f.tdb.CreatePocket(t, householdID, "Wallet")
 	food := f.tdb.CreateCategory(t, householdID, "Food", "daily")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-10', 3100000)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-10', money(3100000), '2026-11-23T00:00:00.000Z')`, householdID)
 	f.expense(t, householdID, pocket, food, "2026-10-10", "100000")
 	f.expense(t, householdID, pocket, food, "2026-10-31", "50000")
 
@@ -324,15 +324,15 @@ func TestTheBudgetAcceptsExactlyTheLabelsThePeriodsListOffers(t *testing.T) {
 
 	check("no Budget")
 
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-08'), ($1, '2026-10')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-08', 1), ($1, '2026-10', 1)`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-08', '2026-11-23T00:00:00.000Z'), (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-08', money(1), '2026-11-23T00:00:00.000Z'), (?1, '2026-10', money(1), '2026-11-23T00:00:00.000Z')`, householdID)
 	check("a gap between two Budgets")
 
 	// Only a Budget later than Today's label (14 Nov is 2026-11, as a re-cut of
 	// period_start_day can leave it): the list starts at the current Period.
-	f.exec(t, `DELETE FROM monthly_budgets WHERE household_id = $1`, householdID)
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12')`, householdID)
-	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget) VALUES ($1, '2026-12', 1)`, householdID)
+	f.exec(t, `DELETE FROM monthly_budgets WHERE household_id = ?1`, householdID)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-12', '2026-11-23T00:00:00.000Z')`, householdID)
+	f.exec(t, `INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at) VALUES (?1, '2026-12', money(1), '2026-11-23T00:00:00.000Z')`, householdID)
 	check("a first Budget after Today's label")
 }
 

@@ -3,7 +3,9 @@ package expense_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,15 +14,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/expense"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The tests here talk to a real Postgres and none is parallel (ADR-0004): they
@@ -67,7 +68,7 @@ type wrappingBeginner struct {
 	wrap func(db.DBTX) db.DBTX
 }
 
-func (b wrappingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
+func (b wrappingBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
 	tx, err := b.Beginner.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -76,33 +77,33 @@ func (b wrappingBeginner) Begin(ctx context.Context) (pgx.Tx, error) {
 }
 
 type wrappedTx struct {
-	pgx.Tx
+	txguard.Tx
 	wrapped db.DBTX
 }
 
-func (t wrappedTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	return t.wrapped.Exec(ctx, sql, args...)
+func (t wrappedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return t.wrapped.ExecContext(ctx, query, args...)
 }
 
-func (t wrappedTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return t.wrapped.Query(ctx, sql, args...)
+func (t wrappedTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return t.wrapped.QueryContext(ctx, query, args...)
 }
 
-func (t wrappedTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	return t.wrapped.QueryRow(ctx, sql, args...)
+func (t wrappedTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return t.wrapped.QueryRowContext(ctx, query, args...)
 }
 
 // member creates a Household with one User and a Pocket, and returns the
 // Household's id, the Pocket's and the context of a request that User's session
 // produced.
-func (f fixture) member(t *testing.T, name, email string) (household, pocket pgtype.UUID, ctx context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (household, pocket uuid.UUID, ctx context.Context) {
 	t.Helper()
 	household = f.tdb.CreateHousehold(t, name)
 	pocket = f.tdb.CreatePocket(t, household, "Cash")
 	return household, pocket, f.userIn(t, household, email)
 }
 
-func (f fixture) userIn(t *testing.T, householdID pgtype.UUID, email string) context.Context {
+func (f fixture) userIn(t *testing.T, householdID uuid.UUID, email string) context.Context {
 	t.Helper()
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
@@ -114,14 +115,14 @@ func (f fixture) userIn(t *testing.T, householdID pgtype.UUID, email string) con
 
 func ptr[T any](v T) *T { return &v }
 
-func idPtr(id pgtype.UUID) *uuid.UUID {
-	u := uuid.UUID(id.Bytes)
+func idPtr(id uuid.UUID) *uuid.UUID {
+	u := uuid.UUID(id)
 	return &u
 }
 
 // body is the smallest valid create: a fresh id, an amount and a Pocket.
-func body(pocket pgtype.UUID) api.CreateExpenseRequest {
-	return api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "25000", PocketId: pocket.Bytes}
+func body(pocket uuid.UUID) api.CreateExpenseRequest {
+	return api.CreateExpenseRequest{Id: uuid.Must(uuid.NewV7()), Amount: "25000", PocketId: pocket}
 }
 
 func (f fixture) create(ctx context.Context, t *testing.T, req api.CreateExpenseRequest) api.CreateExpenseResponseObject {
@@ -256,7 +257,7 @@ func (f fixture) rows(t *testing.T) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(e)::text, E'\n' ORDER BY id), '') FROM expenses e`).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(e.j, char(10) ORDER BY id), '') FROM expenses_j e`).Scan(&s); err != nil {
 		t.Fatalf("read expenses: %v", err)
 	}
 	return s
@@ -278,7 +279,7 @@ func TestACreateAnswers201WithEverythingTheServerResolves(t *testing.T) {
 
 	got := assertCreated(t, f.create(ctx, t, req))
 
-	if got.Id != req.Id || got.PocketId != pocket.Bytes {
+	if got.Id != req.Id || got.PocketId != pocket {
 		t.Errorf("id/pocket = %v/%v", got.Id, got.PocketId)
 	}
 	// Four decimals, always: StringFixed(4), never String().
@@ -323,7 +324,7 @@ func TestEveryOptionalPropertyIsStoredAndReturned(t *testing.T) {
 
 	got := assertCreated(t, f.create(ctx, t, req))
 
-	if got.CategoryId == nil || *got.CategoryId != category.Bytes {
+	if got.CategoryId == nil || *got.CategoryId != category {
 		t.Errorf("category_id = %v", got.CategoryId)
 	}
 	if got.OccurredOn.Format("2006-01-02") != "2026-11-20" {
@@ -354,9 +355,9 @@ func TestAReplayIs200WithTheStoredExpenseAndChangesNothing(t *testing.T) {
 
 	// A different body under the same id: neither compared nor applied.
 	other := f.tdb.CreatePocket(t, household, "Wallet")
-	changed := api.CreateExpenseRequest{Id: first.Id, Amount: "-1", PocketId: other.Bytes, Description: ptr("different")}
+	changed := api.CreateExpenseRequest{Id: first.Id, Amount: "-1", PocketId: other, Description: ptr("different")}
 	stored := assertReplayed(t, f.create(ctx, t, changed))
-	if stored.Amount != "25000.0000" || stored.PocketId != pocket.Bytes || stored.Description != nil {
+	if stored.Amount != "25000.0000" || stored.PocketId != pocket || stored.Description != nil {
 		t.Errorf("a replay with another body answered %s, want the stored Expense", wire(t, stored))
 	}
 	if after := f.rows(t); after != before {
@@ -375,9 +376,9 @@ func TestAnIdHeldByAnythingButALiveOwnExpenseIsIDTaken(t *testing.T) {
 	deleted := f.tdb.CreateExpense(t, household, pocket, testutil.ExpenseOpts{Deleted: true})
 	before := f.rows(t)
 
-	for name, id := range map[string]pgtype.UUID{"another Household's": theirs, "the caller's own deleted": deleted} {
+	for name, id := range map[string]uuid.UUID{"another Household's": theirs, "the caller's own deleted": deleted} {
 		req := body(pocket)
-		req.Id = id.Bytes
+		req.Id = id
 		resp := f.create(ctx, t, req)
 		assertStatus(t, resp, "ID_TAKEN")
 		if got := wire(t, resp); got != `{"code":"ID_TAKEN"}` {
@@ -399,7 +400,7 @@ func TestABadBodyIsRefusedWhateverTheIdHolds(t *testing.T) {
 	bad := body(pocket)
 	bad.Amount = "0"
 	free := f.create(ctx, t, bad)
-	bad.Id = held.Bytes
+	bad.Id = held
 	taken := f.create(ctx, t, bad)
 
 	assertStatus(t, free, "VALIDATION amount nonzero")
@@ -418,8 +419,8 @@ func TestAReplayAfterTheReferencesWentInactiveIsStill200(t *testing.T) {
 	req.CategoryId = idPtr(category)
 	assertCreated(t, f.create(ctx, t, req))
 
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, pocket)
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, category)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, pocket)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, category)
 
 	assertReplayed(t, f.create(ctx, t, req))
 	// A new Expense naming either is refused, which is the contrast.
@@ -464,7 +465,7 @@ func TestSignedAmountsAreStoredAndAnsweredAtFourDecimals(t *testing.T) {
 		}
 		// And stored at the scale the column holds.
 		var stored string
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT amount::text FROM expenses WHERE id = $1`, req.Id).Scan(&stored); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT moneystr(amount) FROM expenses WHERE id = ?1`, req.Id).Scan(&stored); err != nil {
 			t.Fatal(err)
 		}
 		if stored != want {
@@ -491,7 +492,7 @@ func TestAnAbsentDateIsTheWritersToday(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			household, pocket, ctx := f.member(t, "Home", "a@example.com")
-			f.exec(t, `UPDATE users SET time_zone = $1 WHERE household_id = $2`, tc.zone, household)
+			f.exec(t, `UPDATE users SET time_zone = ?1 WHERE household_id = ?2`, tc.zone, household)
 			user, _ := auth.UserFromContext(ctx)
 			user.TimeZone = tc.zone
 			ctx = auth.WithUser(ctx, user)
@@ -579,10 +580,10 @@ func TestAPocketThatIsNotTheCallersLiveOneIsOneAnswer(t *testing.T) {
 	household, _, ctx := f.member(t, "Home", "a@example.com")
 	theirs := f.tdb.CreatePocket(t, f.tdb.CreateHousehold(t, "Elsewhere"), "Theirs")
 	gone := f.tdb.CreatePocket(t, household, "Gone")
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 
 	var answers []string
-	for _, id := range []pgtype.UUID{testutil.NewUUID(t), theirs, gone} {
+	for _, id := range []uuid.UUID{testutil.NewUUID(t), theirs, gone} {
 		resp := f.create(ctx, t, body(id))
 		assertStatus(t, resp, "VALIDATION pocket_id invalid")
 		answers = append(answers, wire(t, resp))
@@ -600,16 +601,16 @@ func TestAnInactivePocketIsInactiveAndAnInactiveCategoryIsToo(t *testing.T) {
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
 
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, pocket)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, pocket)
 	assertStatus(t, f.create(ctx, t, body(pocket)), "VALIDATION pocket_id inactive")
-	f.exec(t, `UPDATE pockets SET active = true WHERE id = $1`, pocket)
+	f.exec(t, `UPDATE pockets SET active = true WHERE id = ?1`, pocket)
 
 	// R10: a Category is treated exactly as a Pocket.
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, category)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, category)
 	req := body(pocket)
 	req.CategoryId = idPtr(category)
 	assertStatus(t, f.create(ctx, t, req), "VALIDATION category_id inactive")
-	f.exec(t, `UPDATE categories SET active = true WHERE id = $1`, category)
+	f.exec(t, `UPDATE categories SET active = true WHERE id = ?1`, category)
 	assertCreated(t, f.create(ctx, t, req))
 }
 
@@ -618,10 +619,10 @@ func TestACategoryThatIsNotTheCallersLiveOneIsOneAnswer(t *testing.T) {
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	theirs := f.tdb.CreateCategory(t, f.tdb.CreateHousehold(t, "Elsewhere"), "Theirs", "daily")
 	gone := f.tdb.CreateCategory(t, household, "Gone", "daily")
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, gone)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
 
 	var answers []string
-	for _, id := range []pgtype.UUID{testutil.NewUUID(t), theirs, gone} {
+	for _, id := range []uuid.UUID{testutil.NewUUID(t), theirs, gone} {
 		req := body(pocket)
 		req.CategoryId = idPtr(id)
 		resp := f.create(ctx, t, req)
@@ -638,11 +639,11 @@ func TestOwnershipIsAPair(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	user, _ := auth.UserFromContext(ctx)
-	owner := uuid.UUID(user.ID.Bytes)
+	owner := uuid.UUID(user.ID)
 	colleague := f.tdb.CreateUser(t, household, "b@example.com", "B")
 	foreign := f.tdb.CreateUser(t, f.tdb.CreateHousehold(t, "Elsewhere"), "c@example.com", "C")
 	deleted := f.tdb.CreateUser(t, household, "d@example.com", "D")
-	f.exec(t, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 
 	with := func(ownership *api.Ownership, id *uuid.UUID) api.CreateExpenseRequest {
 		req := body(pocket)
@@ -652,7 +653,7 @@ func TestOwnershipIsAPair(t *testing.T) {
 	sole, joint := ptr(api.SoleOwner), ptr(api.Joint)
 
 	// Both: a live User of the Household.
-	for _, id := range []uuid.UUID{owner, colleague.Bytes} {
+	for _, id := range []uuid.UUID{owner, colleague} {
 		got := assertCreated(t, f.create(ctx, t, with(sole, ptr(id))))
 		if got.Ownership != api.SoleOwner || got.OwnerUserId == nil || *got.OwnerUserId != id {
 			t.Errorf("sole_owner answered %s", wire(t, got))
@@ -737,7 +738,7 @@ func TestTenancyEveryColumnOfAnotherHouseholdsExpensesIsUntouched(t *testing.T) 
 		}
 	}
 	var mine int
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM expenses WHERE household_id = $1`, other).Scan(&mine); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM expenses WHERE household_id = ?1`, other).Scan(&mine); err != nil {
 		t.Fatal(err)
 	}
 	if mine != 2 {
@@ -748,29 +749,25 @@ func TestTenancyEveryColumnOfAnotherHouseholdsExpensesIsUntouched(t *testing.T) 
 // ---- a failure leaves no trace of the request ---------------------------------
 
 // An amount and a description are user content: nothing logs them, not even
-// through a driver error whose Detail names the offending row.
+// through a driver error whose text could name the offending row.
 func TestAFailureLogsNeitherTheAmountNorTheDescription(t *testing.T) {
 	var buf bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	leaky := &pgconn.PgError{
-		Severity: "ERROR", Code: "23514", ConstraintName: "expenses_description_not_blank",
-		// The secrets are in the Message, which is what an error's text prints, so a
-		// path that logged the text would leak them; only the SQLSTATE-only
-		// branch does not.
-		Message: "violates check constraint on (Secret Description, 31337.0000)",
-		Detail:  "Failing row contains (Secret Description, 31337.0000).",
-	}
 	f := newFixtureWith(t, func(tx db.DBTX) db.DBTX {
 		return hooked{DBTX: tx, fail: func(sql string) error {
 			if strings.Contains(sql, marker(createQuery)) || strings.Contains(sql, marker(listQuery)) {
-				return leaky
+				return substitute{}
 			}
 			return nil
 		}}
 	})
+	_, leaky := f.tdb.DB.ExecContext(context.Background(), failing)
+	if _, ok := sqlite.ExtendedCode(leaky); !ok || !strings.Contains(leaky.Error(), "CHECK") {
+		t.Fatalf("the stand-in error is %v, want a driver CHECK error", leaky)
+	}
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
 	req := body(pocket)
 	req.Amount = "31337"
@@ -786,22 +783,25 @@ func TestAFailureLogsNeitherTheAmountNorTheDescription(t *testing.T) {
 	if buf.Len() == 0 {
 		t.Fatal("nothing was logged; the 500 should leave a trace")
 	}
-	for _, secret := range []string{"Secret Description", "31337"} {
+	for _, secret := range []string{"Secret Description", "31337", "constraint failed", "CHECK"} {
 		if strings.Contains(buf.String(), secret) {
 			t.Errorf("%q reached the log: %s", secret, buf.String())
 		}
 	}
 	// The branch ran for both: the create's error goes through opaque() and the
-	// list's comes straight from the Querier, and each is logged as SQLSTATE and
-	// constraint only, never as text (`err=`).
+	// list's comes straight from the Querier, and each is logged as its extended
+	// code only.
+	code, _ := sqlite.ExtendedCode(leaky)
 	for _, msg := range []string{"create expense", "list expenses"} {
-		want := `msg="` + msg + `" sqlstate=23514 constraint=expenses_description_not_blank`
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("the log has no line %q: %s", want, buf.String())
+		var line string
+		for _, l := range strings.Split(buf.String(), "\n") {
+			if strings.Contains(l, `msg="`+msg+`"`) {
+				line = l
+			}
 		}
-	}
-	if strings.Contains(buf.String(), "err=") {
-		t.Errorf("a failure was logged as text: %s", buf.String())
+		if !strings.Contains(line, fmt.Sprintf("sqlite_code=%d", code)) {
+			t.Errorf("the %q line has no sqlite_code=%d: %q", msg, code, line)
+		}
 	}
 }
 
@@ -810,92 +810,80 @@ func TestAFailureLogsNeitherTheAmountNorTheDescription(t *testing.T) {
 // Statements are found by the name comment sqlc leaves at the head of each, so a
 // reflow of the SQL under it does not silently stop a marker matching.
 const (
-	createQuery         = "CreateExpense"
-	updateQuery         = "UpdateExpense"
-	listQuery           = "ListExpenses"
-	getLiveQuery        = "GetLiveExpense"
-	lockHouseholdShared = "LockHouseholdShared"
-	lockPocketShared    = "LockLivePocketShared"
-	lockCategoryShared  = "LockLiveCategoryShared"
+	createQuery  = "CreateExpense"
+	updateQuery  = "UpdateExpense"
+	listQuery    = "ListExpenses"
+	getLiveQuery = "GetLiveExpense"
 )
 
 // marker is the head of a statement's SQL as sqlc writes it.
 func marker(name string) string { return "-- name: " + name + " " }
 
-// hooked wraps a database handle: rewrite changes a statement, fail refuses it,
-// before runs ahead of it and after runs once it has finished (for a row, once
-// it has been scanned). A test uses them to hold a transaction at a chosen
-// statement, which is the only way to make a race happen on purpose.
+// hooked wraps a database handle: fail refuses a statement and before runs ahead
+// of it. A test uses them to hold a transaction at a chosen statement, which is
+// the only way to make a race happen on purpose.
 type hooked struct {
 	db.DBTX
-	rewrite func(sql string) string
-	fail    func(sql string) error
-	before  func(sql string)
-	after   func(sql string)
+	fail   func(sql string) error
+	before func(sql string)
 }
 
-func (h hooked) prepare(sql string) (string, error) {
-	if h.rewrite != nil {
-		sql = h.rewrite(sql)
-	}
+func (h hooked) prepare(sql string) error {
 	if h.fail != nil {
 		if err := h.fail(sql); err != nil {
-			return sql, err
+			return err
 		}
 	}
 	if h.before != nil {
 		h.before(sql)
 	}
-	return sql, nil
+	return nil
 }
 
-func (h hooked) done(sql string) {
-	if h.after != nil {
-		h.after(sql)
-	}
-}
+// failing is a statement that really fails: a CHECK violation, whose error text
+// is the driver's own and names the row. A hooked handle runs it in place of a
+// statement `fail` refuses, so the error that reaches the handler is the real
+// thing, from Exec, Query and QueryRow alike.
+const failing = `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('x', 'y', 'Secret Description 31337.0000', 'z', 'z') RETURNING id`
 
-func (h hooked) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	sql, err := h.prepare(sql)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	tag, err := h.DBTX.Exec(ctx, sql, args...)
-	h.done(sql)
-	return tag, err
-}
+// substitute is what fail answers to have failing run instead.
+type substitute struct{}
 
-func (h hooked) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	sql, err := h.prepare(sql)
-	if err != nil {
+func (substitute) Error() string { return "run the failing statement instead" }
+
+func (h hooked) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if err := h.prepare(query); err != nil {
+		if errors.Is(err, substitute{}) {
+			return h.DBTX.ExecContext(ctx, failing)
+		}
 		return nil, err
 	}
-	rows, err := h.DBTX.Query(ctx, sql, args...)
-	h.done(sql)
-	return rows, err
+	return h.DBTX.ExecContext(ctx, query, args...)
 }
 
-func (h hooked) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	sql, err := h.prepare(sql)
-	if err != nil {
-		return errRow{err}
+func (h hooked) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if err := h.prepare(query); err != nil {
+		if errors.Is(err, substitute{}) {
+			return h.DBTX.QueryContext(ctx, failing)
+		}
+		return nil, err
 	}
-	return doneRow{Row: h.DBTX.QueryRow(ctx, sql, args...), after: func() { h.done(sql) }}
+	return h.DBTX.QueryContext(ctx, query, args...)
 }
 
-type errRow struct{ err error }
-
-func (r errRow) Scan(...any) error { return r.err }
-
-type doneRow struct {
-	pgx.Row
-	after func()
-}
-
-func (r doneRow) Scan(dest ...any) error {
-	err := r.Row.Scan(dest...)
-	r.after()
-	return err
+// QueryRowContext cannot return an error, and *sql.Row has no constructor, so any
+// other refused statement is run on a context that is already cancelled and Scan
+// reports that.
+func (h hooked) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if err := h.prepare(query); err != nil {
+		if errors.Is(err, substitute{}) {
+			return h.DBTX.QueryRowContext(ctx, failing)
+		}
+		dead, cancel := context.WithCancelCause(context.Background())
+		cancel(err)
+		return h.DBTX.QueryRowContext(dead, query, args...)
+	}
+	return h.DBTX.QueryRowContext(ctx, query, args...)
 }
 
 // race runs fn on n goroutines released together.
@@ -929,13 +917,13 @@ func TestACreateStampsTheApplicationsClockInEveryInstantColumn(t *testing.T) {
 	req := body(pocket)
 	assertStatus(t, f.create(ctx, t, req), "201")
 
-	var captured, created, updated time.Time
+	var captured, created, updated sqlite.Instant
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT captured_at, created_at, updated_at FROM expenses WHERE id = $1`, req.Id).Scan(&captured, &created, &updated); err != nil {
+		`SELECT captured_at, created_at, updated_at FROM expenses WHERE id = ?1`, req.Id).Scan(&captured, &created, &updated); err != nil {
 		t.Fatal(err)
 	}
-	for name, got := range map[string]time.Time{"captured_at": captured, "created_at": created, "updated_at": updated} {
-		if !got.Equal(wednesday) {
+	for name, got := range map[string]sqlite.Instant{"captured_at": captured, "created_at": created, "updated_at": updated} {
+		if !got.Time.Equal(wednesday) {
 			t.Errorf("%s = %v, want the fixed clock %v", name, got, wednesday)
 		}
 	}

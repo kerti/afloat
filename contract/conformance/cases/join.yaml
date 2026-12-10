@@ -23,11 +23,11 @@
     - &seed
       sql: |
         INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, created_at, expires_at, accepted_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', encode(sha256('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00Z', '2000-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', encode(sha256('ccccccccccccccccccccccccccccccccccccccccccc'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00Z', '2999-01-01T00:00:00Z', '2026-01-04T00:00:00Z'),
-          ('0192f0a0-0000-7000-8003-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', encode(sha256('ddddddddddddddddddddddddddddddddddddddddddd'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00Z', '2999-01-01T00:00:00Z', NULL),
-          ('0192f0a0-0000-7000-8003-000000000005', '0192f0a0-0000-7000-8000-000000000001', 'revoked@example.com', encode(sha256('rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-06T00:00:00Z', '2999-01-01T00:00:00Z', NULL);
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', sha256hex('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'expired@example.com', sha256hex('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-02T00:00:00.000Z', '2000-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'accepted@example.com', sha256hex('ccccccccccccccccccccccccccccccccccccccccccc'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-03T00:00:00.000Z', '2999-01-01T00:00:00.000Z', '2026-01-04T00:00:00.000Z'),
+          ('0192f0a0-0000-7000-8003-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', sha256hex('ddddddddddddddddddddddddddddddddddddddddddd'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
+          ('0192f0a0-0000-7000-8003-000000000005', '0192f0a0-0000-7000-8000-000000000001', 'revoked@example.com', sha256hex('rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-06T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL);
         DELETE FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000005'
   request:
     method: POST
@@ -47,8 +47,8 @@
     cookies: {}
     rows:
       - sql: SELECT (accepted_at IS NULL) AS pending FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
-        rows: [{pending: true}]
-      - sql: SELECT (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT count(*) FROM sessions)::int AS sessions
+        rows: [{pending: 1}]
+      - sql: SELECT (SELECT count(*) FROM login_attempts) AS attempts, (SELECT count(*) FROM sessions) AS sessions
         rows: [{attempts: 0, sessions: 0}]
 
 - name: lookup - asking twice answers the same and leaves the row as it was
@@ -71,8 +71,8 @@
       invited_email: newbie@example.com
     cookies: {}
     rows:
-      - sql: SELECT (accepted_at IS NULL) AS pending, expires_at = '2999-01-01T00:00:00Z' AS untouched FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
-        rows: [{pending: true, untouched: true}]
+      - sql: SELECT (accepted_at IS NULL) AS pending, expires_at = '2999-01-01T00:00:00.000Z' AS untouched FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+        rows: [{pending: 1, untouched: 1}]
 
 - name: lookup - an unknown token is 409 INVITATION_NO_LONGER_VALID
   issue: "203"
@@ -238,25 +238,25 @@
     rows:
       # The Household and the address are the Invitation's; the name is stored trimmed.
       - sql: |
-          SELECT email, user_display_name, locale, household_id::text AS household_id,
-                 (id::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') AS uuid_v7
+          SELECT email, user_display_name, locale, household_id,
+                 (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-7[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]') AS uuid_v7
           FROM users WHERE email = 'newbie@example.com'
         rows:
-          - {email: newbie@example.com, user_display_name: Dewi Putri, locale: id-ID, household_id: 0192f0a0-0000-7000-8000-000000000001, uuid_v7: true}
+          - {email: newbie@example.com, user_display_name: Dewi Putri, locale: id-ID, household_id: 0192f0a0-0000-7000-8000-000000000001, uuid_v7: 1}
       - sql: |
-          SELECT left(c.password_hash, 31) AS hash_prefix
+          SELECT substr(c.password_hash, 1, 31) AS hash_prefix
           FROM credentials c JOIN users u ON u.id = c.user_id WHERE u.email = 'newbie@example.com'
         rows: [{hash_prefix: "$argon2id$v=19$m=19456,t=2,p=1$"}]
       - sql: SELECT (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
-        rows: [{accepted: true}]
+        rows: [{accepted: 1}]
       # One session, for the new User. No handshake, no Household, no Pocket.
       - sql: |
-          SELECT (SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'newbie@example.com')::int AS sessions,
-                 (SELECT count(*) FROM households)::int AS households, (SELECT count(*) FROM pockets)::int AS pockets,
-                 (SELECT count(*) FROM onboarding_handshakes)::int AS handshakes, (SELECT count(*) FROM users)::int AS users
+          SELECT (SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'newbie@example.com') AS sessions,
+                 (SELECT count(*) FROM households) AS households, (SELECT count(*) FROM pockets) AS pockets,
+                 (SELECT count(*) FROM onboarding_handshakes) AS handshakes, (SELECT count(*) FROM users) AS users
         rows: [{sessions: 1, households: 1, pockets: 0, handshakes: 0, users: 4}]
       - sql: |
-          SELECT regexp_replace(key, '^register-ip:.*', 'register-ip:*') AS key, failure_count
+          SELECT CASE WHEN key LIKE 'register-ip:%' THEN 'register-ip:*' ELSE key END AS key, failure_count
           FROM login_attempts
         rows: [{key: "register-ip:*", failure_count: 1}]
 
@@ -318,7 +318,7 @@
     body_json: {code: INVITATION_NO_LONGER_VALID}
     cookies: {}
     rows:
-      - sql: SELECT (SELECT count(*) FROM users WHERE email = 'newbie@example.com')::int AS users, (SELECT count(*) FROM credentials)::int AS credentials
+      - sql: SELECT (SELECT count(*) FROM users WHERE email = 'newbie@example.com') AS users, (SELECT count(*) FROM credentials) AS credentials
         rows: [{users: 1, credentials: 3}]
 
 - name: join - a dead token is 409 with nothing hashed and nothing recorded
@@ -337,8 +337,8 @@
     cookies: {}
     rows: &nothing-written
       - sql: |
-          SELECT (SELECT count(*) FROM login_attempts)::int AS attempts, (SELECT count(*) FROM users)::int AS users,
-                 (SELECT count(*) FROM sessions)::int AS sessions, (SELECT count(*) FROM invitations WHERE accepted_at IS NULL)::int AS pending
+          SELECT (SELECT count(*) FROM login_attempts) AS attempts, (SELECT count(*) FROM users) AS users,
+                 (SELECT count(*) FROM sessions) AS sessions, (SELECT count(*) FROM invitations WHERE accepted_at IS NULL) AS pending
         rows: [{attempts: 0, users: 3, sessions: 0, pending: 3}]
 
 # The token is judged before the name: a dead token with a blank name is the 409.
@@ -569,8 +569,8 @@
   profile: founding-disabled
   given:
     - sql: |
-        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', sha256hex('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /invitations/lookup
@@ -590,8 +590,8 @@
   profile: founding-disabled
   given:
     - sql: |
-        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', encode(sha256('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'::bytea), 'hex'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00Z')
+        INSERT INTO invitations (id, household_id, invited_email, token_hash, created_by, expires_at, created_at) VALUES
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'newbie@example.com', sha256hex('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), '0192f0a0-0000-7000-8000-0000000000a1', '2999-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /auth/local/join
@@ -604,7 +604,7 @@
     cookies:
       afloat_session: *session-cookie
     rows:
-      - sql: SELECT email, user_display_name, household_id::text AS household_id FROM users WHERE email = 'newbie@example.com'
+      - sql: SELECT email, user_display_name, household_id FROM users WHERE email = 'newbie@example.com'
         rows: [{email: newbie@example.com, user_display_name: Dewi Putri, household_id: 0192f0a0-0000-7000-8000-000000000001}]
       - sql: SELECT (accepted_at IS NOT NULL) AS accepted FROM invitations WHERE id = '0192f0a0-0000-7000-8003-000000000001'
-        rows: [{accepted: true}]
+        rows: [{accepted: 1}]

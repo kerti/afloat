@@ -1,26 +1,25 @@
 -- Budgets (PRD S9, S12, S13). Tenant-scoped in SQL: every statement filters on
 -- the authenticated User's household_id, never anything the request supplied
--- (BOOTSTRAP.md §4). year_month is the Budget Period's label, derived by the
+-- (BOOTSTRAP.md section 4). year_month is the Budget Period's label, derived by the
 -- period package from the User's Today; nothing here works out a date.
 
 -- Whether the Period has been materialised. A request that finds it writes
 -- nothing, so only the first request after a boundary pays for the copy.
 -- name: BudgetExists :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM budgets
     WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
-);
+) AS BOOLEAN) AS present;
 
 -- The materialisation marker. ON CONFLICT DO NOTHING, not a SELECT then an
 -- INSERT: a row back means THIS request is the materialiser and copies; no row
 -- means another request is or was (or the Period was a gap with only its
 -- marker), and this one copies only if the Period still holds no Monthly Budget
--- (Materialise), over nothing it holds. Two
--- concurrent first reads queue on the primary key's index entry, the second
--- resumes only once the first has committed or rolled back, and a rollback
--- makes the second the materialiser. The marker and its copy are one
--- transaction (see CopyMonthlyBudgetForward): a marker committed alone would be
--- a Period that looks materialised and is empty.
+-- (Materialise), over nothing it holds. Two concurrent first reads are
+-- serialised by the one writer: the second runs only once the first has
+-- committed or rolled back, and a rollback makes the second the materialiser.
+-- The marker and its copy are one transaction (see CopyMonthlyBudgetForward): a
+-- marker committed alone would be a Period that looks materialised and is empty.
 -- name: InsertBudget :one
 INSERT INTO budgets (household_id, year_month, created_at)
 VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(now))
@@ -43,21 +42,27 @@ RETURNING year_month;
 -- never held the Category (it was deleted there), and "as if it was never deleted"
 -- is the Period that did.
 --
+-- The ORDER BY is the whole choice: earlier Periods first (the comparison is 1),
+-- the nearest of them (the greatest label), and with none earlier the nearest
+-- later (the least). No row is a Period with no source.
+--
 -- This is the ONE statement that chooses a source, for the Monthly Budget and the
 -- allocations alike, whole Period or one Category. A standing default (Q-17) or an
 -- annual plan (Q-20) would be consulted here, first, and no stored row would change.
 -- name: CopySource :one
-SELECT coalesce(max(b.year_month) FILTER (WHERE b.year_month < sqlc.arg(year_month)),
-                min(b.year_month) FILTER (WHERE b.year_month > sqlc.arg(year_month)))::text AS year_month
+SELECT b.year_month
 FROM budgets b
 WHERE b.household_id = sqlc.arg(household_id) AND b.year_month <> sqlc.arg(year_month)
-  AND CASE WHEN sqlc.narg(category_id)::uuid IS NULL
+  AND CASE WHEN CAST(sqlc.narg(category_id) AS TEXT_NULLUUID) IS NULL
         THEN (EXISTS (SELECT 1 FROM monthly_budgets m WHERE m.household_id = b.household_id AND m.year_month = b.year_month)
            OR EXISTS (SELECT 1 FROM allocations x WHERE x.household_id = b.household_id AND x.year_month = b.year_month))
         ELSE EXISTS (SELECT 1 FROM allocations x WHERE x.household_id = b.household_id AND x.year_month = b.year_month
-                       AND x.category_id = sqlc.narg(category_id)::uuid)
+                       AND x.category_id = CAST(sqlc.narg(category_id) AS TEXT_NULLUUID))
       END
-HAVING count(*) > 0;
+ORDER BY (b.year_month < ?2) DESC,
+         CASE WHEN b.year_month < ?2 THEN b.year_month END DESC,
+         b.year_month ASC
+LIMIT 1;
 
 -- Carries the Monthly Budget from the source into the Period being materialised,
 -- as it stands (PRD S12). Nothing when the source holds none, and nothing when
@@ -65,7 +70,7 @@ HAVING count(*) > 0;
 -- overwrites, and two requests that meet on a gap leave one row).
 -- name: CopyMonthlyBudgetForward :execrows
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
-SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget, sqlc.arg(now)::timestamptz
+SELECT m.household_id, sqlc.arg(year_month), m.monthly_budget, CAST(sqlc.arg(now) AS TEXT_INSTANT)
 FROM monthly_budgets m
 WHERE m.household_id = sqlc.arg(household_id) AND m.year_month = sqlc.arg(source)
 ON CONFLICT (household_id, year_month) DO NOTHING;
@@ -74,8 +79,8 @@ ON CONFLICT (household_id, year_month) DO NOTHING;
 -- as it stands: only the non-null ones (a Category whose allocation is "none" has
 -- nothing to carry), and only Categories that
 -- are not deleted, inactive ones included, so deactivating changes no figure
--- (#130 C8). FOR SHARE on the Category rows it reads, so a delete (which takes
--- FOR UPDATE on the row) and this copy cannot both succeed against one Category.
+-- (#130 C8). A delete of a Category and this copy cannot interleave: both run in
+-- a write transaction, and the one writer serialises them.
 --
 -- With a category_id it carries that Category alone, which is what a restore does
 -- (the source then comes from CopySource with the same category_id): the same
@@ -86,15 +91,14 @@ ON CONFLICT (household_id, year_month) DO NOTHING;
 -- the same row, so the second writes nothing and fails nothing.
 -- name: CopyAllocationsForward :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
-SELECT c.household_id, sqlc.arg(year_month), c.id, a.allocation, sqlc.arg(now)::timestamptz
+SELECT c.household_id, sqlc.arg(year_month), c.id, a.allocation, CAST(sqlc.arg(now) AS TEXT_INSTANT)
 FROM allocations a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 WHERE a.household_id = sqlc.arg(household_id) AND a.year_month = sqlc.arg(source)
   AND a.allocation IS NOT NULL
-  AND (sqlc.narg(category_id)::uuid IS NULL OR c.id = sqlc.narg(category_id)::uuid)
+  AND (CAST(sqlc.narg(category_id) AS TEXT_NULLUUID) IS NULL OR c.id = CAST(sqlc.narg(category_id) AS TEXT_NULLUUID))
   AND NOT EXISTS (SELECT 1 FROM allocations e
                   WHERE e.household_id = c.household_id AND e.year_month = sqlc.arg(year_month) AND e.category_id = c.id)
-FOR SHARE OF c
 ON CONFLICT (household_id, year_month, category_id) DO NOTHING;
 
 -- The Period's allocations, for the Categories that are live, active or
@@ -111,14 +115,13 @@ ORDER BY c.created_at, c.id;
 
 -- One statement per field, keyed by Period and Category, so two writers of
 -- different Categories both land and a second change overwrites the first. The
--- Category must be the Household's own and live, checked and share-locked in the
+-- Category must be the Household's own and live, checked in the
 -- same statement: zero rows means it is not.
 -- name: UpsertAllocation :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
-SELECT c.household_id, sqlc.arg(year_month), c.id, sqlc.narg(allocation), sqlc.arg(now)::timestamptz
+SELECT c.household_id, sqlc.arg(year_month), c.id, CAST(sqlc.narg(allocation) AS INTEGER_MONEY), CAST(sqlc.arg(now) AS TEXT_INSTANT)
 FROM categories c
 WHERE c.id = sqlc.arg(category_id) AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
-FOR SHARE OF c
 ON CONFLICT (household_id, year_month, category_id)
 DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at;
 
@@ -131,13 +134,13 @@ WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month
 -- Whether the Period holds a Monthly Budget: what makes it a gap when it does
 -- not, and so whether Materialise copies into a Period whose marker exists.
 -- name: HasMonthlyBudget :one
-SELECT EXISTS (
+SELECT CAST(EXISTS (
     SELECT 1 FROM monthly_budgets
     WHERE household_id = sqlc.arg(household_id) AND year_month = sqlc.arg(year_month)
-);
+) AS BOOLEAN) AS present;
 
 -- One statement per field, keyed by the Period, so two writers of different
--- fields both land (BOOTSTRAP.md §4) and a second change overwrites the first.
+-- fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
 -- name: UpsertMonthlyBudget :exec
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
 VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget), sqlc.arg(now))

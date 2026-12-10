@@ -3,15 +3,10 @@
 The `Makefile` is a shell so far (`BOOTSTRAP.md` §11 step 1). `make help` is the current list; this
 file grows as real targets land.
 
-> **Pending: the SQLite move (`docs/adr/go/0006`, `draft`).** Everything below is what ships today. When
-> slices 4 and 5 land: there is no Postgres to start, so `make db-up` and `db-down` go and `make db-reset`
-> removes the database file; `make check`, the integration tests and `make conformance` need no docker
-> (and `make conformance` stops emptying the developer's database); `make test-pg18` and
-> `AFLOAT_REQUIRE_TEST_DB` go; `make test-migrations` runs goose against a throwaway file; the backend
-> reads `DATABASE_PATH`, which a developer sets (the default, `/data/afloat.db`, is the image's); CI's
-> `migrations`, `schema-pg18` and `conformance` jobs change or go together with `release.yml`'s required
-> names and `main`'s branch protection. A query file with a byte above 0x7F fails a guard test. No
-> target is added before its slice.
+The database is one SQLite file the app owns (`docs/adr/go/0006`), at `DATABASE_PATH`: a developer sets it
+(`.env.example`; the default, `/data/afloat.db`, is the image's), and there is nothing to start. `make check`,
+the integration tests, `make conformance` and `make test-migrations` need no docker. A query file with a byte
+above 0x7F fails a guard test.
 
 **Today:**
 
@@ -26,14 +21,14 @@ file grows as real targets land.
   (Go and TypeScript), the env-var docs gate and the conformance case files. A new surface must be
   wired into `check` and into `.github/workflows/ci.yml` in the same commit that creates it (the two
   mirror step for step).
-- `make conformance` — boots the backend from source and runs the black-box conformance suite against
-  it (`contract/conformance/`, issue #28). Needs docker and a Go toolchain, so it is **not** in
-  `make check`. `make check` compiles the module and runs `go test -short` there, which validates the
-  committed case files without needing a live backend. Read `contract/conformance/README.md` before
-  adding a case — in particular, a case for a decision that has not landed pins today's accident.
-  An existing local volume from before the database was renamed to `afloat` needs `make db-reset`
-  (destroys local data). **It empties the `afloat` database**: every case truncates every table and applies
-  `contract/conformance/fixtures/seed.sql`, so anything a local run left in it is gone afterwards.
+- `make conformance` — boots the backend from source, three servers (one per profile) on one SQLite file,
+  and runs the black-box conformance suite against them (`contract/conformance/`, issue #28). Needs a Go
+  toolchain and no docker, so it is **not** in `make check` only because it builds and boots servers.
+  `make check` compiles the module and runs `go test -short` there, which validates the committed case
+  files without needing a live backend. Read `contract/conformance/README.md` before adding a case — in
+  particular, a case for a decision that has not landed pins today's accident. **It empties nothing of
+  yours:** the file is in a temporary directory the script makes and removes, and every case empties and
+  re-seeds that file, never the one `DATABASE_PATH` names.
 - **Frontend** (`frontend/`, React + Vite, BOOTSTRAP §3): `make frontend-install` (`npm ci`),
   `make frontend-dev` (Vite on 5181, `/api` proxied to the backend on 16703), `make check-frontend`
   (typecheck, ESLint, Prettier check, Vitest with coverage; part of `make check`), `make gen-ts`
@@ -42,23 +37,24 @@ file grows as real targets land.
   next `go build` embeds it (BOOTSTRAP §8). Bare copy in JSX is a lint **error**: every string lives
   in `src/locales/en-GB.json` and `id-ID.json`, and a test fails if the two key sets differ or a
   contract `ErrorCode` has no wording. The palette is one file, `src/styles/theme.css`.
-- `make test-migrations` — applies `backend/internal/migrations/` with the goose CLI to a throwaway
-  Postgres container: Up applies, the §7.1 in-place-edit hazard, and Down drops what Up created. Needs
-  docker, so it is **not** in `make check`. The schema's own rules (CHECKs, indexes, foreign keys,
-  defaults) are Go tests in `backend/internal/migrations/schema_test.go`, which `make check` runs —
-  but like every integration test they **skip** when docker is down, and `make check` still reports
-  green. Run it as `AFLOAT_REQUIRE_TEST_DB=1 make check` to make a missing docker fail instead.
-- `make test-pg18` — the boot-time schema check's tests (`backend/internal/postgres`), the schema's own
-  rules and the boot wiring in `cmd/afloat`, on PostgreSQL 18. `make check` runs the whole suite on 19,
-  the default; the test container's image is `AFLOAT_TEST_PG_IMAGE` (`backend/internal/testutil`), and
-  a test fails if it names a major the container is not. Needs docker, so it is **not** in `make check`;
-  CI runs it as the `schema-pg18` job.
-- **A test that alters the schema** takes its database from `testutil.NewIsolatedDB` (migrated) or
-  `NewEmptyDB`: one database per test in the shared container, dropped after it, so the damage cannot
-  reach the next test. `NewTestDB`'s `TRUNCATE` isolation is for tests that only write rows.
+- `make test-migrations` — applies `backend/internal/migrations/` with the goose CLI to a throwaway SQLite
+  file: Up applies, the §7.1 in-place-edit hazard, and Down drops what Up created. Needs go and the
+  `sqlite3` shell (`make doctor` says if it is missing), no docker; it is **not** in `make check`, which
+  CI runs beside it as a job of its own. The schema's own rules (CHECKs, indexes, foreign keys, defaults)
+  are Go tests in `backend/internal/migrations/schema_test.go`, which `make check` runs on a migrated
+  file of each test's own. No test skips for want of a database: a file that cannot be created fails
+  the test.
+- `make db-reset` — deletes the development database file and its `-wal` and `-shm` (`DATABASE_PATH`, from
+  the environment or `.env`; it refuses to guess). The next start creates and migrates a fresh one. It is
+  the other half of the in-place migration policy: editing `00001_baseline.sql` leaves a development
+  database the boot-time schema check refuses to start against, and this is the fix.
+- **Every test gets a database of its own**, a migrated SQLite file in its own temporary directory
+  (`testutil.NewTestDB`), so no test sees another's rows and none needs a cleanup. `NewIsolatedDB` and
+  `NewEmptyDB` are the same file under the names a test that alters the schema, or that wants none
+  migrated, reads best under.
 - **The binary's subcommands:** `afloat [serve|healthcheck]`; no argument is `serve`, anything else
   prints usage and exits 2. `healthcheck` probes `/api/health` on `127.0.0.1:$PORT` and needs no
-  `DATABASE_URL`. At every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
+  `DATABASE_PATH`. At every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
   stale development database **refuses to start** and the fix is `make db-reset`.
 - **Environment variables are documented in `BOOTSTRAP.md` §12**, and `scripts/check-env-docs.sh`
   (in `make check`) treats that table as the source of truth: it fails when the backend reads a name
@@ -74,10 +70,9 @@ file grows as real targets land.
   network conditions, boots the stack and checks health, HSTS, the redirect, a forged
   `X-Forwarded-For` and `Host`. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
   build; it needs the stage's own toolchain, so run it through `make image`.
-- **The operator stack** is the root `docker-compose.yml` with `Caddyfile` (BOOTSTRAP §14.5), and the
-  development Postgres is `docker-compose.dev.yml`: `make db-up`, `db-down` and `db-reset` name it, so a
-  bare `docker compose up` starts the operator stack and fails fast without `AFLOAT_TAG`,
-  `AFLOAT_DOMAIN` and `AFLOAT_DB_PASSWORD`. To try it on a locally built image: `make image`, then
+- **The operator stack** is the root `docker-compose.yml` with `Caddyfile` (BOOTSTRAP §14.5); there is no
+  development compose file, so a bare `docker compose up` starts the operator stack and fails fast without
+  `AFLOAT_TAG`, `AFLOAT_DOMAIN` and `AFLOAT_DB_PASSWORD`. To try it on a locally built image: `make image`, then
   `AFLOAT_IMAGE=afloat AFLOAT_TAG=local AFLOAT_DOMAIN=localhost AFLOAT_DB_PASSWORD=$(openssl rand -hex 24) docker compose up -d --wait`
   and `curl -k https://localhost/api/health` (needs ports 80 and 443 free; use `down -v` to throw it away).
 - **`SELF-HOSTING.md`** (repository root) is the operator's guide to that stack and is maintained with it
@@ -88,12 +83,13 @@ file grows as real targets land.
   are checked by hand: there is no link check in `make check`.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
   your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
-- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs: `check`
-  runs `make check`, `migrations` runs `make test-migrations`, `schema-pg18` runs `make test-pg18`, and
-  `conformance` runs `make conformance` — the last three need docker and minutes and so stay out of the
-  local gate. It sets
-  `AFLOAT_REQUIRE_TEST_DB=1`, which turns the integration tests' docker-missing skip into a failure —
-  a runner that has docker must never report green on a suite that never ran.
+- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has three jobs: `check`
+  runs `make check`, `migrations` runs `make test-migrations`, and `conformance` runs `make conformance`
+  — the last two take minutes and so stay out of the local gate. None needs docker, and nothing in CI
+  skips for want of a database: the engine is a file the test creates, so a run that did not happen is a
+  failure and not a skip. (`conformance` also sets `AFLOAT_REQUIRE_CONFORMANCE=1`, so a server that never
+  came up fails the job.) The job names are `release.yml`'s required list and `main`'s branch protection;
+  see "Cutting a release", step 3.
 - **Coverage** is produced by the gate, not beside it. `make check-go` always writes
   `backend/coverage.out`; the `check` job uploads it to Codecov under the flag `backend-go`. A
   separate coverage job would be a second run of the suite and the CI-mirrors-`make check` promise

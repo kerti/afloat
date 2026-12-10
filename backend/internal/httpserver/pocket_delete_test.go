@@ -23,7 +23,7 @@ func (f pocketFixture) restore(id string, mutate ...func(*http.Request)) *httpte
 func (f pocketFixture) deletedAt(t *testing.T, id string) (set bool) {
 	t.Helper()
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT deleted_at IS NOT NULL FROM pockets WHERE id = $1`, id).Scan(&set); err != nil {
+		`SELECT deleted_at IS NOT NULL FROM pockets WHERE id = ?1`, id).Scan(&set); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return set
@@ -107,7 +107,7 @@ func TestDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Theirs")
 	var theirs string
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id::text FROM pockets WHERE household_id = $1`, other).Scan(&theirs); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT id FROM pockets WHERE household_id = ?1`, other).Scan(&theirs); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	before := f.row(t, theirs)

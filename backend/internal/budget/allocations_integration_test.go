@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -26,7 +26,7 @@ import (
 // these tests do not depend on the category package.
 
 // category inserts a live, active Category and returns its id.
-func (f fixture) category(t *testing.T, householdID pgtype.UUID, name, bucket string) pgtype.UUID {
+func (f fixture) category(t *testing.T, householdID uuid.UUID, name, bucket string) uuid.UUID {
 	t.Helper()
 	return f.tdb.CreateCategory(t, householdID, name, bucket)
 }
@@ -34,7 +34,7 @@ func (f fixture) category(t *testing.T, householdID pgtype.UUID, name, bucket st
 // setAllocation is a change made through the package's own writer, as the
 // Category create makes one: the Period materialised, the allocation dated the
 // clock's Today for the caller, in one transaction.
-func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID pgtype.UUID, amount string) error {
+func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID uuid.UUID, amount string) error {
 	t.Helper()
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -48,7 +48,7 @@ func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID pgt
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, f.clock.now()); err != nil {
 		t.Fatal(err)
@@ -56,44 +56,44 @@ func (f fixture) setAllocation(ctx context.Context, t *testing.T, categoryID pgt
 	if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, categoryID, decimal.RequireFromString(amount), f.clock.now()); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return tx.Commit()
 }
 
 // allocate writes the Category's allocation row straight in, with the Period's
 // marker made if it is not there, overwriting the row if it is, as an edit does.
 // amount "" is a NULL row ("none").
-func (f fixture) allocate(t *testing.T, householdID pgtype.UUID, yearMonth string, categoryID pgtype.UUID, amount string) {
+func (f fixture) allocate(t *testing.T, householdID uuid.UUID, yearMonth string, categoryID uuid.UUID, amount string) {
 	t.Helper()
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, $2) ON CONFLICT DO NOTHING`, householdID, yearMonth)
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, ?2, '2026-11-23T00:00:00.000Z') ON CONFLICT DO NOTHING`, householdID, yearMonth)
 	var v any
 	if amount != "" {
 		v = amount
 	}
-	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation) VALUES ($1, $2, $3, $4::numeric)
+	f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, ?2, ?3, money(?4), '2026-11-23T00:00:00.000Z')
 		ON CONFLICT (household_id, year_month, category_id) DO UPDATE SET allocation = EXCLUDED.allocation`,
 		householdID, yearMonth, categoryID, v)
 }
 
 // allocationShape is the household's allocations as "year_month name amount",
 // NULLs as "none", ordered.
-func (f fixture) allocationShape(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) allocationShape(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(a.year_month || ' ' || c.category_display_name || ' ' || coalesce(a.allocation::text, 'none'),
+		`SELECT coalesce(group_concat(a.year_month || ' ' || c.category_display_name || ' ' || coalesce(moneystr(a.allocation), 'none'),
 		                           '; ' ORDER BY a.year_month, c.category_display_name), '')
-		 FROM allocations a JOIN categories c ON c.id = a.category_id AND c.household_id = a.household_id
-		 WHERE a.household_id = $1`, householdID).Scan(&s); err != nil {
+		 FROM allocations_j a JOIN categories c ON c.id = a.category_id AND c.household_id = a.household_id
+		 WHERE a.household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read allocations: %v", err)
 	}
 	return s
 }
 
-func (f fixture) allocationsRows(t *testing.T, householdID pgtype.UUID) string {
+func (f fixture) allocationsRows(t *testing.T, householdID uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT coalesce(string_agg(to_jsonb(a)::text, E'\n' ORDER BY year_month, category_id), '') FROM allocations a WHERE household_id = $1`, householdID).Scan(&s); err != nil {
+		`SELECT coalesce(group_concat(a.j, char(10) ORDER BY year_month, category_id), '') FROM allocations_j a WHERE household_id = ?1`, householdID).Scan(&s); err != nil {
 		t.Fatalf("read allocations: %v", err)
 	}
 	return s
@@ -157,13 +157,13 @@ func TestTheBudgetFiguresAreThoseOfBudgetJSON(t *testing.T) {
 			for _, c := range row.Categories {
 				id := f.category(t, householdID, c.Name, c.Bucket)
 				if !c.Active {
-					f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, id)
+					f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, id)
 				}
 				if c.Allocation != nil {
 					f.allocate(t, householdID, "2026-11", id, *c.Allocation)
 				}
 				if c.Deleted {
-					f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, id)
+					f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, id)
 				}
 			}
 			if row.MonthlyBudget != nil {
@@ -199,11 +199,11 @@ func orOmitted(s *string) string {
 }
 
 // idOf is the id of the Household's Category of that name, live or not.
-func (f fixture) idOf(t *testing.T, householdID pgtype.UUID, name string) string {
+func (f fixture) idOf(t *testing.T, householdID uuid.UUID, name string) string {
 	t.Helper()
-	var id pgtype.UUID
+	var id uuid.UUID
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT id FROM categories WHERE household_id = $1 AND category_display_name = $2`, householdID, name).Scan(&id); err != nil {
+		`SELECT id FROM categories WHERE household_id = ?1 AND category_display_name = ?2`, householdID, name).Scan(&id); err != nil {
 		t.Fatalf("id of %s: %v", name, err)
 	}
 	return id.String()
@@ -295,12 +295,12 @@ func TestAnAllocationForACategoryThatIsNotTheCallersLiveOneIsRefusedAndWritesNot
 	theirs, _, _ := f.member(t, "Other", "b@example.com")
 	foreign := f.category(t, theirs, "Theirs", "commitment")
 	deleted := f.category(t, mine, "Gone", "commitment")
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 
-	for name, id := range map[string]pgtype.UUID{
+	for name, id := range map[string]uuid.UUID{
 		"another Household's": foreign,
 		"a deleted one":       deleted,
-		"an unknown one":      {Bytes: [16]byte{1}, Valid: true},
+		"an unknown one":      {1},
 	} {
 		if err := f.setAllocation(myCtx, t, id, "1"); !errors.Is(err, budget.ErrCategoryNotLive) {
 			t.Errorf("%s: err = %v, want ErrCategoryNotLive", name, err)
@@ -385,7 +385,7 @@ func TestAPeriodHoldingOnlyAllocationsIsASourceAndAMarkerOnlyOneIsNot(t *testing
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	f.allocate(t, householdID, "2026-09", rent, "2000000")
-	f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-10')`, householdID) // marker only
+	f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-10', '2026-11-23T00:00:00.000Z')`, householdID) // marker only
 
 	got := f.get(ctx, t) // 14 Nov: 2026-10 is no source, 2026-09 is
 
@@ -410,11 +410,11 @@ func TestOnlyNonNullAllocationsOfCategoriesThatAreNotDeletedAreCarried(t *testin
 	deleted := f.category(t, householdID, "Deleted", "daily")
 	cleared := f.category(t, householdID, "Cleared", "daily")
 	zero := f.category(t, householdID, "Zero", "commitment")
-	f.exec(t, `UPDATE categories SET active = false WHERE id = $1`, inactive)
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, inactive)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 	f.clock.set(t, "2026-11-01T10:00:00+07:00")
 	f.patch(ctx, t, "9000000")
-	for _, c := range []pgtype.UUID{live, inactive, deleted, cleared} {
+	for _, c := range []uuid.UUID{live, inactive, deleted, cleared} {
 		f.allocate(t, householdID, "2026-11", c, "1000")
 	}
 	f.allocate(t, householdID, "2026-11", cleared, "") // cleared: none
@@ -454,7 +454,7 @@ func TestARelabelledPeriodCopiesAllocationsFromTheNearestEarlierElseTheLaterPeri
 		rent := f.category(t, householdID, "Rent", "commitment")
 		f.clock.set(t, "2026-11-10T10:00:00+07:00")
 		f.allocate(t, householdID, "2026-11", rent, "3000000")
-		f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = $1`, householdID)
+		f.exec(t, `UPDATE households SET period_start_day = 25 WHERE id = ?1`, householdID)
 
 		got := f.get(ctx, t) // 10 Nov is now in 2026-10, which opened on 25 Oct; nothing earlier holds anything
 
@@ -477,12 +477,12 @@ func TestADeletedCategoryLeavesTheFiguresAndRestoringItBringsTheAllocationBack(t
 	f.allocate(t, householdID, "2026-11", rent, "3000000")
 	before := f.allocationsRows(t, householdID)
 
-	f.exec(t, `UPDATE categories SET deleted_at = now() WHERE id = $1`, rent)
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, rent)
 	got := f.get(ctx, t)
 	if len(got.Allocations) != 0 || got.CommitmentsBudget != "0.0000" || deref(got.DailyPool) != "9000000.0000" {
 		t.Errorf("deleted: allocations %q commitments %s pool %s, want it gone from every figure", listed(got), got.CommitmentsBudget, deref(got.DailyPool))
 	}
-	f.exec(t, `UPDATE categories SET deleted_at = NULL WHERE id = $1`, rent)
+	f.exec(t, `UPDATE categories SET deleted_at = NULL WHERE id = ?1`, rent)
 	got = f.get(ctx, t)
 	if deref(got.DailyPool) != "6000000.0000" || f.allocationsRows(t, householdID) != before {
 		t.Errorf("restored: pool %s, rows changed %v, want exactly as before", deref(got.DailyPool), f.allocationsRows(t, householdID) != before)
@@ -513,23 +513,23 @@ func TestCarryCategoryForwardUsesTheNearestPeriodThatHeldTheCategoryItself(t *te
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	carry := func(id pgtype.UUID) {
+	carry := func(id uuid.UUID) {
 		t.Helper()
+		f.exec(t, `INSERT INTO budgets (household_id, year_month, created_at) VALUES (?1, '2026-12', '2026-11-23T00:00:00.000Z') ON CONFLICT DO NOTHING`, householdID)
 		tx, err := f.tdb.Pool.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer func() { _ = tx.Rollback(ctx) }()
+		defer func() { _ = tx.Rollback() }()
 		q := db.New(tx)
-		f.exec(t, `INSERT INTO budgets (household_id, year_month) VALUES ($1, '2026-12') ON CONFLICT DO NOTHING`, householdID)
 		if err := budget.CarryCategoryForward(ctx, q, householdID, p, id, f.clock.now()); err != nil {
 			t.Fatal(err)
 		}
-		if err := tx.Commit(ctx); err != nil {
+		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, id := range []pgtype.UUID{rent, rent, cleared, never, theirs} { // Rent twice: the second writes nothing
+	for _, id := range []uuid.UUID{rent, rent, cleared, never, theirs} { // Rent twice: the second writes nothing
 		carry(id)
 	}
 	want := "2026-09 Rent 100.0000; 2026-10 Cleared none; 2026-10 Rent 3100000.0000; " +

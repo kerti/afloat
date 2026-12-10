@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -19,7 +19,7 @@ func TestTheChartIsAbsentWhileThereIsNoMonthlyBudgetWhateverWasSpent(t *testing.
 	f := newFixture(t)
 	hh, ctx := f.member(t, "Home", "a@example.com")
 	wallet := f.tdb.CreatePocket(t, hh, "Wallet")
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-05", "10000")
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-05", "10000")
 
 	got := f.get(ctx, t)
 
@@ -63,20 +63,19 @@ func TestTheChartCountsTheDailyBucketAndNothingElse(t *testing.T) {
 	f.allocate(t, hh, rent, "2000000") // a Daily Pool of 4.000.000, so 133.333,3333 a day
 
 	f.expense(t, hh, wallet, food, "2026-11-13", "30000")
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-13", "12000") // uncategorised is Daily
-	f.expense(t, hh, wallet, food, "2026-11-06", "-5000")          // a refund subtracts
-	f.expense(t, hh, wallet, food, "2026-11-14", "15000")          // Today
-	f.expense(t, hh, wallet, rent, "2026-11-07", "3000000")        // a Commitment: on no point
-	f.expense(t, hh, wallet, food, "2026-11-15", "50000")          // future-dated: on no point before its date
-	f.expense(t, hh, wallet, food, "2026-11-20", "-80000")         // a future refund lowers none
-	f.expense(t, hh, wallet, food, "2026-10-31", "7000")           // before the Period
-	f.expense(t, hh, wallet, food, "2026-12-01", "7000")           // after it
-	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at)
-		VALUES (gen_random_uuid(), $1, '2026-11-08', 99000, 'IDR', $2, $3, now())`, hh, wallet, food) // deleted
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-13", "12000")                                                                                                                                                                                                                                                                                                   // uncategorised is Daily
+	f.expense(t, hh, wallet, food, "2026-11-06", "-5000")                                                                                                                                                                                                                                                                                                          // a refund subtracts
+	f.expense(t, hh, wallet, food, "2026-11-14", "15000")                                                                                                                                                                                                                                                                                                          // Today
+	f.expense(t, hh, wallet, rent, "2026-11-07", "3000000")                                                                                                                                                                                                                                                                                                        // a Commitment: on no point
+	f.expense(t, hh, wallet, food, "2026-11-15", "50000")                                                                                                                                                                                                                                                                                                          // future-dated: on no point before its date
+	f.expense(t, hh, wallet, food, "2026-11-20", "-80000")                                                                                                                                                                                                                                                                                                         // a future refund lowers none
+	f.expense(t, hh, wallet, food, "2026-10-31", "7000")                                                                                                                                                                                                                                                                                                           // before the Period
+	f.expense(t, hh, wallet, food, "2026-12-01", "7000")                                                                                                                                                                                                                                                                                                           // after it
+	f.exec(t, `INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, category_id, deleted_at, captured_at, created_at, updated_at) VALUES (newid(), ?1, '2026-11-08', money(99000), 'IDR', ?2, ?3, '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, hh, wallet, food) // deleted
 	oWallet := f.tdb.CreatePocket(t, other, "Wallet")
 	f.monthlyBudget(t, other, "60000000")
-	f.expense(t, other, oWallet, pgtype.UUID{}, "2026-11-13", "99999")
-	f.expense(t, other, oWallet, pgtype.UUID{}, "2026-11-14", "99999")
+	f.expense(t, other, oWallet, uuid.UUID{}, "2026-11-13", "99999")
+	f.expense(t, other, oWallet, uuid.UUID{}, "2026-11-14", "99999")
 
 	got := f.get(ctx, t)
 	rows := pointRows(got.Chart.Points)
@@ -110,9 +109,9 @@ func TestTheChartAgreesWithTheTrajectoryVarianceAfterTheBudgetWasEdited(t *testi
 	f.monthlyBudget(t, hh, "7500000")
 	f.allocate(t, hh, rent, "2000000")
 	f.allocate(t, hh, rent, "2500000")
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-03", "123456.7891")
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-13", "42000")
-	f.expense(t, hh, wallet, pgtype.UUID{}, "2026-11-14", "9000")
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-03", "123456.7891")
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-13", "42000")
+	f.expense(t, hh, wallet, uuid.UUID{}, "2026-11-14", "9000")
 
 	got := f.get(ctx, t)
 

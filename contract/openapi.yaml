@@ -2922,8 +2922,8 @@ components:
           type: string
           # A pattern and not `format: date`: a failed format is a bare
           # INVALID_JSON_BODY with no field, and kin-openapi's date check
-          # accepts year 0000, which the database cannot store. The calendar
-          # check, with the field named, is the handler's:
+          # accepts year 0000, which the wire refuses (a date with no year). The
+          # calendar check, with the field named, is the handler's:
           # `VALIDATION {field: occurred_on, rule: invalid}`.
           pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
           description: |

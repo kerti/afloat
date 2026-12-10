@@ -102,7 +102,7 @@ func TestObsFoldUserAgentConvergesInTheStoredRow(t *testing.T) {
 
 			var got *string
 			err = tdb.Pool.QueryRow(context.Background(),
-				`SELECT user_agent FROM sessions WHERE user_id = $1`, userID).Scan(&got)
+				`SELECT user_agent FROM sessions WHERE user_id = ?1`, userID).Scan(&got)
 			if err != nil {
 				t.Fatalf("query stored user_agent: %v", err)
 			}

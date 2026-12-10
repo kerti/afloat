@@ -3,7 +3,6 @@ package pocket_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -12,15 +11,13 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/pocket"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
 // The tests here talk to a real Postgres and none is parallel (ADR-0004): they
@@ -50,7 +47,7 @@ func newFixtureWith(t *testing.T, wrap func(db.Querier) db.Querier) fixture {
 
 // member creates a Household with one User and returns the Household's id and
 // the context of a request that User's session produced.
-func (f fixture) member(t *testing.T, name, email string) (pgtype.UUID, context.Context) {
+func (f fixture) member(t *testing.T, name, email string) (uuid.UUID, context.Context) {
 	t.Helper()
 	householdID := f.tdb.CreateHousehold(t, name)
 	return householdID, f.userIn(t, householdID, email)
@@ -68,7 +65,7 @@ func (f fixture) memberWithKeeper(t *testing.T, name, email string) context.Cont
 	return ctx
 }
 
-func (f fixture) userIn(t *testing.T, householdID pgtype.UUID, email string) context.Context {
+func (f fixture) userIn(t *testing.T, householdID uuid.UUID, email string) context.Context {
 	t.Helper()
 	userID := f.tdb.CreateUser(t, householdID, email, "A")
 	user, err := f.tdb.Queries.GetUserByID(context.Background(), userID)
@@ -116,7 +113,7 @@ func (f fixture) row(t *testing.T, id uuid.UUID) string {
 	t.Helper()
 	var s string
 	if err := f.tdb.Pool.QueryRow(context.Background(),
-		`SELECT to_jsonb(p)::text FROM pockets p WHERE id = $1`, id).Scan(&s); err != nil {
+		`SELECT p.j FROM pockets_j p WHERE id = ?1`, id).Scan(&s); err != nil {
 		t.Fatalf("read pocket: %v", err)
 	}
 	return s
@@ -220,7 +217,7 @@ func TestAReplayWithADifferentNameAnswersTheStoredPocketAndChangesNothing(t *tes
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
-	f.exec(t, `UPDATE pockets SET pocket_display_name = 'Gopay', active = false WHERE id = $1`, id)
+	f.exec(t, `UPDATE pockets SET pocket_display_name = 'Gopay', active = false WHERE id = ?1`, id)
 	before := f.row(t, id)
 
 	got := assertReplayed(t, f.create(ctx, t, id, "Dana"))
@@ -252,7 +249,7 @@ func TestAReplayOfAnInactivePocketAnswers200WithActiveFalse(t *testing.T) {
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1 AND household_id = $2`, id, householdID)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1 AND household_id = ?2`, id, householdID)
 
 	if got := assertReplayed(t, f.create(ctx, t, id, "OVO")); got.Active {
 		t.Errorf("replay = %+v, want active false", got)
@@ -268,7 +265,7 @@ func TestAnIdHeldByADeletedOrForeignPocketIsIDTakenInOneAnswer(t *testing.T) {
 
 	deleted := newID(t)
 	assertCreated(t, f.create(ctx, t, deleted, "Old"))
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 	deletedBefore := f.row(t, deleted)
 
 	theirs := newID(t)
@@ -314,7 +311,7 @@ func TestAnInvalidBodyIsRefusedBeforeTheIdIsConsidered(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, mine, "OVO"))
 	assertCreated(t, f.create(foreign, t, theirs, "Theirs"))
 	assertCreated(t, f.create(ctx, t, deleted, "Old"))
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, deleted)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, deleted)
 
 	for name, id := range map[string]uuid.UUID{"free": newID(t), "own": mine, "foreign": theirs, "own and deleted": deleted} {
 		t.Run(name, func(t *testing.T) {
@@ -330,7 +327,7 @@ func TestANewPocketIsActive(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
 
 	var active bool
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT active FROM pockets WHERE id = $1`, id).Scan(&active); err != nil {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT active FROM pockets WHERE id = ?1`, id).Scan(&active); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if !active {
@@ -368,11 +365,11 @@ func TestNamesAreUniqueWithinAHouseholdWhileNotDeleted(t *testing.T) {
 		assertCreated(t, f.create(foreign, t, newID(t), "OVO"))
 	})
 	t.Run("an inactive Pocket still holds its name", func(t *testing.T) {
-		f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, held)
+		f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, held)
 		assertConflict(t, f.create(ctx, t, newID(t), "ovo"), api.NAMETAKEN)
 	})
 	t.Run("a deleted Pocket releases its name", func(t *testing.T) {
-		f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, held)
+		f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, held)
 		assertCreated(t, f.create(ctx, t, newID(t), "ovo"))
 	})
 }
@@ -449,9 +446,9 @@ func TestTheListIsInCreationOrderAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
 	}
 	assertCreated(t, f.create(foreign, t, newID(t), "Theirs"))
 
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, ids[2])
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, ids[1])
-	f.exec(t, `UPDATE pockets SET pocket_display_name = 'Aardvark', updated_at = now() WHERE id = $1`, ids[0])
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, ids[2])
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, ids[1])
+	f.exec(t, `UPDATE pockets SET pocket_display_name = 'Aardvark', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, ids[0])
 
 	got := f.list(ctx, t)
 	want := []api.Pocket{
@@ -476,7 +473,7 @@ func TestEqualCreationInstantsOrderByID(t *testing.T) {
 	low := uuid.MustParse("019212e0-0000-7000-8000-000000000001")
 	high := uuid.MustParse("019212e0-0000-7000-8000-000000000002")
 	for _, id := range []uuid.UUID{high, low} {
-		f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at) VALUES ($1, $2, $3, '2026-01-01T00:00:00Z')`,
+		f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
 			id, householdID, id.String())
 	}
 	got := f.list(ctx, t)
@@ -517,8 +514,8 @@ func TestTenancyNothingCrossesHouseholds(t *testing.T) {
 	assertCreated(t, f.create(alice, t, aliceID, "OVO"))
 	assertCreated(t, f.create(alice, t, aliceInactive, "Dana"))
 	assertCreated(t, f.create(alice, t, aliceDeleted, "Gopay"))
-	f.exec(t, `UPDATE pockets SET active = false WHERE id = $1`, aliceInactive)
-	f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, aliceDeleted)
+	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, aliceInactive)
+	f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, aliceDeleted)
 	snapshot := func() []string {
 		return []string{f.row(t, aliceID), f.row(t, aliceInactive), f.row(t, aliceDeleted)}
 	}
@@ -546,7 +543,7 @@ func TestTenancyNothingCrossesHouseholds(t *testing.T) {
 	t.Run("a foreign live id answers what an own deleted id answers", func(t *testing.T) {
 		_, bobDeleted := newID(t), newID(t)
 		assertCreated(t, f.create(bob, t, bobDeleted, "Old"))
-		f.exec(t, `UPDATE pockets SET deleted_at = now() WHERE id = $1`, bobDeleted)
+		f.exec(t, `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, bobDeleted)
 		foreignStatus, foreignBody := wireOf(t, f.create(bob, t, aliceID, "x"))
 		ownStatus, ownBody := wireOf(t, f.create(bob, t, bobDeleted, "x"))
 		if foreignStatus != ownStatus || foreignBody != ownBody {
@@ -569,8 +566,8 @@ func TestACreateLandsInTheCallersHousehold(t *testing.T) {
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "OVO"))
 
-	var got pgtype.UUID
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT household_id FROM pockets WHERE id = $1`, id).Scan(&got); err != nil {
+	var got uuid.UUID
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT household_id FROM pockets WHERE id = ?1`, id).Scan(&got); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if got != householdID {
@@ -636,7 +633,7 @@ func TestConcurrentCreatesOfOneIDCreateOneRow(t *testing.T) {
 			t.Fatalf("round %d: statuses = %v, want one 201 and %d 200", round, counts, n-1)
 		}
 		var rows int
-		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pockets WHERE id = $1`, id).Scan(&rows); err != nil {
+		if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pockets WHERE id = ?1`, id).Scan(&rows); err != nil {
 			t.Fatalf("count: %v", err)
 		}
 		if rows != 1 {
@@ -674,66 +671,46 @@ func TestConcurrentCreatesOfOneNameAnswerOneCreateAndTheRestNameTaken(t *testing
 // ---- failure ---------------------------------------------------------------
 
 // breakable overrides the calls a test wants to fail, and records nothing else.
+// Only the reads that run outside a transaction go through the Querier; what
+// runs inside one is broken at the transaction (hookTx).
 type breakable struct {
 	db.Querier
-	create func(context.Context, db.CreatePocketParams) (db.Pocket, error)
-	get    func(context.Context, db.GetLivePocketParams) (db.Pocket, error)
-	list   func(context.Context, pgtype.UUID) ([]db.Pocket, error)
+	list func(context.Context, uuid.UUID) ([]db.Pocket, error)
 }
 
-func (b breakable) CreatePocket(ctx context.Context, p db.CreatePocketParams) (db.Pocket, error) {
-	if b.create != nil {
-		return b.create(ctx, p)
-	}
-	return b.Querier.CreatePocket(ctx, p)
-}
-
-func (b breakable) GetLivePocket(ctx context.Context, p db.GetLivePocketParams) (db.Pocket, error) {
-	if b.get != nil {
-		return b.get(ctx, p)
-	}
-	return b.Querier.GetLivePocket(ctx, p)
-}
-
-func (b breakable) ListPockets(ctx context.Context, h pgtype.UUID) ([]db.Pocket, error) {
+func (b breakable) ListPockets(ctx context.Context, h uuid.UUID) ([]db.Pocket, error) {
 	if b.list != nil {
 		return b.list(ctx, h)
 	}
 	return b.Querier.ListPockets(ctx, h)
 }
 
-var errOutage = errors.New("the database went away")
+var errOutage = testutil.ErrOutage
 
-// Only ErrNoRows means "conflict": any other error is a 500, whichever of the
-// two statements raised it, and it is never read as an id being taken.
+// Any error from the insert or the read-back is a 500, whichever of the
+// statements raised it, and it is never read as an id or a name being taken.
+// The constraint is the backstop: a unique violation the pre-check did not see
+// is a 500 that logs the extended code and no name.
 func TestAnErrorThatIsNotNoRowsIsA500AndNeverAConflict(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		wrap func(db.Querier) db.Querier
+		tx   hookTx
 	}{
-		{"the insert fails", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, create: func(context.Context, db.CreatePocketParams) (db.Pocket, error) {
-				return db.Pocket{}, errOutage
-			}}
-		}},
-		{"the insert fails with a 23505 on another index", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, create: func(context.Context, db.CreatePocketParams) (db.Pocket, error) {
-				return db.Pocket{}, &pgconn.PgError{Code: "23505", ConstraintName: "something_else_key"}
-			}}
-		}},
-		{"the read-back fails", func(q db.Querier) db.Querier {
-			return breakable{Querier: q, get: func(context.Context, db.GetLivePocketParams) (db.Pocket, error) {
-				return db.Pocket{}, errOutage
-			}}
-		}},
+		{"the insert fails", hookTx{FailOn: testutil.Marker("CreatePocket")}},
+		{"the insert meets the name index", hookTx{Before: conflictBefore("CreatePocket")}},
+		{"the read-back fails", hookTx{FailOn: testutil.Marker("GetLivePocket")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, tc.wrap)
+			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
 			taken := newID(t)
-			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name) SELECT $1, id, 'Held' FROM households`, taken)
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) SELECT ?1, id, 'Held', ?2, ?2 FROM households`, taken, testutil.Stamp)
+			wantID := taken
+			if tc.name != "the read-back fails" {
+				wantID = newID(t)
+			}
 
-			assertInternal(t, f.create(ctx, t, taken, "OVO"))
+			assertInternal(t, f.create(ctx, t, wantID, "OVO"))
 			if n := f.count(t); n != 1 {
 				t.Errorf("pockets = %d, want the 1 that was there", n)
 			}
@@ -743,7 +720,7 @@ func TestAnErrorThatIsNotNoRowsIsA500AndNeverAConflict(t *testing.T) {
 
 func TestAListFailureIsA500(t *testing.T) {
 	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{Querier: q, list: func(context.Context, pgtype.UUID) ([]db.Pocket, error) { return nil, errOutage }}
+		return breakable{Querier: q, list: func(context.Context, uuid.UUID) ([]db.Pocket, error) { return nil, errOutage }}
 	})
 	_, ctx := f.member(t, "Home", "a@example.com")
 	resp, err := f.handlers.ListPockets(ctx, api.ListPocketsRequestObject{})
@@ -755,24 +732,24 @@ func TestAListFailureIsA500(t *testing.T) {
 	}
 }
 
-// An unreadable pgx.ErrNoRows wrapped in context is still the conflict signal,
-// and a replay is read back only for that.
-func TestOnlyErrNoRowsFromTheInsertGoesToTheReadBack(t *testing.T) {
+// An insert that wrote nothing (the id is held) is read back, and an id that
+// another Household holds is ID_TAKEN: the caller's own read finds nothing, and
+// the id is held all the same.
+func TestAnInsertThatWroteNothingGoesToTheReadBack(t *testing.T) {
 	read := false
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{
-			Querier: q,
-			create:  func(context.Context, db.CreatePocketParams) (db.Pocket, error) { return db.Pocket{}, pgx.ErrNoRows },
-			get: func(_ context.Context, _ db.GetLivePocketParams) (db.Pocket, error) {
-				read = true
-				return db.Pocket{}, pgx.ErrNoRows
-			},
+	f := newFixtureHooked(t, nil, hookTx{Before: func(_ txguard.Tx, query string, _ []any) {
+		if strings.Contains(query, testutil.Marker("GetLivePocket")) {
+			read = true
 		}
-	})
+	}})
 	_, ctx := f.member(t, "Home", "a@example.com")
-	assertConflict(t, f.create(ctx, t, newID(t), "OVO"), api.IDTAKEN)
+	otherHousehold := f.tdb.CreateHousehold(t, "Other")
+	taken := newID(t)
+	f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, 'Theirs', ?3, ?3)`, taken, otherHousehold, testutil.Stamp)
+
+	assertConflict(t, f.create(ctx, t, taken, "OVO"), api.IDTAKEN)
 	if !read {
-		t.Error("ErrNoRows from the insert did not reach the read-back")
+		t.Error("an insert that wrote nothing did not reach the read-back")
 	}
 }
 
@@ -783,12 +760,9 @@ func TestAFailureLogsNoPocketName(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	f := newFixtureWith(t, func(q db.Querier) db.Querier {
-		return breakable{Querier: q,
-			create: func(context.Context, db.CreatePocketParams) (db.Pocket, error) { return db.Pocket{}, errOutage },
-			list:   func(context.Context, pgtype.UUID) ([]db.Pocket, error) { return nil, errOutage },
-		}
-	})
+	f := newFixtureHooked(t, func(q db.Querier) db.Querier {
+		return breakable{Querier: q, list: func(context.Context, uuid.UUID) ([]db.Pocket, error) { return nil, errOutage }}
+	}, hookTx{FailOn: testutil.Marker("CreatePocket")})
 	_, ctx := f.member(t, "Home", "a@example.com")
 	assertInternal(t, f.create(ctx, t, newID(t), "Secret Savings Name"))
 	if _, err := f.handlers.ListPockets(ctx, api.ListPocketsRequestObject{}); err != nil {
@@ -803,34 +777,33 @@ func TestAFailureLogsNoPocketName(t *testing.T) {
 	}
 }
 
-// A name-index 23505 is NAME_TAKEN unless the id now names a live Pocket of the
-// caller's Household, which is a concurrent replay losing the race (see
-// CreatePocket). The read-back decides, and any error from it is a 500.
+// A held name is NAME_TAKEN unless the id now names a live Pocket of the
+// caller's Household, which is a replay (see CreatePocket). The read-back
+// decides, and any error from it is a 500.
 func TestANameConflictIsReadBackBeforeItIsNameTaken(t *testing.T) {
-	nameClash := func(context.Context, db.CreatePocketParams) (db.Pocket, error) {
-		return db.Pocket{}, &pgconn.PgError{Code: "23505", ConstraintName: "pockets_household_name_idx"}
-	}
 	for _, tc := range []struct {
-		name string
-		get  func(context.Context, db.GetLivePocketParams) (db.Pocket, error)
-		want string
+		name  string
+		setup func(t *testing.T, f fixture, id uuid.UUID)
+		tx    hookTx
+		want  string
 	}{
-		{"the id names a live Pocket: a replay", func(_ context.Context, p db.GetLivePocketParams) (db.Pocket, error) {
-			return db.Pocket{ID: p.ID, PocketDisplayName: "OVO", Active: true}, nil
-		}, "200"},
-		{"no such Pocket: another one holds the name", func(context.Context, db.GetLivePocketParams) (db.Pocket, error) {
-			return db.Pocket{}, pgx.ErrNoRows
-		}, "409 NAME_TAKEN"},
-		{"the read-back fails", func(context.Context, db.GetLivePocketParams) (db.Pocket, error) {
-			return db.Pocket{}, errOutage
-		}, "500"},
+		{"the id names a live Pocket: a replay", func(t *testing.T, f fixture, id uuid.UUID) {
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) SELECT ?1, id, 'Mine', ?2, ?2 FROM households`, id, testutil.Stamp)
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) SELECT ?1, id, 'OVO', ?2, ?2 FROM households`, newID(t), testutil.Stamp)
+		}, hookTx{}, "200"},
+		{"no such Pocket: another one holds the name", func(t *testing.T, f fixture, _ uuid.UUID) {
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) SELECT ?1, id, 'OVO', ?2, ?2 FROM households`, newID(t), testutil.Stamp)
+		}, hookTx{}, "409 NAME_TAKEN"},
+		{"the read-back fails", func(t *testing.T, f fixture, _ uuid.UUID) {
+			f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) SELECT ?1, id, 'OVO', ?2, ?2 FROM households`, newID(t), testutil.Stamp)
+		}, hookTx{FailOn: testutil.Marker("GetLivePocket")}, "500"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixtureWith(t, func(q db.Querier) db.Querier {
-				return breakable{Querier: q, create: nameClash, get: tc.get}
-			})
+			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
-			if got := statusOf(f.create(ctx, t, newID(t), "OVO")); got != tc.want {
+			id := newID(t)
+			tc.setup(t, f, id)
+			if got := statusOf(f.create(ctx, t, id, "OVO")); got != tc.want {
 				t.Errorf("status = %s, want %s", got, tc.want)
 			}
 		})

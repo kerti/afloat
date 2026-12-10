@@ -58,3 +58,7 @@ cookie, and strict handlers expose response headers for exactly that.
 - **2026-11-19** — The Kotlin learning track was dropped (`PRD.md` change log); statements about the
   Kotlin side, and about migrations generated from Flyway-format files, were removed or corrected.
   The decision itself is unchanged.
+- **2026-12-09** — "`DECIMAL(20,4)` as a string on the wire" no longer describes the column: money is an
+  `INTEGER` scaled by 10^4 (ADR 0006 R1). The wire is unchanged (a string at exactly four decimals), and
+  so is the rule that the type system, not review, keeps a float out of a money field. The decision itself
+  is unchanged.

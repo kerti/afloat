@@ -4,13 +4,12 @@
 #
 # fixtures/seed.sql holds one Household with alice and bob live and carol
 # soft-deleted, all three with fixed ids. The seed gives alice and bob one
-# created_at (one INSERT, one now()), so a case that proves the order sets it
+# created_at (one INSERT, one instant), so a case that proves the order sets it
 # in `given:`. `rows:` read the columns the list is read from, because a
 # response can be right while the table behind it is not.
 #
-# Under an outage the session itself cannot be read, which the session middleware
-# answers 500 with the cookie left alone (#27); it never reaches the handler,
-# whose own 500 the backend's suite covers.
+# A database that fails is not a case here: backend/internal/httpserver/outage_test.go
+# holds the route to its 500 with the cookie left alone (#27), for every route.
 
 - name: users - the Household's live Users are listed, a soft-deleted one is not
   issue: "201"
@@ -35,19 +34,19 @@
         - {id: 0192f0a0-0000-7000-8000-0000000000b1, user_display_name: Bob}
     cookies: {}
     rows:
-      - sql: SELECT id::text AS id, user_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM users ORDER BY id
+      - sql: SELECT id, user_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM users ORDER BY id
         rows:
-          - {id: 0192f0a0-0000-7000-8000-0000000000a1, name: Alice, deleted: false}
-          - {id: 0192f0a0-0000-7000-8000-0000000000b1, name: Bob, deleted: false}
-          - {id: 0192f0a0-0000-7000-8000-0000000000c1, name: Carol, deleted: true}
+          - {id: 0192f0a0-0000-7000-8000-0000000000a1, name: Alice, deleted: 0}
+          - {id: 0192f0a0-0000-7000-8000-0000000000b1, name: Bob, deleted: 0}
+          - {id: 0192f0a0-0000-7000-8000-0000000000c1, name: Carol, deleted: 1}
 
 
 - name: users - the list is oldest first, the caller wherever they fall
   issue: "201"
   given:
     - sql: |
-        UPDATE users SET created_at = '2026-01-02T00:00:00Z' WHERE id = '0192f0a0-0000-7000-8000-0000000000a1';
-        UPDATE users SET created_at = '2026-01-01T00:00:00Z' WHERE id = '0192f0a0-0000-7000-8000-0000000000b1'
+        UPDATE users SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = '0192f0a0-0000-7000-8000-0000000000a1';
+        UPDATE users SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = '0192f0a0-0000-7000-8000-0000000000b1'
     - request:
         method: POST
         path: /auth/local/login
@@ -71,10 +70,10 @@
   issue: "201"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household');
-        INSERT INTO users (id, household_id, email, user_display_name, created_at) VALUES
-          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', '2020-01-01T00:00:00Z'),
-          ('0192f0a0-0000-7000-8000-0000000000d2', '0192f0a0-0000-7000-8000-000000000002', 'erin@example.com', 'Erin', '2999-01-01T00:00:00Z')
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', '2020-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8000-0000000000d2', '0192f0a0-0000-7000-8000-000000000002', 'erin@example.com', 'Erin', '2999-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -93,7 +92,7 @@
         - {id: 0192f0a0-0000-7000-8000-0000000000b1, user_display_name: Bob}
     cookies: {}
     rows:
-      - sql: SELECT count(*)::int AS n FROM users WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
+      - sql: SELECT count(*) AS n FROM users WHERE household_id = '0192f0a0-0000-7000-8000-000000000002'
         rows: [{n: 2}]
 
 
@@ -101,11 +100,11 @@
   issue: "201"
   given:
     - sql: |
-        INSERT INTO households (id, household_display_name) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household');
-        INSERT INTO users (id, household_id, email, user_display_name, created_at) VALUES
-          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', '2020-01-01T00:00:00Z');
-        INSERT INTO credentials (user_id, password_hash)
-          SELECT '0192f0a0-0000-7000-8000-0000000000d1', password_hash FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+        INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Another Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES
+          ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', '2020-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+        INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
+          SELECT '0192f0a0-0000-7000-8000-0000000000d1', password_hash, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
     - request:
         method: POST
         path: /auth/local/login

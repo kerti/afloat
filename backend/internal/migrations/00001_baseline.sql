@@ -2,18 +2,33 @@
 -- domain tables as their slices land in step 9, edited in place until
 -- v1.0 (BOOTSTRAP.md §7.1).
 -- Households, Users, credentials, sessions, onboarding handshakes, invitations,
--- login backoff, Pockets, Categories, Budgets, Expenses. A dev database already
--- at version 1 does not gain a table or a constraint added here, so run
--- `make db-reset` after pulling one, or the binary refuses to start.
+-- login backoff, Pockets, Categories, Budgets, Expenses. A database already at
+-- version 1 does not gain a table or a constraint added here, so delete the
+-- file (or run `make db-reset`) after pulling one, or the binary refuses to
+-- start (the boot-time schema check, docs/adr/go/0005).
 --
 -- Canonical and hand-written: the binary embeds it, goose applies it, and sqlc
 -- reads its Up section as the schema (BOOTSTRAP.md §7).
 --
+-- SQLite, and every table STRICT (docs/adr/go/0006 R8). STRICT forbids a
+-- declared type of UUID, BOOLEAN, DATE or TIMESTAMP, so each of those is a
+-- TEXT or an INTEGER here, with a CHECK that holds the shape, and sqlc is told
+-- what each column is in Go (backend/sqlc.yaml, overrides by column).
+--
 -- Conventions this file is bound by (BOOTSTRAP.md §4):
---   * Primary keys are UUIDv7 and CLIENT-generated, so no column carries a
---     DEFAULT. A server-side gen_random_uuid() would be a v4 and would let a
---     missing client id pass silently.
---   * Money is DECIMAL(20,4), at most 12 integer digits (ADR 0006 R1).
+--   * Ids are UUIDv7 and CLIENT-generated, so no column carries a DEFAULT. They
+--     are TEXT, the lowercase canonical form, with a CHECK (ADR 0006 R3): the
+--     backend canonicalises every id before it binds it, and the CHECK is the
+--     net under that.
+--   * Money is an INTEGER scaled by 10^4, at most 12 integer digits and 4
+--     decimals (999999999999.9999 is 9999999999999999), ADR 0006 R1. The wire is
+--     a string at four decimals.
+--   * A boolean is an INTEGER, 0 or 1. A date is TEXT YYYY-MM-DD, checked by
+--     date() and never by LIKE. A time of day is TEXT HH:MM or HH:MM:SS.
+--   * An instant is TEXT in one form, UTC to the millisecond, YYYY-MM-DDTHH:MM:SS.sssZ,
+--     so string order is time order (ADR 0006 P2). No column defaults to the
+--     database's clock: the application's clock is passed in (ADR 0006 R2, P8),
+--     so every INSERT names its instants.
 --   * Soft delete on Household-scoped domain data. Instance-local auth state
 --     (credentials, sessions, onboarding_handshakes, invitations,
 --     login_attempts) hard-deletes:
@@ -23,6 +38,8 @@
 --   * Rows only the server creates, never addressed by id on the wire (the
 --     Budget tables, allocations included), have composite natural keys and no id column. The first
 --     rule above is about rows a client creates.
+--   * lower() in an index is SQLite's built-in, which folds ASCII only: two
+--     names that differ only in the case of a non-ASCII letter are two names.
 
 -- +goose Up
 -- ---------------------------------------------------------------------------
@@ -30,33 +47,41 @@
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE households (
-    id                      uuid PRIMARY KEY,
-    household_display_name  text NOT NULL,
+    id                      TEXT PRIMARY KEY NOT NULL,
+    household_display_name  TEXT NOT NULL,
     -- PRD S3 defaults. They are declared here as well as in the application so
     -- a row inserted by a migration or a fixture gets the same Household as one
     -- inserted by onboarding.
-    reporting_currency      text NOT NULL DEFAULT 'IDR',
-    period_start_day        integer NOT NULL DEFAULT 1,
-    -- Local wall-clock time a Period Day rolls over. Not timestamptz: it is a
-    -- recurring time of day, resolved against each User's time_zone server-side
-    -- (BOOTSTRAP.md §4 — the frontend never derives a Period Day).
-    day_starts_at           time NOT NULL DEFAULT '04:00',
+    reporting_currency      TEXT NOT NULL DEFAULT 'IDR',
+    period_start_day        INTEGER NOT NULL DEFAULT 1,
+    -- Local wall-clock time a Period Day rolls over, HH:MM or HH:MM:SS. A
+    -- recurring time of day, resolved against each User's time_zone
+    -- server-side (BOOTSTRAP.md §4: the frontend never derives a Period Day).
+    day_starts_at           TEXT NOT NULL DEFAULT '04:00',
     -- Nullable: the Household may never supply one (PRD S5). The sole field
     -- anything outside Afloat may write (VISION.md §5).
-    expected_monthly_income numeric(20,4),
-    allowance_mode          text NOT NULL DEFAULT 'adaptive',
-    created_at              timestamptz NOT NULL DEFAULT now(),
-    updated_at              timestamptz NOT NULL DEFAULT now(),
-    deleted_at              timestamptz,
+    expected_monthly_income INTEGER,
+    allowance_mode          TEXT NOT NULL DEFAULT 'adaptive',
+    created_at              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL,
+    deleted_at              TEXT,
 
+    CONSTRAINT households_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT households_household_display_name_not_blank
-        CHECK (btrim(household_display_name) <> ''),
+        CHECK (trim(household_display_name) <> ''),
     CONSTRAINT households_reporting_currency_iso4217
-        CHECK (reporting_currency ~ '^[A-Z]{3}$'),
+        CHECK (length(reporting_currency) = 3 AND reporting_currency NOT GLOB '*[^A-Z]*'),
     -- 28 is the highest day that exists in every month; 29-31 would silently
     -- skip or clamp a Period in February.
     CONSTRAINT households_period_start_day_range
         CHECK (period_start_day BETWEEN 1 AND 28),
+    -- time() is NULL for anything it cannot read, and it reads 24:00 as the next
+    -- day's 00:00, which the comparison with the stored text then refuses.
+    CONSTRAINT households_day_starts_at_shape
+        CHECK (length(day_starts_at) IN (5, 8)
+               AND time(day_starts_at) IS NOT NULL
+               AND day_starts_at = substr(time(day_starts_at), 1, length(day_starts_at))),
     CONSTRAINT households_allowance_mode_known
         CHECK (allowance_mode IN ('adaptive', 'fixed')),
     -- Zero income is a real answer; negative is not.
@@ -65,43 +90,62 @@ CREATE TABLE households (
     -- The most Afloat accepts and stores is 12 integer digits and 4 decimals
     -- (ADR 0006 R1); the contract's input patterns say the same above this net.
     CONSTRAINT households_expected_monthly_income_within_range
-        CHECK (abs(expected_monthly_income) <= 999999999999.9999)
-);
+        CHECK (abs(expected_monthly_income) <= 9999999999999999),
+    CONSTRAINT households_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT households_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+    CONSTRAINT households_deleted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at) IS deleted_at)
+) STRICT;
 
 -- ---------------------------------------------------------------------------
 -- users
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE users (
-    id                uuid PRIMARY KEY,
+    id                TEXT PRIMARY KEY NOT NULL,
     -- A User belongs to exactly one Household and the binding is irreversible
-    -- (PRD S1). All members have equal access — there is no role column, and
+    -- (PRD S1). All members have equal access, so there is no role column, and
     -- deliberately no founder flag: PRD S2 has no permission tiers to hang on it.
-    household_id      uuid NOT NULL REFERENCES households (id),
-    email             text NOT NULL,
-    user_display_name text NOT NULL,
-    locale            text NOT NULL DEFAULT 'en-GB',
-    time_zone         text NOT NULL DEFAULT 'Asia/Jakarta',
+    household_id      TEXT NOT NULL REFERENCES households (id),
+    email             TEXT NOT NULL,
+    user_display_name TEXT NOT NULL,
+    locale            TEXT NOT NULL DEFAULT 'en-GB',
+    time_zone         TEXT NOT NULL DEFAULT 'Asia/Jakarta',
     -- Light or dark, per User (PRD S4); 'system' follows the device. Not the
     -- palette (CONTEXT: Appearance).
-    appearance        text NOT NULL DEFAULT 'system',
-    created_at        timestamptz NOT NULL DEFAULT now(),
-    updated_at        timestamptz NOT NULL DEFAULT now(),
-    deleted_at        timestamptz,
+    appearance        TEXT NOT NULL DEFAULT 'system',
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    deleted_at        TEXT,
 
+    CONSTRAINT users_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT users_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT users_user_display_name_not_blank
-        CHECK (btrim(user_display_name) <> ''),
+        CHECK (trim(user_display_name) <> ''),
     -- Both locales are real from day one (PRD N12a). Widening this list is what
     -- adding a third language costs in the database.
     CONSTRAINT users_locale_known
         CHECK (locale IN ('en-GB', 'id-ID')),
     CONSTRAINT users_appearance_known
-        CHECK (appearance IN ('system', 'light', 'dark'))
-);
+        CHECK (appearance IN ('system', 'light', 'dark')),
+    CONSTRAINT users_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT users_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+    CONSTRAINT users_deleted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at) IS deleted_at),
+    -- The target of expenses' composite foreign key (owner_user_id): an Expense
+    -- naming another Household's User as its owner is impossible by construction.
+    CONSTRAINT users_household_id_id_key UNIQUE (household_id, id)
+) STRICT;
 
 -- Soft-delete-aware: a deleted User's address frees up for reuse, and two
 -- deleted rows may share one. Email is the handle and the invitation-match key,
--- never the identity — users.id is.
+-- never the identity (users.id is).
 CREATE UNIQUE INDEX users_email_idx
     ON users (lower(email))
     WHERE deleted_at IS NULL;
@@ -109,12 +153,6 @@ CREATE UNIQUE INDEX users_email_idx
 CREATE INDEX users_household_id_idx
     ON users (household_id)
     WHERE deleted_at IS NULL;
-
--- The target of expenses' composite foreign key (owner_user_id): an Expense
--- naming another Household's User as its owner is impossible by construction.
--- Added with the Expenses slice (#140) by an in-place edit (BOOTSTRAP.md §7.1).
-ALTER TABLE users
-    ADD CONSTRAINT users_household_id_id_key UNIQUE (household_id, id);
 
 -- ---------------------------------------------------------------------------
 -- credentials
@@ -130,15 +168,22 @@ ALTER TABLE users
 -- none is dormant today; it stays for a Google-only identity later), so
 -- "reachable" is an application invariant, not a CHECK.
 CREATE TABLE credentials (
-    user_id       uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    user_id       TEXT PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     -- Argon2id PHC string: $argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>.
     -- Salt and cost parameters travel inside it, so they retune with no
     -- migration and old hashes keep verifying against their own recorded cost
     -- (BOOTSTRAP.md §5.1).
-    password_hash text NOT NULL,
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    updated_at    timestamptz NOT NULL DEFAULT now()
-);
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+
+    CONSTRAINT credentials_user_id_uuid
+        CHECK (user_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT credentials_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT credentials_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at)
+) STRICT;
 
 -- ---------------------------------------------------------------------------
 -- sessions
@@ -148,16 +193,25 @@ CREATE TABLE sessions (
     -- SHA-256 hex of the bearer token, never the token. The cookie carries the
     -- plaintext; a database leak yields nothing usable. Callers hash before
     -- every read and write.
-    id           text PRIMARY KEY,
-    user_id      uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    id           TEXT PRIMARY KEY NOT NULL,
+    user_id      TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     -- Read, not decorative: the absolute lifetime is checked against this, so a
     -- sliding window cannot keep a stolen cookie alive forever (BOOTSTRAP.md
     -- §5.1).
-    created_at   timestamptz NOT NULL DEFAULT now(),
-    expires_at   timestamptz NOT NULL,
-    last_seen_at timestamptz NOT NULL DEFAULT now(),
-    user_agent   text
-);
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    user_agent   TEXT,
+
+    CONSTRAINT sessions_user_id_uuid
+        CHECK (user_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT sessions_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT sessions_expires_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) IS expires_at),
+    CONSTRAINT sessions_last_seen_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', last_seen_at) IS last_seen_at)
+) STRICT;
 
 -- Supports revoke-all-for-user, which a password reset runs before minting the
 -- replacement session.
@@ -179,24 +233,28 @@ CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
 -- in one step (BOOTSTRAP.md §5.1.2).
 --
 -- Instance-local auth state, so it hard-deletes like sessions. Liveness is
--- decided by expires_at against the database's own clock, never the app's.
+-- decided by expires_at against the application's clock, passed in (ADR 0006 R2).
 CREATE TABLE onboarding_handshakes (
     -- SHA-256 hex of the cookie's token, like sessions.id: the row carries a
     -- password hash, so a database leak must not yield a presentable token.
-    id                text PRIMARY KEY,
+    id                TEXT PRIMARY KEY NOT NULL,
     -- Already trimmed and lower-cased by the registration handler.
-    email             text NOT NULL,
-    user_display_name text NOT NULL,
-    locale            text NOT NULL,
+    email             TEXT NOT NULL,
+    user_display_name TEXT NOT NULL,
+    locale            TEXT NOT NULL,
     -- Argon2id PHC string. Nullable for the day a Google identity opens a
     -- handshake with no password to hash.
-    password_hash     text,
-    created_at        timestamptz NOT NULL DEFAULT now(),
-    expires_at        timestamptz NOT NULL,
+    password_hash     TEXT,
+    created_at        TEXT NOT NULL,
+    expires_at        TEXT NOT NULL,
 
     CONSTRAINT onboarding_handshakes_locale_known
-        CHECK (locale IN ('en-GB', 'id-ID'))
-);
+        CHECK (locale IN ('en-GB', 'id-ID')),
+    CONSTRAINT onboarding_handshakes_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT onboarding_handshakes_expires_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) IS expires_at)
+) STRICT;
 
 -- Supports the expired-handshake sweep.
 CREATE INDEX onboarding_handshakes_expires_at_idx ON onboarding_handshakes (expires_at);
@@ -211,23 +269,36 @@ CREATE INDEX onboarding_handshakes_expires_at_idx ON onboarding_handshakes (expi
 -- Both foreign keys CASCADE, like credentials and sessions and for the same
 -- reason: this is instance-local auth state, so it should never be what blocks
 -- a hard delete. Users are soft-deleted in normal operation, so a DELETE here is
--- always something deliberate — test teardown, or an erasure path if Q-14 is
--- ever answered — and a pending invitation is not worth wedging either.
+-- always something deliberate (test teardown, or an erasure path if Q-14 is
+-- ever answered), and a pending invitation is not worth wedging either.
 CREATE TABLE invitations (
-    id            uuid PRIMARY KEY,
-    household_id  uuid NOT NULL REFERENCES households (id) ON DELETE CASCADE,
+    id            TEXT PRIMARY KEY NOT NULL,
+    household_id  TEXT NOT NULL REFERENCES households (id) ON DELETE CASCADE,
     -- The new account's email: a join creates the User under this address, and
     -- the link is the proof of it (no email exists in MVP, BOOTSTRAP.md §5.1.2).
     -- Forwarding the link therefore joins whoever holds it, as this address.
-    invited_email text NOT NULL,
+    invited_email TEXT NOT NULL,
     -- SHA-256 hex of the link token, for the same reason sessions.id is hashed.
-    token_hash    text NOT NULL UNIQUE,
-    created_by    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    expires_at    timestamptz NOT NULL,
+    token_hash    TEXT NOT NULL UNIQUE,
+    created_by    TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created_at    TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,
     -- Non-null means consumed. Single-use.
-    accepted_at   timestamptz
-);
+    accepted_at   TEXT,
+
+    CONSTRAINT invitations_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT invitations_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT invitations_created_by_uuid
+        CHECK (created_by GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT invitations_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT invitations_expires_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', expires_at) IS expires_at),
+    CONSTRAINT invitations_accepted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', accepted_at) IS accepted_at)
+) STRICT;
 
 CREATE INDEX invitations_household_id_idx ON invitations (household_id);
 
@@ -242,16 +313,20 @@ CREATE TABLE login_attempts (
     -- Namespaced key: 'ip:<addr>' or 'email:<lowercased address>'. One table for
     -- both, because the limiter treats them identically and a request checks the
     -- pair in a single read.
-    key           text PRIMARY KEY,
-    failure_count integer NOT NULL DEFAULT 0,
+    key           TEXT PRIMARY KEY NOT NULL,
+    failure_count INTEGER NOT NULL DEFAULT 0,
     -- Null means no active backoff. Backoff, never a hard lockout: a lockout on
     -- a self-hosted household app locks the household out of its own data.
-    backoff_until timestamptz,
-    updated_at    timestamptz NOT NULL DEFAULT now(),
+    backoff_until TEXT,
+    updated_at    TEXT NOT NULL,
 
     CONSTRAINT login_attempts_failure_count_non_negative
-        CHECK (failure_count >= 0)
-);
+        CHECK (failure_count >= 0),
+    CONSTRAINT login_attempts_backoff_until_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', backoff_until) IS backoff_until),
+    CONSTRAINT login_attempts_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at)
+) STRICT;
 
 -- Supports the sweep that drops entries whose backoff has elapsed.
 CREATE INDEX login_attempts_backoff_until_idx
@@ -266,19 +341,34 @@ CREATE INDEX login_attempts_backoff_until_idx
 -- name, and no balance, currency or kind (PRD S11). Belongs to the Household,
 -- never to a User (PRD S2).
 CREATE TABLE pockets (
-    id                  uuid PRIMARY KEY,
-    household_id        uuid NOT NULL REFERENCES households (id),
-    pocket_display_name text NOT NULL,
+    id                  TEXT PRIMARY KEY NOT NULL,
+    household_id        TEXT NOT NULL REFERENCES households (id),
+    pocket_display_name TEXT NOT NULL,
     -- Deactivated is not deleted: an inactive Pocket stays in the list, keeps
     -- labelling its Expenses and keeps its name. deleted_at is the delete.
-    active              boolean NOT NULL DEFAULT true,
-    created_at          timestamptz NOT NULL DEFAULT now(),
-    updated_at          timestamptz NOT NULL DEFAULT now(),
-    deleted_at          timestamptz,
+    active              INTEGER NOT NULL DEFAULT 1,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL,
+    deleted_at          TEXT,
 
+    CONSTRAINT pockets_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT pockets_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT pockets_pocket_display_name_not_blank
-        CHECK (btrim(pocket_display_name) <> '')
-);
+        CHECK (trim(pocket_display_name) <> ''),
+    CONSTRAINT pockets_active_boolean
+        CHECK (active IN (0, 1)),
+    CONSTRAINT pockets_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT pockets_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+    CONSTRAINT pockets_deleted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at) IS deleted_at),
+    -- The target of expenses' composite foreign key, as categories has it: an
+    -- Expense naming another Household's Pocket is impossible by construction.
+    CONSTRAINT pockets_household_id_id_key UNIQUE (household_id, id)
+) STRICT;
 
 -- Soft-delete-aware, like users_email_idx: a deleted Pocket releases its name,
 -- an inactive one keeps it. Also serves the list's household_id and live
@@ -286,13 +376,6 @@ CREATE TABLE pockets (
 CREATE UNIQUE INDEX pockets_household_name_idx
     ON pockets (household_id, lower(pocket_display_name))
     WHERE deleted_at IS NULL;
-
--- The target of expenses' composite foreign key, as categories has it: an
--- Expense naming another Household's Pocket is impossible by construction.
--- A second unique index on the id, which ON CONFLICT (id) does not arbitrate:
--- a concurrent replay of one id can trip it (BOOTSTRAP.md §4).
-ALTER TABLE pockets
-    ADD CONSTRAINT pockets_household_id_id_key UNIQUE (household_id, id);
 
 -- ---------------------------------------------------------------------------
 -- categories
@@ -303,27 +386,39 @@ ALTER TABLE pockets
 -- Category is a value of each Budget Period (allocations below), not a column
 -- here. Belongs to the Household, never to a User (PRD S2).
 CREATE TABLE categories (
-    id                    uuid PRIMARY KEY,
-    household_id          uuid NOT NULL REFERENCES households (id),
-    category_display_name text NOT NULL,
+    id                    TEXT PRIMARY KEY NOT NULL,
+    household_id          TEXT NOT NULL REFERENCES households (id),
+    category_display_name TEXT NOT NULL,
     -- Fixed at creation (#130 C7): a flip would move the Category's allocation
     -- between the Commitments Budget and Unallocated in every Period at once.
-    bucket                text NOT NULL,
+    bucket                TEXT NOT NULL,
     -- Deactivated is not deleted: an inactive Category stays in the list, keeps
     -- labelling its Expenses, keeps its name and keeps its allocation.
-    active                boolean NOT NULL DEFAULT true,
-    created_at            timestamptz NOT NULL DEFAULT now(),
-    updated_at            timestamptz NOT NULL DEFAULT now(),
-    deleted_at            timestamptz,
+    active                INTEGER NOT NULL DEFAULT 1,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL,
+    deleted_at            TEXT,
 
+    CONSTRAINT categories_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT categories_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT categories_category_display_name_not_blank
-        CHECK (btrim(category_display_name) <> ''),
+        CHECK (trim(category_display_name) <> ''),
     CONSTRAINT categories_bucket_known
         CHECK (bucket IN ('daily', 'commitment')),
+    CONSTRAINT categories_active_boolean
+        CHECK (active IN (0, 1)),
+    CONSTRAINT categories_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT categories_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+    CONSTRAINT categories_deleted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at) IS deleted_at),
     -- The target of allocations' composite foreign key: an allocation naming
     -- another Household's Category is impossible by construction.
     CONSTRAINT categories_household_id_id_key UNIQUE (household_id, id)
-);
+) STRICT;
 
 -- Soft-delete-aware, like pockets_household_name_idx: a deleted Category
 -- releases its name, an inactive one keeps it, and the name is unique across
@@ -344,14 +439,19 @@ CREATE UNIQUE INDEX categories_household_name_idx
 -- stored nowhere (#113 D1). The server creates these; no request names one, so
 -- there is no id and no deleted_at (BOOTSTRAP.md §4).
 CREATE TABLE budgets (
-    household_id uuid NOT NULL REFERENCES households (id),
-    year_month   text NOT NULL,
-    created_at   timestamptz NOT NULL DEFAULT now(),
+    household_id TEXT NOT NULL REFERENCES households (id),
+    year_month   TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
 
     PRIMARY KEY (household_id, year_month),
+    CONSTRAINT budgets_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT budgets_year_month_shape
-        CHECK (year_month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$')
-);
+        CHECK (year_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+               AND substr(year_month, 6, 2) BETWEEN '01' AND '12'),
+    CONSTRAINT budgets_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at)
+) STRICT;
 
 -- The Monthly Budget: one row per Period (CONTEXT §Mid-period Budget changes).
 -- The Budget in force is that row, for the whole Period. An edit is an upsert on
@@ -359,39 +459,49 @@ CREATE TABLE budgets (
 -- account of its edits. No currency column: the amount is in the Household's
 -- reporting_currency, as expected_monthly_income is (PRD N3).
 CREATE TABLE monthly_budgets (
-    household_id   uuid NOT NULL,
-    year_month     text NOT NULL,
-    monthly_budget numeric(20,4) NOT NULL,
-    updated_at     timestamptz NOT NULL DEFAULT now(),
+    household_id   TEXT NOT NULL,
+    year_month     TEXT NOT NULL,
+    monthly_budget INTEGER NOT NULL,
+    updated_at     TEXT NOT NULL,
 
     PRIMARY KEY (household_id, year_month),
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
+    CONSTRAINT monthly_budgets_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     -- A plan is not a refund: zero is a real answer, negative is not.
     CONSTRAINT monthly_budgets_monthly_budget_non_negative
         CHECK (monthly_budget >= 0),
     CONSTRAINT monthly_budgets_monthly_budget_within_range
-        CHECK (abs(monthly_budget) <= 999999999999.9999)
-);
+        CHECK (abs(monthly_budget) <= 9999999999999999),
+    CONSTRAINT monthly_budgets_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at)
+) STRICT;
 
 -- What a Category is planned at: one row per Period and Category, overwritten by
 -- an edit like monthly_budgets, and a NULL allocation is "none". No currency (PRD N3)
 -- and no deleted_at (nothing deletes one). The composite foreign key onto
 -- categories is what keeps a Household's allocations on its own Categories.
 CREATE TABLE allocations (
-    household_id uuid NOT NULL,
-    year_month   text NOT NULL,
-    category_id  uuid NOT NULL,
-    allocation   numeric(20,4),
-    updated_at   timestamptz NOT NULL DEFAULT now(),
+    household_id TEXT NOT NULL,
+    year_month   TEXT NOT NULL,
+    category_id  TEXT NOT NULL,
+    allocation   INTEGER,
+    updated_at   TEXT NOT NULL,
 
     PRIMARY KEY (household_id, year_month, category_id),
     FOREIGN KEY (household_id, year_month) REFERENCES budgets (household_id, year_month),
     FOREIGN KEY (household_id, category_id) REFERENCES categories (household_id, id),
+    CONSTRAINT allocations_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT allocations_category_id_uuid
+        CHECK (category_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
     CONSTRAINT allocations_allocation_non_negative
         CHECK (allocation IS NULL OR allocation >= 0),
     CONSTRAINT allocations_allocation_within_range
-        CHECK (abs(allocation) <= 999999999999.9999)
-);
+        CHECK (abs(allocation) <= 9999999999999999),
+    CONSTRAINT allocations_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at)
+) STRICT;
 
 -- ---------------------------------------------------------------------------
 -- expenses
@@ -406,28 +516,28 @@ CREATE TABLE allocations (
 -- wall-clock time with no zone (R6, #140), optional. captured_at is the
 -- instant the server stamped, never sent by a client.
 CREATE TABLE expenses (
-    id            uuid PRIMARY KEY,
-    household_id  uuid NOT NULL REFERENCES households (id),
-    occurred_on   date NOT NULL,
-    occurred_time time,
-    captured_at   timestamptz NOT NULL DEFAULT now(),
+    id            TEXT PRIMARY KEY NOT NULL,
+    household_id  TEXT NOT NULL REFERENCES households (id),
+    occurred_on   TEXT NOT NULL,
+    occurred_time TEXT,
+    captured_at   TEXT NOT NULL,
     -- Signed: a negative amount is a refund with no recorded original (PRD E7,
     -- Q-07). Zero is not an Expense.
-    amount        numeric(20,4) NOT NULL,
+    amount        INTEGER NOT NULL,
     -- Stamped by the server from the Household's reporting_currency at the
     -- create and never changed (PRD N3).
-    currency      text NOT NULL,
+    currency      TEXT NOT NULL,
     -- Every Expense has a Pocket (#140 R1); a Category is optional (PRD E4).
-    pocket_id     uuid NOT NULL,
-    category_id   uuid,
-    description   text,
+    pocket_id     TEXT NOT NULL,
+    category_id   TEXT,
+    description   TEXT,
     -- Stored and on the wire; the app's control appears once the Household has
     -- a second User (#140 R6, invitations).
-    ownership     text NOT NULL DEFAULT 'joint',
-    owner_user_id uuid,
-    created_at    timestamptz NOT NULL DEFAULT now(),
-    updated_at    timestamptz NOT NULL DEFAULT now(),
-    deleted_at    timestamptz,
+    ownership     TEXT NOT NULL DEFAULT 'joint',
+    owner_user_id TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    deleted_at    TEXT,
 
     -- Composite foreign keys, so a reference to another Household's row is
     -- impossible by construction. No ON DELETE: no row is ever hard-deleted,
@@ -436,25 +546,53 @@ CREATE TABLE expenses (
     FOREIGN KEY (household_id, pocket_id)     REFERENCES pockets    (household_id, id),
     FOREIGN KEY (household_id, category_id)   REFERENCES categories (household_id, id),
     FOREIGN KEY (household_id, owner_user_id) REFERENCES users      (household_id, id),
+    CONSTRAINT expenses_id_uuid
+        CHECK (id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT expenses_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT expenses_pocket_id_uuid
+        CHECK (pocket_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT expenses_category_id_uuid
+        CHECK (category_id IS NULL OR category_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT expenses_owner_user_id_uuid
+        CHECK (owner_user_id IS NULL OR owner_user_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    -- date() is NULL for anything it cannot read, and a CHECK that evaluates to
+    -- NULL is satisfied, so the IS NOT NULL half is what refuses 'not-a-date'.
+    -- The equality refuses a spelling date() normalises ('2026-2-3').
+    CONSTRAINT expenses_occurred_on_date
+        CHECK (date(occurred_on) IS NOT NULL AND occurred_on = date(occurred_on)),
+    CONSTRAINT expenses_occurred_time_shape
+        CHECK (occurred_time IS NULL
+               OR (length(occurred_time) IN (5, 8)
+                   AND time(occurred_time) IS NOT NULL
+                   AND occurred_time = substr(time(occurred_time), 1, length(occurred_time)))),
+    CONSTRAINT expenses_captured_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', captured_at) IS captured_at),
     CONSTRAINT expenses_amount_nonzero
         CHECK (amount <> 0),
     CONSTRAINT expenses_amount_within_range
-        CHECK (abs(amount) <= 999999999999.9999),
+        CHECK (abs(amount) <= 9999999999999999),
     CONSTRAINT expenses_currency_iso4217
-        CHECK (currency ~ '^[A-Z]{3}$'),
+        CHECK (length(currency) = 3 AND currency NOT GLOB '*[^A-Z]*'),
     CONSTRAINT expenses_description_not_blank
-        CHECK (description IS NULL OR btrim(description) <> ''),
+        CHECK (description IS NULL OR trim(description) <> ''),
     CONSTRAINT expenses_ownership_known
         CHECK (ownership IN ('joint', 'sole_owner')),
     -- Balances' shape: a sole owner names a User, and a joint Expense names none.
     CONSTRAINT expenses_owner_matches_ownership
-        CHECK ((ownership = 'sole_owner') = (owner_user_id IS NOT NULL))
-);
+        CHECK ((ownership = 'sole_owner') = (owner_user_id IS NOT NULL)),
+    CONSTRAINT expenses_created_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', created_at) IS created_at),
+    CONSTRAINT expenses_updated_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', updated_at) IS updated_at),
+    CONSTRAINT expenses_deleted_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', deleted_at) IS deleted_at)
+) STRICT;
 
 -- The seven indexes of #140 R7, all here so the later slices (Correct an
 -- Expense, the Recycle Bin) need no second db-reset. The list's effective time
--- depends on mutable settings, so it is not indexed: the date is, and Postgres
--- orders within a day. Every query on this table ships its plan in its PR
+-- depends on mutable settings, so it is not indexed: the date is, and Go orders
+-- within a day (ADR 0006). Every query on this table ships its plan in its PR
 -- (BOOTSTRAP.md §4).
 
 -- The live list, and later the trajectory's Period-window sums.

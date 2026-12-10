@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 )
 
-// errOutage stands in for a database outage: neither pgx.ErrNoRows nor
+// errOutage stands in for a database outage: neither sql.ErrNoRows nor
 // anything else callers are meant to special-case, so a test that leaks it
 // unhandled into a 401 or a cleared cookie is caught immediately.
 var errOutage = errors.New("db_outage_test: simulated outage")
@@ -50,7 +50,7 @@ func (f failingQuerier) GetUserByEmail(ctx context.Context, email string) (db.Us
 	return f.Querier.GetUserByEmail(ctx, email)
 }
 
-func (f failingQuerier) GetCredentialByUserID(ctx context.Context, userID pgtype.UUID) (db.Credential, error) {
+func (f failingQuerier) GetCredentialByUserID(ctx context.Context, userID uuid.UUID) (db.Credential, error) {
 	if f.failGetCredentialByUserID {
 		return db.Credential{}, f.failure()
 	}
@@ -64,7 +64,7 @@ func (f failingQuerier) GetLiveSession(ctx context.Context, arg db.GetLiveSessio
 	return f.Querier.GetLiveSession(ctx, arg)
 }
 
-func (f failingQuerier) GetUserByID(ctx context.Context, id pgtype.UUID) (db.User, error) {
+func (f failingQuerier) GetUserByID(ctx context.Context, id uuid.UUID) (db.User, error) {
 	if f.failGetUserByID {
 		return db.User{}, f.failure()
 	}
@@ -153,7 +153,7 @@ func TestLoginLogsAClientLeavingDuringALookupAsAWarning(t *testing.T) {
 }
 
 // #27: a database outage resolving the session's User must leave the cookie
-// alone. Only pgx.ErrNoRows (the session outliving a soft-deleted User) may
+// alone. Only sql.ErrNoRows (the session outliving a soft-deleted User) may
 // clear it; anything else logs and lets the request proceed unauthenticated.
 func TestSessionMiddlewareLeavesCookieAloneOnDatabaseOutageDuringUserLookup(t *testing.T) {
 	h := newHarness(t, time.Now)
@@ -323,7 +323,7 @@ func TestSessionMiddlewareFlagsOnlyAnUnreadableSession(t *testing.T) {
 			}
 			if tc.softDelete {
 				if _, err := h.tdb.Pool.Exec(context.Background(),
-					`UPDATE users SET deleted_at = now() WHERE id = $1`, userID); err != nil {
+					`UPDATE users SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, userID); err != nil {
 					t.Fatalf("soft-delete user: %v", err)
 				}
 			}

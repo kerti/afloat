@@ -2,10 +2,8 @@ package expense
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -25,13 +23,13 @@ func (h *Handlers) GetExpense(ctx context.Context, request api.GetExpenseRequest
 		}, nil
 	}
 	row, err := h.q.GetLiveExpense(ctx, db.GetLiveExpenseParams{
-		ID:          pgtype.UUID{Bytes: request.Id, Valid: true},
+		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
 	})
 	switch {
 	case err == nil:
 		return api.GetExpense200JSONResponse(response(row)), nil
-	case errors.Is(err, pgx.ErrNoRows):
+	case errors.Is(err, sql.ErrNoRows):
 		return api.GetExpense404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil

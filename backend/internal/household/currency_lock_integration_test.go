@@ -16,7 +16,7 @@ import (
 // or deleted, a reporting_currency that differs from the stored one is refused
 // with nothing applied; the stored one is a no-op. The race the lock exists for
 // is in internal/expense (race_integration_test.go), which holds an Expense
-// create and a currency change against each other. Real Postgres, no t.Parallel
+// create and a currency change against each other. Real SQLite, no t.Parallel
 // (ADR-0004).
 
 func (f fixture) withExpense(t *testing.T, householdID uuid.UUID, deleted bool) {

@@ -25,7 +25,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/db"
 )
 
-// DeleteCategory and RestoreCategory against a real Postgres, no t.Parallel
+// DeleteCategory and RestoreCategory against a real SQLite file, no t.Parallel
 // (ADR-0004). Delete is soft, idempotent and keeps the first deletion instant;
 // it is refused (CATEGORY_IN_USE) while another Budget Period holds an
 // allocation, and that refusal is race-free: see the race tests at the end.

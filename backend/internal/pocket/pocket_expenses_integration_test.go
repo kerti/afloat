@@ -15,7 +15,7 @@ import (
 
 // What the Expenses table adds to Pockets (#140): the id is unique twice, the
 // delete is refused while any Expense references the Pocket, and the list names
-// the Pocket capture offers first. Real Postgres, no t.Parallel (ADR-0004).
+// the Pocket capture offers first. Real SQLite, no t.Parallel (ADR-0004).
 
 // A Pocket's id is unique twice, the primary key and (household_id, id) for the
 // Expenses' foreign key. The insert arbitrates the first by writing nothing, and

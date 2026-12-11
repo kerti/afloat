@@ -24,8 +24,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
-// The tests here talk to a real Postgres and none is parallel (ADR-0004): they
-// share one database that each test empties.
+// The tests here talk to a real SQLite file of each test's own and none is parallel
+// (ADR-0004).
 
 type fixture struct {
 	tdb      *testutil.TestDB

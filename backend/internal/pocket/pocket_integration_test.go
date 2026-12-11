@@ -20,8 +20,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// The tests here talk to a real Postgres and none is parallel (ADR-0004): they
-// share one database that each test empties. The concurrent ones start their own
+// The tests here talk to a real SQLite file of each test's own and none is parallel
+// (ADR-0004). The concurrent ones start their own
 // goroutines, which is the point of them.
 
 type fixture struct {
@@ -229,8 +229,8 @@ func TestAReplayWithADifferentNameAnswersTheStoredPocketAndChangesNothing(t *tes
 	}
 }
 
-// A replay of an id that exists never reaches the name index: Postgres checks
-// the arbiter first.
+// A replay of an id that exists never reaches the name check: the caller's own
+// live row under the id is looked at first.
 func TestAReplayWhoseBodyNameIsAnotherPocketsAnswers200NotNameTaken(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")

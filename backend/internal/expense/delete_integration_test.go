@@ -15,7 +15,7 @@ import (
 )
 
 // DELETE /expenses/{id} and POST /expenses/{id}/restore (#140 X10, R11) against
-// a real Postgres, at the handler. The shape of the id is the binder's and is
+// a real SQLite file, at the handler. The shape of the id is the binder's and is
 // proven through the router (internal/httpserver) and the conformance suite.
 
 func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.DeleteExpenseResponseObject {
@@ -129,7 +129,7 @@ func TestARepeatDeleteIs204AndKeepsTheFirstInstant(t *testing.T) {
 
 	assertStatus(t, f.del(ctx, t, id), "204")
 	first := f.row(t, id)
-	// A repeat a moment later: the statement's now() would differ from the first
+	// A repeat a moment later: the instant would differ from the first
 	// if it were written.
 	time.Sleep(50 * time.Millisecond)
 	assertStatus(t, f.del(ctx, t, id), "204")

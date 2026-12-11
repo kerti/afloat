@@ -24,7 +24,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// Real Postgres, no t.Parallel (docs/adr/go/0004).
+// Real SQLite, no t.Parallel (docs/adr/go/0004).
 
 type fixture struct {
 	tdb      *testutil.TestDB

@@ -311,8 +311,8 @@ func TestCommitFoundsTheHouseholdAndIssuesTheSession(t *testing.T) {
 }
 
 // Two concurrent commits on one handshake cannot both found. The claim is
-// DELETE ... RETURNING inside the founding transaction: the second blocks on the
-// row, finds it gone, and answers 401 having written nothing. Balances runs
+// DELETE ... RETURNING inside the founding transaction: the second runs after
+// it, finds the row gone, and answers 401 having written nothing. Balances runs
 // these as separate statements, and a double submit there leaves an orphan
 // Household.
 func TestConcurrentDoubleCommitFoundsExactlyOnce(t *testing.T) {
@@ -494,7 +494,7 @@ func TestCommitRefusesAnythingButAFoundChoiceWithoutSpendingTheHandshake(t *test
 		{"not a found choice", false, "Rumah", "found", "required"},
 		{"blank name", true, "", "household_display_name", "required"},
 		{"spaces only", true, "   \t ", "household_display_name", "required"},
-		// U+00A0 is whitespace to Go's TrimSpace but not to Postgres's btrim: the
+		// U+00A0 is whitespace to Go's TrimSpace but not to SQLite's trim(): the
 		// trim here is what keeps it from reaching a CHECK it would pass.
 		{"no-break space only", true, "  ", "household_display_name", "required"},
 		{"61 code points", true, strings.Repeat("a", 61), "household_display_name", "max"},

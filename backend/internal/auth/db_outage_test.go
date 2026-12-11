@@ -112,7 +112,7 @@ func TestLoginLogsAClientLeavingDuringALookupAsAWarning(t *testing.T) {
 		fail failingQuerier
 		msg  string
 	}{
-		// A real cancelled request: pgx gives back context.Canceled from the
+		// A real cancelled request: the driver gives back context.Canceled from the
 		// first query, which is the backoff read.
 		"backoff read": {
 			ctx: func(ctx context.Context) context.Context {
@@ -188,7 +188,7 @@ func TestSessionMiddlewareLogsAClientLeavingDuringALookupAsAWarning(t *testing.T
 		fail failingQuerier
 		msg  string
 	}{
-		// A real cancelled request: pgx gives back context.Canceled from the
+		// A real cancelled request: the driver gives back context.Canceled from the
 		// first query, which is the session lookup.
 		"session lookup": {
 			ctx: func(ctx context.Context) context.Context {

@@ -24,8 +24,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// The tests here talk to a real Postgres and none is parallel (ADR-0004): they
-// share one database that each test empties. The concurrent ones start their own
+// The tests here talk to a real SQLite file of each test's own and none is parallel
+// (ADR-0004). The concurrent ones start their own
 // goroutines, which is the point of them. The clock is injected: a request's
 // Today is never read from the machine's.
 
@@ -701,7 +701,7 @@ func TestTheLeastFailureIsTheOneReported(t *testing.T) {
 	assertStatus(t, f.create(ctx, t, req), "VALIDATION description required")
 
 	// References: category_id sorts before pocket_id, so it is the one reported
-	// although the Pocket is locked first.
+	// although the Pocket is read first.
 	req = body(missingPocket)
 	req.CategoryId = idPtr(missingCategory)
 	assertStatus(t, f.create(ctx, t, req), "VALIDATION category_id invalid")
@@ -909,7 +909,7 @@ func race[T any](n int, fn func(i int) T) []T {
 
 // ADR 0006 R2: the instants a create stamps are the application's one clock, not
 // the database's. The clock is fixed far from the real now, so a column filled by
-// the database (DEFAULT now()) cannot pass for it, and the three are one instant:
+// the database (a DEFAULT of its own clock) cannot pass for it, and the three are one instant:
 // created_at equals updated_at on create, and a capture's captured_at is the same.
 func TestACreateStampsTheApplicationsClockInEveryInstantColumn(t *testing.T) {
 	f := newFixture(t)

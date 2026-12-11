@@ -520,7 +520,8 @@ func Materialise(ctx context.Context, q *db.Queries, householdID uuid.UUID, p pe
 // It is Materialise's own rule, not a second one: the same two statements,
 // CopySource and CopyAllocationsForward, with the Category named. The caller
 // has materialised the Period in the same transaction (the allocations' foreign
-// key needs the marker) and holds the Category's row lock.
+// key needs the marker) and is inside the write transaction that restores the
+// Category.
 func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID uuid.UUID, p period.Period, categoryID uuid.UUID, now time.Time) error {
 	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth, CategoryID: uuid.NullUUID{UUID: categoryID, Valid: true}})
 	if errors.Is(err, sql.ErrNoRows) {

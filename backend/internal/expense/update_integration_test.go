@@ -21,7 +21,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// PATCH /expenses/{id} (#140 X9, R9) against a real Postgres, at the handler:
+// PATCH /expenses/{id} (#140 X9, R9) against a real SQLite file, at the handler:
 // the contract's own rules (a `null` on a property that cannot be cleared, an
 // unknown property) belong to the router and are in internal/httpserver and the
 // conformance suite.

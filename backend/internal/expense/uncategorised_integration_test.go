@@ -13,7 +13,7 @@ import (
 )
 
 // GET /expenses?uncategorised=true and uncategorised_count (#140 X8, R8) against
-// a real Postgres, at the handler. A value that is not a boolean is the binder's
+// a real SQLite file, at the handler. A value that is not a boolean is the binder's
 // (`VALIDATION {uncategorised, invalid}`) and is proven through the router and the
 // conformance suite.
 

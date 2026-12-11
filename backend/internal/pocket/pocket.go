@@ -453,9 +453,10 @@ func checkRename(ctx context.Context, q *db.Queries, user db.User, params db.Upd
 
 // removeFromActive runs write, which takes the Pocket out of the active set, in
 // the one write transaction that keeps "a Household always has an active
-// Pocket" true. BEGIN IMMEDIATE is what orders two such writers: the second
-// waits at its BEGIN, so its count starts after the first has committed, and
-// what it reads cannot change before it writes. Statements, in this order:
+// Pocket" true. The one connection runs two such writers one after the other
+// (BEGIN IMMEDIATE orders them against a second process), so the second's count
+// starts after the first has committed, and what it reads cannot change before
+// it writes. Statements, in this order:
 //
 //  1. GetLiveHouseholdID: the Household's own row (no row is a Household that
 //     is gone, which a live session cannot have).

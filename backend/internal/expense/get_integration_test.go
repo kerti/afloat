@@ -11,7 +11,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
-// GET /expenses/{id} (#140 X1) against a real Postgres, at the handler. The
+// GET /expenses/{id} (#140 X1) against a real SQLite file, at the handler. The
 // shape of the id is the binder's and is proven through the router
 // (internal/httpserver) and the conformance suite.
 

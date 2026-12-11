@@ -274,7 +274,7 @@ func TestRequestIDOnEveryResponse(t *testing.T) {
 	}
 }
 
-// slowQuerier's Ping respects context cancellation the way pgx does against a
+// slowQuerier's Ping respects context cancellation the way a database driver does against a
 // real deadline, standing in for a handler slow enough to hit HandlerTimeout.
 type slowQuerier struct {
 	db.Querier

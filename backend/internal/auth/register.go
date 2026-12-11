@@ -213,7 +213,7 @@ func (h *Handlers) openHandshake(ctx context.Context, email, userDisplayName, lo
 
 // registrationUserDisplayName is the trimmed name, or the email's local part when
 // there is none. rule is the VALIDATION rule the name breaks, or "" when it is
-// fine: `pattern` for one Postgres cannot store, `required` for one with
+// fine: `pattern` for one with a U+0000 in it, `required` for one with
 // nothing visible in it (blank, as the Household name's blank rule is).
 func registrationUserDisplayName(supplied *string, email string) (name, rule string) {
 	if supplied != nil {
@@ -231,7 +231,8 @@ func registrationUserDisplayName(supplied *string, email string) (name, rule str
 // /me), so neither can store a name the other would refuse (BOOTSTRAP.md
 // §5.1.1). It returns the name as it is to be stored, trimmed, and the
 // VALIDATION rule it breaks, or "" when it is fine: `required` for one with
-// nothing visible in it, `pattern` for a U+0000, which Postgres cannot store.
+// nothing visible in it, `pattern` for a U+0000, which SQLite stores but its text
+// functions stop at, so a stored one defeats the length CHECKs.
 // There is no length rule here: the contract's maxLength of 255 counts the
 // padding, so a trimmed name cannot exceed it.
 func CheckUserDisplayName(raw string) (name, rule string) {
@@ -256,8 +257,9 @@ func invisible(s string) bool {
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }) == ""
 }
 
-// storable is false for a string Postgres refuses: a TEXT column holds no NUL,
-// and the insert would otherwise fail as a 500 about a value the client chose.
+// storable is false for a string with a U+0000: SQLite stores it, but its text
+// functions stop there (length() counts 'A', U+0000, 'B' as 1), so a stored one
+// defeats the length CHECKs.
 func storable(s string) bool {
 	return !strings.ContainsRune(s, 0)
 }

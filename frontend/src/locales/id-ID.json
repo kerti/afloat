@@ -2,7 +2,8 @@
   "app": {
     "name": "Afloat",
     "loading": "Memuat…",
-    "retry": "Coba lagi"
+    "retry": "Coba lagi",
+    "devBuild": "Versi dev"
   },
   "fields": {
     "reportingCurrency": "Mata uang pelaporan",

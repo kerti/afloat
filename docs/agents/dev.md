@@ -63,18 +63,23 @@ above 0x7F fails a guard test.
 - `make image` — builds the container image (`Dockerfile`, BOOTSTRAP §14.4) as `afloat:local`, with
   `VERSION=dev`; the operator compose runs it with `AFLOAT_IMAGE=afloat AFLOAT_TAG=local`. Needs docker, so
   it is **not** in `make check`. Its CI mirror is `.github/workflows/image.yml`: path-filtered, so **never
-  a required check**; it boots the amd64 image against a Postgres under `--read-only --tmpfs /tmp
-  --cap-drop ALL --security-opt no-new-privileges:true`, asserts `/api/health`, the version and that
-  `GET /` is HTML, boots a second time against a stale schema and expects the refusal, and builds arm64
-  without running it. Its `operator-stack` job validates `docker-compose.yml`, asserts the port and
-  network conditions, boots the stack and checks health, HSTS, the redirect, a forged
-  `X-Forwarded-For` and `Host`. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
+  a required check**; it boots the amd64 image against a file on a named volume under `--read-only
+  --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true`, asserts `/api/health`, the version and that
+  `GET /` is HTML, boots a second time against a stale schema (a copy of the file with one column added,
+  put back owned by 65532) and expects the refusal, and builds arm64 without running it. Its
+  `operator-stack` job validates `docker-compose.yml`, asserts the port, network and volume conditions
+  (the stack is `app` and `caddy`), boots the stack and checks health, HSTS, the redirect, a forged
+  `X-Forwarded-For` (read from a copy of `login_attempts` taken with the app stopped; the image has no
+  `sqlite3`, the runner does) and `Host`. `scripts/third-party-notices.sh` writes `/licenses/THIRD-PARTY-NOTICES` inside the
   build; it needs the stage's own toolchain, so run it through `make image`.
 - **The operator stack** is the root `docker-compose.yml` with `Caddyfile` (BOOTSTRAP §14.5); there is no
   development compose file, so a bare `docker compose up` starts the operator stack and fails fast without
-  `AFLOAT_TAG`, `AFLOAT_DOMAIN` and `AFLOAT_DB_PASSWORD`. To try it on a locally built image: `make image`, then
-  `AFLOAT_IMAGE=afloat AFLOAT_TAG=local AFLOAT_DOMAIN=localhost AFLOAT_DB_PASSWORD=$(openssl rand -hex 24) docker compose up -d --wait`
+  `AFLOAT_TAG` and `AFLOAT_DOMAIN`. It is two services, `app` and `caddy`; the database is one SQLite file
+  on the named volume `afloat-selfhost_data`, mounted at `/data`. To try it on a locally built image: `make image`, then
+  `AFLOAT_IMAGE=afloat AFLOAT_TAG=local AFLOAT_DOMAIN=localhost docker compose up -d --wait`
   and `curl -k https://localhost/api/health` (needs ports 80 and 443 free; use `down -v` to throw it away).
+  `make image` stamps `VERSION=dev`, so that call reports `"version":"dev"`; add `--build-arg VERSION=...`
+  to `docker build` for another. `docker compose config` prints YAML: use `--format json` to pipe it to `jq`.
 - **`SELF-HOSTING.md`** (repository root) is the operator's guide to that stack and is maintained with it
   (BOOTSTRAP §14.5): a change to `docker-compose.yml`, `Caddyfile`, `selfhost.env.example`, a variable the
   compose file reads or the upgrade rules changes it in the same PR. Every command and log line it quotes

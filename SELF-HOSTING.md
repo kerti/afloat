@@ -1,6 +1,6 @@
 # Self-hosting Afloat
 
-Afloat runs as three containers: the Afloat app (one Go binary that serves the API and the web app), PostgreSQL as its only store, and Caddy in front of it for HTTPS. It is built for one Household per instance, and it has no telemetry of any kind.
+Afloat runs as two containers: the Afloat app (one Go binary that serves the API and the web app, and keeps its data in one SQLite file on a Docker volume) and Caddy in front of it for HTTPS. It is meant to be run for one Household (close founding once you have founded it), and it has no telemetry of any kind.
 
 This file is for someone who can run `docker compose` and has not seen the repository. Follow it top to bottom the first time. `example.com` in every command stands for your own `AFLOAT_DOMAIN`.
 
@@ -12,29 +12,48 @@ This file is for someone who can run `docker compose` and has not seen the repos
 
 **The network.** A domain name you control, to which you can add an `A` record (and an `AAAA` record, if the server has IPv6) pointing at the server. Ports 80/tcp, 443/tcp and 443/udp (HTTP/3) free on the host and reachable from the internet: Caddy needs 80 and 443 to get its certificate. If a reverse proxy you already run holds those ports, Afloat runs behind it instead: read [Behind a reverse proxy you already run](#behind-a-reverse-proxy-you-already-run) before you start anything. You create the DNS record in [First run](#first-run) after the stack is up, not before; the reason is there.
 
-**Memory and disk.** TODO(maintainer): measured resource figure
+**Memory and disk.** Measured, not promised, and on one machine: Docker Engine 29.8.2 (OrbStack on macOS, a 7.8 GiB VM) and Compose v5.5.0. The method: bring each stack up with `docker compose up -d --wait`, found a Household through the API, wait 60 seconds, read `docker stats --no-stream`; then send 80 correct sign-ins, 8 at a time, through Caddy, and read it again 30 seconds after the last. One run of each, so a few MiB either way is noise. The old stack is `v0.1.0-alpha.1` (the app, PostgreSQL 19 and Caddy), the new one is this release (the app and Caddy).
 
-What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing passwords holds about 76 MiB at its busiest (it runs at most four hashes at once), and Go's garbage collector lets the process reach about twice that before it hands the memory back. PostgreSQL and Caddy need memory of their own, and the database grows with every Expense you enter.
+| Memory (`docker stats`) | `v0.1.0-alpha.1` (app + PostgreSQL + Caddy) | This release (app + Caddy) |
+|---|---|---|
+| Idle, app | 68.9 MiB | 70.3 MiB |
+| Idle, database server | 35.6 MiB | none |
+| Idle, Caddy | 25.1 MiB | 14.9 MiB |
+| **Idle, total** | **129.7 MiB** | **85.1 MiB** |
+| After the sign-in burst, app | 167.7 MiB | 189.0 MiB |
+| After the burst, database server | 51.2 MiB | none |
+| After the burst, Caddy | 24.4 MiB | 16.1 MiB |
+| **After the burst, total** | **243.3 MiB** | **205.1 MiB** |
 
-**Also needed:** `openssl` (to make a password), `curl`, and a browser.
+| Disk | `v0.1.0-alpha.1` | This release |
+|---|---|---|
+| The database, one Household just founded | 49,040 KiB (the PostgreSQL volume) | 388 KiB (the data volume, `du -sk`) |
+| The Afloat image | 23.7 MB | 23.8 MB |
+| The PostgreSQL image | 306 MB | not pulled |
+
+What that says: the saving is the database server, about 45 MiB at idle (a third of the stack) and about 38 MiB after the burst (a sixth). The app itself is not smaller: it was no lower at idle and measured higher after the burst here (189 against 168 MiB), and this run does not say why. Caddy read 10 MiB lower in the second run; nothing was changed to cause that and no reason is claimed. These are figures from a VM on a laptop: a Linux host's will differ, so measure yours with `docker stats --no-stream`.
+
+What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing passwords holds about 76 MiB at its busiest (it runs at most four hashes at once), and Go's garbage collector lets the process reach about twice that before it hands the memory back. Caddy needs memory of its own, and the database file grows with every Expense you enter.
+
+**Also needed:** `curl`, a browser, and `sqlite3` on the host (the `sqlite3` package on Debian and Ubuntu): the checks after founding and after publishing the name read a copy of the database with it, and so does proving a backup whole ([Data and backups](#data-and-backups)). The Afloat image has no shell and no `sqlite3`.
 
 ## Read this first: Afloat is 0.x
 
-Below v1.0 an upgrade is not promised to keep your data. Until then a release may change the database schema by editing its one baseline migration in place, and nothing carries the old schema to the new one ([`docs/BOOTSTRAP.md` §7.1](docs/BOOTSTRAP.md#71-migrations-are-edited-in-place-until-v10), [§14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Upgrading across such a change means **starting the database again**, and what it held is gone. Run a `0.x` release only with data you are willing to enter again, and take a dump before every upgrade ([Data and backups](#data-and-backups)).
+Below v1.0 an upgrade is not promised to keep your data. Until then a release may change the database schema by editing its one baseline migration in place, and nothing carries the old schema to the new one ([`docs/BOOTSTRAP.md` §7.1](docs/BOOTSTRAP.md#71-migrations-are-edited-in-place-until-v10), [§14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Upgrading across such a change means **starting the database again**, and what it held is gone. Run a `0.x` release only with data you are willing to enter again, and take a backup before every upgrade ([Data and backups](#data-and-backups)).
 
-Afloat does not let that happen silently. At every boot, after it has migrated, the binary builds the schema it expects and compares it with the database it is connected to. If they differ in any way it **refuses to start**: it logs one line and exits before it listens. Docker restarts it and it refuses again, indefinitely. The line, as `docker compose logs app` shows it (the compose file sets `LOG_FORMAT=json`):
-
-```text
-app-1  | {"time":"2026-12-05T15:44:09.115350063Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 2 differences (missing column expenses.occurred_time; changed column pockets.pocket_display_name). Operators: see SELF-HOSTING.md, Upgrading. Developers: run make db-reset"}
-```
-
-It counts the differences and names the first few as *missing*, *changed* or *unexpected*. An *unexpected* one is something that is in the database and not in the schema Afloat expects, so adding a table, a column or an index of your own to Afloat's database also stops it from starting. It is printed with the statement that removes it; here, for a table named `stray` that someone created:
+Afloat does not let that happen silently. At every boot, after it has migrated, the binary builds the schema it expects and compares it with the database file it opened. If they differ in any way it **refuses to start**: it logs one line and exits before it listens. Docker restarts it and it refuses again, indefinitely. The line, as `docker compose logs app` shows it (the compose file sets `LOG_FORMAT=json`), for a file in which one column had been added to `households`:
 
 ```text
-app-1  | {"time":"2026-12-05T22:06:01.198129315Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 1 difference (unexpected table stray (remove with DROP TABLE public.stray)). Operators: see SELF-HOSTING.md, Upgrading. Developers: run make db-reset"}
+app-1  | {"time":"2026-12-10T17:02:10.095781562Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 1 difference (changed table households). Operators: see SELF-HOSTING.md, Upgrading. Developers: delete the database file and its -wal and -shm files"}
 ```
 
-Run that statement only if you put the object there yourself (a `DROP COLUMN` destroys what the column held): once it is gone, Afloat starts on its next restart without further help. A *missing* or *changed* difference has no such statement, because the database lacks or differs from what the release expects. There is no setting that skips the check. What the refusal means and what to do about it is in [Upgrading](#upgrading); the mechanism is [ADR-0005](docs/adr/go/0005-boot-time-schema-check.md).
+It counts the differences and names the first few as *missing*, *changed* or *unexpected*. An *unexpected* one is something that is in the database and not in the schema Afloat expects, so adding a table or an index of your own to Afloat's database also stops it from starting. For a table named `stray` that someone created:
+
+```text
+app-1  | {"time":"2026-12-10T17:02:23.513709694Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 1 difference (unexpected table stray). Operators: see SELF-HOSTING.md, Upgrading. Developers: delete the database file and its -wal and -shm files"}
+```
+
+The last sentence of that line is for developers, and it deletes the database: as an operator you do not do that. [Upgrading](#if-the-app-refuses-to-start) says what you do. There is no setting that skips the check. What the refusal means and what to do about it is in [Upgrading](#upgrading); the mechanism is [ADR-0005](docs/adr/go/0005-boot-time-schema-check.md).
 
 ## First run
 
@@ -44,7 +63,7 @@ Take `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` from the **rel
 
 ```sh
 mkdir afloat && cd afloat
-TAG=v0.1.0-alpha.1   # the release you will run
+TAG=v0.1.0-alpha.2   # the release you will run
 for f in docker-compose.yml Caddyfile selfhost.env.example; do
   curl -fsSLO "https://github.com/kerti/afloat/releases/download/$TAG/$f"
 done
@@ -53,13 +72,14 @@ cp selfhost.env.example .env
 
 ### 2. Fill in `.env`
 
-Three values are required, and the compose file refuses to start without them:
+Two values are required, and the compose file refuses to start without them:
 
 - `AFLOAT_DOMAIN`: the host name Caddy serves and gets a certificate for, for example `example.com`. A bare host name: no `https://`, no path.
 - `AFLOAT_TAG`: the release to run. The copy you took from a release already has that release's tag in it; check that it is the tag you took the files from. It is an exact tag. There is no `latest`.
-- `AFLOAT_DB_PASSWORD`: the database password. Make one with `openssl rand -hex 24` and paste it in. It must be hex (it is spliced into a URL), and it is read only when PostgreSQL first creates its volume, so keep it: changing it afterwards stops the app from signing in to its database.
 
-Check that Compose is satisfied. It prints nothing when it is:
+There is no database password: the database is a file the app opens itself.
+
+Check that Compose is satisfied. It prints nothing when it is, and names the variable that is blank when it is not (`error while interpolating ... required variable AFLOAT_TAG is missing a value`):
 
 ```sh
 docker compose config --quiet
@@ -73,19 +93,18 @@ docker compose up -d
 
 Do not create the DNS record yet: step 4 says when, and why.
 
-**Moving a Household here from a dump?** Do not run `docker compose up -d`. The app would create an empty schema that the dump cannot be loaded over. Go to [Restore into a fresh stack](#data-and-backups) instead: it starts PostgreSQL alone, loads the dump, and only then starts the app.
+**Moving a Household here from a database file?** Do not run `docker compose up -d`. The app would create an empty database in its volume, and the file you bring would have to replace it. Go to [Restore into a fresh stack](#data-and-backups) instead: it creates the volume without starting the app, copies the file in, and only then starts the app.
 
-The first run pulls the Afloat image from `ghcr.io` and the PostgreSQL and Caddy images from their registries, creates the volumes and the two networks, and starts the services in order: PostgreSQL; the app, once PostgreSQL is healthy (it migrates the empty database, checks the schema and listens); Caddy, once the app is healthy. Then look at them:
+The first run pulls the Afloat image from `ghcr.io` and the Caddy image from its registry, creates the volumes and the network, and starts the services in order: the app (it creates and migrates its database file, checks the schema and listens); Caddy, once the app is healthy. Then look at them:
 
 ```sh
 docker compose ps --format 'table {{.Service}}\t{{.Status}}'
 ```
 
 ```text
-SERVICE    STATUS
-app        Up 8 seconds (healthy)
-caddy      Up 3 seconds
-postgres   Up 14 seconds (healthy)
+SERVICE   STATUS
+app       Up 13 seconds (healthy)
+caddy     Up 8 seconds
 ```
 
 (Plain `docker compose ps` shows more columns. Caddy has no health check, so it says only `Up`.) The app's log of a first start:
@@ -95,14 +114,12 @@ docker compose logs app
 ```
 
 ```text
-app-1  | {"time":"2026-12-05T15:39:48.052108017Z","level":"INFO","msg":"trusted proxies","count":2}
-app-1  | {"time":"2026-12-05T15:39:48.08228223Z","level":"INFO","msg":"OK   00001_baseline.sql (21.94ms)","source":"goose"}
-app-1  | {"time":"2026-12-05T15:39:48.082299438Z","level":"INFO","msg":"goose: successfully migrated database to version: 1","source":"goose"}
-app-1  | {"time":"2026-12-05T15:39:48.114460571Z","level":"INFO","msg":"schema matches this version"}
-app-1  | {"time":"2026-12-05T15:39:48.122934542Z","level":"INFO","msg":"listening","port":16703,"version":"v0.1.0-alpha.1"}
+app-1  | {"time":"2026-12-10T17:03:54.434281746Z","level":"INFO","msg":"trusted proxies","count":2}
+app-1  | {"time":"2026-12-10T17:03:54.449457216Z","level":"INFO","msg":"schema matches this version"}
+app-1  | {"time":"2026-12-10T17:03:54.456444972Z","level":"INFO","msg":"listening","port":16703,"version":"v0.1.0-alpha.2"}
 ```
 
-On a later start the migration lines read `goose: no migrations to run. current version: 1`. If the app logs a line with `"level":"ERROR"` and `"msg":"fatal"` instead of `listening`, see [Troubleshooting](#troubleshooting).
+A later start logs the same three lines. If the app logs a line with `"level":"ERROR"` and `"msg":"fatal"` instead of `listening`, see [Troubleshooting](#troubleshooting).
 
 **What Caddy does.** Caddy asks a public certificate authority (by default Let's Encrypt, with ZeroSSL as a fallback) for a certificate for `AFLOAT_DOMAIN` as soon as it starts. The authority checks that you control the name by connecting to it from the internet on port 80 or 443, so until the name resolves to this server and those ports reach Caddy, the request fails; Caddy logs the failure and tries again later, and from the first success the site answers over HTTPS. Plain HTTP is redirected to HTTPS. The first start logs the success; later starts reuse the stored certificate and log nothing like it:
 
@@ -114,7 +131,7 @@ If you would rather not wait for its next attempt after fixing DNS or a firewall
 
 ### 4. Found your Household before anyone else can
 
-The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABLED=true`, whoever registers first founds the Household the instance then belongs to** ([`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables)). Caddy answers only for `AFLOAT_DOMAIN`, so while no DNS record names this server, nobody who does not already know the name can reach the app. That is why the stack is started first and the name published last, and then these go quickly, in this order, without stopping in the middle (if the record already exists, you are already exposed: do 2 and 3 now):
+The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABLED=true`, anyone who registers founds a Household on it** ([`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables)). Caddy answers only for `AFLOAT_DOMAIN`, so while no DNS record names this server, nobody who does not already know the name can reach the app. That is why the stack is started first and the name published last, and then these go quickly, in this order, without stopping in the middle (if the record already exists, you are already exposed: do 2 and 3 now):
 
 1. **Create the DNS record** (`A`, and `AAAA` if you have IPv6) for `AFLOAT_DOMAIN`, pointing at the server. Wait until it answers over HTTPS, which means Caddy has its certificate:
 
@@ -123,23 +140,25 @@ The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABL
    ```
 
    ```text
-   {"status":"ok","version":"v0.1.0-alpha.1"}
+   {"status":"ok","version":"v0.1.0-alpha.2"}
    ```
 
    `version` is the tag the image was built from.
 2. **Found the Household at once.** Open `https://example.com` in a browser, choose **Create account**, and enter your email and a password of at least 10 characters that is not a common one (your name is optional). Afloat then sets up your Household for you and signs you in: the Household is named `<name>'s Household` (with your name, or the part of your email before the `@` if you left the name blank) and its first Pocket `Cash`. You can rename both in Settings. The form itself only opens a registration that lasts 15 minutes and creates nothing; the **Set up your Household** screen that follows completes it. If that screen shows an error, choose **Try again**; if it is gone or the 15 minutes have passed, choose **Create account** again.
-3. **Check that there is exactly one Household.** Before founding the database held nothing, so this must say `1`:
+3. **Check that there is exactly one Household.** Before founding the database held nothing, so this must say `1`. The image has no `sqlite3`, so take a copy of the database with the app stopped (the same three commands as in [Data and backups](#data-and-backups)) and open the copy on the host:
 
    ```sh
-   docker compose exec postgres psql -U afloat -d afloat -c 'SELECT count(*) FROM households'
+   docker compose stop app
+   docker compose cp app:/data/. ./afloat-check
+   docker compose start app
+   sqlite3 afloat-check/afloat.db 'SELECT count(*) FROM households'
    ```
 
    ```text
-    count 
-   -------
-        1
-   (1 row)
+   1
    ```
+
+   The site answers `502` for the few seconds the app is stopped. Delete `afloat-check` when you are done: it holds your password hash.
 
    - `0` means your founding did not finish: the registration was opened but the Household was never created, and the instance is still open to whoever gets there first. Go back to the browser and finish it as in item 2 (**Try again**, or **Create account** again), then run this again.
    - `2` or more means someone else founded a Household first. The instance is theirs and holds nothing of yours: remove everything with `docker compose down -v` and start again from [step 3](#3-start-the-stack). (`-v` also deletes Caddy's certificate, which it fetches again; the certificate authority limits how often it will, so do not do this in a loop.)
@@ -162,32 +181,37 @@ The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABL
 Sign-in and registration are rate limited per visitor (see [`429`](#troubleshooting)). For that, Afloat has to learn each visitor's real address from Caddy. If it does not, every visitor looks like Caddy and they all share one limit, and nothing in the logs says so. Check it once:
 
 1. On a device that is **not on the server's own network** (a phone on mobile data, not your Wi-Fi), open `https://example.com` and sign in with a wrong password, once.
-2. On the server, show the key that attempt was recorded under:
+2. On the server, show the key that attempt was recorded under. This is the same copy-and-open as in step 4 (`rm -r afloat-check` first if it is still there):
 
    ```sh
-   docker compose exec postgres psql -U afloat -d afloat -c 'SELECT key, failure_count FROM login_attempts ORDER BY key'
+   docker compose stop app
+   docker compose cp app:/data/. ./afloat-check
+   docker compose start app
+   sqlite3 -header -column afloat-check/afloat.db 'SELECT key, failure_count FROM login_attempts ORDER BY key'
    ```
 
    You must see **that device's public address** in the `ip:` row (for a phone at `203.0.113.7`, `ip:203.0.113.7`; an IPv6 address appears as its /64, `<prefix>/64`). You must **not** see a private `172.` or `192.168.` address.
 
-A private address there means Afloat is not believing Caddy, with one exception: a request from the server itself arrives from the gateway of Docker's `web` network, which is a private address however well Afloat is set up, so testing from the server tells you nothing. This is the stack as shipped, tested from the same machine as the server (`ip:192.168.147.1` is that gateway):
+A private address there means Afloat is not believing Caddy, with one exception: a request from the server itself arrives from the gateway of Docker's `web` network, which is a private address however well Afloat is set up, so testing from the server tells you nothing. This is the stack as shipped, tested from the same machine as the server (`ip:192.168.117.1` is that gateway; the `register-ip:` row is registration's own count):
 
 ```text
-          key          | failure_count 
------------------------+---------------
- email:you@example.com |             1
- ip:192.168.147.1      |             1
-(2 rows)
+           key             failure_count
+-------------------------  -------------
+email:you@example.com                  1
+ip:192.168.117.1                       1
+register-ip:192.168.117.1              1
 ```
 
-When the app does not trust Caddy, the `ip:` row is Caddy's own address, the same for every visitor:
+When the app does not trust Caddy (here, `TRUSTED_PROXIES` set to a range that does not hold Caddy), the `ip:` row of a new attempt is Caddy's own address, the same for every visitor (`ip:192.168.117.3`, below, beside the gateway row of the earlier attempt):
 
 ```text
-          key          | failure_count 
------------------------+---------------
- email:you@example.com |             1
- ip:192.168.147.3      |             1
-(2 rows)
+           key             failure_count
+-------------------------  -------------
+email:other@example.com                1
+email:you@example.com                  1
+ip:192.168.117.1                       1
+ip:192.168.117.3                       1
+register-ip:192.168.117.1              1
 ```
 
 Caddy's address, and the network's subnet, are:
@@ -198,10 +222,10 @@ docker network inspect afloat-selfhost_web --format '{{range .IPAM.Config}}{{.Su
 ```
 
 ```text
-afloat-selfhost-caddy-1 192.168.147.3/24
-afloat-selfhost-app-1 192.168.147.2/24
+afloat-selfhost-app-1 192.168.117.2/24
+afloat-selfhost-caddy-1 192.168.117.3/24
 
-192.168.147.0/24
+192.168.117.0/24
 ```
 
 If Caddy's address is what you see, the app's trust list (`TRUSTED_PROXIES`) is not reaching Caddy. The compose file sets it to Docker's default address pools, `172.16.0.0/12` and `192.168.0.0/16`, and that is safe only while four conditions hold ([`docs/BOOTSTRAP.md` §14.5](docs/BOOTSTRAP.md#145-the-operator-stack)). Check them in order:
@@ -227,7 +251,6 @@ You set these in `.env`, next to `docker-compose.yml`:
 |---|---|---|
 | `AFLOAT_DOMAIN` | yes | The host name Caddy serves and gets a certificate for. |
 | `AFLOAT_TAG` | yes | The release to run, an exact tag. |
-| `AFLOAT_DB_PASSWORD` | yes | The database password: hex only, set once, kept. |
 | `AFLOAT_IMAGE` | no | The image to run. Defaults to `ghcr.io/kerti/afloat`. Change it only to pull from a registry of your own. |
 | `FOUNDING_DISABLED` | no | Defaults to `false`. Set it to `true` once you have founded your Household: registration and founding are then refused (`403 FOUNDING_DISABLED`) and the only way to a new account is an Invitation. It never stops sign-in or joining by an Invitation. |
 
@@ -237,15 +260,15 @@ The compose file fixes the rest, deliberately:
 - **`TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`.** The ranges Afloat believes a forwarded client address from, so that the rate limit keys on the visitor and not on Caddy. The four conditions that make it safe, and what to do if the daemon uses other address pools, are in [step 5 of First run](#5-check-that-afloat-sees-your-visitors-not-caddy).
 - **`LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
 - **`PORT=16703`, never published.** Only Caddy, on the `web` network, can reach the app.
-- **`DATABASE_URL`**, built from `AFLOAT_DB_PASSWORD`. The app and PostgreSQL talk over the `db` network, which is `internal`: PostgreSQL has no route out. The connection does not use TLS (`sslmode=disable`) and never leaves that network.
-- **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`; PostgreSQL has `no-new-privileges`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
+- **`DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
+- **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
 
 Every other backend variable, with its default, is in [`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables); this stack leaves them all at their defaults. To change one, add it under `app` > `environment` in `docker-compose.yml`, and carry that edit to the file of every release you upgrade to.
 
 ## Behind a reverse proxy you already run
 
-If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, nginx, Traefik), do not start Afloat's own Caddy. Start PostgreSQL and the app only, and let your proxy forward to the app over a Docker network they share.
+If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, nginx, Traefik), do not start Afloat's own Caddy. Start the app only, and let your proxy forward to the app over a Docker network they share.
 
 1. Take the files and fill in `.env` as in [First run](#first-run) steps 1 and 2. `AFLOAT_DOMAIN` is still required, because the compose file refuses to parse without it, but only the Caddy you are not starting reads it.
 2. Next to `docker-compose.yml`, add a `docker-compose.override.yml` that also puts the app on your proxy's network. Compose reads this file on its own. Here the network is called `proxy`; use your own network's name:
@@ -255,7 +278,6 @@ If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, ngi
      app:
        networks:
          - web
-         - db
          - proxy
 
    networks:
@@ -264,18 +286,17 @@ If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, ngi
    ```
 
    The app still publishes no port on the host.
-3. Start the two services by name, **every time**, now and after every upgrade:
+3. Start the app by name, **every time**, now and after every upgrade:
 
    ```sh
-   docker compose up -d postgres app
+   docker compose up -d app
    ```
 
    A plain `docker compose up -d` also starts Afloat's Caddy, which then fights your proxy for ports 80 and 443.
 
    ```text
-   SERVICE    STATUS
-   app        Up 30 minutes (healthy)
-   postgres   Up 30 minutes (healthy)
+   SERVICE   STATUS
+   app       Up 12 seconds (healthy)
    ```
 4. Point your proxy at `afloat-selfhost-app-1:16703`, the app's container name and port. Your proxy must terminate HTTPS, because the session cookie is `Secure`. It must also **set** `X-Forwarded-For` to the address it saw, not pass on one it received: that is condition 3 below, applied to your proxy. Caddy's `reverse_proxy` does this by default. For any other proxy, check its documentation.
 5. Found your Household ([First run](#first-run) step 4), then run the check in step 5.
@@ -293,70 +314,91 @@ docker volume ls | grep afloat-selfhost
 ```text
 local     afloat-selfhost_caddy-config
 local     afloat-selfhost_caddy-data
-local     afloat-selfhost_postgres-data
+local     afloat-selfhost_data
 ```
 
-- `afloat-selfhost_postgres-data` is the database: everything Afloat knows.
-- `afloat-selfhost_caddy-data` holds the certificate and the account Caddy registered with the certificate authority. It does not need a backup: if you lose it Caddy asks again. But a certificate authority limits how often it will, so do not discard it casually. That is why this file removes only `postgres-data` where only the database is meant.
+- `afloat-selfhost_data` is the database: everything Afloat knows. It is one SQLite file, `afloat.db`, and while the app runs, two companions, `afloat.db-wal` and `afloat.db-shm`.
+- `afloat-selfhost_caddy-data` holds the certificate and the account Caddy registered with the certificate authority. It does not need a backup: if you lose it Caddy asks again. But a certificate authority limits how often it will, so do not discard it casually. That is why this file removes only `data` where only the database is meant.
 - `afloat-selfhost_caddy-config` is a saved copy of Caddy's configuration. Nothing to keep.
 
-**The application has no backup or restore of its own, and does not claim one** ([`docs/PRD.md`](docs/PRD.md) Q-14). The backup is PostgreSQL's own tool, run by you.
+**The application has no backup or restore of its own, and does not claim one** ([`docs/PRD.md`](docs/PRD.md) Q-14, [#243](https://github.com/kerti/afloat/issues/243)). The backup is a copy of the database's files, made by you, **with the app stopped**. Three things to know before you rely on it:
 
-**Take a dump, and prove it is whole.** Do not pipe `pg_dump` into `gzip`: when `pg_dump` fails, the pipe still writes a valid, empty `.gz` and exits 0, and `gzip -t` approves it. Dump to a file, compress it only if the dump succeeded, then look at the end of what you got. Run all three lines in one shell:
+- **A copy of a running database is not a backup.** While the app runs, recent writes live in `afloat.db-wal` and only the three files together are the database; a copy of `afloat.db` alone, or of the three taken one after another while the app writes, can be missing writes or be torn. Stop the app first.
+- **The data directory must be on a local filesystem.** SQLite's write-ahead log needs shared memory, which a network share (NFS, SMB) does not give it. The named volume is local by default; keep it so.
+- **There is no `sqlite3` in the image** (it has no shell at all), so you copy files out with `docker compose cp` and open the copy on the host.
+
+**Take a backup, and prove it is whole.** Run these in one shell. The app is down for the few seconds the copy takes, and Caddy answers `502` meanwhile:
 
 ```sh
-F=afloat-$(date +%Y%m%d-%H%M%S).sql
-docker compose exec -T postgres pg_dump -U afloat afloat > "$F" && gzip "$F"
-gunzip -c "$F.gz" | tail -n 10 | grep -q 'PostgreSQL database dump complete' && echo ok || echo "NOT A COMPLETE DUMP"
+B=afloat-backup-$(date +%Y%m%d-%H%M%S)
+docker compose stop app
+docker compose cp app:/data/. "$B"
+docker compose start app
 ```
-
-`-T` keeps Compose from allocating a terminal, which would corrupt the output. `pg_dump` writes `-- PostgreSQL database dump complete` as the last thing it does, and a dump that was cut short does not have it. **You need `ok`. Do not trust the file, and do not go on to a restore, until this prints `ok`.**
-
-With PostgreSQL not running, the first command fails and the check agrees (between the two lines, `gunzip` also says the `.gz` is not there, in words that vary by system). A failed run leaves an empty `.sql` file behind: delete it.
 
 ```text
-service "postgres" is not running
-NOT A COMPLETE DUMP
+ Container afloat-selfhost-app-1 Stopping 
+ Container afloat-selfhost-app-1 Stopped 
+ afloat-selfhost-app-1 Copying afloat-selfhost-app-1:/data/. to afloat-backup-20261211-000500
+ afloat-selfhost-app-1 Copied afloat-selfhost-app-1:/data/. to afloat-backup-20261211-000500
+ Container afloat-selfhost-app-1 Starting 
+ Container afloat-selfhost-app-1 Started 
 ```
 
-A dump is as sensitive as the database: it holds every Expense, every Member's name and email address, and the password hashes and session records. Keep it off public locations and encrypt it if it leaves the server. A dump that sits on the same disk as the database dies with it, so copy it off the machine (`scp`, `rsync` or an object store; whichever you already use) and keep more than one. There is no scheduler in Afloat: how often you dump is yours to decide, and you take one before every upgrade.
+`docker compose cp` copies the whole directory, so whichever of the three files exist come with it. After a clean stop that is `afloat.db` alone (the app folds its log into the main file when it shuts down); after a crash or a `docker compose kill` the directory also holds `afloat.db-wal` and `afloat.db-shm`, and the copy must keep all three. Use a new directory name each time.
 
-**Restore into a fresh stack.** Start from an empty database volume, with **only PostgreSQL running**, load the dump, then start the rest. If the app is running first it creates the schema itself, and a dump cannot be loaded over that. A fresh stack on another machine is the same, minus the first two lines: take the three files of the release the dump came from, fill in `.env`, and start at the third.
+Then open the copy with the four plain statements below. **You need `ok`, nothing printed by the second, and `1` twice** (one Household, one Member, for a stack where you are the only one; more if you have invited others). Do not trust the copy until you have seen it:
 
-**This deletes the database you have now.** `docker volume rm` throws away everything Afloat holds on this stack. Run it only once the dump you are restoring has passed the check above and printed `ok`.
+```sh
+sqlite3 "$B/afloat.db" 'PRAGMA integrity_check;'
+sqlite3 "$B/afloat.db" 'PRAGMA foreign_key_check;'
+sqlite3 "$B/afloat.db" 'SELECT count(*) FROM households;'
+sqlite3 "$B/afloat.db" 'SELECT count(*) FROM users;'
+```
+
+```text
+ok
+1
+1
+```
+
+A copy that is cut short makes `sqlite3` stop with `database disk image is malformed`.
+
+A backup is as sensitive as the database: it holds every Expense, every Member's name and email address, and the password hashes and session records. Keep it off public locations and encrypt it if it leaves the server. A backup that sits on the same disk as the database dies with it, so copy it off the machine (`scp`, `rsync` or an object store; whichever you already use) and keep more than one. There is no scheduler in Afloat: how often you back up is yours to decide, and you take one before every upgrade.
+
+**Restore into a fresh stack.** Start from an empty data volume and put the files in **before the app has ever run on it**: an app that starts on an empty volume creates a database, and the files you bring would have to replace it. A fresh stack on another machine is the same, minus the first two lines: take the files of the release the backup came from, fill in `.env`, and start at the third. Here `afloat-backup-20261211-000500` is the directory from the step above.
+
+**This deletes the database you have now.** `docker volume rm` throws away everything Afloat holds on this stack. Run it only once the backup you are restoring has passed the check above.
 
 ```sh
 docker compose down
-docker volume rm afloat-selfhost_postgres-data
-docker compose up -d --wait postgres
-gunzip -c afloat-20261206-050519.sql.gz | docker compose exec -T postgres psql -q -U afloat -d afloat -v ON_ERROR_STOP=1 --single-transaction
+docker volume rm afloat-selfhost_data
+docker compose create app
+tar --owner=65532 --group=65532 -cf - -C afloat-backup-20261211-000500 . | docker compose cp - app:/data
 docker compose up -d
 ```
 
-The load prints two small result tables, `set_config` and `setval`, and nothing else when it works. `ON_ERROR_STOP` and `--single-transaction` make it all or nothing. Run against a database the app has already filled, it stops at the first table:
+`docker compose create app` makes the container and the new, empty volume without starting anything; the volume takes its ownership from the image, `65532:65532`. The `tar` line puts the files in **owned by 65532**: `docker compose cp` of a plain directory gives them your own user and the app, which is 65532, cannot write them. (`--owner` and `--group` are GNU `tar`'s, as on Linux; macOS `tar` spells them `--uid 65532 --gid 65532`.) The last command starts the app, then Caddy.
 
-```text
-ERROR:  relation "allocations" already exists
-```
-
-Afterwards the app finds its migration already applied and its schema as expected, and signed-in devices stay signed in, because sessions are in the dump:
-
-```text
-app-1  | {"time":"2026-12-05T15:42:48.790004666Z","level":"INFO","msg":"goose: no migrations to run. current version: 1","source":"goose"}
-app-1  | {"time":"2026-12-05T15:42:48.820255421Z","level":"INFO","msg":"schema matches this version"}
-```
+Afterwards the app finds its schema as expected, and signed-in devices stay signed in, because the sessions are in the file. The app logs the same three lines as on a first start. A `docker compose logs app` that shows no error is not the end of the check: sign in, and look at your Expenses.
 
 If you had set `FOUNDING_DISABLED=true`, it is still in `.env`, which is what you want for a restored Household. On a new machine, put `FOUNDING_DISABLED=true` in the new `.env` before the last line starts the app. A restored Household does not close founding by itself: until that is set, anyone who reaches the site can found a second Household.
 
-**A dump holds the schema of the version that wrote it.** Load it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a dump is for **rolling back** (restoring onto the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
+If the files went in with the wrong owner, the app cannot write its database: see [Troubleshooting](#troubleshooting).
+
+**A backup holds the schema of the version that wrote it.** Put it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a backup is for **rolling back** (restoring onto the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
 
 ## Upgrading
 
-Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it. Do it in this order:
+Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it.
+
+**From `v0.1.0-alpha.1` there is no upgrade: it is a new install.** That alpha stored its data in PostgreSQL, and this release does not read it. There is no path from the one to the other in this repository, and below v1.0 nothing promises one ([`docs/BOOTSTRAP.md` §14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Install this release in a new directory, with its own `.env`, as in [First run](#first-run), and found your Household again; this stack has no PostgreSQL service. The two stacks share the project name `afloat-selfhost`, so take the old one down first (`docker compose down` in its directory, which keeps its volume; `down -v` deletes it, so only once you no longer want what it held).
+
+From a release that is already SQLite, do it in this order:
 
 1. **Read the release notes** of the tag you are going to. They list the merged pull requests; look for one that changes the database schema (the baseline migration, `00001_baseline.sql`). Nothing guarantees the notes call it out. The refusal below is the guarantee.
-2. **Take a dump and check it** ([Data and backups](#data-and-backups); you need `ok`) and keep it, and keep the previous release's three files (a directory per release works: the project name is fixed in the compose file, so the volumes are shared).
-3. **Take the new release's files.** Download its `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` as in [First run](#1-get-the-files-from-the-release-you-will-run), not just a new tag: the files travel with the release. Compare them with yours and carry your `.env` values across; do not overwrite your `.env` with the template. Look at the `postgres:` image line in particular: PostgreSQL cannot open a data directory written by another major version, so if the major changed, the old volume cannot be reused. Dump and check the dump, then remove `afloat-selfhost_postgres-data` and restore into the new version ([restore](#data-and-backups); it deletes the current database, so only with a dump that printed `ok`).
+2. **Take a backup and check it** ([Data and backups](#data-and-backups); you need the four answers) and keep it, and keep the previous release's files (a directory per release works: the project name is fixed in the compose file, so the volumes are shared).
+3. **Take the new release's files.** Download its `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` as in [First run](#1-get-the-files-from-the-release-you-will-run), not just a new tag: the files travel with the release. Compare them with yours and carry your `.env` values across; do not overwrite your `.env` with the template.
 4. **Set `AFLOAT_TAG`** in `.env` to the new tag.
 5. **Pull and start:**
 
@@ -365,7 +407,7 @@ Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it. Do
    docker compose up -d
    ```
 
-   Compose recreates the containers whose image or settings changed (normally only the app) and leaves the others running. The app applies its migrations on boot, then checks the schema. **If the new `Caddyfile` differs from yours, also run `docker compose restart caddy`.** The `Caddyfile` is a file mounted into the Caddy container, not part of the configuration Compose compares, so `docker compose up -d` leaves Caddy running on the old one; a restart makes it read the new file.
+   Compose recreates the containers whose image or settings changed (normally only the app) and leaves the others running; the volume, and so the database, is kept. The app applies its migrations on boot, then checks the schema. **If the new `Caddyfile` differs from yours, also run `docker compose restart caddy`.** The `Caddyfile` is a file mounted into the Caddy container, not part of the configuration Compose compares, so `docker compose up -d` leaves Caddy running on the old one; a restart makes it read the new file.
 6. **Check it took:** `curl https://example.com/api/health` reports the new `version`, and `docker compose logs app` ends with `schema matches this version` and `listening`.
 
 ### If the app refuses to start
@@ -373,47 +415,47 @@ Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it. Do
 The schema of the new release is not the schema of your database ([Read this first](#read-this-first-afloat-is-0x)). Under `restart: unless-stopped` that is a restart loop, and `docker compose ps` shows it:
 
 ```text
-SERVICE    STATUS
-app        Restarting (1) 2 seconds ago
-caddy      Created
-postgres   Up 12 seconds (healthy)
+SERVICE   STATUS
+app       Restarting (1) 1 second ago
 ```
 
-`docker compose up -d` itself exits with status 1 and ends with:
+On a cold start Caddy is not even created, so it is not listed. `docker compose up -d` itself exits with status 1 and ends with:
 
 ```text
 dependency failed to start: container afloat-selfhost-app-1 is unhealthy
 ```
 
-and `docker compose logs app` shows the [refusal line](#read-this-first-afloat-is-0x), repeating (an *unexpected* object comes with the `DROP` statement that removes it; see there). **Caddy never starts until the app is healthy** (`depends_on` waits for it): on a cold start it stays `Created` and nothing answers on port 443. In an upgrade, where Caddy was already running, it stays up and answers every request with `502`, because there is nothing behind it. Either way the site is down until you choose one of these. **The refusing app has written nothing,** for as long as the baseline is the only migration, as it is below v1.0: it refuses before it listens, and your data is as it was. A release that added a migration of its own would apply it before the check.
+and `docker compose logs app` shows the [refusal line](#read-this-first-afloat-is-0x), repeating. **Caddy never starts until the app is healthy** (`depends_on` waits for it): on a cold start nothing answers on port 443. In an upgrade, where Caddy was already running, it stays up and answers every request with `502`, because there is nothing behind it. Either way the site is down until you choose one of these. **The refusing app has written nothing,** for as long as the baseline is the only migration, as it is below v1.0: it refuses before it listens, and your data is as it was. A release that added a migration of its own would apply it before the check.
 
-**Go back.** Put the previous `AFLOAT_TAG` (and the previous release's files) back and run `docker compose up -d`. While the baseline is the only migration, the refusing release changed nothing and you are where you were. If a release ever adds a migration of its own, it applies that before the check, so after such an upgrade going back means restoring the dump you took before it. [Rolling back](#rolling-back) has the rest.
+**Go back.** Put the previous `AFLOAT_TAG` (and the previous release's files) back and run `docker compose up -d`. While the baseline is the only migration, the refusing release changed nothing and you are where you were. If a release ever adds a migration of its own, it applies that before the check, so after such an upgrade going back means restoring the backup you took before it. [Rolling back](#rolling-back) has the rest.
 
-**Start again.** The new release works only on a database it created. Take a dump first, and check it (you may want to go back). **The next two commands delete the database you have now:** run them only once the dump has printed `ok`, or when you are sure you want nothing from the old one.
+**Start again.** The new release works only on a database it created. Take a backup first, and check it (you may want to go back). **The next two commands delete the database you have now:** run them only once the backup has passed the check, or when you are sure you want nothing from the old one.
 
 ```sh
 docker compose down
-docker volume rm afloat-selfhost_postgres-data
+docker volume rm afloat-selfhost_data
 ```
 
-If you had set `FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a dump of it cannot be loaded into the new schema.
+If you had set `FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a backup of it cannot be loaded into the new schema.
+
+If the refusal names an *unexpected* table or index you added yourself, the app has no statement for you to run: the image has no `sqlite3`. Take a backup, remove the object from the copy with `sqlite3`, and restore that copy ([Restore into a fresh stack](#data-and-backups)); or start again.
 
 ## Rolling back
 
 Afloat never runs a migration backwards. Rolling back means going back to what you had before the upgrade, which is two things:
 
 1. **The old tag and the old files.** Put the previous release's `docker-compose.yml`, `Caddyfile` and `.env` (with its `AFLOAT_TAG`) back.
-2. **The dump you took before the upgrade**, if the new version ran against your database (it started, and someone used it): a version that wrote to the database may have left it in a shape the old one does not read. Run the check from [Data and backups](#data-and-backups) on that dump again (its third line, with that file's name in place of `$F.gz`; it must print `ok`), then restore it. **This deletes the database you have now.**
+2. **The backup you took before the upgrade**, if the new version ran against your database (it started, and someone used it): a version that wrote to the database may have left it in a shape the old one does not read. Run the four statements from [Data and backups](#data-and-backups) on that backup again (you need the same four answers), then restore it. **This deletes the database you have now.**
 
    ```sh
    docker compose down
-   docker volume rm afloat-selfhost_postgres-data
-   docker compose up -d --wait postgres
-   gunzip -c afloat-20261206-050519.sql.gz | docker compose exec -T postgres psql -q -U afloat -d afloat -v ON_ERROR_STOP=1 --single-transaction
+   docker volume rm afloat-selfhost_data
+   docker compose create app
+   tar --owner=65532 --group=65532 -cf - -C afloat-backup-20261211-000500 . | docker compose cp - app:/data
    docker compose up -d
    ```
 
-If the new version only ever refused to start, then while the baseline is the only migration nothing was written and the old tag alone is enough; when you are not sure, restore the dump. Either way, anything entered on the new version is lost and must be entered again.
+If the new version only ever refused to start, then while the baseline is the only migration nothing was written and the old tag alone is enough; when you are not sure, restore the backup. Either way, anything entered on the new version is lost and must be entered again.
 
 ## Checking what runs
 
@@ -423,7 +465,7 @@ docker compose logs --tail 20 app
 curl https://example.com/api/health
 ```
 
-`/api/health` is unauthenticated, so the last one works from anywhere and needs no shell on the server. Its `version` is the release tag the image was built from. The examples from here on use `v0.1.0-alpha.1`: use your own tag.
+`/api/health` is unauthenticated, so the last one works from anywhere and needs no shell on the server. Its `version` is the release tag the image was built from. The examples from here on were captured on `v0.1.0-alpha.1`, the release published when this guide was written: use your own tag.
 
 **The image digest** is what the tag pointed at when you pulled it. The release page's *Image* block lists the digest of the tag; this prints yours, and they must match:
 
@@ -517,7 +559,7 @@ git ls-remote https://github.com/kerti/afloat 'refs/tags/v0.1.0-alpha.1*'
 6d72873d23cc13ed36237f40e241284f41e43d00	refs/tags/v0.1.0-alpha.1^{}
 ```
 
-**What it does not prove:** that the source is free of defects, or that anyone reviewed it; it says where the image came from, not that the code is good. It covers the Afloat image only: the PostgreSQL and Caddy images are pinned by digest in the compose file, which fixes which bytes you get but is not an attestation about who made them. And it says nothing about the three files, which you take from the release page.
+**What it does not prove:** that the source is free of defects, or that anyone reviewed it; it says where the image came from, not that the code is good. It covers the Afloat image only: the Caddy image is pinned by digest in the compose file, which fixes which bytes you get but is not an attestation about who made them. And it says nothing about the three files, which you take from the release page.
 
 A failed check means the image did not come from this repository's release workflow, and you should not run it. The command exits with status 1. Pointed at an image that is not Afloat's, for example `oci://caddy:2.11.9`, it ends:
 
@@ -536,19 +578,30 @@ There is no signature to check with any other tool: this attestation is the only
 - Nothing else holds the ports. If something does, `docker compose up -d` fails when it reaches Caddy, with an error about port 80 or 443: `Bind for 0.0.0.0:80 failed: port is already allocated` when another container holds it.
 - Rate limits: the certificate authority limits failed requests and repeated issuance for one name. Fix the cause, wait, then `docker compose restart caddy`. Do not delete the `caddy-data` volume to retry: that discards the very thing the limits count.
 
-**`docker compose` names a missing variable.** The compose file requires `AFLOAT_DOMAIN`, `AFLOAT_TAG` and `AFLOAT_DB_PASSWORD`, and says which one is empty or unset:
+**`docker compose` names a missing variable.** The compose file requires `AFLOAT_DOMAIN` and `AFLOAT_TAG`, and says which one is empty or unset:
 
 ```text
-error while interpolating services.app.environment.DATABASE_URL: required variable AFLOAT_DB_PASSWORD is missing a value: set AFLOAT_DB_PASSWORD
+error while interpolating services.app.image: required variable AFLOAT_TAG is missing a value: set AFLOAT_TAG to the release you pin
 error while interpolating services.caddy.environment.AFLOAT_DOMAIN: required variable AFLOAT_DOMAIN is missing a value: set AFLOAT_DOMAIN
-error while interpolating services.postgres.environment.POSTGRES_PASSWORD: required variable AFLOAT_DB_PASSWORD is missing a value: set AFLOAT_DB_PASSWORD
 ```
 
 That is a `.env` that still has blanks. Run Compose from the directory that holds `.env`.
 
 **`docker compose pull` says `manifest unknown`.** The tag does not exist: `AFLOAT_TAG` has a typo, or names a release that was never published. The full line is `Error response from daemon: manifest unknown`.
 
-**The app exits with a database error** such as `password authentication failed for user "afloat" (SQLSTATE 28P01)` in `docker compose logs app`. `AFLOAT_DB_PASSWORD` in `.env` is not the one PostgreSQL created its volume with. Put the original back. If it is lost, restore from a dump into a new volume, as in [Data and backups](#data-and-backups).
+**The app cannot write its database** (the data directory is not writable). Two shapes, both from a `/data` the app's user, uid 65532, does not own: it happens when the files were put in with your own owner (a plain `docker compose cp` of a directory), or when `/data` is a bind mount of a directory you made. If the **directory** is not writable, the app refuses to start and says so, and `docker compose up -d` ends with the same `dependency failed to start` as any refusal:
+
+```text
+app-1  | {"time":"2026-12-10T17:04:28.352600364Z","level":"ERROR","msg":"fatal","err":"the database directory /data is not writable by this process: open /data/.afloat-write-check-2000702240: permission denied"}
+```
+
+If the directory is writable but the **file** is not (a restored `afloat.db` owned by someone else), the app starts, answers, and cannot record anything: every sign-in attempt logs a warning like this one, and changes fail:
+
+```text
+app-1  | {"time":"2026-12-10T17:01:51.927443502Z","level":"WARN","msg":"sweep login attempts","err":{"text":"sqlite extended code 8","sqlite_code":8}}
+```
+
+The fix is the owner. Put the files in again with the `tar --owner=65532 --group=65532 ... | docker compose cp - app:/data` line of [Restore into a fresh stack](#data-and-backups), onto a volume made by `docker compose create app`, not by hand. Do not make `/data` writable by everyone.
 
 **`429` on sign-in or registration.** A wrong password starts a wait for that visitor's address and for that email address: 1 second after the first failure, doubling with each further failure, up to 5 minutes. A request inside the wait is answered `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header in seconds, and the app shows how long to wait. It is a wait, never a lock: a correct sign-in after the wait works and clears it, and a visitor who stays away for about 10 minutes after the wait ended starts again from 1 second. Registration has its own count with the same curve, keyed on the address, so failed sign-ins do not close registration and the other way round. It counts every attempt that reaches the password hashing, successful ones too, and joining by an Invitation counts under the same key: several people joining from the same home connection, one after another, can meet a `429` and a wait that doubles up to the 5 minutes. A refused join uses up nothing, so the Invitation still works once they wait out the `Retry-After`. In the log it is a request with `"status":429`:
 
@@ -576,19 +629,19 @@ Behind this stack the wait is **per visitor**, not per instance, as long as [the
 docker compose down
 ```
 
-stops and removes the containers and the networks and **keeps the volumes**, so your data and certificate are still there, and `docker compose up -d` brings it all back. To remove everything, including the database and the certificate:
+stops and removes the containers and the network and **keeps the volumes**, so your data and certificate are still there, and `docker compose up -d` brings it all back. To remove everything, including the database and the certificate:
 
 ```sh
 docker compose down -v
 ```
 
-That cannot be undone: take a dump first if you might want the data. Afterwards, `docker volume ls | grep afloat-selfhost` prints nothing. Then delete the files (`.env` holds the database password), the dumps you no longer want, the DNS record, and, if you like, the image:
+That cannot be undone: take a backup first if you might want the data. Afterwards, `docker volume ls | grep afloat-selfhost` prints nothing. Then delete the files, the backups you no longer want, the DNS record, and, if you like, the image:
 
 ```sh
-docker image rm ghcr.io/kerti/afloat:v0.1.0-alpha.1
+docker image rm "ghcr.io/kerti/afloat:$AFLOAT_TAG"   # the tag in your .env
 ```
 
-The PostgreSQL and Caddy images are ordinary public images; remove them too if nothing else on the host uses them.
+The Caddy image is an ordinary public image; remove it too if nothing else on the host uses it.
 
 ## Licence
 

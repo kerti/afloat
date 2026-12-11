@@ -1,6 +1,6 @@
-# Afloat operator stack: the app, PostgreSQL and Caddy (automatic HTTPS), pulled
-# from the published image and hardened (BOOTSTRAP.md §14.5). The development
-# Postgres is docker-compose.dev.yml.
+# Afloat operator stack: the app (its database is one SQLite file on a named
+# volume) and Caddy (automatic HTTPS), pulled from the published image and
+# hardened (BOOTSTRAP.md §14.5). There is no development compose file.
 #
 # Take this file, the Caddyfile and selfhost.env.example from the RELEASE you
 # pin, not from main: main may be ahead of the image. Copy selfhost.env.example
@@ -8,12 +8,11 @@
 #
 #   AFLOAT_DOMAIN       the host name Caddy serves and gets a certificate for
 #   AFLOAT_TAG          the release to run, e.g. v0.1.0
-#   AFLOAT_DB_PASSWORD  the database password (URL-safe: openssl rand -hex 24)
 #   AFLOAT_IMAGE        optional, defaults to ghcr.io/kerti/afloat
 #   FOUNDING_DISABLED   optional, defaults to false (BOOTSTRAP.md §12)
 #
-# A different project name from the development file's, or both would share the
-# volume postgres-data and this Postgres would attach to development data.
+# The project name is fixed so the volumes are called the same whatever
+# directory the files live in.
 name: afloat-selfhost
 
 x-logging: &logging
@@ -23,53 +22,25 @@ x-logging: &logging
     max-file: "3"
 
 services:
-  postgres:
-    # postgres:19-alpine
-    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
-    restart: unless-stopped
-    logging: *logging
-    stop_grace_period: 30s
-    security_opt:
-      - no-new-privileges:true
-    environment:
-      POSTGRES_USER: afloat
-      POSTGRES_PASSWORD: ${AFLOAT_DB_PASSWORD:?set AFLOAT_DB_PASSWORD}
-      POSTGRES_DB: afloat
-    volumes:
-      # Mounted at /var/lib/postgresql, NOT .../data. Postgres 18 and later keep
-      # the data directory in a versioned subdirectory of the mount (19 uses
-      # /var/lib/postgresql/19/docker), and the image refuses to start on the
-      # old path.
-      - postgres-data:/var/lib/postgresql
-    healthcheck:
-      # Names the user: pg_isready defaults to the OS user (root in the
-      # container), which is not a Postgres role here and reports failure.
-      test: ["CMD-SHELL", "pg_isready -U afloat -d afloat"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-      start_period: 5s
-    networks:
-      - db
-
   app:
     image: ${AFLOAT_IMAGE:-ghcr.io/kerti/afloat}:${AFLOAT_TAG:?set AFLOAT_TAG to the release you pin}
     restart: unless-stopped
     logging: *logging
-    depends_on:
-      postgres:
-        condition: service_healthy
     # Longer than SHUTDOWN_TIMEOUT (10s), so Docker's SIGKILL never cuts a drain.
     stop_grace_period: 20s
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      # The one writable path: the image makes /data owned by 65532, which a
+      # new named volume copies. The database is /data/afloat.db and its -wal
+      # and -shm; it must stay on a local filesystem (WAL needs shared memory).
+      - data:/data
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     environment:
-      DATABASE_URL: postgres://afloat:${AFLOAT_DB_PASSWORD:?set AFLOAT_DB_PASSWORD}@postgres:5432/afloat?sslmode=disable
       PORT: "16703"
       LOG_FORMAT: json
       COOKIE_SECURE: "true"
@@ -92,7 +63,6 @@ services:
       - "16703"
     networks:
       - web
-      - db
 
   caddy:
     # caddy:2.11.9
@@ -124,11 +94,8 @@ services:
 networks:
   # Caddy and the app, and nothing else: see TRUSTED_PROXIES above.
   web:
-  # The app and Postgres. internal: Postgres has no route out.
-  db:
-    internal: true
 
 volumes:
-  postgres-data:
+  data:
   caddy-data:
   caddy-config:

@@ -8,7 +8,7 @@ module github.com/kerti/afloat/conformance
 go 1.27
 
 require (
-	go.yaml.in/yaml/v3 v3.0.5
+	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.64.0
 )
 

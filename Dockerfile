@@ -16,7 +16,10 @@ COPY frontend/ ./frontend/
 # The one file outside frontend/ the build imports (src/components/settings).
 COPY contract/testdata/currency.json ./contract/testdata/
 COPY scripts/third-party-notices.sh ./scripts/
-RUN cd frontend && npm run build \
+# The header's version label is fixed at build time (vite.config.ts), and the
+# build context has no .git to read a tag from: the release's VERSION is it.
+ARG VERSION=dev
+RUN cd frontend && AFLOAT_VERSION=${VERSION} npm run build \
  && ../scripts/third-party-notices.sh frontend . > /THIRD-PARTY-NOTICES.frontend
 
 # 2) Build the Go binary with the frontend embedded (what `make frontend-build`

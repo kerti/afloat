@@ -2,7 +2,8 @@
   "app": {
     "name": "Afloat",
     "loading": "Loading…",
-    "retry": "Try again"
+    "retry": "Try again",
+    "devBuild": "Dev build"
   },
   "fields": {
     "reportingCurrency": "Reporting currency",

@@ -22,7 +22,7 @@ function periodLabel(p: DashboardPeriod, t: TFunction, locale: string, short = f
  * disables ‹ and the current one disables ›. Nothing here works out a Period or
  * a date. `selected` is a `year_month` from `periods`; the caller shows
  * nothing when there is only one entry. One liquid-glass pill with the arrows
- * inside either end (ruled 2 Dec 2026, docs/agents/ui-conventions.md). */
+ * inside either end behind a hairline (ruled 2 Dec 2026, corners and hairlines 11 Dec 2026, docs/agents/ui-conventions.md). */
 export function PeriodSelector({
   periods,
   selected,
@@ -57,7 +57,7 @@ export function PeriodSelector({
       ref={ref}
       type="button"
       variant="ghost"
-      className="w-11 shrink-0 rounded-full px-0"
+      className="w-11 shrink-0 rounded-lg px-0"
       aria-label={target ? t(name.named, { label: label(target) }) : t(name.plain)}
       disabled={target === undefined}
       onClick={() => {
@@ -70,8 +70,10 @@ export function PeriodSelector({
     </Button>
   );
 
+  const divider = <span aria-hidden="true" className="h-5 w-px shrink-0 bg-border" />;
+
   return (
-    <div className="panel-glass flex items-center rounded-full">
+    <div className="panel-glass flex items-center rounded-xl">
       {arrow(
         previous,
         { plain: "dashboard.period.previous", named: "dashboard.period.previousTo" },
@@ -80,6 +82,7 @@ export function PeriodSelector({
         nextRef,
         (target) => target === periods[0],
       )}
+      {divider}
       <Select
         value={selected}
         onValueChange={(value) => {
@@ -99,6 +102,7 @@ export function PeriodSelector({
           ))}
         </SelectContent>
       </Select>
+      {divider}
       {arrow(
         next,
         { plain: "dashboard.period.next", named: "dashboard.period.nextTo" },

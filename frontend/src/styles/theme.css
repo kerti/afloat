@@ -106,10 +106,21 @@
   --sea-back: light-dark(#5aa5d8, #1b5d88);
   --sea-crest: light-dark(#a9d4f0, #5db2e8);
   --marker: light-dark(#8a5a14, #e3cfa8);
-  /* The top bar's glass (Uruni header-glass): a bright rim on the edge facing
+  /* The bars' glass (Uruni header-glass): a bright rim on the edge facing
      the content, a soft glow falling from it, and a light ink shadow. Uruni is
      light-only; dark keeps the rim and glow faint, or the bar would wear a
      white line. */
+  /* The top bar: what its glass showed at rest (--card at 75% over
+     --background), made opaque. iOS 26 Safari tints the strip behind the notch
+     from a fixed bar's background and ignores a see-through one, so glass left
+     that strip the page's grey. Kept in step with the theme-color metas in
+     index.html. */
+  --header: light-dark(#fbfcfd, #11202a);
+  /* A dev build's mark (ruled 11 Dec 2026): the version tag's background.
+     A violet no State, action or warning uses. --dev-foreground on it: light
+     7.1:1, dark 9.0:1. */
+  --dev: light-dark(#6d28d9, #5b21b6);
+  --dev-foreground: light-dark(#ffffff, #ffffff);
   --glass-rim: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.1));
   --glass-glow: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.05));
   --glass-shadow: light-dark(rgb(20 35 46 / 0.08), rgb(0 0 0 / 0.35));

@@ -75,15 +75,25 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 **Layout and forms**
 
 - `Shell` (`components/Shell.tsx`): top bar and the one column; § Layout and navigation. The top
-  bar wears `header-glass` (`styles/index.css`), Uruni's liquid glass: the page colour at 60% over a
-  `blur(20px) saturate(1.6)` backdrop, a bright 1px rim inside the edge facing the content and a soft
-  glow falling from it. Its colours are the `--glass-rim`, `--glass-glow` and `--glass-shadow`
-  tokens in `theme.css`. The light values are Uruni's; the dark values are faint, since Uruni has no
-  dark mode. (Uruni `index.css` `header-glass`; ruled 22 Nov.)
+  bar wears `header-bar` (`styles/index.css`), after Uruni's liquid glass: a bright 1px rim inside
+  the edge facing the content and a soft glow falling from it, its colours the `--glass-rim`,
+  `--glass-glow` and `--glass-shadow` tokens in `theme.css` (the light values Uruni's, the dark
+  values faint, since Uruni has no dark mode; Uruni `index.css` `header-glass`, ruled 22 Nov). Its
+  background is **opaque** `--header`, what the glass showed at rest (`--card` at 75% over
+  `--background`), and the `theme-color` metas in `index.html` match it (ruled by the maintainer,
+  11 Dec 2026): iOS 26 Safari tints the strip behind the notch from a fixed bar's background and
+  passes over a see-through one, so the glass left that strip the page's grey.
 - `AppVersion` (`components/AppVersion.tsx`): the running build, a muted 12px `tabular-nums` line under
-  the "Afloat" link in the top bar: a tag on HEAD, else "dev (abc1234)", fixed at build time by
-  `vite.config.ts` (`AFLOAT_VERSION` overrides it), since the SPA ships inside the binary it names.
+  the "Afloat" link in the top bar: the release's `AFLOAT_VERSION`, else always "dev (abc1234)",
+  never a tag read from git (ruled 11 Dec 2026), fixed at build time by `vite.config.ts`, since the SPA ships inside the binary it names.
   (Uruni `AppVersion.tsx`, which reads the stamped binary's `/healthz` instead; ruled 27 Nov 2026.)
+  It also sits centred under `AuthCard`'s content, so the build can be read before signing in.
+  **A dev build marks itself loudly** (version "dev" or "dev (…)", `lib/build.ts`; ruled by the
+  maintainer, 11 Dec 2026, after nearly entering a real Expense on a dev instance): the line becomes
+  a bold tag on `--dev` (a violet no State, action or warning uses; `--dev-foreground` white, 7.1:1
+  light, 9.0:1 dark) reading "DEV BUILD · dev (abc1234)", wherever the line appears; and the tab
+  title reads "[dev] Afloat". The top bar keeps its own colour (a violet bar was tried and ruled too
+  much). A release never shows any of it. No Uruni or Balances precedent.
 - `LogoMark` (`components/LogoMark.tsx`): the mark, `size-7`, left of the "Afloat" link in the top
   bar. It is a second way home for a thumb, but hidden from keyboards and screen readers, since the
   name link beside it already is that. (Uruni `Shell.tsx`, #356.)
@@ -105,7 +115,7 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   sits under the two Category lists it widens, just above "Add a Category", not between the
   summary and the Commitments heading, where it read as part of the summary (27 Nov 2026).
 - **The bottom bar** (`Shell`, `styles/index.css`): `bar-glass` (the page's `--card` at 75% over a
-  blur, as the top bar's `header-glass`), the Capture tab on a raised rounded square in `fab-glass`
+  blur, as the top bar's glass was before it went opaque), the Capture tab on a raised rounded square in `fab-glass`
   (`--fab-shadow-near`/`--fab-shadow-far` in `theme.css`). **Always visible**: it does not hide when
   the on-screen keyboard opens. Hiding it was tried and rejected as flaky, and Uruni's does not hide
   either. (Uruni `Shell.tsx`, `index.css`; ruled 25 Nov 2026, #140 PR 3b.)
@@ -139,7 +149,9 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 
 **Home's figures** (Confirmed by the maintainer on the phone preview, 27 Nov 2026, for #155 PR 5, R18.)
 
-- `HeroDial` (`components/HeroDial.tsx`): Home's hero, one card (`rounded-2xl bg-card hero-glass`)
+- `HeroDial` (`components/HeroDial.tsx`): Home's hero, one card (`rounded-2xl bg-card hero-glass`; the
+  highlight at its upper left kept faint and short, white at 10% fading by half its 80% by 55% ellipse,
+  so it does not wash into the dial, ruled 11 Dec 2026)
   holding a **dial** and the figures that support it (ruled by the maintainer at the phone preview,
   28 Nov 2026, replacing `HeroFigure`, `FigurePair` and the Days Remaining and Remaining Daily Pool
   rows). It is a `section` labelled by "Left to spend today", a labelled figure and not a live region.
@@ -224,10 +236,11 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 
 - **The Period selector** (`components/PeriodSelector.tsx`; ruled 2 Dec 2026, #172 B-view frontend).
   One row directly above the hero card, in the page flow and outside the card so it holds still
-  while another Period loads, fails or is a gap: a **liquid-glass pill** (`panel-glass`, the header's
-  glass with its rim all round) holding a round ghost `Button` "‹" at one end, the themed Radix
-  `Select` (borderless, transparent) naming the Period on screen, and a round ghost `Button` "›" at
-  the other. It reaches only the Periods the server listed
+  while another Period loads, fails or is a gap: a **liquid-glass panel** (`panel-glass`, the bottom bar's
+  glass with its rim all round; `rounded-xl`, not a pill, ruled 11 Dec 2026) holding a ghost
+  `Button` "‹" at one end, the themed Radix `Select` (borderless, transparent) naming the Period on
+  screen, and a ghost `Button` "›" at the other, each arrow `rounded-lg` and set off from the
+  picker by a `--border` hairline 20px tall (ruled 11 Dec 2026). It reaches only the Periods the server listed
   (`periods`: oldest first, the current Period last, gaps included); "‹" is disabled on the first and
   "›" on the current one, and it is not there when only one is listed. A Period is named by the
   server's dates through `budget.window` with the month **abbreviated** ("1 Nov to 30 Nov 2026", the
@@ -528,7 +541,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
     ends in one plain toast, no Undo; a refusal follows the refusable-act rule. (Ruled by the
     maintainer, 26 Nov 2026, #140 R11, PR 5.)
   - A screen that becomes a tab loses its "← Home"; a sub-screen keeps its back link.
-  - The top bar is 3.5rem plus the top safe-area inset, in `header-glass` (Catalogue, `Shell`).
+  - The top bar is 3.5rem plus the top safe-area inset, in `header-bar` (Catalogue, `Shell`).
     It holds the "Afloat" link home on the left with `AppVersion` under it, and nothing on the right.
     (Uruni `Shell.tsx`, without its measured `--shell-header` and banner slot.)
   - **Sign out ends Settings**: a full-width outline button after the You section, not in the top

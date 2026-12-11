@@ -27,8 +27,8 @@ function load(): Engine {
 function freshDoc(): Document {
   return new DOMParser().parseFromString(
     `<!doctype html><html><head>
-      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f3f5">
-      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0c1820">
+      <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcfd">
+      <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11202a">
     </head><body></body></html>`,
     "text/html",
   );
@@ -57,7 +57,7 @@ describe("appearance boot script", () => {
     const doc = freshDoc();
     engine.boot(doc, store(value));
     expect(doc.documentElement.hasAttribute("data-appearance")).toBe(false);
-    expect(colours(doc)).toEqual(["#f0f3f5", "#0c1820"]);
+    expect(colours(doc)).toEqual(["#fbfcfd", "#11202a"]);
   });
 
   it("survives storage that throws", () => {
@@ -73,11 +73,11 @@ describe("appearance boot script", () => {
   it("points theme-color at the chosen scheme, and restores both for system", () => {
     const doc = freshDoc();
     engine.apply(doc, "appearance", "dark");
-    expect(colours(doc)).toEqual(["#0c1820", "#0c1820"]);
+    expect(colours(doc)).toEqual(["#11202a", "#11202a"]);
     engine.apply(doc, "appearance", "light");
-    expect(colours(doc)).toEqual(["#f0f3f5", "#f0f3f5"]);
+    expect(colours(doc)).toEqual(["#fbfcfd", "#fbfcfd"]);
     engine.apply(doc, "appearance", "system");
-    expect(colours(doc)).toEqual(["#f0f3f5", "#0c1820"]);
+    expect(colours(doc)).toEqual(["#fbfcfd", "#11202a"]);
     expect(doc.documentElement.hasAttribute("data-appearance")).toBe(false);
   });
 

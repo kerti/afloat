@@ -28,11 +28,12 @@ const pwa = VitePWA({
     scope: "/",
     display: "standalone",
     // Neutral until the brand session (PRD §9); kept in step with the light
-    // --background token in src/styles/theme.css. A manifest takes one value,
+    // --background (the splash) and --header (the bar) tokens in
+    // src/styles/theme.css. A manifest takes one value,
     // so the install splash stays light in dark mode; the running app's bar
     // follows the scheme through the theme-color metas in index.html.
     background_color: "#f0f3f5",
-    theme_color: "#f0f3f5",
+    theme_color: "#fbfcfd",
     // Placeholder until the brand session; PNG sizes for iOS come with it.
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
@@ -50,8 +51,10 @@ const pwa = VitePWA({
 
 // The build the header names (Uruni's AppVersion). The SPA is embedded in the
 // Go binary it ships with, so the version can be fixed here at build time:
-// AFLOAT_VERSION when a release sets it, else a tag on HEAD, else "dev" and
-// the short commit, as Uruni shows an untagged build. No git, plain "dev".
+// AFLOAT_VERSION when a release sets it, else "dev" and the short commit, as
+// Uruni shows an untagged build. No git, plain "dev". A local build never reads
+// a tag: on a tagged commit with uncommitted edits it would pass for the
+// release (ruled 11 Dec 2026).
 function git(...args: string[]): string | null {
   try {
     return execFileSync("git", args, { stdio: ["ignore", "pipe", "ignore"] })
@@ -64,8 +67,6 @@ function git(...args: string[]): string | null {
 
 function appVersion(): string {
   if (process.env.AFLOAT_VERSION) return process.env.AFLOAT_VERSION;
-  const tag = git("describe", "--tags", "--exact-match");
-  if (tag) return tag;
   const commit = git("rev-parse", "--short=7", "HEAD");
   return commit ? `dev (${commit})` : "dev";
 }

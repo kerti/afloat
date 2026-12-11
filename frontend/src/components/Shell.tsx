@@ -56,7 +56,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-dvh">
-      <header className="header-glass fixed inset-x-0 top-0 z-10 border-b pt-[env(safe-area-inset-top)]">
+      <header className="header-bar fixed inset-x-0 top-0 z-10 border-b pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-14 w-full max-w-xl items-center justify-between gap-3 pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]">
           <div className="flex min-h-11 min-w-0 items-center gap-2.5">
             {/* The mark, left of the name (Uruni Shell.tsx, #356): a second way

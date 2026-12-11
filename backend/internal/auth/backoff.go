@@ -49,10 +49,11 @@ func nextFailure(prev *db.LoginAttempt, now time.Time, first, maxBackoff, retent
 }
 
 // backoffWindow is first doubled n times, held at maxBackoff. The doubling stops
-// the moment it reaches the cap, however large n is: unclamped, the product
-// overflowed Postgres's interval at failure 45 at 1s, the statement failed, the
-// row stopped updating and its key was never throttled again; a duration
-// overflows the same way past 2^63 ns, so it is capped before it can.
+// the moment it reaches the cap, however large n is: unclamped, the doubling
+// overflowed at failure 45 at 1s (the version that did this in SQL overflowed
+// PostgreSQL's interval there), the write failed, the row stopped updating and
+// its key was never throttled again; a duration overflows past 2^63 ns, so it is
+// capped before it can.
 func backoffWindow(n int32, first, maxBackoff time.Duration) time.Duration {
 	window := min(first, maxBackoff)
 	for i := int32(0); i < n && window < maxBackoff; i++ {
@@ -68,9 +69,11 @@ func backoffWindow(n int32, first, maxBackoff time.Duration) time.Duration {
 // out the next count and window (nextFailure) and writes them, in one write
 // transaction.
 //
-// BEGIN IMMEDIATE is what makes concurrent failures on one key count N: each
-// waits at BEGIN for the one before it and then reads the count that one wrote,
-// where a bare read-modify-write would let them all read N and all write N+1.
+// Serialised write transactions are what make concurrent failures on one key
+// count N: the one connection runs them one after the other (BEGIN IMMEDIATE
+// orders them against a second process), so each reads the count the one before
+// it wrote, where a bare read-modify-write would let them all read N and all
+// write N+1.
 // A key with no row is its first failure, an INSERT, and nothing can have
 // written the key between that read and this insert, so a conflict is a bug and
 // answers 500 (docs/adr/go/0006).

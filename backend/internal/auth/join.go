@@ -199,8 +199,9 @@ func (h *Handlers) LocalJoin(ctx context.Context, request api.LocalJoinRequestOb
 // supplied neither. The id is server-minted (BOOTSTRAP.md §4).
 //
 // The consume comes first, and the whole join is one write transaction, so a
-// revoke or a replace-on-create that reaches the row second waits at its own
-// BEGIN, then finds it consumed (and deletes nothing) or gone (and the consume
+// revoke or a replace-on-create that reaches the row second runs after it (the
+// one connection runs transactions one after the other; BEGIN IMMEDIATE orders
+// them against a second process), then finds it consumed (and deletes nothing) or gone (and the consume
 // finds zero rows).
 func (h *Handlers) join(ctx context.Context, token, userDisplayName, locale, passwordHash string, now time.Time) (uuid.UUID, error) {
 	tx, err := h.tx.Begin(ctx)

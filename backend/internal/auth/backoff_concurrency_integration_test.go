@@ -55,7 +55,7 @@ func TestConcurrentFailuresOnOneKeyCountEveryOne(t *testing.T) {
 		}
 	}
 
-	// An existing row: every failure is an update under the row lock.
+	// An existing row: every failure is an update, one write transaction after another.
 	const key = "ip:race-existing"
 	fx.recordFailure(t, h, key, fixedNow)
 	fail(key)

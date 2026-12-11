@@ -26,7 +26,7 @@ import (
 )
 
 // POST /invitations/lookup and POST /auth/local/join (#203): the invitee's side
-// of an Invitation, over a real Postgres. The handlers are called directly, so
+// of an Invitation, over a real SQLite file. The handlers are called directly, so
 // what the router and the contract validator judge first (an absent
 // user_display_name, a name of 256 code points, an undeclared property) is
 // covered through the router in httpserver/join_test.go.
@@ -888,9 +888,9 @@ func (f inviteFixture) invitations(t *testing.T) *invitation.Handlers {
 	return invitation.New(invitation.Deps{Querier: f.h.tdb.Queries, Beginner: f.h.tdb.Pool})
 }
 
-// The join and a revoke contend on one Invitation row, and neither takes a
-// second lock the other holds, so there is no lock order to get wrong. The test
-// pins the two outcomes, each in its own interleaving.
+// The join and a revoke contend on one Invitation row, and the one connection runs
+// their transactions one after the other, so there is no ordering between two
+// writers to get wrong. The test pins the two outcomes, each in its own interleaving.
 func TestJoinFirstThenRevokeIsNotFoundAndDeletesNothing(t *testing.T) {
 	f := newInviteFixture(t)
 	id := f.invite(t, "newbie@example.com", tokenLive, farFuture, false)

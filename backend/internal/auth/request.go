@@ -21,8 +21,9 @@ type (
 // RequestContextMiddleware carries the client IP, the User-Agent and the
 // presented session and onboarding-handshake tokens into the handler context. The User-Agent is
 // sanitised for storage here (sanitizeUserAgent), not left as the raw header:
-// an invalid one reaching Postgres unsanitised failed the whole login with a
-// 500 ("invalid byte sequence for encoding \"UTF8\": 0x85"), and userAgentFrom
+// an invalid one reaching PostgreSQL unsanitised failed the whole login with a
+// 500 ("invalid byte sequence for encoding \"UTF8\": 0x85"); SQLite would store
+// the bytes, which is why the rule stays. userAgentFrom
 // has exactly one caller (login.go), so there is no other use this would
 // short-change.
 //
@@ -67,10 +68,10 @@ const maxUserAgentCodePoints = 512
 //  2. Absent or empty: NULL. nullString's existing "" -> nil already does
 //     this, so this returns "" unchanged.
 //  3. Not valid UTF-8: NULL. Go's r.UserAgent() carries a header's raw bytes
-//     through untouched (net/http never validates them), and a Postgres TEXT
-//     column is UTF8-encoded - so a client that sent invalid UTF-8 used to
-//     fail CreateSession, and the whole login, with a 500 that had nothing to
-//     do with the password. A malformed header is not a database outage
+//     through untouched (net/http never validates them), and a TEXT column is
+//     meant to hold text - so a client that sent invalid UTF-8 used to fail
+//     CreateSession under PostgreSQL, and the whole login, with a 500 that had
+//     nothing to do with the password (SQLite would store the bytes). A malformed header is not a database outage
 //     either, so this is refused quietly, the same way a malformed Argon2
 //     hash is (auth/password.go), not surfaced as an error.
 //  4. Otherwise, truncated to maxUserAgentCodePoints Unicode code points, on

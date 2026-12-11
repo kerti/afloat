@@ -18,7 +18,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 )
 
-// UpdatePocket against a real Postgres, no t.Parallel (ADR-0004).
+// UpdatePocket against a real SQLite file, no t.Parallel (ADR-0004).
 
 func (f fixture) update(ctx context.Context, t *testing.T, id uuid.UUID, name *string, active *bool) api.UpdatePocketResponseObject {
 	t.Helper()

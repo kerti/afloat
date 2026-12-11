@@ -14,7 +14,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// DeletePocket and RestorePocket against a real Postgres, no t.Parallel
+// DeletePocket and RestorePocket against a real SQLite file, no t.Parallel
 // (ADR-0004). Delete is soft, idempotent and keeps the first deletion instant;
 // restore is its Undo; both are one statement tenant-scoped in SQL.
 

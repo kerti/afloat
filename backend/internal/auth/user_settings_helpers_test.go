@@ -18,8 +18,8 @@ import (
 )
 
 // Helpers shared by the User-settings tests: PATCH /me, change-password and
-// change-email. Like the rest of this package they talk to a real Postgres and
-// none is parallel (ADR-0004).
+// change-email. Like the rest of this package they talk to a real SQLite file and none
+// is parallel (ADR-0004).
 
 // member is a User with a credential, seeded into a Household.
 type member struct {
@@ -78,7 +78,7 @@ func (h harness) live(t *testing.T, token string) bool {
 
 // snapshot is the rows a query selects, as one JSON document: every column,
 // byte for byte, so "unchanged" means unchanged. query must select a single
-// jsonb value.
+// JSON value.
 func (h harness) snapshot(t *testing.T, query string, args ...any) string {
 	t.Helper()
 	var s string

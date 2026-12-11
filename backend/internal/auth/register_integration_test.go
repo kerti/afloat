@@ -228,7 +228,7 @@ func TestRegisterDisplayNameAndLocale(t *testing.T) {
 		// Me.user_display_name is capped at 255; a defaulted name must not outgrow it.
 		{name: "a long local part is cut at 255 code points", email: strings.Repeat("a", 300) + "@example.com",
 			wantName: strings.Repeat("a", 255), wantLocale: "en-GB"},
-		// Postgres TEXT holds no NUL: refused here rather than a 500 at the insert.
+		// A NUL is stored by SQLite but defeats the length CHECKs: refused here.
 		{name: "NUL in a display name", userDisplayName: ptr("Dewi\x00"), email: "k@example.com", wantRule: "pattern"},
 		// Only invisible characters (category Cf: zero-width space and joiners, word
 		// joiner, BOM) is a name nobody can see: blank, not a default.

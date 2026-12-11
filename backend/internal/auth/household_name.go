@@ -39,8 +39,8 @@ func CheckPocketDisplayName(raw string) (name, rule string) {
 // and the VALIDATION rule it breaks, or "" when it is fine.
 //
 // The rules, in order: nothing left after the trim is `required`; more than
-// maxCodePoints code points is `max`; a U+0000, which Postgres cannot store, is
-// `pattern`; and a name of only whitespace and format characters is `required`,
+// maxCodePoints code points is `max`; a U+0000, which SQLite stores but whose text functions stop
+// at it (so a stored one defeats the length CHECKs), is `pattern`; and a name of only whitespace and format characters is `required`,
 // blank to the eye though not to TrimSpace. A format character inside a visible
 // name is kept, bidi controls included.
 func CheckBoundedName(raw string, maxCodePoints int) (name, rule string) {

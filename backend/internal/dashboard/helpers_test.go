@@ -20,8 +20,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// The tests here talk to a real Postgres and none is parallel (ADR-0004): they
-// share one database that each test empties. The concurrent ones start their own
+// The tests here talk to a real SQLite file of each test's own and none is parallel
+// (ADR-0004). The concurrent ones start their own
 // goroutines, which is the point of them. Every one pins the clock, so Today is
 // asserted on exact dates.
 

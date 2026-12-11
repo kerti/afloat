@@ -9,7 +9,7 @@ import (
 // #70: the storage rule for sessions.user_agent, in order - fold HTAB to SP
 // and trim SP/HTAB from both ends, absent/empty is NULL (#32 item 4,
 // unchanged), not-valid-UTF-8 is NULL (a stored invalid header used to fail
-// the whole login with a Postgres 500), otherwise truncated to 512 Unicode
+// the whole login under PostgreSQL with a 500), otherwise truncated to 512 Unicode
 // code points on a code point boundary. The obs-fold-specific rows (a real
 // fold's CRLF, which cannot be sent through this function directly) are
 // obs_fold_test.go's.

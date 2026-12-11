@@ -18,7 +18,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// UpdateCategory against a real Postgres, no t.Parallel (ADR-0004): the table of
+// UpdateCategory against a real SQLite file, no t.Parallel (ADR-0004): the table of
 // UpdatePocket's rows, plus what only a Category has, an allocation that a
 // rename or a deactivation must never move and a bucket that can never change.
 

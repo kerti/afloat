@@ -32,7 +32,7 @@ import (
 // right (one of them refuses); without them it is wrong, a live Expense on a
 // deleted Pocket or Category. That is the red proof, kept.
 
-// restoreGuard is one referenced row a restore locks.
+// restoreGuard is one referenced row a restore reads.
 type restoreGuard struct {
 	name string
 	// shipped is the guard the delete of this row carries (race_integration_test).

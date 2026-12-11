@@ -37,9 +37,6 @@ jobs:
     env:
       IMAGE: afloat-ci:test
       VERSION_STAMP: ci-0.0.0
-      # postgres:19-alpine. Dependabot cannot read an env value: bump by hand
-      # alongside docker-compose.yml.
-      POSTGRES_IMAGE: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,24 +52,14 @@ jobs:
           build-args: VERSION=${{ env.VERSION_STAMP }}
           cache-from: type=gha,scope=image-amd64
           cache-to: type=gha,mode=max,scope=image-amd64
-      - name: Start Postgres
-        run: |
-          docker network create afloat-ci
-          docker run -d --name afloat-ci-db --network afloat-ci \
-            -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=afloat \
-            "$POSTGRES_IMAGE"
-          for _ in $(seq 1 30); do
-            docker exec afloat-ci-db pg_isready -h 127.0.0.1 -U postgres -d afloat && exit 0
-            sleep 1
-          done
-          docker logs afloat-ci-db
-          exit 1
       - name: Boot (hardened as the operator compose will be)
         run: |
-          docker run -d --name afloat-ci --network afloat-ci -p 127.0.0.1:16703:16703 \
+          docker volume create afloat-ci-data
+          # The database is a file on a named volume, which the image seeds as
+          # 65532:65532; the flags are the operator compose's.
+          docker run -d --name afloat-ci -p 127.0.0.1:16703:16703 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            -e DATABASE_URL=postgres://postgres:ci@afloat-ci-db:5432/afloat?sslmode=disable \
-            "$IMAGE"
+            -v afloat-ci-data:/data "$IMAGE"
       - name: Container becomes healthy
         run: |
           for _ in $(seq 1 30); do
@@ -99,27 +86,27 @@ jobs:
           curl -fsS -D /tmp/root.headers -o /tmp/root.html http://127.0.0.1:16703/
           grep -qi '^content-type:[[:space:]]*text/html' /tmp/root.headers
           grep -qi '<!doctype html' /tmp/root.html
-      - name: Healthcheck exits 1 when Postgres is down
+      # The image has no sqlite3; the runner reads a copy of the database with its own.
+      - name: Ensure sqlite3
         run: |
-          docker stop afloat-ci-db
-          rc=0
-          docker exec afloat-ci /afloat healthcheck || rc=$?
-          [ "$rc" = 1 ] || { echo "healthcheck exited $rc with Postgres stopped, want 1"; exit 1; }
-          docker start afloat-ci-db
-          for _ in $(seq 1 30); do
-            docker exec afloat-ci-db pg_isready -h 127.0.0.1 -U postgres -d afloat && break
-            sleep 1
-          done
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+          sqlite3 --version
+      # The volume holds a real, closed database: the app is stopped so the copy
+      # is whole (SELF-HOSTING.md, Data and backups). The copy gets one column the
+      # baseline lacks and is put back as an operator restores one, owned by 65532.
       - name: A stale schema refuses to boot
         run: |
           docker stop afloat-ci
-          docker exec afloat-ci-db psql -U postgres -d afloat \
-            -c 'ALTER TABLE households ADD COLUMN stale_probe text'
+          docker cp afloat-ci:/data/. /tmp/ci-data
+          sqlite3 /tmp/ci-data/afloat.db 'ALTER TABLE households ADD COLUMN stale_probe TEXT'
+          tar --owner=65532 --group=65532 -cf - -C /tmp/ci-data . | docker cp - afloat-ci:/data
           rc=0
-          timeout 60 docker run --rm --name afloat-ci-stale --network afloat-ci \
+          timeout 60 docker run --rm --name afloat-ci-stale \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            -e DATABASE_URL=postgres://postgres:ci@afloat-ci-db:5432/afloat?sslmode=disable \
-            "$IMAGE" >/tmp/stale.log 2>&1 || rc=$?
+            -v afloat-ci-data:/data "$IMAGE" >/tmp/stale.log 2>&1 || rc=$?
           cat /tmp/stale.log
           [ "$rc" != 0 ] && [ "$rc" != 124 ] || { echo "stale-schema boot exited $rc, want a non-zero refusal"; exit 1; }
           grep -q 'the database schema does not match this version of afloat' /tmp/stale.log
@@ -127,12 +114,11 @@ jobs:
         if: failure()
         run: |
           docker logs afloat-ci || true
-          docker logs afloat-ci-db || true
       - name: Clean up
         if: always()
         run: |
-          docker rm -f afloat-ci afloat-ci-stale afloat-ci-db || true
-          docker network rm afloat-ci || true
+          docker rm -f afloat-ci afloat-ci-stale || true
+          docker volume rm afloat-ci-data || true
 
   # The operator stack as an operator runs it, on the image just built. Its
   # port and network assertions keep the TRUSTED_PROXIES conditions in
@@ -145,7 +131,6 @@ jobs:
       AFLOAT_IMAGE: afloat-ci
       AFLOAT_TAG: test
       AFLOAT_DOMAIN: localhost
-      AFLOAT_DB_PASSWORD: cidbpassword
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,7 +139,7 @@ jobs:
         run: docker compose -f docker-compose.yml config -q
       - name: An unset required variable fails and names itself
         run: |
-          for var in AFLOAT_TAG AFLOAT_DOMAIN AFLOAT_DB_PASSWORD; do
+          for var in AFLOAT_TAG AFLOAT_DOMAIN; do
             rc=0
             env -u "$var" docker compose -f docker-compose.yml config -q 2>/tmp/err.txt || rc=$?
             [ "$rc" != 0 ] || { echo "config passed with $var unset"; exit 1; }
@@ -164,9 +149,10 @@ jobs:
         run: |
           docker compose -f docker-compose.yml config --format json > /tmp/compose.json
           jq -e '.services.app | has("ports") | not' /tmp/compose.json
-          jq -e '.services.postgres | has("ports") | not' /tmp/compose.json
+          jq -e '.services | keys == ["app", "caddy"]' /tmp/compose.json
           jq -e '[.services | to_entries[] | select(.value.networks | has("web")) | .key] | sort == ["app", "caddy"]' /tmp/compose.json
-          jq -e '[.services | to_entries[] | select(.value.networks | has("db")) | .key] | sort == ["app", "postgres"]' /tmp/compose.json
+          jq -e '.networks | keys == ["web"]' /tmp/compose.json
+          jq -e '[.services.app.volumes[] | select(.target == "/data") | .type] == ["volume"]' /tmp/compose.json
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -184,6 +170,14 @@ jobs:
           curl -fsSk --retry 5 --retry-connrefused --retry-all-errors -D /tmp/h.headers https://localhost/api/health | jq -e '.status == "ok"'
           grep -qi '^strict-transport-security:[[:space:]]*max-age=31536000' /tmp/h.headers
           curl -sI --retry 5 --retry-connrefused --retry-all-errors http://localhost | grep -qi '^location: https://localhost'
+      # The image has no sqlite3; the runner reads a copy of the database with its own.
+      - name: Ensure sqlite3
+        run: |
+          if ! command -v sqlite3 >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y sqlite3
+          fi
+          sqlite3 --version
       - name: A forged X-Forwarded-For never becomes the key, and Host passes through
         run: |
           login() {
@@ -197,7 +191,12 @@ jobs:
           # No Sec-Fetch-Site: the guard compares Origin with Host, so a rewritten Host is a 403.
           code=$(login)
           [ "$code" != 403 ] || { echo "login without Sec-Fetch-Site was refused by the cross-site guard"; exit 1; }
-          keys=$(docker compose -f docker-compose.yml exec -T postgres psql -U afloat -d afloat -Atc 'select key from login_attempts')
+          # The image has no sqlite3: stop the app so the copy of its file is whole,
+          # read the copy on the runner, start it again.
+          docker compose -f docker-compose.yml stop app
+          docker compose -f docker-compose.yml cp app:/data/. /tmp/stack-data
+          docker compose -f docker-compose.yml start app
+          keys=$(sqlite3 /tmp/stack-data/afloat.db 'select key from login_attempts')
           echo "$keys"
           ! grep -qx 'ip:1.2.3.4' <<<"$keys" || { echo "the forged address became the key"; exit 1; }
           grep -q '^ip:' <<<"$keys" || { echo "no ip: row was written"; exit 1; }

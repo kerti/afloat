@@ -43,8 +43,16 @@ RUN mkdir /licenses && cp LICENSE /licenses/LICENSE \
       GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 scripts/third-party-notices.sh go backend; \
     } > /licenses/THIRD-PARTY-NOTICES
 
-# 3) Minimal runtime: distroless static, nonroot (uid/gid 65532). It writes
-#    nothing to disk, so no data directory is created.
+# 3) The data directory, made where a shell exists.
+# golang:1.27.4-alpine again (already pulled for stage 2)
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS data
+RUN mkdir -p /stage/data
+
+# 4) Minimal runtime: distroless static, nonroot (uid/gid 65532). The one thing
+#    it writes is the SQLite database under /data. Distroless has no shell to
+#    mkdir or chown, and a named volume is seeded from the image path with its
+#    ownership, so /data is made here and COPYed in owned by 65532: without it
+#    the volume is root:root and SQLite opens read-only.
 # gcr.io/distroless/static-debian13:nonroot
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/kerti/afloat" \
@@ -55,6 +63,7 @@ ARG VERSION=dev
 ENV VERSION=${VERSION}
 COPY --from=build /out/afloat /afloat
 COPY --from=build /licenses /licenses
+COPY --from=data --chown=65532:65532 /stage/data /data
 EXPOSE 16703
 USER nonroot:nonroot
 # No shell and no curl in distroless, so the binary checks itself.

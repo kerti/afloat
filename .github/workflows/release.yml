@@ -119,21 +119,6 @@ jobs:
       # OIDC identity, and the attestation stored on the repository.
       id-token: write
       attestations: write
-    services:
-      # postgres:19-alpine, the digest of docker-compose.yml. Dependabot cannot
-      # read it here: bump by hand alongside docker-compose.yml and image.yml.
-      postgres:
-        image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
-        env:
-          POSTGRES_PASSWORD: ci
-          POSTGRES_DB: afloat
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d afloat"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
     env:
       IMAGE: afloat-release-smoke:test
     steps:
@@ -172,9 +157,9 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          docker run -d --name afloat-smoke --network host \
-            -e DATABASE_URL='postgres://postgres:ci@127.0.0.1:5432/afloat?sslmode=disable' \
-            "$IMAGE"
+          docker run -d --name afloat-smoke -p 127.0.0.1:16703:16703 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -v afloat-smoke-data:/data "$IMAGE"
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:16703/api/health -o health.json && break
             sleep 2

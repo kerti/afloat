@@ -81,9 +81,9 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # The operator compose's postgres and caddy images are pinned as tag@digest.
-  # image.yml's POSTGRES_IMAGE is an env value, which no ecosystem reads: bump
-  # it by hand alongside docker-compose.yml.
+  # The operator compose's caddy image is pinned as tag@digest, which this
+  # ecosystem rewrites. The compose has no database image since the move to
+  # SQLite (ADR 0006): no workflow carries a digest of its own to bump by hand.
   - package-ecosystem: docker-compose
     directory: "/"
     schedule:

@@ -10,20 +10,11 @@
 > Backend-specific technical choices belong in `docs/adr/go/`, not here. This document is for what
 > the backend and the frontend must agree on, and for scaffold-wide conventions.
 >
-> **Pending ratification (8 Dec 2026): the move to SQLite. Slice 4, the engine swap, has landed in the code**
-> (the notes below that say "slice 4" are replaced by the new text, or marked as superseded where the
-> long recipe text has not yet been rewritten). **Slice 5 has landed too** (conformance, CI, the `Makefile`
-> and the required checks); slice 6 still pends.
->
-> **Pending ratification (8 Dec 2026): the move to SQLite.** The maintainer decided to replace
-> PostgreSQL with SQLite before `v0.1.0`. The decision, its rulings (R0 to R8, then P1 to P8) are
-> in [`docs/adr/go/0006`](adr/go/0006-sqlite-replaces-postgres.md), `draft`. **This
-> sheet is written ahead of the code, the way §14 was**: until each slice lands (§11), the sections below
-> describe the PostgreSQL code that ships today, and every section the move changes carries a *Pending*
-> note saying what replaces it and in which slice. The note is replaced by the new text in that slice's
-> PR and not before (`docs/adr/README.md`: prose does not run ahead of the code behind a `draft`).
-> Sections with a note: §1, §2, §3 (which states the decision), §4, §5.1, §6, §7 and §7.1, §11, §12, §13,
-> §14.4, §14.5 and §14.7.
+> **Ratification pending (8 Dec 2026): the move to SQLite.** The maintainer decided to replace PostgreSQL with
+> SQLite before `v0.1.0`; the decision and its rulings (R0 to R8, then P1 to P8) are in
+> [`docs/adr/go/0006`](adr/go/0006-sqlite-replaces-postgres.md), still `draft`. Slices 1 to 6 (§11), the ones
+> that change what the repository ships, have landed, so this sheet describes the code as it is. Dropping the
+> ADR's `draft` tag, which ratifies it, is the maintainer's.
 
 ---
 
@@ -82,10 +73,8 @@ is a variable — `PORT` for the app, and `AFLOAT_PORT`, `AFLOAT_LOCAL_DISABLED_
 `AFLOAT_FOUNDING_DISABLED_PORT` for the three servers `scripts/conformance.sh` boots — so a collision with
 something else on the machine is a variable, not a patch.
 
-> **Landed (ADR 0006, slices 4 and 5):** the database is a file (`DATABASE_PATH`, default
-> `/data/afloat.db`), not a server, so there is no database port: the two Postgres rows of the Ports
-> table (`5184`, `5185`) and their overrides `AFLOAT_DB_PORT` and `AFLOAT_TEST_DB_PORT` are gone with the
-> development Postgres.
+The database is a file (`DATABASE_PATH`, default `/data/afloat.db`), not a server, so it takes no port: the
+Ports table has no row for one, and no variable moves one.
 
 **No vanity import path.** Go's convention is the repository path; a vanity path
 (`kerti.dev/afloat`) would couple `go get` to the landing page staying up, for no benefit.
@@ -120,21 +109,13 @@ afloat/
 │   └── conformance/                # black-box HTTP cases against the real backend
 ├── docs/{adr/go,brand,qa}/
 ├── scripts/                        # repo tooling the Makefile shells out to; third-party-notices.sh runs inside the image build (§14.4)
-├── Dockerfile                      # the image: three stages, distroless nonroot — §14.4
+├── Dockerfile                      # the image: four stages, distroless nonroot — §14.4
 ├── .dockerignore                   # keeps secrets and local state out of the build context
-├── docker-compose.yml              # the operator's stack: app, Postgres, Caddy — §14.5
+├── docker-compose.yml              # the operator's stack: app, Caddy — §14.5
 ├── Caddyfile                       # the operator's reverse proxy; owns HSTS — §14.5
 ├── selfhost.env.example            # the variables the operator compose reads — §14.5
 └── Makefile
 ```
-
-> **Pending (ADR 0006, slice 6):** the operator `docker-compose.yml` is the app and Caddy, with no
-> Postgres service; `selfhost.env.example` loses `AFLOAT_DB_PASSWORD`.
-> **Landed (slice 5):** `docker-compose.dev.yml` and its development Postgres are gone (a developer's
-> database is a file at `DATABASE_PATH`, and `make db-reset` removes it).
-> **Landed (slice 4):** `backend/internal/postgres` is gone. `backend/internal/sqlite` is the handle (the
-> DSN and its pragmas, `Open`, `Migrate`, the boot-time schema check, the `Money` and `Instant` column
-> types, the extended-code helpers); `backend/internal/txguard` is the single-connection guard (§4).
 
 ## 3. Stack
 
@@ -165,32 +146,37 @@ with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also acc
 **Database** — **SQLite**, one file the app owns (`DATABASE_PATH`, default `/data/afloat.db`), through
 the pure-Go `modernc.org/sqlite` so the image still builds with `CGO_ENABLED=0` (§14.4). Decided by the
 maintainer on 8 Dec 2026, `docs/adr/go/0006` (`draft`, for ratification); a single container is a
-deployment shape only, and several Households may share one instance. *Landed (slice 4): the code runs
-SQLite. Sections below that still name Postgres, in prose the slice did not rewrite, describe what was
-replaced; the rule each states stands where ADR 0006 says it stands.*
+deployment shape only, and several Households may share one instance. The handle, its pragmas and its one
+connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); the boot-time schema check is
+§7.1.
 
 ## 4. Cross-cutting data conventions
 
-> **Pending (ADR 0006): what in this section changes with the engine, and when.** Everything below is
-> what ships today.
->
-> - **Slice 3, on PostgreSQL:** no query reads the database's clock, the application's is passed in
->   (R2, §5.1); the Expense list's time key is computed in Go; the login backoff's arithmetic moves to Go.
-> - **Slice 4, the swap (landed):** ids are `TEXT`, lowercase canonical (R3); money is an `INTEGER` scaled
->   by 10^4 (R1); dates, times of day and instants are `TEXT` in fixed forms; every table is `STRICT` (R8);
->   `lower()` in the name indexes folds ASCII only. **The lock recipes in the bullets below (*Soft delete*,
->   *A response built from more than one statement*, *A read of derived figures*: a row lock, `FOR SHARE`,
->   a separate later `EXISTS`, a lock order, `REPEATABLE READ`) are superseded:** the pool is one connection
->   (`txguard`), every write transaction is `BEGIN IMMEDIATE` (`_txlock=immediate` in the DSN, proved by a
->   test that a write transaction holds the lock from `BEGIN`), and a check and the write it guards are
->   reads and a write in one transaction, so nothing can commit between them. A snapshot of several reads
->   is a read transaction (`BeginRead`, deferred, which the driver does not make read-only: nothing writes
->   in one). **What stays is the order in which refusals answer, and that a refusal writes nothing.** The
->   mapping of a constraint's *name* to `NAME_TAKEN`, `ID_TAKEN` and `EMAIL_TAKEN` is a pre-check inside
->   that transaction, the constraint being the backstop, and a backstop that fires is a `500` that logs the
->   extended code (never the driver's text). The race tests are hammers (ADR 0006, *Slice 4 findings*).
-> - **Not changed:** tenancy, soft delete, `household_id` in SQL, the wire.
-
+- **One connection, one writer, `BEGIN IMMEDIATE`.** The pool holds one connection (`SetMaxOpenConns(1)`), so
+  every statement and every transaction in the process serialises, and two requests never meet `SQLITE_BUSY`.
+  Every write transaction begins `IMMEDIATE`, which is the connection string's doing (`_txlock=immediate`: the
+  driver applies it to every transaction that is not read-only, and a test holds one open and shows a second
+  connection refused at its own `BEGIN IMMEDIATE`). The write lock is taken at `BEGIN`, where `busy_timeout`
+  waits, and not at the first write, where a deferred transaction that had read first would fail with
+  `SQLITE_BUSY` instead of waiting. That is also what makes a second process on the file (`afloat
+  reset-password`, #118, once it is built), which the pool does not serialise, wait for the app's transaction
+  and not fail. The pragmas are set on every connection through the DSN, and are constants and not §12
+  variables (ADR 0006 P7): `journal_mode(WAL)`, `busy_timeout(5000)`, `foreign_keys(ON)` (SQLite leaves it off,
+  per connection, and the composite foreign keys that back tenancy mean nothing without it) and
+  `synchronous(FULL)` (under WAL, `NORMAL` can lose the last commits to a power cut). **A check and the write
+  it guards are reads and a write in one transaction**, and nothing can commit between them, so a guard is an
+  ordinary read followed by the write: no row lock, no lock order, no isolation level to choose. What the
+  guards still decide is behaviour and not locking: **which refusal answers first, and that a refusal writes
+  nothing.** **The cost is that a function holding a transaction owns the only connection**, so a call inside it
+  that goes to the pool and not to the transaction waits for a connection its own caller holds, and nothing
+  fails: the request hangs. `txguard` turns that into an error (`ErrNested`): whoever opens a transaction marks
+  the context (`txguard.Mark`), and the pool wrapper the handlers hold refuses a marked context. **A handler
+  never calls the pool while it holds a transaction.** `BeginRead` is the deferred transaction for one
+  snapshot of several reads: it takes no write lock, and **the driver does not make it read-only**, so that
+  nothing writes in one is a convention and not a guarantee (`query_only` is not set). The tests for a race are
+  hammers: two writers held at their write statement until the other has reached its own, the data and the
+  answers checked afterwards, and a red proof beside each that runs the same race with every statement
+  autocommitting and must leave a violation (ADR 0006, *Slice 4 findings*).
 - **Primary keys:** UUIDv7, **client-generated**. Column type `TEXT`, the lowercase canonical form, with a
   `CHECK` (R3); every id is canonicalised before it is bound. *The exceptions are online
   authentication flows.* The Household, the User **and the Household's first Pocket** that
@@ -223,41 +209,42 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
     is never reused: an id names one row for ever.
   - **A body that is invalid is refused whatever the id holds**, so a taken id with a bad name
     answers what a free id with a bad name does.
-  - **Only `pgx.ErrNoRows` means "the id is held".** Apart from the name clash below, any other error
-    from either statement is `500` with nothing written (§5.1).
-  - **`ON CONFLICT (id)` arbitrates the primary key only.** A name clash still raises `23505` on the
-    name index and is `NAME_TAKEN`, mapped by the constraint's name, never by the code alone. A
-    replay of an id that is already committed never reaches the name index, but a *concurrent* replay
-    can, when the first insert has not committed: the second passes the arbiter's pre-check, inserts
-    its tuple and trips over the first's name-index entry. So a name-index `23505` is read back by
-    id first: a live row of the caller's own Household under that id is the `200`, and only no row
-    is `NAME_TAKEN`. Without it a double tap answers the loser "name taken" for its own Pocket.
-    **The same holds for every other unique index on the id.** A Category's id is unique twice: the
-    primary key and `UNIQUE (household_id, id)`, which the composite foreign key from `allocations`
-    needs (#130). `ON CONFLICT (id)` arbitrates only the first, so a concurrent replay of one id can
-    trip over the second (`23505` on `categories_household_id_id_key`), which is read back by id
-    too:
-    the live row is the `200`, no row is `ID_TAKEN`. Found by the concurrent-create test, as a
-    `500`.
-  - **No transaction and no detached context:** it is one statement, and retrying with the same id
-    is the recovery. *Except a create whose references can change state* (an Expense: its Pocket is
-    active, its Category live, the Household's currency; #140): `ErrNoRows` from an `INSERT ... SELECT`
-    that checked them would mean two things, "the id is held" and "a reference failed", so it is one
-    transaction (on the request's context, so a client that goes away rolls it back) of statements in
-    this order: (1) read back by id, and the caller's own live row is the `200` with **no reference
-    looked at again**, so a retry after the Pocket was deactivated is still a replay; (2) lock, `FOR
-    SHARE`, the Household (which also says the currency to stamp), then the Pocket, then the Category
-    and the owner the body names, each as its own statement with its liveness predicate (a nullable
-    reference cannot be locked through an outer join), collecting what is refused and reporting the
-    least `(field, rule)`; (3) `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING *`, where `ErrNoRows`
-    **does** mean "the id is held": read back, `200` or `ID_TAKEN`. The body's own rules are judged
+  - **Only `sql.ErrNoRows` from the `INSERT` means "the id is held".** Every other step of the transaction
+    reports its failure through `sqlite.Opaque`, which keeps the driver's extended code and drops the error
+    chain, so an `ErrNoRows` from a later statement can never be read as the answer to an earlier one. Apart
+    from the clashes below, any other error is `500` with nothing written (§5.1).
+  - **`ON CONFLICT (id)` arbitrates the primary key only, and a name is decided by a read, not by the index.**
+    SQLite reports a constraint as an extended code (`SQLITE_CONSTRAINT_UNIQUE` 2067, `_PRIMARYKEY` 1555,
+    `_FOREIGNKEY` 787, `_CHECK` 275) and message text, never the constraint's name, so a handler cannot tell
+    the name index from the primary key and must not match on text. A create therefore reads the name **inside
+    its transaction, before the write**, where nothing can take it in between. A held name is `NAME_TAKEN`, but
+    **only after the id is looked at**: the caller's own live row under the id is the replay (`200`, never a name
+    clash with itself), and an id held by anything else is `ID_TAKEN`. The unique index is the backstop and not
+    the decision: a constraint that fires past these reads is a `500` that writes nothing and logs the extended
+    code (`sqlite.ErrAttr`: the code, never the driver's text), and is never guessed into a `NAME_TAKEN`. A
+    Pocket's and a Category's id are each unique twice (the primary key and `UNIQUE (household_id, id)`, which
+    the composite foreign keys need, #130), and SQLite names the `UNIQUE` one (2067) before the primary key
+    (1555); no handler decides by code, so nothing depends on which.
+  - **One write transaction on the request's context, and no detached context:** a client that goes away rolls
+    it back, and retrying with the same id is the recovery. A Pocket's or a Category's create is the name read,
+    then `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING *`, then, when no row came back, the read-back above.
+    *An Expense's create has references whose state can change* (its Pocket is active, its Category live, the
+    Household's currency; #140), so `ErrNoRows` from an `INSERT ... SELECT` that checked them would mean two
+    things, "the id is held" and "a reference failed"; its statements run in this order: (1) read back by id, and
+    the caller's own live row is the `200` with **no reference looked at again**, so a retry after the Pocket was
+    deactivated is still a replay; (2) read the Household (which also says the currency to stamp), then the
+    Pocket, then the Category and the owner the body names, each as its own statement with its liveness
+    predicate (a nullable reference cannot be checked through an outer join), collecting what is refused and
+    reporting the least `(field, rule)`; (3) `INSERT ... ON CONFLICT (id) DO NOTHING RETURNING *`, where
+    `ErrNoRows` **does** mean "the id is held": read back, `200` or `ID_TAKEN`. The body's own rules are judged
     before any statement, so a foreign `pocket_id` beside a bad body answers the bad body.
 - **Names are `<entity>_display_name`** on the wire, in SQL, in Go and in i18n keys (#113 D5, #121):
   `household_display_name`, `user_display_name`, `pocket_display_name`, `category_display_name`. A
   bare `name` would be one
   `VALIDATION` `args.field` meaning several things. **A bounded name follows one rule:** trimmed;
   nothing visible (blank, or only whitespace and Unicode Cf) is `required`; more than the entity's cap
-  in code points is `max`; U+0000 is `pattern`; a Cf character inside a visible name is kept. It is one
+  in code points is `max`; U+0000 is `pattern` (SQLite stores it, but its text functions stop at it:
+  `length()` counts `A`, U+0000, `B` as 1, so a stored one defeats the length `CHECK`s); a Cf character inside a visible name is kept. It is one
   function (`auth.CheckBoundedName`), so no two entities can disagree about what a name is; only the
   cap differs (60 for a Household, a Pocket and a Category). The contract's `maxLength: 255` is an
   outer bound that
@@ -266,7 +253,8 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   across both buckets): a partial
   unique index on `(household_id, lower(name)) WHERE deleted_at IS NULL`, so a deleted row releases its
   name and an inactive one keeps it. A clash is `409 NAME_TAKEN`, one entity-free code that every
-  named entity shares. `lower()` follows the database's locale, so no fixture pins a non-ASCII fold.
+  named entity shares. `lower()` is SQLite's built-in and folds ASCII only, so two names that differ only in the case of a non-ASCII
+  letter are two names, and no fixture pins a non-ASCII fold.
 - **Collections** are listed as an object, `{"items": [...]}`, never a bare array (so it can grow a
   `next` without breaking a client), empty as `{"items": []}` and never `null`. A small, bounded
   collection is not paginated, and the Household's Pockets are one. Order is declared, never left to
@@ -276,13 +264,18 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   **The exception is an unbounded one: Expenses (#140, R7), the first paginated list.** It is
   **keyset-paged, never offset**: `limit` (1 to 100, default 25) and an opaque `after`, the previous
   page's `next`, which is **omitted on the last page** and never `null`; a malformed `after` is
-  `VALIDATION {after, invalid}`. The order is declared in SQL and ends in `id` so a page boundary is
+  `VALIDATION {after, invalid}`. The order is declared and ends in `id` so a page boundary is
   exact over rows equal in every other key, and any key that is **computed** on read (the Expense list's
-  effective time) is in the cursor, or a boundary on it repeats rows. A row another writer edits
+  effective time) is in the cursor, or a boundary on it repeats rows. **The Expense list pages in SQL by whole
+  `occurred_on` days and nothing finer; Go computes the effective time** (it depends on the Household's
+  mutable `day_starts_at`, so it cannot be an indexed column) with the `period` package, sorts, applies the
+  cursor tuple `(occurred_on, time key, captured_at, id)` and cuts the page, and
+  `contract/testdata/expense_order.json` is its oracle (§6). A row another writer edits
   between two reads may repeat or be skipped; no snapshot is held. **A filter is a statement of its
   own when its predicate must be a literal for a partial index** (`?uncategorised=true`, R8, is
-  `category_id IS NULL` in its own `ListUncategorisedExpenses`, since a flag parameter on the one
-  statement lets a generic plan fall back to the live index and filter), and a cursor names a position
+  `category_id IS NULL` in its own `ListUncategorisedExpenses`, since the planner can choose a partial
+  index only when its predicate is a literal in the statement's text, which a flag parameter on the one
+  statement cannot promise), and a cursor names a position
   in the one order, so it resumes in the filtered list or the whole one alike. **The Recycle Bin is the
   same list with `?deleted=true`** (#140, R11, PR 5): the same `{items, next}` wrapper and paging, only
   `deleted_at IS NOT NULL` rows, ordered `deleted_at DESC, id DESC`, each item carrying `deleted_at` (an
@@ -295,14 +288,14 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   `after` beside it is reported first: `after` sorts before `uncategorised`), and `deleted` that is
   not a boolean is `{deleted, invalid}`. **A keyset predicate over a key the index does not carry in
   full is one row comparison, `(deleted_at, id) < (cursor)`, not `deleted_at < x OR id < y`**: the OR
-  becomes a `BitmapOr` that scans the primary key on `id < y` alone and reads every row below the
-  cursor, which the plan in PR 5 showed (1,070 buffers against 13) and which grows with a bin that never
-  empties. **A count that rides
+  looks equivalent and is not. `EXPLAIN QUERY PLAN` shows it giving `expenses_household_bin_idx` no upper
+  bound on `deleted_at`, so every page walks the whole bin, which grows without limit because the bin never
+  empties, while the row comparison is bounded on both sides. **A count that rides
   beside a page** (`uncategorised_count`, the Household's live uncategorised rows, whatever the filter
   and the page) is its own statement after the page's, derived on every read and never stored; a write
   between the two can leave it one off from the rows beside it, which the next read corrects. **Every query on a table that
-  grows ships its plan in the PR that adds it** (`EXPLAIN ANALYZE` over a seeded throwaway database,
-  in the PR body), not a plan-asserting test.
+  grows ships its plan in the PR that adds it** (`EXPLAIN QUERY PLAN` over a seeded throwaway database
+  file, in the PR body), not a plan-asserting test.
 - **Money:** an `INTEGER` scaled by 10^4 (ADR 0006 R1; `sqlite.Money` converts to and from
   `shopspring/decimal` at the edge, and a value with more than 4 decimals or past an `int64` is an error,
   never rounded or wrapped), serialised as **strings** on the wire, at exactly the storage scale —
@@ -329,10 +322,11 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   `allocations.allocation`) have no `currency` column and are in the Household's
   `reporting_currency`, because a plan is what reporting-currency spend is compared to. Changing
   `reporting_currency` relabels them and converts nothing. **An Expense's `currency` is stamped by the
-  server from `reporting_currency` at the create, read under `FOR SHARE` on the Household's row, and never
+  server from `reporting_currency` at the create, read in the create's own transaction, and never
   sent or changed; `reporting_currency` is locked once any Expense exists, a deleted one included
-  (`409 CURRENCY_LOCKED`; the stored currency is a no-op).** It is the same recipe as every guard
-  below, with the Household's row as the lock.
+  (`409 CURRENCY_LOCKED`; the stored currency is a no-op).** It is the same shape as every guard
+  below: `PATCH /household` reads the stored currency and, only when the request changes it, whether the
+  Household holds any Expense, as separate statements of one write transaction before the write.
 - **Dates:** `occurred_on` is a date (the Period Day), `TEXT` `YYYY-MM-DD`; a time of day is `TEXT`
   `HH:MM[:SS]`; `captured_at` and every other instant is `TEXT` in UTC to the millisecond
   (`YYYY-MM-DDTHH:MM:SS.sssZ`, so string order is time order), each with a `CHECK`; the application's
@@ -353,98 +347,72 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
     `deleted_at` and answers `204`; the row stays, and the contract's description says so in plain
     words, because the verb is `DELETE` and the effect is not. `POST /<entities>/{id}/restore` clears
     it and answers `200` with the entity, `active` as it was. **Both are idempotent on the caller's
-    own row**, each in one statement scoped by `household_id`: a delete keeps the **first**
-    `deleted_at` (`coalesce(deleted_at, now())`), and a repeat of either changes no column at all
-    (`updated_at` moves only for the statement that did the work). No confirmation: restore is the
+    own row** and scoped by `household_id` in SQL: a delete keeps the **first** `deleted_at`
+    (`coalesce(deleted_at, <now>)`, `<now>` the application's instant), and a repeat of either changes no
+    column at all (`updated_at` moves only for the statement that did the work). No confirmation: restore is the
     Undo. A deleted row is invisible to the list and to `PATCH` (`404`); only these two see it.
     Unknown or another Household's is `404 NOT_FOUND` for both, so a foreign id is never confirmed.
-  - **A restore into a held name is `409 NAME_TAKEN`** and the row stays deleted. The partial unique
-    index decides it, mapped by constraint name as a create's is, never a lookup before the
-    `UPDATE`: two concurrent restores into one name answer one `200` and one `409`, never a `500`.
+  - **A restore into a held name is `409 NAME_TAKEN`** and the row stays deleted. A held name is decided by a
+    read of the name inside the restore's transaction, before the write, and never by the unique index (the
+    index is the backstop, and a backstop that fires is a `500`): two concurrent restores into one name are
+    serialised, so one answers `200` and the other `409`, never a `500`.
   - **An Expense is deleted and restored by the same wire, with no guard** (#140, X10, R11, PR 5):
-    nothing references an Expense, so `DELETE /expenses/{id}` is the one `UPDATE` above with no
-    transaction and no lock (`coalesce(deleted_at, now())`, `204`, a repeat changes no column), `409` is
-    not among its answers, and the bin never empties (no purge job, no "Empty bin"). The restore is a
-    transaction because it brings back a row that **references** a Pocket and a Category: (1) the
-    Expense `FOR NO KEY UPDATE` in any state (no row is the one `404`; a live one is answered as it
-    stands, `200`, with nothing written); (2) the Pocket, then the Category, `FOR SHARE` with the liveness
-    predicate in the locking statement, the create's own statements and order; (3) the `UPDATE`. **There is
-    no restore refusal on what it references** (R11: no live-only lock and no new restore refusal): a
-    Pocket or Category deactivated since is restored into, still labelling, because only a *new*
-    reference is judged `inactive`; and one that was **deleted** cannot be, since the guards count
-    deleted Expenses. The locks are a belt for the day a guard counts live rows only, and the
-    unreachable branch (a referenced row found deleted) answers `500` with nothing written, never a
-    quiet resurrection. There is **no Household lock**: a restore reads no currency and changes neither
-    the active-Pocket count nor the Household's currency lock. A deleted Expense is `404` to `GET` and
-    `PATCH` like any deleted row. Proven in `internal/expense/restore_race_integration_test.go`:
-    against the shipped guards the locks change what waits and never what is stored, so the two orders
-    are shown to leave nothing wrong; the red proofs run against a delete written as the live-only
-    guard, with the restore's locks off (a live Expense on a deleted Pocket or Category).
+    nothing references an Expense, so `DELETE /expenses/{id}` is the one `UPDATE` above, one statement with no
+    transaction (`coalesce(deleted_at, <now>)`, `204`, a repeat changes no column), `409` is not among its
+    answers, and the bin never empties (no purge job, no "Empty bin"). The restore is a transaction because it
+    brings back a row that **references** a Pocket and a Category: (1) read the Expense in any state (no row is
+    the one `404`; a live one is answered as it stands, `200`, with nothing written); (2) read the Pocket, then
+    the Category, each with its liveness predicate, the create's own statements and order; (3) the `UPDATE`.
+    **There is no restore refusal on what it references** (R11: no live-only count and no new restore refusal):
+    a Pocket or Category deactivated since is restored into, still labelling, because only a *new* reference is
+    judged `inactive`; and one that was **deleted** cannot be, since the guards count deleted Expenses. The two
+    reads are a belt for the day a guard counts live rows only, and the unreachable branch (a referenced row
+    found deleted) answers `500` with nothing written, never a quiet resurrection. A restore reads no
+    currency, and changes neither the active-Pocket count nor the Household's currency lock. A deleted Expense
+    is `404` to `GET` and `PATCH` like any deleted row. Proven in
+    `internal/expense/restore_race_integration_test.go`: against the shipped guards the transaction changes
+    what waits and never what is stored, so the two orders are shown to leave nothing wrong; the red proofs
+    race a delete written as the live-only guard against the real restore, with the transactions taken off,
+    which leaves a live Expense on a deleted Pocket or Category.
   - **An entity that history references cannot be deleted while it is referenced (#121, R1):**
     `409 POCKET_IN_USE` for a Pocket, soft-deleted Expenses included (#140), and `409 CATEGORY_IN_USE`
     for a Category (#130, PR 4), which means an allocation, a non-null amount, in a Budget Period
     **other than the current one**, **or any Expense, soft-deleted ones included** (#140; one code,
     so the client cannot say which). Both answer with Deactivate. The guarded rows are the Pocket,
-    the Category and, for the currency, the Household. **The guard is not a `NOT EXISTS`
-    in the delete's `WHERE`** (this bullet said so until #130): under `READ COMMITTED` an `UPDATE`
-    whose target row is locked waits for the locker, then proceeds on the row's new version **without
-    re-running its subquery**, so a referencing row committed during the wait is never seen. The
-    shape that holds is one transaction of three statements, **in this order**: (1) `SELECT ... FOR
-    UPDATE` of the entity's row (**`FOR NO KEY UPDATE`** where another writer's insert takes `FOR KEY
-    SHARE` on that row for a foreign key and must not wait behind it: the Household and, with it, the
-    Pocket, as the `LAST_POCKET` bullet below explains; a Category's is `FOR UPDATE` and nothing
-    else is in its way; both conflict with the `FOR SHARE` every referencing writer takes) (an unknown or another Household's id is no row, `404`; a row already
-    deleted is the idempotent `204`, and the guard does not apply to it); (2) the `EXISTS` check, as a
-    **separate statement**, which takes its snapshot only after the lock was granted and so sees
-    everything committed by every writer that held the row; (3) the soft delete. Every write that
-    inserts a referencing row takes `FOR SHARE` on the entity's row **in the same statement that
-    verifies it is live** (`INSERT ... SELECT ... FROM categories ... FOR SHARE`; an Expense create,
-    its own statement per row, §4's *Idempotent create*, and an Expense edit that changes a
-    reference, §4's *A `PATCH` on an Expense*), so a writer that
-    comes after the delete finds it deleted and refuses, and one that came first is seen by the check.
-    Lock order: a Category's delete holds one row, so it cannot deadlock with the writers, which take
-    their rows in key order (the sorted allocation writes, above). A Pocket's delete holds the
-    Household and then the Pocket, and an Expense create takes the Household, then the Pocket, then the
-    Category, the same order, so the two cannot wait on each other in a cycle; the currency change holds
-    the Household alone. An Expense create's `FOR SHARE` on the Household also makes a plain `UPDATE
-    households` (a rename, say) wait for it, briefly, which is harmless. The test for a guard of this kind runs
-    the same scenario against a single `UPDATE ... WHERE NOT EXISTS` and shows it lose
-    (`category_delete_integration_test.go`). The three guards' races against an Expense create, and the Pocket's and the Category's
-    against an Expense edit that re-points one, in both orders, each with its red proof (the same interleaving with **all** of one side's locks taken off,
-    which leaves a deleted Pocket or Category referenced, or an Expense in a currency the Household no
-    longer has), are in `internal/expense/race_integration_test.go`. Lock by lock, the proof is red for
-    the Category lock and for the currency's Household lock, **but not for the Pocket's**: the Household
-    pair (`FOR NO KEY UPDATE` of a removal against the create's `FOR SHARE`) already serialises a Pocket
-    delete against a create, so stripping only the Pocket lock, or only the Household lock, stays green,
-    and the test says so. The Pocket lock is kept because it is the one the recipe names for the protected
-    row, and a writer that does not take the Household first (the Expense restore, PR 5 of #140, which
-    takes no Household lock) relies on it alone.
+    the Category and, for the currency, the Household. **The shape is one write transaction of separate
+    statements, in this order:** (1) read the entity's row (an unknown or another Household's id is no row,
+    `404`; a row already deleted is the idempotent `204`, and the guard does not apply to it); (2) the guard
+    reads, each a statement of its own and each a refusal if it finds a reference (a Category's allocations in
+    other Periods, then any Expense that references it; a Pocket's Expenses, after `LAST_POCKET` below);
+    (3) the soft delete. Every write that inserts a referencing row (an Expense create, §4's *Idempotent create*,
+    and an Expense edit that changes a reference, §4's *A `PATCH` on an Expense*) reads that the row is live
+    **in its own transaction, before it writes**, so a writer that comes after the delete finds it deleted and
+    refuses, and one that came first is seen by the guard: the one connection runs them one after the other, and `BEGIN IMMEDIATE` orders them against a second process.
+    The races are tested in `internal/expense/race_integration_test.go` (the three guards against an Expense
+    create, and the Pocket's and the Category's against an Expense edit that re-points one, in both orders, each
+    with its red proof: the same race with every statement autocommitting, which leaves a deleted Pocket or
+    Category referenced, or an Expense in a currency the Household no longer has) and, for a Category's delete
+    against an allocation write for another Period, in `category_delete_integration_test.go`.
   - **A Household always keeps one active, live Pocket (#140, R1): `409 LAST_POCKET`**, a code with no
     `args`, refuses a `DELETE /pockets/{id}` or a `PATCH` with `active: false` that would leave none.
-    It is the same recipe with the **Household's** row as the lock, because the invariant is a count over
-    several rows and not a property of one: (1) `SELECT ... FOR NO KEY UPDATE` of the Household's row; (2) the
-    Pocket's own row `FOR NO KEY UPDATE`, which says whether it is the caller's (no row is `404`), deleted already
-    (a delete is then the idempotent `204` and is never refused; a `PATCH` is `404`) and active (an
-    inactive one skips the count, since it leaves the active set as it was); (3) `EXISTS` of **another**
-    active, live Pocket of the Household, a separate later statement, none being `LAST_POCKET`; (4) the
-    write. `NOT_FOUND` is decided before `LAST_POCKET`, so the refusal is only ever said about a Pocket of
-    the caller's own Household. A refusal writes nothing, a rename sent beside `active: false` included.
-    **Every writer that can shrink the active set takes the Household lock first**: those two, and no
-    others. Create, restore and a reactivation only add to the set, so they take none (a count that misses
-    a Pocket not yet committed is the answer the request ordered ahead of it would have got). A `PATCH`
-    that leaves a Pocket active stays the one statement. The lock order is Household, then Pocket,
-    and the **mode** matters as much as the order: removals take `FOR NO KEY UPDATE` on the Household and
-    then on the Pocket (and `POCKET_IN_USE` is one more separate statement after both, ordered after
-    `LAST_POCKET`); writers that insert a referencing row (Expenses) take `FOR SHARE` on the Household and
-    then the Pocket; and the FK check of any insert takes `FOR KEY SHARE` on its parent rows, which
-    `FOR NO KEY UPDATE` does not block. A plain `FOR UPDATE` on the Household would make a writer that
-    holds `FOR SHARE` on a Pocket wait, at its FK check, behind a removal that is itself waiting on that
-    Pocket: a `40P01` deadlock, answered `500`. The test runs two removals of the last two Pockets with each
-    transaction held after its count, and shows the run lose without the Household lock, and shows an insert
-    carrying an FK to the Household not blocked by it (`pocket_last_integration_test.go`).
+    The invariant is a count over several rows and not a property of one, so it is one write transaction of
+    statements in this order (`removeFromActive`): (1) read the Household's own row; (2) read the Pocket's own
+    row, which says whether it is the caller's (no row is `404`), deleted already (a delete is then the idempotent
+    `204` and is never refused; a `PATCH` is `404`) and active (an inactive one skips the count, since it leaves
+    the active set as it was); (3) whether **another** active, live Pocket of the Household exists, a separate
+    statement, none being `LAST_POCKET`; (4) for a delete, whether any Expense references the Pocket
+    (`POCKET_IN_USE`, ordered after `LAST_POCKET`); (5) the write. `NOT_FOUND` is decided before `LAST_POCKET`,
+    so the refusal is only ever said about a Pocket of the caller's own Household. A refusal writes nothing, a
+    rename sent beside `active: false` included. **Every writer that can shrink the active set is this
+    transaction**: those two, and no others. Create, restore and a reactivation only add to the set, so they
+    need no guard. A `PATCH` that leaves a Pocket active and renames nothing stays the one statement; a rename
+    is a transaction of its own (`NOT_FOUND`, then `NAME_TAKEN` as a read, then the write). Two removals of the
+    last two Pockets run one after the other (the one connection in the process, `BEGIN IMMEDIATE` against a
+    second), so the second's count starts after the first has committed, and the test shows the run lose with the transactions off
+    (`pocket_last_integration_test.go`).
   - **A restore is "as if it was never deleted"** (#130, the maintainer's ruling). It clears
     `deleted_at` and, **in the same transaction**, redoes what a carry-forward skipped while the row
-    was deleted: it locks the row `FOR UPDATE` (as the delete does), clears `deleted_at`, brings the
+    was deleted: it reads the row, clears `deleted_at`, brings the
     current Budget Period into being (`budget.Materialise`, idempotent) and carries the Category's
     allocation forward with `budget.CarryCategoryForward`. That is **the carry-forward's own rule, not
     a second one**: `CopySource` and `CopyAllocationsForward` take an optional `category_id`, so there
@@ -454,10 +422,7 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
     is carried as it stands when it is an amount. Nothing is written when the
     Category already has a row in the Period, when its allocation there is "none", or when no other
     Period holds one. Writes to `allocations` that can meet (the first-read copy and a restore) are
-    `ON CONFLICT (natural key) DO NOTHING` and the copy has a `NOT EXISTS`, so two rows or a `23505`
-    cannot result. Lock order: the restore holds the Category's row and may wait on a materialiser's
-    marker, never the reverse (a materialiser's copy reads only live Categories and the row being
-    restored is deleted to every snapshot but the restore's own), so there is no cycle. A restore of a
+    `ON CONFLICT (natural key) DO NOTHING` and the copy has a `NOT EXISTS`, so two rows cannot result. A restore of a
     row that is not deleted writes nothing and materialises nothing.
   - The cross-site guard (§5) covers `DELETE` like every non-safe method; it was first exercised by
     `DELETE /pockets/{id}`, and a refused request deletes nothing.
@@ -482,8 +447,8 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   `MoneyInputOrNull` for money), which `nullable-type: true` in `oapi-codegen.yaml` generates as
   `nullable.Nullable[T]` (absent, `null` and a value are three states: `IsSpecified`, `IsNull`,
   `Get`); every nullable request property gets it, so none can be written as a pointer by mistake.
-  In SQL it is an explicit flag beside the value, `col = CASE WHEN sqlc.arg(set_col)::boolean THEN
-  sqlc.narg(col)::<type> ELSE col END`, the handler setting the flag when `IsSpecified()` and the
+  In SQL it is an explicit flag beside the value, `col = CASE WHEN CAST(sqlc.arg(set_col) AS BOOLEAN) THEN
+  sqlc.narg(col) ELSE col END`, the handler setting the flag when `IsSpecified()` and the
   value only when it is not `null`; `coalesce` stays the rule for a column `null` cannot clear.
   **Last write wins, per field:** no `If-Match`, no version column and no conflict code. Disjoint
   fields from two writers both land, because the update is one `UPDATE` with
@@ -491,38 +456,34 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   precondition header can be added later without breaking a client. The idempotent-create rule above
   concerns `POST` and a client-supplied id and does not apply; a `PATCH` of absolute values is
   idempotent on its own, so a retry is safe. A domain update is tenant-scoped in SQL (`WHERE id =
-  <household_id from the session>`, never from the request), sets `updated_at` itself from the
-  database's `now()` (no trigger does), and is rejected before it runs by the contract's own rules,
+  <household_id from the session>`, never from the request), sets `updated_at` itself, to the
+  application's instant (no trigger does), and is rejected before it runs by the contract's own rules,
   then by the handler's. **A boolean that a `false` must be able to set is `sqlc.narg` and a Go
   `*bool`** (`PATCH /pockets/{id}`'s `active`): a plain `bool` zero value would read as "absent" and
   silently drop every deactivation. A row that the `WHERE` does not match is no row, and the answer
   is `404 NOT_FOUND` (next bullet).
 - **A `PATCH` on an Expense** (#140, X9 and R9; `PATCH /expenses/{id}`) is the merge `PATCH` above with
   a state-dependent write, so it has the shape of the Expense create (*Idempotent create*, above) and
-  not that of the Pocket's: **one transaction on the request's context, of statements in this
+  not that of the Pocket's: **one write transaction on the request's context, of statements in this
   order.** The body's own rules come first, before any statement (the amount's zero, the date, the
   description, the ownership pair, the least `(field, rule)`), so a foreign id with a bad body answers
-  what an unknown one does. Then (1) read the Expense `FOR NO KEY UPDATE`, scoped by `household_id`
+  what an unknown one does. Then (1) read the Expense, scoped by `household_id`
   and `deleted_at IS NULL`: no row is the one `404` (unknown, another Household's, deleted; `{}`
-  included); (2) lock, `FOR SHARE` and in the create's order (the Household, then the Pocket, the
+  included); (2) read, in the create's order (the Household, then the Pocket, the
   Category, the owner), **each reference the body sends and that differs from the stored value**,
-  each with its liveness predicate in the locking statement; a reference equal to the stored one is
+  each with its liveness predicate in the reading statement; a reference equal to the stored one is
   not looked at, so the amount of an Expense in a Pocket deactivated since can still be fixed
-  (`invalid` and `inactive` are as at creation, and a body that changes no reference takes none of
-  these locks, the Household's included); (3) one `UPDATE`, `household_id` in its `WHERE`, whose
+  (`invalid` and `inactive` are as at creation, and a body that changes no reference reads none of
+  these, the Household's included); (3) one `UPDATE`, `household_id` in its `WHERE`, whose
   columns are `coalesce(arg, column)` where `null` cannot clear and the flagged `CASE` of the clearable
   rule where it can (`occurred_time`, `category_id`, `description`, and `owner_user_id`, which `joint`
   clears), so two writers of different columns both land. `ownership` and `owner_user_id` are a pair
-  as at creation, except that sending neither leaves both as stored. **The Expense's own row lock in
-  step 1 is not there for the merge** (the `UPDATE` merges by itself, and a test runs it without the
-  lock) **but for the comparison in step 2**: "differs from the stored value" is decided from a
-  read, and without the lock an edit that sends the stored `pocket_id` could read it, wait while
-  another edit moves the Expense to a second Pocket and a delete takes the first (now unreferenced),
-  and then write the first back, leaving the Expense on a deleted Pocket; the test that shows this
-  is `TestAnEditThatLeavesAReferenceAloneCannotReattachADeletedOne`. The lock is taken first and
-  nothing a removal holds ever waits on an Expense row, so it adds no cycle. **`updated_at` is moved
-  only by a write that changes something** (a row-wise `IS DISTINCT FROM` of the stored columns
-  against the values the `SET` list stores, in the same statement, so the statement still answers the
+  as at creation, except that sending neither leaves both as stored. **The read in step 1 is not there for the
+  merge** (the `UPDATE` merges by itself) **but for the comparison in step 2**: "differs from the stored value" is
+  decided from that read, and the read, the comparison and the `UPDATE` are one transaction, so nothing can
+  move the Expense, or delete the Pocket it names, between them. **`updated_at` is moved
+  only by a write that changes something** (a row-wise `IS NOT` of the stored columns
+  against the values the `SET` list stores, in the same statement, `NULL`s counting as equal, so the statement still answers the
   row for a no-op and "no row" can only mean `404`); this is the rule #137 asks of the other
   `PATCH`es. There is no `409`. Nothing logs an amount or a description.
 - **A list of changes inside a `PATCH`** (#130, PR 3: `PATCH /budget`'s `allocations`) is an array of
@@ -536,30 +497,29 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   11 or more items `allocations.10` sorts before `allocations.2`), a key that is unknown, another Household's or deleted is `{category_id, invalid}` (one answer for
   the three, so a foreign id is never confirmed), and `null` for a Commitment is `{allocation, required}`.
   The write is **one transaction** (the Period's materialising, the Monthly Budget if sent, and every
-  item; the answer is read after it commits, next bullet), one upsert per item, each checking the Category is the Household's own and live in
-  the same statement and share-locking it; zero rows rolls everything back and answers the same `invalid`
-  (a Category deleted between the check and the write). **Items are written in key order, whatever order
-  they were sent in**: each upsert holds its row until the transaction ends, so two requests naming the same
-  rows in opposite orders would each hold the one the other waits for next and Postgres would abort one.
-- **A response built from more than one statement is read from one snapshot** (#130, PR 3). Under
-  `READ COMMITTED` each statement sees what has committed by the time it starts, so a concurrent edit that
-  lands between two of them leaves the answer half old and half new (a Monthly Budget from before an edit
-  beside allocations from after it: a Budget that never existed). `GET /budget` therefore materialises
-  its Period first, if it must, in a transaction of its own that commits, and then reads in a
-  `REPEATABLE READ`, `READ ONLY` transaction (`budget.Beginner.BeginTx`), which can neither fail to serialise
-  nor hold a lock a writer waits on. **`PATCH /budget` reads its answer the same way** (maintainer's ruling, #130):
-  the write transaction commits, and the answer is then read in its own snapshot, by the same code as
-  `GET`. The alternative, reading back inside the writing transaction, runs at `READ COMMITTED` (a
-  `REPEATABLE READ` write would fail concurrent upserts of one key with `40001`), so a concurrent edit
-  committing between the read's statements would show through and the answer could be a Budget that never
-  existed. The cost, accepted: a failure of that read answers `500` although the change is saved. A `PATCH`
-  of absolute values is idempotent, so repeating it is the recovery.
+  item; the answer is read after it commits, next bullet), one upsert per item, each checking in the same
+  statement that the Category is the Household's own and live; zero rows rolls everything back and answers
+  the same `invalid` (a Category deleted between the check and the write). Items are written **in key order,
+  whatever order they were sent in**: no lock order is needed (§4, *One connection*), and the order is kept
+  so that what is written does not depend on how the request was sorted.
+- **A response built from more than one statement is read from one snapshot** (#130, PR 3). A concurrent edit
+  that lands between two of its statements would leave the answer half old and half new (a Monthly Budget from
+  before an edit beside allocations from after it: a Budget that never existed), so the read is one `BeginRead`
+  transaction (*One connection*, above): the connection is held for the whole read, so no writer runs between
+  its statements. A writer in the same process waits for the connection until the read ends; it takes no
+  write lock, so it never makes a second process wait. `GET /budget` therefore
+  materialises its Period first, if it must, in a write transaction of its own that commits
+  (`budget.EnsurePeriod`), and then reads the answer in `readSnapshot`. **`PATCH /budget` reads its answer the
+  same way** (maintainer's ruling, #130): the write transaction commits, and the answer is then read in its own
+  snapshot, by the same code as `GET`. Its recorded reason (a serialisation failure at the commit) was
+  PostgreSQL's and no longer applies; the behaviour stands until #264 revisits it. The cost, accepted: a failure of that read answers `500` although the
+  change is saved. A `PATCH` of absolute values is idempotent, so repeating it is the recovery.
 - **A read of derived figures ensures the Period, then reads one snapshot** (#155, PR 1; `GET /dashboard`).
   The figures are made of the Budget and the Expenses, so the read is the first of every Period and may
   write once: `budget.EnsurePeriod` (the look-up, then `Materialise` in a transaction of its own that
   commits, the step `GET /budget` always took, now exported) runs first, `HEAD` included, and a Household
   that carried a Budget forward is never told by one screen that it has none. Everything the answer holds is
-  then read in one `REPEATABLE READ`, `READ ONLY` transaction, **the Household row included**: the currency a
+  then read in one `BeginRead` snapshot (*One connection*, above), **the Household row included**: the currency a
   figure is stated in is read with the figures, not before the Period was ensured. The Position
   is worked out before it, outside it: `budget.LocateHousehold` (`Locate` plus the Household row it read)
   gives Today and the Period, and the settings that row carries for the arithmetic (`period_start_day`,
@@ -574,7 +534,7 @@ replaced; the rule each states stands where ADR 0006 says it stands.*
   (#172 ruling 11), resolved by one function (`budget.Named`, over `budget.FirstPeriod`, which the dashboard's
   `periods` list also uses, so what can be named and what is offered are one rule): a `GET` of a past Period
   or a gap reads one snapshot and writes nothing; a `PATCH` of one is the usual write transaction on that
-  Period (it takes the Household's row `FOR SHARE` and re-derives Today's Period and the label from what is
+  Period (its transaction re-reads the Household and re-derives Today's Period and the label from what is
   committed, so a `period_start_day` change between the early check and the write is refused or re-windowed,
   never written past; `Materialise` of a gap, which copies whenever the Period holds no `monthly_budgets` row,
   a marker-only Period included and never over a row it holds; then the upserts of its Monthly Budget and allocations, which overwrite that
@@ -655,9 +615,10 @@ and write; the cookie keeps the plaintext, or the next lookup never matches.
 rule): fold HTAB to SP and trim SP/HTAB from both ends; absent or empty is NULL; not valid UTF-8 is
 NULL; otherwise truncated to 512 Unicode code points, on a code point boundary.** The backend may
 not read a client-supplied header and hand it to the database unexamined: Go's `r.UserAgent()`
-carries a header's raw bytes through untouched, and a Postgres `TEXT` column is UTF8-encoded, so an
-invalid header used to fail the whole login with a 500 (`invalid byte sequence for encoding "UTF8":
-0x85`) that had nothing to do with the password. The fold step exists because servers and proxies
+carries a header's raw bytes through untouched, and a `TEXT` column is meant to hold text, so an
+invalid header must not reach it as it came. (The failure that made this a rule happened under PostgreSQL,
+which refused the whole login with a 500 over one invalid byte, `0x85`, that had nothing to do with the
+password; SQLite would have stored the bytes, which is why the rule is kept and not left to the engine.) The fold step exists because servers and proxies
 unfold an obsolete header fold (RFC 7230 §3.2.4's obs-fold) differently: Go collapses
 `CRLF 1*(SP/HTAB)` to a single SP; others drop only the CRLF and keep the fold's own whitespace, tab
 included. Folding HTAB to SP and trimming both ends converges every measured case (an internal tab, a
@@ -751,12 +712,12 @@ and lowers that rate for as long as it stays slow; nothing breaks, and it recove
 does.
 
 The queue moves what a login flood costs; it does not remove it. What runs ahead of the queue is not
-capped: the first backoff read and the two credential lookups share the database pool with every
-endpoint, so a flood fast enough to saturate the pool slows everything, as it did before the cap. A
+capped: the first backoff read and the two credential lookups share the database's one connection with every
+endpoint, so a flood fast enough to saturate it slows everything, as it did before the cap. A
 queued login is a parked goroutine, so the queue itself slows logins and no other endpoint. But nothing bounds how many wait: each holds its goroutine and client connection, a few
 tens of KiB rather than a hash's 19 MiB, for up to `HTTP_WRITE_TIMEOUT`, so a flood faster than the cap
 clears (about 80 logins a second) grows memory with its rate for as long as it lasts. It holds no
-database connection while it waits: pgx takes one per query. A client that leaves
+database connection while it waits: a statement takes the one connection only while it runs. A client that leaves
 ends its wait, and no hash runs for it. Whether the wait needs a bound is open: #54.
 
 **The rate-limit key is the connection's own address, unless the operator names the proxy in front
@@ -770,22 +731,22 @@ existed. chi's `RealIP` middleware stays unmounted: it rewrites `RemoteAddr` fro
 sent it. The address that keys `ip:` and `register-ip:` is that client's: an IPv4 address as its
 canonical string, an IPv6 address as its **/64** (§5.1.1).
 
-> **Landed (ADR 0006, slices 3 and 4):** the backoff still lives in the database, which is the point of the
-> paragraph below, and "Postgres" in its title reads "the database". Its arithmetic is Go (slice 3): `RecordLoginFailure`'s `interval`, `pow` and `log` become code that reads the row and writes
-> the next window, held to `contract/testdata/login_backoff.json`, and the sweep's `FOR UPDATE SKIP
-> LOCKED` becomes a plain bounded `DELETE`. `pgx.ErrNoRows` in the paragraphs after it is
-> `sql.ErrNoRows`.
-
-**Login backoff lives in Postgres — a departure, and the load-bearing one.** Per-IP and per-email
+**Login backoff lives in the database — a departure, and the load-bearing one.** Per-IP and per-email
 exponential backoff, capped, returning `429` with `Retry-After`. Backoff, never a hard lockout: a
 lockout on a self-hosted household app is a footgun. Balances keeps the limiter in process memory. A
 table keyed by ip/email with a `backoff_until` is testable, shared by every process serving the
-instance, and survives a restart, which the in-memory version does not.
+instance, and survives a restart, which the in-memory version does not. **The arithmetic is Go's**
+(`auth.nextFailure` and `backoffWindow`): `recordLoginFailure` reads the key's row, works out the next count
+and window and writes them in one `BEGIN IMMEDIATE` transaction, so concurrent failures on one key count N and
+not N-1 (each runs after the one before it, on the one connection or behind `BEGIN IMMEDIATE`, and reads the
+count that one wrote), held to
+`contract/testdata/login_backoff.json`.
 
 The curve is `LOGIN_FIRST_BACKOFF` (default `1s`) after the first failure, doubling per failure,
 capped at `LOGIN_MAX_BACKOFF` (default `5m`) — §12. The doubling stops once it passes the cap, however
-many failures follow: unclamped, it overflowed Postgres's interval at the 45th, and from then on the key was
-never throttled again. What those defaults produce, and which keys a
+many failures follow: unclamped, the doubling overflowed at the 45th (the version that did this in SQL
+overflowed PostgreSQL's interval there; a Go duration overflows past 2^63 ns, so it is capped before it
+can), the write failed, and from then on the key was never throttled again. What those defaults produce, and which keys a
 failure writes, is `contract/testdata/login_backoff.json`; the suite reads it, and holds the defaults
 to it (#16). The same goes for Argon2id: `contract/testdata/argon2.json` carries hashes minted by two
 independent implementations, which must verify, and strings that must not. The accepted spelling is
@@ -795,12 +756,12 @@ of a length that cannot decode: the parser was once looser than that, and a malf
 answers "does not verify", never an error or a panic.
 
 **A database outage is not a statement about an account (#23, #27).** Only a lookup that genuinely
-found nothing counts as an absent user, credential or session: `pgx.ErrNoRows`. Every other failure — a dropped connection, an exhausted pool — answers login
+found nothing counts as an absent user, credential or session: `sql.ErrNoRows`. Every other failure — a dropped connection, an exhausted pool — answers login
 with `500 INTERNAL`, not `401 INVALID_CREDENTIALS`, and records **no** backoff failure. Session
 resolution **leaves the cookie alone** and marks the request as one whose session it could not read,
 so a route that needs a session answers `500 INTERNAL` and the same cookie works again once the
 database is back. An unreadable session is a `500` with the cookie kept; an invalid one (no such
-session, expired, or outliving its User: `pgx.ErrNoRows`) is a `401` with the cookie cleared; no cookie
+session, expired, or outliving its User: `sql.ErrNoRows`) is a `401` with the cookie cleared; no cookie
 is a `401`. A `401` tells the client to sign in again, which is the wrong instruction over an outage.
 Answering an outage as though it were
 about the account costs something that outlives the outage: a password reset that was never needed,
@@ -811,31 +772,20 @@ one more query before the Argon2 permit than an unknown one (the credential look
 pool its 500s come a little more often, and a caller flooding logins could compare the rates. That
 residual, and the extra round trip it rides on, is #55.
 
-> **Superseded by ADR 0006 R2 (slices 3 and 4; for ratification).** The paragraph below is the shipped
-> rule and its recorded reason: **two clocks**, the application's and the database's, whose skew
-> moved a boundary that one side wrote and the other evaluated (`aa1f68f`, #25; #190 is the same
-> fault, still open for a session's `expires_at`). With an embedded database there is one clock, and
-> SQLite's own cannot be faked in a test where the application's can (`budget.Deps.Now`, `auth`'s
-> `h.now()`). The rule becomes: **the application reads its clock once per unit of work (again only after
-> waiting for the Argon2 permit or a hash) and passes it into every statement that sets or compares an
-> instant; no query and no column default calls `now()`.**
-> What survives of the paragraph is its last sentence, for one clock: compute anything derived from a
-> boundary in the same place as the comparison. Interval arithmetic (`now() + interval '72 hours'`, a
-> backoff's remainder) is Go's.
-
-**Any instant the database also evaluates comes from the database.** `aa1f68f` moved
-`activeBackoffSeconds`, `findLive` and `touch` onto the database's `now()` rather than the app's,
-because a window the database evaluates (a session's absolute lifetime, an active backoff) must be
-measured by the database's clock — subtracting against the app's own clock in a second step lets
-app/DB skew silently lengthen, shorten, or defeat the check, and the two disagree exactly at the
-boundary a caller cares about. This bit once after that commit: the login backoff computed the
-remaining wait by subtracting `h.now()` from a timestamp the database had already filtered on its own
-`now()` (fixed in #25 by having the query return the remaining interval, computed in SQL, instead of
-a raw timestamp). Likewise a session's `created_at`/`last_seen_at` are left to the schema's
-`DEFAULT now()`, because the absolute-lifetime check compares them against the database's `now()`.
-When a boundary is checked in SQL, compute
-anything derived from that boundary in the same SQL, and never re-derive it in application code
-against a different clock.
+**One clock: the application's.** Every instant the code compares or writes comes from the application's clock,
+read once per unit of work and passed into each statement that sets or compares an instant; no query and no
+column default calls `now()` (ADR 0006 R2). A handler that waits for the Argon2 permit or for a hash reads the
+clock again after the wait, since a reading carried across a wait of seconds would date a backoff window in the
+past (ruled 9 Dec 2026, #249); the rows one unit writes share one reading. The rule this replaced, that any
+window the database also evaluates comes from the database's clock (`aa1f68f`, #25), had one recorded reason, **two
+clocks**: a window the database evaluated (a session's lifetime, a backoff) was measured against the
+database's `now()` while the application wrote it from its own, and the two disagreed by their skew at the
+boundary (#25; #190 was the same fault). An embedded database has one clock, the process's, and the
+application's can be faked in a test where SQLite's own cannot (`budget.Deps.Now`, `auth`'s `h.now()`). What
+survives of the old rule is its principle: when a boundary is checked, compute anything derived from it in the
+same place as the comparison, and never re-derive it against a different clock. A live session is
+`expires_at > :now` and `created_at > :now` less `SESSION_MAX_LIFETIME`, both instants the request's; interval
+arithmetic (an Invitation's 72 hours, the Handshake's 15 minutes, a backoff's remainder) is Go's.
 
 **Revoke every session on a password reset.** The reset is the "assume it was compromised" lever;
 delete the user's sessions inside the same transaction before minting the new one.
@@ -890,9 +840,9 @@ created only when the person commits at the gate (`POST /onboarding/choice`). Th
 the same way, so a leaked row is not a presentable cookie), `email`, `user_display_name`, `locale`,
 `password_hash` (nullable, for the day a Google identity opens one), `created_at`, `expires_at`. TTL
 **15 minutes**, fixed, not a §12 variable. There is no `household_id`: nothing exists yet to point at.
-It is instance-local auth state, so it hard-deletes like `sessions` (§4); liveness is `expires_at > now()`
-in SQL on the database's clock (above), never the application's, and registration sweeps expired rows on
-the way in. The handshake cookie is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `COOKIE_SECURE`,
+It is instance-local auth state, so it hard-deletes like `sessions` (§4); liveness is `expires_at > :now`,
+the application's instant (§5.1), and registration sweeps expired rows on the way in. The handshake cookie
+is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `COOKIE_SECURE`,
 expiring with the handshake. No session is issued until the commit.
 
 **The gate offers "found" only, for good.** `GET /onboarding/options` answers `{email, user_display_name,
@@ -911,10 +861,11 @@ client what to show.
 **The commit is one transaction, and Balances' is not — a departure.** The handshake is claimed with
 `DELETE ... RETURNING`; the Household, the User and the credential are inserted; the transaction
 commits; only then is the session issued through the ordinary session path. Two concurrent commits on
-one handshake serialise on its row: the second finds it gone and answers `401`, having written nothing.
+one handshake are ordered by the one writer: the second finds it gone and answers `401`, having written nothing.
 Balances runs these as separate statements, so a double submit there leaves an orphan Household. The
-address can be taken between register and commit: the unique violation on `users_email_idx` is
-`409 EMAIL_TAKEN` and the whole transaction rolls back, the Household included. The commit runs on a
+address can be taken between register and commit: the commit reads whether a live User holds it, inside the
+transaction, after the claim and before any insert, and a held address is `409 EMAIL_TAKEN` and the whole
+transaction rolls back, the claim included, so the handshake is as it was. The commit runs on a
 context detached from the request's cancellation (bounded by the handler timeout again), so a client
 that goes away does not turn "created or rolled back" into a coin flip. Requests that need no claim
 (a body that is not a found choice, a bad name) are answered without spending the handshake.
@@ -926,7 +877,7 @@ server stores what was submitted, trimmed, not blank, at most **60 code points**
 #113): founding and editing call one function, `auth.CheckHouseholdDisplayName`, so neither can store
 a name the other would refuse, and the field is named `household_display_name` in both. Balances
 builds an English suggestion on the server; here the frontend owns every string (§9). A `U+0000` in a
-name is refused as `VALIDATION` (`pattern`) rather than reaching Postgres, which cannot store it. A
+name is refused as `VALIDATION` (`pattern`), before it reaches the database. A
 `user_display_name` or `household_display_name` made only of whitespace and format characters (Unicode category Cf: zero-width space and joiners, word joiner,
 BOM) is `VALIDATION` with `rule: required`, blank to the eye though not to `TrimSpace`; such
 characters are never stripped from an otherwise visible name, and a bidi control inside one is
@@ -955,12 +906,13 @@ reach a step only if every earlier one passed: the session (`401`, from the cont
 (`VALIDATION` or `INVALID_JSON_BODY`); for a password change, `new_password` against the policy,
 **before any hashing and before the throttle** (`WEAK_PASSWORD`, so a weak password costs nothing and
 records nothing); the throttle on `current-password:<user id>`, read before queueing (§5.1); the
-credential, where only `pgx.ErrNoRows` means none and any other failure is a `500` that records no
+credential, where only `sql.ErrNoRows` means none and any other failure is a `500` that records no
 failure (#23); the Argon2 permit; then, detached from the request, the throttle again and the verify. Only
 after the verify does the write run, so **an address's state is never revealed to a caller who has not
 proved the password**: a wrong password with a taken address is `403`, never `409`. A change of address
-that finds a live User holding it answers `409 EMAIL_TAKEN`, from the unique index (`users_email_idx`),
-with no lookup beforehand: the index is the race-free answer, and the hash has already been paid for. It
+that finds another live User holding it answers `409 EMAIL_TAKEN`: the check is a read inside the
+write's transaction (the caller's own address excluded), before the `UPDATE`, and the unique index
+(`users_email_idx`) is the backstop; the hash has already been paid for. It
 enumerates exactly as registration does, and costs a hash per probe. The address is trimmed and
 lower-cased before it is stored, so `Me.email` may differ in case from what was typed; the caller's own
 address in any case, and a soft-deleted User's, are not taken. The change is not verified: there is no
@@ -999,12 +951,11 @@ the design is what it is.
   Login shared the problem but a successful login clears its keys; registration never did.
 - **A count decays.** Every failure-write deletes the `login_attempts` rows whose backoff ended more than
   **twice `LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`,
-  `current-password:`), in a bounded batch, `FOR UPDATE SKIP LOCKED`, after the failure is recorded and
-  the Argon2 permit is given back, so a delete never lengthens the permit's window. It is
-  opportunistic on the write path: there is no scheduler (PRD Q-09). The key being written is **not left
-  to that delete**: a `DELETE` in a CTE and an `INSERT ... ON CONFLICT` of one key in one statement do not
-  see each other, so the upsert itself restarts the count at 1 when the existing row's backoff ended more
-  than the retention ago (`RecordLoginFailure`). The multiple, 2, is a fixed constant in `auth`
+  `current-password:`), in a bounded batch (a plain `DELETE`: nothing else can hold those rows), after the
+  failure is recorded and the Argon2 permit is given back, so a delete never lengthens the permit's window. It
+  is opportunistic on the write path: there is no scheduler (PRD Q-09). The key being written is **not left
+  to that delete**: `recordLoginFailure` restarts the count at 1 itself (`nextFailure`) when the existing
+  row's backoff ended more than the retention ago, in the transaction that writes it. The multiple, 2, is a fixed constant in `auth`
   (`loginRetentionMultiple`), not a §12 variable. The gap is measured from when the backoff **ended**, so
   at the cap it is up to about 15 minutes after the last failure (5 for the window, 10 for the
   retention). A row with no `backoff_until` (none is written today) restarts by `updated_at` on the same
@@ -1066,13 +1017,14 @@ rest the way a session id is, §5.1), never listed and never logged. It is shown
 sent to a server, so the request logger, Caddy and a `Referer` never see it; the `/join` page reads it and
 sends it in a `POST` body to the lookup and to the join.
 
-**Expiry.** 72 hours, fixed, not a §12 variable. `expires_at = now() + interval '72 hours'` is computed in
-SQL, and every liveness test is `expires_at > now()` in SQL, on the database's clock and never the
-application's (§5.1).
+**Expiry.** 72 hours, fixed, not a §12 variable. `expires_at` is the request's instant plus 72 hours, computed
+in Go, and every liveness test is `expires_at > :now`, the application's instant and never the database's
+(§5.1).
 
 **Single use.** The join claims the Invitation with a conditional consume (`UPDATE invitations SET
-accepted_at = now() WHERE token_hash = $1 AND accepted_at IS NULL AND expires_at > now() RETURNING ...`). A
-second join on one token matches zero rows and writes nothing. Accepted rows are kept.
+accepted_at = :now WHERE token_hash = :hash AND accepted_at IS NULL AND expires_at > :now`, and the
+Invitation's Household is live, `RETURNING ...`). A second join on one token matches zero rows and writes
+nothing. Accepted rows are kept.
 
 **Binding.** `invited_email`, stored trimmed and lower-cased, **is the new account's email**, read-only on
 `/join`: the join request carries no address and no `household_id`. Possession of the link is the proof of
@@ -1114,8 +1066,9 @@ this order, each reached only if every earlier one passed:
    timeout, as the gate's commit is: the conditional consume above (zero rows rolls back,
    `409 INVITATION_NO_LONGER_VALID`: a concurrent join, a revoke or the clock won); the User inserted with
    a server-minted id into the Household **the consumed row names**, under the row's address; the credential
-   inserted. A failure anywhere in it, including a unique violation on `users_email_idx` (`409 EMAIL_TAKEN`),
-   rolls the consume back, so the Invitation is still pending.
+   inserted. The address is read inside this transaction, after the consume and before the insert, so a live
+   User that holds it by now is `409 EMAIL_TAKEN`, and a failure anywhere in it, that one included, rolls the
+   consume back, so the Invitation is still pending.
 9. After the commit, the session is issued through the ordinary session path: `204` with the session
    cookie. A failure to issue it is a `500` with the account created, and the person signs in with the
    password they chose, as at the gate.
@@ -1132,10 +1085,12 @@ so, and the gate offers founding only, for good (§5.1.1).
 so an Invitation is the only way to a new account. The lookup and the join are unaffected. An operator
 founds their Household, sets the flag, **then invites**.
 
-**Create, list and revoke.** `POST /invitations` first refuses an address a live User holds
-(`409 EMAIL_TAKEN`; a soft-deleted User's address is free), then, in one transaction, sweeps this
+**Create, list and revoke.** `POST /invitations`, in one transaction, first refuses an address a live User
+holds (`409 EMAIL_TAKEN`; a soft-deleted User's address is free), then sweeps this
 Household's expired unaccepted rows, deletes its pending row for the same address (**replace on create**:
-the old link dies) and inserts. `GET /invitations` lists what is pending: unaccepted, unexpired, and not an
+the old link dies) and inserts. The address check shares the transaction with the write, so a join for the
+same address that commits first is seen and the create is refused `EMAIL_TAKEN` (ruled, `PRD.md` §13
+2026-12-10). `GET /invitations` lists what is pending: unaccepted, unexpired, and not an
 address that now holds a live User; never a token or its hash. `DELETE /invitations/{id}` revokes. An
 Invitation is instance-local auth state, so §4's exemption applies: it **really deletes**, and a revoke
 cannot be undone (Delete, in Afloat, otherwise means soft delete with Undo). A second revoke is `404
@@ -1358,7 +1313,7 @@ handler asks the same question (`refusedForSession`, one decision for both) and 
 learns nothing about what the binder accepts (#121). At startup
 it refuses a scheme name it does not know, and an operation naming both cookies: it cannot check a
 handshake, so that shape needs a ruling first.
-When the session cookie was presented but the lookup itself failed (an outage, not `pgx.ErrNoRows`),
+When the session cookie was presented but the lookup itself failed (an outage, not `sql.ErrNoRows`),
 it answers `500 INTERNAL` instead of `401`, so every session-requiring operation declares a `500`
 (§5.1).
 
@@ -1451,9 +1406,8 @@ embeds them). Each file carries `-- +goose Up` and `-- +goose Down` together, as
   says nothing about files git does not yet track. Both were real bugs here.
 - The binary self-migrates on boot, mirroring Balances.
 
-> **Landed (ADR 0006, slices 4 and 5):** goose runs on the same `database/sql` handle in its SQLite
-> dialect, and the baseline is `STRICT` SQLite (ADR 0006, *Types*), still one file and still edited in
-> place until v1.0.
+goose runs on the same `database/sql` handle, in its SQLite dialect, and the baseline is `STRICT` SQLite
+(ADR 0006, *Types*), still one file and still edited in place until v1.0 (§7.1).
 
 ### 7.1 Migrations are edited in place until v1.0
 
@@ -1486,41 +1440,36 @@ step 10 (slice 03 of milestone v0.1.0) on the model of Uruni's #497 (its ADR-025
 precedent); the mechanism is `docs/adr/go/0005`. It meets every database the binary starts against, a
 development one included, and runs whatever `AUTO_MIGRATE` says.
 
-> **Landed (ADR 0006, slice 4): the policy stands; the mechanism is rebuilt** (`backend/internal/sqlite`,
-> `schemacheck.go`; the bullets below describe the Postgres mechanism it replaced, not the one that runs).
-> The comparison is of `sqlite_schema`'s stored `sql` text, whitespace-normalised, keyed by kind and name (a
-> table, an index) and classified missing, changed or unexpected; goose's own table and SQLite's internal
-> objects are not compared. A test fails if the baseline creates any other kind of object, or a goose
-> statement block. Below v1.0 any
-> difference refuses, classified missing, changed or unexpected, with no bypass variable, exactly as in
-> the bullets below. What changes is how the expected schema is built and compared: the embedded
-> baseline is run into an in-memory SQLite database and compared with the live file (Uruni's
-> [#497](https://github.com/kerti/uruni/issues/497) is the model), so the `TEMP` privilege, `pg_temp`,
-> `current_schema()` and the PostgreSQL 18 and 19 matrix leave with Postgres. `make db-reset` is the same
-> advice for a developer, and removes the file.
-
-- **The expected schema is built in the session's temporary schema** (`pg_temp`), in a transaction that
-  rolls back, so the role needs only the `TEMP` privilege on the database, which Postgres grants to
-  everyone by default and §12's `DATABASE_URL` row names. Nothing is created in a schema that outlives
-  the check, and a role without `TEMP` is refused with a message that names the privilege. The live side
-  is read from `current_schema()`, never a hard-coded `public`.
-- **A difference is a member of one set that the other lacks, or a member whose definition differs.**
-  The sets are keyed by (kind, table, name) and the kinds are tables, columns, constraints of type
-  primary key, unique, foreign key, check and exclusion, and indexes. A column's definition is its type,
-  its nullability (`attnotnull`) and its default; a constraint's or an index's is its rendered
-  definition, with `public.`, the target schema and the temporary schema stripped from every rendering.
-  **Not compared:** column order, comments, owners and privileges, storage parameters, tablespaces,
-  statistics, row data, goose's own table, and anything an extension owns. A baseline that creates an
-  object of a kind not listed makes a test fail, so the comparison has to learn it before a release can
-  ship without it.
+- **The expected schema is built in memory, on the same driver.** The embedded baseline's Up section (cut at
+  `-- +goose Down`, and run as plain statements: a test fails on a baseline that uses a goose statement block)
+  is run into a private in-memory SQLite database, and the live file is read through the same query, so both
+  sides are one driver's rendering of one text. The check writes nothing to the live file. What is compared is
+  what SQLite stores for each object (`sqlite_schema`'s `sql` column), with comments dropped and whitespace
+  collapsed, and not the structured pragmas (`table_xinfo`, `index_list`, `foreign_key_list`): the stored text
+  is the whole definition (`STRICT`, every `CHECK` and its name, every default, the composite foreign keys, a
+  partial index's predicate, the order of the columns), where the pragmas would have to be taught each of those
+  one at a time, and a check that does not know a thing cannot see it change. The cost is that a change of
+  spelling that changes no meaning is a difference, which below v1.0 is the right answer: a database built from
+  another spelling was not built from this file.
+- **A difference is a member of one set that the other lacks, or a member whose definition differs.** The sets
+  are keyed by (kind, name) and the kinds are tables and indexes; the indexes of a table that is missing or
+  unexpected are not listed apart from it. **Not compared:** goose's own table, SQLite's internal objects
+  (`sqlite_*`, an autoindex) and row data. A baseline that creates an object of any other kind (a view, a
+  trigger, a virtual table) makes a test fail, so the comparison has to learn it before a release can ship
+  without it.
 - **Each difference is classified**: *missing* (expected, absent), *changed* (both, different) or
-  *unexpected* (present, not expected). An unexpected object is reported with the `DROP` that removes it,
-  since it is the one an operator may have added. **Below v1.0 any difference refuses**, an unexpected
+  *unexpected* (present, not expected). **Below v1.0 any difference refuses**, an unexpected
   object included; v1.0 revisits unexpected objects, and then builds the expected schema from every Up
-  section and not from the baseline alone. There is no variable that bypasses the check.
-- **For a developer** the cost is `make db-reset` after every baseline edit, and whatever was loaded into a
-  development database (imported, seeded or entered by hand) goes with it, so a load script is re-run each
-  time. That was always so; the check turns a `500` for a missing table into a refusal that says why.
+  section and not from the baseline alone. There is no variable that bypasses the check. The refusal is one
+  line: it counts the differences, names the first five (a kind and a name each, never a definition and never a
+  row), and says who does what (operators: `SELF-HOSTING.md`, *Upgrading*; developers: delete the database file
+  and its `-wal` and `-shm`). **It prints no statement to run**: an unexpected object is no longer reported with the
+  `DROP` that removes it, because the image has no `sqlite3` to run one with. A check that cannot finish (it is
+  bounded at 30 seconds, so a file that hangs cannot hang the boot) is its own error and says so; it is not a
+  statement about the schema.
+- **For a developer** the cost is `make db-reset` after every baseline edit, which removes the file, and whatever
+  was loaded into a development database (imported, seeded or entered by hand) goes with it, so a load script is
+  re-run each time. That was always so; the check turns a `500` for a missing table into a refusal that says why.
 
 ## 8. Frontend delivery
 
@@ -1616,7 +1565,8 @@ conversation from a self-hosted app.
    `Makefile` shell, `.githooks`.
 2. `contract/openapi.yaml` — health check plus auth only. Enough to prove the generator chain.
 3. The baseline migration — households, users, credentials, sessions, invitations.
-4. `docker-compose.dev.yml` (renamed from `docker-compose.yml` in step 10); Postgres up; migrations green.
+4. A development database and green migrations (first `docker-compose.dev.yml` and Postgres, since slice 5 a
+   SQLite file at `DATABASE_PATH`; there is no development compose).
 5. Backend: module init, config, DB, embedded migrations, generated server interfaces, health,
    auth, session cookie.
 6. *Retired.*
@@ -1629,22 +1579,23 @@ conversation from a self-hosted app.
     dependency order: `TRUSTED_PROXIES` (#110, built) and the CSP and Referrer-Policy the backend sends (#99),
     which stand alone; the image (`Dockerfile`, the `afloat serve` and `afloat healthcheck`
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
-    `Caddyfile`, with the development compose renamed `docker-compose.dev.yml`; the release workflow;
+    `Caddyfile` (the development compose that was renamed `docker-compose.dev.yml` is gone since slice 5); the release workflow;
     `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118), which the alphas may go without
     and `v0.1.0` may not. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
 
 After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo", §14.7; `PRD.md`
 §4.1).
 
-> **Interposed, 8 Dec 2026, pending ratification: the SQLite move** (`docs/adr/go/0006`). It lands
+> **Interposed, 8 Dec 2026: the SQLite move** (`docs/adr/go/0006`, pending the maintainer's ratification). It landed
 > **before `v0.1.0` is cut and before any other work that touches SQL**, in seven slices, each its own
-> PR: (1) the docs ratification (this sheet, `PRD.md`, ADR 0006); (2) the money range, on PostgreSQL;
-> (3) portable SQL, on PostgreSQL (the clock, the Expense order and the login backoff into Go, with
+> PR: (1) the docs ratification (this sheet, `PRD.md`, ADR 0006); (2) the money range, which ran on PostgreSQL;
+> (3) portable SQL, which ran on PostgreSQL too (the clock, the Expense order and the login backoff into Go, with
 > their oracles green on the old engine); (4) the engine swap; (5) conformance, CI, the `Makefile` and
 > the release gate's required-check names; (6) the Dockerfile, the operator compose, `SELF-HOSTING.md`
 > and the demo's notes; (7) converting and verifying an existing pre-release install, which commits
-> nothing. Then `v0.1.0`, then the in-app Backup (#243). Step 10's slices that are built stay built; the
-> ones still ahead (`afloat reset-password`, #118) are written against SQLite.
+> nothing. Slices 1 to 6 have landed; slice 7, then `v0.1.0`, then the in-app Backup (#243) follow. Step 10's
+> slices that are built stay built; the ones still ahead (`afloat reset-password`, #118) are written against
+> SQLite.
 
 ## 12. Environment variables
 
@@ -1676,10 +1627,6 @@ it: a name read but not documented, documented but not read, or a default that d
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
-> **Pending (ADR 0006, slice 6):** the compose-level text below and `selfhost.env.example` still describe
-> `DATABASE_URL` and `AFLOAT_DB_PASSWORD`; the operator stack, the Dockerfile and `SELF-HOSTING.md` change
-> in slice 6's PR.
-
 ### Parsing rules
 
 **A set-but-empty duration variable is treated as unset, for every duration variable (#69).** `FOO=`
@@ -1695,20 +1642,13 @@ backend at boot. `check-env-docs.sh` rejects a `d` suffix on any duration variab
 
 ### Compose-level variables
 
-`docker-compose.dev.yml` reads `AFLOAT_DB_PORT`, `AFLOAT_DB_USER` and `AFLOAT_DB_PASSWORD` to build the
-local Postgres. They configure the *container*, not the backend, and are out of the table above — the
-backend never reads them. `.env.example` carries both groups, separated.
-
-The operator `docker-compose.yml` reads a different set, templated in `selfhost.env.example`:
-`AFLOAT_DOMAIN`, `AFLOAT_TAG` and `AFLOAT_DB_PASSWORD` (all required; an unset one fails
-`docker compose config` naming it), and optionally `AFLOAT_IMAGE` and `FOUNDING_DISABLED`, the one
-backend variable it passes through (§12). `AFLOAT_DB_PASSWORD` is spliced into `DATABASE_URL`, so it
-must be URL-safe (`openssl rand -hex 24`). Nothing else in §12 is set by it: the rest take their
-defaults, `AUTO_MIGRATE` and `VERSION` included.
-
-> **Pending (ADR 0006, slice 6):** with no database service, `AFLOAT_DB_PORT`, `AFLOAT_DB_USER` and
-> `AFLOAT_DB_PASSWORD` (development) and the operator compose's `AFLOAT_DB_PASSWORD` go; the operator
-> compose reads `AFLOAT_DOMAIN`, `AFLOAT_TAG` and, optionally, `AFLOAT_IMAGE` and `FOUNDING_DISABLED`.
+There is no development compose file, so no database variable is read by a compose file. The operator
+`docker-compose.yml` reads a set templated in `selfhost.env.example`: `AFLOAT_DOMAIN` and `AFLOAT_TAG` (both
+required; an unset one fails `docker compose config` naming it), and optionally `AFLOAT_IMAGE` and
+`FOUNDING_DISABLED`, the one backend variable it passes through (§12). They configure the *containers*, not
+the backend, and are out of the table above. Nothing else in §12 is set by it: the rest take their defaults,
+`DATABASE_PATH` (`/data/afloat.db`, on the named volume mounted at `/data`), `AUTO_MIGRATE` and `VERSION`
+included.
 
 ## 13. Agent operating model
 
@@ -1818,40 +1758,38 @@ latest run of each name decides (a re-run has a higher id).
 
 `ghcr.io/kerti/afloat:<tag>`, built **once** from the tagged commit by the release workflow and never
 rebuilt: whatever runs it (an operator's compose file, the demo of §14.7) pulls that tag. The tag is the
-only one the image carries (no `latest`, no aliases). The workflow boots an amd64 build against a
-Postgres service and asserts `GET /api/health` reports the tag and `GET /` is HTML **before** the
-multi-arch push, so a tag whose image does not start is never published; it then attests the pushed
+only one the image carries (no `latest`, no aliases). The workflow boots an amd64 build, hardened as the operator compose will run it (read-only root filesystem,
+a `tmpfs` at `/tmp`, no capabilities, no new privileges, a named volume at `/data`), and asserts
+`GET /api/health` reports the tag and `GET /` is HTML **before** the multi-arch push, so a tag whose image does not start is never published; it then attests the pushed
 digest with `actions/attest-build-provenance`, so an operator can run `gh attestation verify`. The image
 index also carries buildx provenance (`mode=max`) and an SPDX SBOM. The package took
 the public repository's visibility when `v0.1.0-alpha.1` was pushed, with no manual step; confirm each
 release's image pulls anonymously, and if the package is ever private the visibility toggle is in its
 settings (`docs/agents/dev.md`, "Cutting a release").
 
-> **Pending (ADR 0006, slices 4 to 6):** the image gains a data directory. Distroless has no shell, and a
-> named volume is seeded from the image path *with its ownership*, so `/data` is made in a build stage
-> and copied in with `--chown=65532:65532`, or the volume is created `root:root` and SQLite opens
-> read-only (Uruni's [`Dockerfile`](https://github.com/kerti/uruni/blob/main/Dockerfile), its `dirs`
-> stage). "It writes nothing to disk" below becomes "it writes `/data` and nothing else"; the workflow's
-> smoke boot runs against a file and not a Postgres service; the schema check needs no `TEMP`
-> privilege (§7.1); `afloat healthcheck` is unchanged. Still built once, still multi-arch, still no
-> emulation: that is what `CGO_ENABLED=0` and a pure-Go driver buy.
-
 - **Multi-arch, no emulation.** `linux/amd64` and `linux/arm64`. Every build stage runs on the build
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
 - **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
-  IANA zone database (§3), so the image needs nothing else, and it writes nothing to disk.
+  IANA zone database (§3), so the image needs nothing else, and **the one thing it writes is the SQLite
+  database under `/data`**. Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
+  the image path **with that path's ownership**, so `/data` is made in a build stage and copied in owned by
+  65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
+  Dockerfile declares no `VOLUME`. There is no `sqlite3` in the image, nor a shell, so an operator reads the
+  database from outside it (`SELF-HOSTING.md`).
 - **The version is stamped at build**: `VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
 - **Three subcommands:** `afloat serve`, the image's default command and what a bare `afloat` runs;
   `afloat healthcheck`, which probes `GET http://127.0.0.1:<PORT>/api/health` (3 s, no redirect followed)
   and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
   body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
-  nothing else to call, and it reads `PORT` alone, so it works where `DATABASE_URL` is not set); and
+  nothing else to call, and it reads `PORT` alone, so it works whatever `DATABASE_PATH` says); and
   `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec`
   (slice 07: not yet built). An unknown subcommand prints usage to stderr and exits 2.
-- **The schema is checked at boot** (§7.1; the database role needs `TEMP`, §12): after migrating, or in
-  place of migrating when `AUTO_MIGRATE` is off, and before the server listens. A difference is a
-  refusal to start, with a non-zero exit and one log line.
+- **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AUTO_MIGRATE` is
+  off, and before the server listens. A difference is a refusal to start, with a non-zero exit and one log
+  line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,
+  11 Dec 2026, parked as #263): the check reads, and SQLite opens a read-only file for reading, so such a
+  file boots and fails on the first write; `SELF-HOSTING.md`'s Troubleshooting says what that looks like.
 - **Licence notices travel with the binary**, under `/licenses`: the project's own licence and the
   third-party notices its binary and its bundled frontend owe. `scripts/third-party-notices.sh` writes
   them during the image build, so they always match it: the Go modules `go list -deps` says the binary
@@ -1859,9 +1797,9 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   addendum for what ships without being a production dependency (the Workbox packages the built files
   name, read from `dist`), Plus Jakarta Sans (OFL 1.1) and the shadcn component code. Nothing is
   committed and no drift gate runs: build-only.
-- **Built by `Dockerfile`** (`make image` tags it `afloat:local`; `.github/workflows/image.yml` boots it
-  and is not a required check): the frontend stage, the Go stage and the runtime stage, the first two on
-  `$BUILDPLATFORM`, the last with `COPY` and metadata only. Base images are pinned as `tag@digest` in the
+- **Built by `Dockerfile`** (`make image` tags it `afloat:local`, version `dev`; `.github/workflows/image.yml`
+  boots it and is not a required check): the frontend stage, the Go stage, a stage that makes the data
+  directory, and the runtime stage, the first three on `$BUILDPLATFORM`, the last with `COPY` and metadata only. Base images are pinned as `tag@digest` in the
   `FROM` line, and Dependabot's `docker` ecosystem rewrites both.
 
 ### 14.5 The operator stack
@@ -1870,20 +1808,14 @@ The operator's files are `docker-compose.yml`, `Caddyfile`, `selfhost.env.exampl
 variables the compose file reads) and `SELF-HOSTING.md` at the repository root. An operator takes
 them from the release they pin, not from `main`, which may be ahead of the image.
 
-> **Pending (ADR 0006, slice 6):** the stack is **the app and Caddy**. The PostgreSQL service, its
-> named volume, the `db` network and `AFLOAT_DB_PASSWORD` go; the app gets one named volume at `/data`
-> and keeps its read-only root filesystem, every capability dropped and `no-new-privileges`. The
-> `TRUSTED_PROXIES` conditions lose "Postgres on `db`" and keep the rest (nothing but Caddy joins
-> `web`; the port is never published), and `image.yml`'s `operator-stack` job drops its Postgres
-> assertions and keeps the proxy ones. `SELF-HOSTING.md`'s backup is no longer `pg_dump` but the
-> recipe of ADR 0006 R4 (stop the app, copy `afloat.db`, `-wal` and `-shm`, start it), says in so many
-> words that a copy of a running database is not a backup and that the data directory must be on a
-> local filesystem, and says that **an upgrade from `v0.1.0-alpha.1` is a new install**. The
-> application's own Backup stays post-MVP (`PRD.md` Q-14, #243).
-
 - **`docker-compose.yml` is pull-based**: the published image of §14.4, never `build:`, pinned by the
-  operator to one tag, and a PostgreSQL service on a named volume. It is hardened: the app's root
-  filesystem read-only, no capabilities, no new privileges.
+  operator to one tag. The stack is **two services, the app and Caddy**: the database is one SQLite file on
+  the app's one named volume, `data`, mounted at `/data`, and there is no database service, no database
+  network and no database password (`selfhost.env.example` has two required variables, `AFLOAT_DOMAIN` and
+  `AFLOAT_TAG`). The project name is fixed (`afloat-selfhost`), so the volume is `afloat-selfhost_data` whatever
+  directory the files live in. It is hardened: the app's root filesystem read-only (what it writes is `/data`
+  and a `tmpfs` at `/tmp`), no capabilities, no new privileges. **`/data` must stay on a local filesystem**:
+  WAL needs shared memory, which a network share does not give.
 - **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
   is the only service with published ports; the app is `expose`-only. This departs from Balances
   ADR-0037, where Caddy is an optional profile and the app's port is published by default for a
@@ -1897,7 +1829,7 @@ them from the release they pin, not from `main`, which may be ahead of the image
   **the `Caddyfile` overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted
   client** (a trusted peer can otherwise name itself: `X-Forwarded-For: <forged>, <its own address>` keys
   on `<forged>`, §5.1.1); and the daemon uses its default pools. While the first two hold, a peer in those
-  ranges is one on a network the app joins (Caddy on `web`, Postgres on `db`) or the host itself and any
+  ranges is one on a network the app joins (Caddy, on `web`, the only one there is) or the host itself and any
   `network_mode: host` container, which reach the bridge from its gateway address; it is not an arbitrary
   stranger. An operator who publishes the port, or attaches another container to `web`, has made that
   container a trusted proxy. **The failure mode of the fourth is fail-safe but silent:** with custom
@@ -1908,22 +1840,26 @@ them from the release they pin, not from `main`, which may be ahead of the image
   compose file's to guarantee, the third is the `Caddyfile`'s, which sets no `trusted_proxies`, so Caddy
   overwrites an inbound `X-Forwarded-For` with the address it saw and passes `Host` unchanged, which the
   cross-site guard compares with `Origin`. `image.yml`'s `operator-stack` job tests it: no published
-  port on `app` or `postgres`, `web` joined by exactly `app` and `caddy` and `db` by exactly `app` and
-  `postgres`, a failed login through Caddy carrying a forged `X-Forwarded-For` that leaves no `ip:` row
+  port on `app`, `web` the only network and joined by exactly `app` and `caddy`, the app's `/data` a
+  named volume, a failed login through Caddy carrying a forged `X-Forwarded-For` that leaves no `ip:` row
   for the forged address, and a login with `Origin` and no `Sec-Fetch-Site` that is not refused.
 - **The backend sends the shell's `Content-Security-Policy` and a `Referrer-Policy`** (#99, built). The scripts
   are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
   injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them
   is worth a broken toast (ruled 4 Dec 2026). Both are in §5.2.
-- **The development compose is `docker-compose.dev.yml`**, renamed from `docker-compose.yml`; the
-  `make db-*` targets and CI use it. A bare `docker compose up` in a checkout therefore reads the
-  operator file and fails fast, naming the missing variable.
+- **There is no development compose** (slice 5): a developer's database is a file at `DATABASE_PATH` and
+  `make db-reset` removes it. A bare `docker compose up` in a checkout therefore reads the operator file
+  and fails fast, naming the missing variable.
 - **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
-  under §14.2, getting back in (`afloat reset-password`; until #118 lands it says plainly that there is no
-  recovery), backing up by `pg_dump` (an operator's tool; the application's own backup and restore stays
-  post-MVP, `PRD.md` Q-14), verifying an image, and what a refusal at boot means. A change to the compose
-  file, its variables or the upgrade rules changes it in the same PR, and every command and log line it
-  quotes is copied from a run.
+  under §14.2 (**an upgrade from `v0.1.0-alpha.1` is a new install**: that alpha stored its data in PostgreSQL
+  and nothing carries it across, ADR 0006 R0b), getting back in (`afloat reset-password`; until #118 lands it says
+  plainly that there is no recovery), backing up by ADR 0006 R4's recipe (stop the app, copy the database file
+  and its `-wal` and `-shm` out of the volume, start it; it says in so many words that **a copy of a running
+  database is not a backup**, that the data directory must be on a local filesystem, and that the image has no
+  `sqlite3`), restoring into a fresh stack, what the stack costs in memory and disk as measured and not
+  promised, verifying an image, and what a refusal at boot means. The application's own backup and restore
+  stays post-MVP (`PRD.md` Q-14, #243). A change to the compose file, its variables or the upgrade rules
+  changes it in the same PR, and every command and log line it quotes is copied from a run.
 
 ### 14.6 Release notes
 
@@ -1941,15 +1877,12 @@ failing.
 Milestone **v0.2.0 "Demo"** is held and unscheduled. The maintainer ruled its shape on 3 Dec 2026 and
 nothing is built. One setting, `AFLOAT_DEMO`, turns an instance into the project's demo: it **wipes and
 seeds the database at boot, refuses a database that is not a demo's, and exits after an hour of
-uptime**, so nothing a visitor leaves outlives the hour. It runs on Fly with a Neon database at
-`demo.afloat.kerti.dev` (§1), deployed by a `demo.yml` workflow from the image of a **final** tag only
+uptime**, so nothing a visitor leaves outlives the hour. It runs on Fly, on **SQLite on the machine's own
+disk** (no separate database service; ADR 0006 P6, on Uruni's ADR-045), at `demo.afloat.kerti.dev` (§1): the
+machine's root filesystem is rebuilt from the image at each start, so an empty database is the default and the
+hourly exit is the reset. It is deployed by a `demo.yml` workflow from the image of a **final** tag only
 (§14.4: built once, never rebuilt), never an alpha. Precedents: Uruni ADR-045 (the switch, the hourly
 exit, the refusal to boot over someone else's data), Balances ADR-0041 (the shared demo account) and
 0049 (deployment target decoupled from release maturity). It differs from both on the tag: Uruni's
 demo follows every release and Balances' is promoted by hand from any. `PRD.md` §4.1 records the scope,
 and the held parent issue lists what to rule before it is sliced.
-
-> **Pending (ADR 0006, P6; held, so text only):** "a Neon database" above becomes **SQLite on the Fly
-> machine's own disk**, on Uruni's ADR-045: the machine's root filesystem is rebuilt from the image at
-> each start, so an empty database is the default and the hourly exit is the reset. `AFLOAT_DEMO` still
-> refuses a database that is not a demo's.

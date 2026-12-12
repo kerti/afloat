@@ -24,8 +24,8 @@ RUN cd frontend && AFLOAT_VERSION=${VERSION} npm run build \
 
 # 2) Build the Go binary with the frontend embedded (what `make frontend-build`
 #    does), and assemble /licenses.
-# golang:1.27.4-alpine (the Go patch the toolchain here is built with)
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+# golang:1.27.5-alpine (the Go patch the toolchain here is built with)
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 WORKDIR /src
 COPY backend/go.mod backend/go.sum ./backend/
 RUN --mount=type=cache,target=/go/pkg/mod cd backend && go mod download
@@ -47,8 +47,8 @@ RUN mkdir /licenses && cp LICENSE /licenses/LICENSE \
     } > /licenses/THIRD-PARTY-NOTICES
 
 # 3) The data directory, made where a shell exists.
-# golang:1.27.4-alpine again (already pulled for stage 2)
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS data
+# golang:1.27.5-alpine again (already pulled for stage 2)
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS data
 RUN mkdir -p /stage/data
 
 # 4) Minimal runtime: distroless static, nonroot (uid/gid 65532). The one thing

@@ -1,6 +1,6 @@
 # AUTH_LOCAL_ENABLED=false (#24): the local login route answers exactly like a
 # path that was never registered, on every method, so a prober cannot tell it
-# exists. Run against the local-disabled server scripts/conformance.sh boots.
+# exists. Run against the local-disabled server the suite builds.
 #
 # What "exactly like" means is a relation, not bytes: the body and
 # Content-Type are pinned by `same_as` against the server's own answer for

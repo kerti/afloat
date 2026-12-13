@@ -95,9 +95,15 @@ type Config struct {
 }
 
 // Load parses the environment and rejects a configuration that cannot serve.
-func Load() (Config, error) {
+func Load() (Config, error) { return LoadFrom(nil) }
+
+// LoadFrom is Load over the variables in environ instead of the process's, so a
+// test can state a whole configuration without touching its own environment.
+// Defaults and validation are the same ones. A nil environ reads the process's
+// environment.
+func LoadFrom(environ map[string]string) (Config, error) {
 	var cfg Config
-	if err := env.Parse(&cfg); err != nil {
+	if err := env.ParseWithOptions(&cfg, env.Options{Environment: environ}); err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
 	}
 	if err := cfg.validate(); err != nil {

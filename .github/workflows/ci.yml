@@ -6,11 +6,11 @@
 # so CI costs the longer half rather than both (#185 C, ruled 13 Dec 2026). A
 # new surface joins one of the two halves - steps, not a new job.
 #
-# `migrations` and `conformance` are the exceptions, and deliberately so: each
-# takes minutes (a goose run through its CLI; a build and three live servers),
-# which is why `make check` leaves them out locally. CI has both, so nothing
-# merges on an unproven schema or on a backend that answers the contract's cases
-# wrongly. Neither needs docker: the database is a SQLite file of the job's own.
+# `migrations` is the exception, and deliberately so: it takes minutes (a goose
+# run through its CLI), which is why `make check` leaves it out locally. CI has
+# it, so nothing merges on an unproven schema. It needs no docker: the database
+# is a SQLite file of the job's own. The conformance cases (#28) run in-process
+# inside `go test ./...`, so `check-backend` already carries them (#276).
 #
 # Every action is pinned to a commit SHA: a tag like `v5` is mutable, and a
 # compromised one runs with this workflow's token. The trailing `# vX.Y.Z`
@@ -169,25 +169,3 @@ jobs:
       # throwaway file of its own. The schema's rules are Go tests in `check`
       # (backend/internal/migrations/schema_test.go).
       - run: make test-migrations
-
-  # The conformance harness (#28): the backend built and booted from this
-  # commit, every case in contract/conformance/cases run against it, answers
-  # and persisted rows asserted, against a SQLite file of the job's own.
-  # scripts/conformance.sh owns the lifecycle and sets
-  # AFLOAT_REQUIRE_CONFORMANCE=1, so a backend that never came up is a failure
-  # here, not a skip.
-  conformance:
-    name: conformance (black-box suite)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: |
-            backend/go.sum
-            contract/conformance/go.sum
-
-      # The script tails every backend's log itself when it fails.
-      - run: make conformance

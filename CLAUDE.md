@@ -83,7 +83,7 @@ Full detail in `BOOTSTRAP.md` §4; the ones most likely to be violated by a plau
 afloat/
 ├── backend/                 # Go backend; canonical migrations in internal/migrations/
 ├── frontend/                # React app
-├── contract/                # openapi.yaml (source of truth), test fixtures, conformance harness
+├── contract/                # openapi.yaml (source of truth), test fixtures, conformance cases (run in-process by `go test`)
 ├── docs/{adr/go,brand,qa}/
 ├── docker-compose.yml
 └── Makefile
@@ -127,7 +127,7 @@ model tier and effort in its frontmatter. **The frontmatter is the mechanism; th
   files are single-writer.
 - **Agent context is public-repo context.** No agent reads `.env`, server logs or the dev database without a reason in the brief.
 - **Blocking yes, polling no.** Agents run `make check` / `go test` / `vitest` and wait. Never a
-  foreground server, a `--watch` mode, or a CI query. `make conformance` and `make test-migrations`
+  foreground server, a `--watch` mode, or a CI query. `make test-migrations`
   only when the brief asks.
 - **Runbooks:** batching Dependabot PRs is `docs/agents/dependabot-batch.md` (skill:
   `dependabot-batch`); starting work from a fresh `main` is `make start-task`.

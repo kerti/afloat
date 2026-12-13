@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bytes"
@@ -36,7 +36,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("a current database passes, and the warning says it is checked", func(t *testing.T) {
 		d := testutil.NewTestDB(t)
 		logs := captureLog(t)
-		if err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB); err != nil {
+		if err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB); err != nil {
 			t.Fatal(err)
 		}
 		out := logs.String()
@@ -56,7 +56,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
@@ -66,7 +66,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("an empty database is refused, not migrated", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
@@ -81,7 +81,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 	t.Run("an empty database is migrated and passes", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		if err := prepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB); err != nil {
+		if err := PrepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB); err != nil {
 			t.Fatal(err)
 		}
 		if !tableExists(t, d, "households") {
@@ -97,7 +97,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		captureLog(t)
-		err := prepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB)
+		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)

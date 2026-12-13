@@ -5,7 +5,7 @@ file grows as real targets land.
 
 The database is one SQLite file the app owns (`docs/adr/go/0006`), at `DATABASE_PATH`: a developer sets it
 (`.env.example`; the default, `/data/afloat.db`, is the image's), and there is nothing to start. `make check`,
-the integration tests, `make conformance` and `make test-migrations` need no docker. A query file with a byte
+the integration tests, the conformance cases and `make test-migrations` need no docker. A query file with a byte
 above 0x7F fails a guard test.
 
 **Today:**
@@ -18,18 +18,18 @@ above 0x7F fails a guard test.
   clean `main`; from a feature branch, run it yourself when you mean to leave that branch.
 - `make check` — the pre-push gate `pre-push-gate.sh` runs. `backend/` is wired (lint, build,
   `go test -race`, coverage), `frontend/` is wired (`check-frontend`), as are generated-code drift
-  (Go and TypeScript), the env-var docs gate and the conformance case files. `make check` is
+  (Go and TypeScript) and the env-var docs gate. `make check` is
   `make check-backend` plus the frontend surface, and CI runs those two halves as two jobs, so a new
   surface goes into `check-backend` or `check-frontend` (never `check`'s own recipe, which no CI job
   runs), in the same commit that creates it.
-- `make conformance` — boots the backend from source, three servers (one per profile) on one SQLite file,
-  and runs the black-box conformance suite against them (`contract/conformance/`, issue #28). Needs a Go
-  toolchain and no docker, so it is **not** in `make check` only because it builds and boots servers.
-  `make check` compiles the module and runs `go test -short` there, which validates the committed case
-  files without needing a live backend. Read `contract/conformance/README.md` before adding a case — in
-  particular, a case for a decision that has not landed pins today's accident. **It empties nothing of
-  yours:** the file is in a temporary directory the script makes and removes, and every case empties and
-  re-seeds that file, never the one `DATABASE_PATH` names.
+- **The conformance cases** (`contract/conformance/`, issue #28) run inside `go test ./...` (`backend/internal/conformance`,
+  #276), so `make check` and CI's `check-backend` run them with everything else: the real server, built by the
+  same assembly as the binary (`internal/app`), one per profile, served by `httptest` on a port the OS picks,
+  over one SQLite file in a temporary directory. There is no script, port or flag; a case file that does not
+  load fails the test. It runs under `-race` with every other package; the seed's hashes are at the cheapest
+  Argon2 cost, so its ~700 sign-ins do not make it the slowest package. Read `contract/conformance/README.md` before adding a case — in particular, a case for a
+  decision that has not landed pins today's accident. **It empties nothing of yours:** every case empties and
+  re-seeds the test's own file, never the one `DATABASE_PATH` names.
 - **Frontend** (`frontend/`, React + Vite, BOOTSTRAP §3): `make frontend-install` (`npm ci`),
   `make frontend-dev` (Vite on 5181, `/api` proxied to the backend on 16703), `make check-frontend`
   (typecheck, ESLint, Prettier check, Vitest with coverage; part of `make check`), `make gen-ts`
@@ -91,15 +91,13 @@ above 0x7F fails a guard test.
   your own `golangci-lint` already matches. CI runs `make lint-install-prebuilt`, the same version as the
   release's linux-amd64 binary checked against `GOLANGCI_LINUX_AMD64_SHA256` (#185 D): a version bump
   updates both Makefile variables, or CI's download fails.
-- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs:
+- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has three jobs:
   `check-backend` runs `make check-backend` and `check-frontend` runs `make check-frontend` (the two
-  halves of `make check`, side by side so CI costs the longer one, #185 C), `migrations` runs
-  `make test-migrations`, and `conformance` runs `make conformance` — the last two take minutes and so
-  stay out of the local gate. Only `check-backend` saves the Go cache; every other job that sets up Go
+  halves of `make check`, side by side so CI costs the longer one, #185 C), and `migrations` runs
+  `make test-migrations`, which takes minutes and so stays out of the local gate. Only `check-backend` saves the Go cache; every other job that sets up Go
   passes `cache: false` (#185 B). None needs docker, and nothing in CI
   skips for want of a database: the engine is a file the test creates, so a run that did not happen is a
-  failure and not a skip. (`conformance` also sets `AFLOAT_REQUIRE_CONFORMANCE=1`, so a server that never
-  came up fails the job.) The job names are `release.yml`'s required list and `main`'s branch protection;
+  failure and not a skip. The job names are `release.yml`'s required list and `main`'s branch protection;
   see "Cutting a release", step 3.
 - **Coverage** is produced by the gate, not beside it. `make check-go` always writes
   `backend/coverage.out`; the `check-backend` job uploads it to Codecov under the flag `backend-go`,
@@ -126,7 +124,7 @@ above 0x7F fails a guard test.
 **Expected later, per `BOOTSTRAP.md`:**
 
 - Playwright end-to-end tests against a real backend, once there is a flow worth driving: opt-in
-  locally, a CI job of its own like `conformance`.
+  locally, a CI job of its own like `migrations`.
 
 Don't invent targets — if a task needs a dev command `make help` doesn't list, add it to the `Makefile`
 (and here) rather than assuming one from Balances-v2 or Uruni carries over unchanged.

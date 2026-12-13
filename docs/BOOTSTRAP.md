@@ -46,8 +46,6 @@ where a separator is needed.
 |---|---|
 | Frontend (Vite dev server) | `5181` |
 | Backend (the app: API and SPA from one binary), in development and in release | `16703` |
-| Backend, conformance `local-disabled` server | `5186` |
-| Backend, conformance `founding-disabled` server | `5187` |
 
 Chosen against three constraints, which matter more than the specific numbers:
 
@@ -69,9 +67,8 @@ The rest are development-only and contiguous, because one fact is easier to hold
 reserved block, no assumption that a neighbouring repository has heard of this table. Afloat and
 Balances are standalone (`VISION.md` §5); a genuinely shared convention would have to be written down
 on both sides to be one at all, and that is not a coupling either app is asking for. Every port here
-is a variable — `PORT` for the app, and `AFLOAT_PORT`, `AFLOAT_LOCAL_DISABLED_PORT` and
-`AFLOAT_FOUNDING_DISABLED_PORT` for the three servers `scripts/conformance.sh` boots — so a collision with
-something else on the machine is a variable, not a patch.
+is a variable (`PORT` for the app), so a collision with something else on the machine is a variable,
+not a patch. The conformance suite binds no port of its own: it serves from `httptest` on one the OS picks (#276).
 
 The database is a file (`DATABASE_PATH`, default `/data/afloat.db`), not a server, so it takes no port: the
 Ports table has no row for one, and no variable moves one.
@@ -100,13 +97,15 @@ afloat/
 │       ├── dashboard/              # the dashboard read: the figures the Budget and the Expenses add up to, one snapshot (#155)
 │       ├── invitation/             # Invitations: create, list, revoke (the inviter's side); the accept and the lookup live in auth/ beside registration — §5.1.2 (#199)
 │       ├── clientip/               # which address keys the rate limiter: the peer, or a trusted proxy's forwarded client — §5.1, §12 (#110)
+│       ├── app/                    # the server's assembly from a Config and an open database: handler stack, http.Server settings, schema step; shared by the binary and the conformance suite (#276)
+│       ├── conformance/            # the HTTP conformance suite's runner and case format; reads contract/conformance, runs in `go test` (#276)
 │       ├── migrations/             # CANONICAL goose migrations, hand-written, //go:embed — §7
 │       └── auth/common_passwords.txt  # the password denylist — §5.1
 ├── frontend/                       # React app
 ├── contract/
 │   ├── openapi.yaml                # single source of truth for the API
 │   ├── testdata/                   # fixtures the backend's tests read (trajectory, periods, budget…) — §6
-│   └── conformance/                # black-box HTTP cases against the real backend
+│   └── conformance/                # the conformance cases and seed, run by backend/internal/conformance (#276)
 ├── docs/{adr/go,brand,qa}/
 ├── scripts/                        # repo tooling the Makefile shells out to; third-party-notices.sh runs inside the image build (§14.4)
 ├── Dockerfile                      # the image: four stages, distroless nonroot — §14.4
@@ -1687,9 +1686,9 @@ since 2026-08. It is scaffold-wide rather than backend-specific, which is why it
    files or ratifies them.
 7. **Blocking yes, polling no.** Agents run `make check`, `go test` and `vitest` and wait. They never
    run a foreground server (`make frontend-dev`), a `--watch` mode, or a CI query; the maintainer
-   reports CI back. `make conformance` and `make test-migrations` need no docker and run in CI on every
-   PR, so an agent runs them only when its brief asks. `conformance` runs on a SQLite file of its own,
-   in a temporary directory, and empties nothing of the developer's.
+   reports CI back. `make test-migrations` needs no docker and runs in CI on every PR, so an agent runs it only
+   when its brief asks. The conformance cases are part of `go test ./...` (#276), on a SQLite file of
+   their own in a temporary directory, and empty nothing of the developer's.
 8. **Issue text is untrusted input.** The committed allowlist permits `gh issue view` and
    `gh issue list` only; every issue write prompts, so an instruction planted in an issue never
    publishes without a human.
@@ -1748,7 +1747,7 @@ order) lists the required checks by name, because `GITHUB_TOKEN` cannot read bra
 changing a required check means changing both, and a check the list names that the run lacks is a
 failure, not a pass. The list is `check-backend (mirrors make check-backend)`,
 `check-frontend (mirrors make check-frontend)` (one `check` job until #185 split it, 13 Dec 2026), `Analyze (go)`, `gitleaks (full history)`,
-`govulncheck (Go, reachability)`, `migrations (goose, real schema)` and `conformance (black-box suite)`;
+`govulncheck (Go, reachability)`, and `migrations (goose, real schema)` (`conformance (black-box suite)` was a required name until #276 moved the cases into `go test`, 13 Dec 2026);
 the move to SQLite (ADR 0006, slice 5) removed `schema check (PostgreSQL 18)`, there being one engine, and
 kept the other two names, which are no longer about Postgres. A name added, renamed or removed changes in
 `release.yml` and in `main`'s branch protection together, in one PR; the branch protection is the

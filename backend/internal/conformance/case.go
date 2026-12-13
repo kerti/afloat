@@ -1,9 +1,10 @@
-// Package conformance drives the Afloat backend over HTTP, as a black box, and
-// asserts that it answers each case as written.
+// Package conformance holds what the HTTP conformance suite is written in: the
+// case-file format and its loader, the assertions' helpers and the database the
+// cases reset and read. The suite asserts that the real server answers each
+// case as written, over a real socket.
 //
-// It is a test-only package: the runner lives in conformance_test.go. The types
-// here describe the case-file format, which is the vocabulary the whole harness
-// is written in.
+// It is a test-only package (nothing outside tests imports it): the runner
+// lives in conformance_test.go.
 package conformance
 
 import (
@@ -177,7 +178,7 @@ type CookieExpect struct {
 	// host-only (BOOTSTRAP.md §5).
 	Domain   string `yaml:"domain"`
 	MaxAge   *int   `yaml:"max_age"`
-	HttpOnly *bool  `yaml:"http_only"`
+	HTTPOnly *bool  `yaml:"http_only"`
 	Secure   *bool  `yaml:"secure"`
 	SameSite string `yaml:"same_site"`
 
@@ -212,7 +213,7 @@ const (
 	ProfileFoundingDisabled = "founding-disabled"
 )
 
-// Profiles is every configuration scripts/conformance.sh boots a server for.
+// Profiles is every configuration the suite builds a server for.
 var Profiles = []string{ProfileDefault, ProfileLocalDisabled, ProfileFoundingDisabled}
 
 // ProfileOf is the profile a case runs against.
@@ -522,7 +523,7 @@ func (ck *CookieExpect) validate() error {
 	if ck.MaxAge == nil {
 		missing = append(missing, "max_age")
 	}
-	if ck.HttpOnly == nil {
+	if ck.HTTPOnly == nil {
 		missing = append(missing, "http_only")
 	}
 	if ck.Secure == nil {

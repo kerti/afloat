@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kerti/afloat/conformance"
+	"github.com/kerti/afloat/backend/internal/conformance"
 )
 
 // The cookie assertion is where the harness stops comparing bytes, so these
@@ -29,7 +29,7 @@ func sessionExpect() conformance.CookieExpect {
 		ValuePattern: `[A-Za-z0-9_-]{4}`,
 		Path:         new("/"),
 		MaxAge:       new(3600),
-		HttpOnly:     new(true),
+		HTTPOnly:     new(true),
 		Secure:       new(false),
 		SameSite:     "Lax",
 		Expires:      conformance.ExpiresMaxAge,
@@ -72,7 +72,7 @@ func TestCheckCookieCatchesEachAttribute(t *testing.T) {
 // An unpadded day of the month is RFC 1123-valid, so it must parse too.
 func TestCheckCookieReadsBothSpellingsOfTheEpoch(t *testing.T) {
 	want := conformance.CookieExpect{
-		Value: new(""), Path: new("/"), MaxAge: new(0), HttpOnly: new(true), Secure: new(false),
+		Value: new(""), Path: new("/"), MaxAge: new(0), HTTPOnly: new(true), Secure: new(false),
 		SameSite: "Lax", Expires: conformance.ExpiresPast,
 	}
 	for _, e := range []string{"Thu, 01 Jan 1970 00:00:00 GMT", "Thu, 1 Jan 1970 00:00:00 GMT"} {

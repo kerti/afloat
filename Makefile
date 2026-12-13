@@ -1,5 +1,5 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
-        db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend conformance lint-install lint-install-prebuilt \
+        db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend lint-install lint-install-prebuilt \
         frontend-install frontend-dev frontend-build check-frontend image
 
 # `make` with no target prints help.
@@ -43,7 +43,6 @@ help:
 	@echo "  check-backend           check without the frontend surface (CI's check-backend job)"
 	@echo "  check-frontend          typecheck, lint, format-check, test and build the frontend"
 	@echo "  image                   build the container image as afloat:local"
-	@echo "  conformance             boot the backend and run the conformance suite against it (a file of its own)"
 	@echo "  lint-install            install the pinned golangci-lint from source (the version CI uses)"
 	@echo "  lint-install-prebuilt   install it as the checksummed linux-amd64 release binary (what CI runs)"
 	@echo ""
@@ -243,15 +242,6 @@ check-frontend:
 	@# bump that breaks them would otherwise stay green until someone ships.
 	@cd frontend && npm run -s build -- --logLevel warn
 
-# Boot the backend from source and run the black-box conformance suite against
-# it (issue #28). Needs live servers and a build, and no docker: the three
-# servers share a SQLite file in a temporary directory of the run's own, so it
-# empties nothing of a developer's. Deliberately NOT part of check: that gate is
-# the pre-push one and stays fast. check compiles this module and validates the
-# case files; only this target runs the suite against live servers.
-conformance:
-	@./scripts/conformance.sh
-
 # The backend half of check, one line per surface: CI runs it as its own job
 # beside check-frontend (#185 C), so the two halves cost the longer of the two
 # rather than their sum. The generated-code check covers the frontend's
@@ -269,10 +259,6 @@ check-backend:
 	printf '%-32s' 'env var docs'; \
 	if ./scripts/check-env-docs.sh >/dev/null 2>&1; then echo 'in sync'; \
 	else echo 'FAIL - see: ./scripts/check-env-docs.sh'; fail=1; fi; \
-	printf '%-32s' 'conformance harness'; \
-	if [ ! -e contract/conformance/go.mod ]; then echo '- skipped (not scaffolded yet)'; \
-	elif (cd contract/conformance && go build ./... && go vet ./... && go test -short ./...) >/dev/null 2>&1; then echo 'ok'; \
-	else echo 'FAIL - see: cd contract/conformance && go vet ./... && go test -short ./...'; fail=1; fi; \
 	exit $$fail
 
 check:

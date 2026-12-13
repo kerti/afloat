@@ -15,7 +15,7 @@ func fakeCommands(ran *[]string) commands {
 	}
 }
 
-// No argument is serve: `go run ./cmd/afloat`, scripts/conformance.sh and the
+// No argument is serve: `go run ./cmd/afloat` and the
 // README recipe all start the binary bare.
 func TestNoArgumentIsServe(t *testing.T) {
 	var ran []string

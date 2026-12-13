@@ -10,14 +10,12 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
 
-	// The pure-Go driver: no cgo, so the harness builds wherever the backend
-	// does. This is the harness's own copy of it, in its own module; it is not
-	// the backend's handle and shares nothing with it but the file.
+	// The functions below are registered on the driver the backend's own
+	// database handle uses, so every connection of the process has them.
 	msqlite "modernc.org/sqlite"
 )
 
@@ -25,76 +23,17 @@ import (
 // and must survive a reset.
 const migrationHistory = "goose_db_version"
 
-// busyTimeoutMillis is how long the harness waits for a lock another process
-// holds. The servers are idle whenever the harness writes, so this is a
-// ceiling and never a wait; it is what turns a surprise into a message.
-const busyTimeoutMillis = 5000
-
-// DB is the backend's database file, as the harness sees it: something to
-// reset to the seed before a case, to move with a given step, and to read
-// after. It is a connection of the harness's own to the file the servers use.
+// DB is the backend's database, as the harness sees it: something to reset to
+// the seed before a case, to move with a given step, and to read after. It is
+// the very handle the servers under test were built over (one connection, as
+// in production: ADR 0006), so the harness's statements queue behind a
+// server's and a reset never races an answer.
 type DB struct {
 	sql *sql.DB
 }
 
-// OpenDB opens the database file at path, which a server has created: the
-// harness never makes one, because an empty file with no schema is not what
-// any case is about. The one connection carries busy_timeout and foreign_keys,
-// as the backend's do, and _txlock=immediate so a reset's transaction takes
-// the write lock when it begins.
-func OpenDB(ctx context.Context, path string) (*DB, error) {
-	if path == "" || strings.ContainsAny(path, "?#") {
-		return nil, fmt.Errorf("the database path %q cannot be used", path)
-	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("the database file: %w", err)
-	}
-	q := url.Values{}
-	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeoutMillis))
-	q.Add("_pragma", "foreign_keys(ON)")
-	q.Set("_txlock", "immediate")
-	d, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
-	if err != nil {
-		return nil, err
-	}
-	d.SetMaxOpenConns(1)
-	if err := d.PingContext(ctx); err != nil {
-		_ = d.Close()
-		return nil, err
-	}
-	if err := refuseHeldData(ctx, d, path); err != nil {
-		_ = d.Close()
-		return nil, err
-	}
-	return &DB{sql: d}, nil
-}
-
-// refuseHeldData keeps Reset off a database someone uses. A server-made file is
-// migrated whether it is the harness's or a developer's, so the schema cannot
-// tell them apart; a Household can. The servers make none at boot, so the file
-// the harness is meant for holds none when it opens it.
-func refuseHeldData(ctx context.Context, d *sql.DB, path string) error {
-	var hasTable bool
-	if err := d.QueryRowContext(ctx,
-		`SELECT count(*) > 0 FROM sqlite_schema WHERE type = 'table' AND name = 'households'`,
-	).Scan(&hasTable); err != nil {
-		return fmt.Errorf("read the catalogue: %w", err)
-	}
-	if !hasTable {
-		return nil
-	}
-	var held bool
-	if err := d.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM households)`).Scan(&held); err != nil {
-		return fmt.Errorf("look for a Household: %w", err)
-	}
-	if held {
-		return fmt.Errorf("%s already holds a Household, and the harness empties every table: "+
-			"it runs only on a file its servers have just made (`make conformance` makes one)", path)
-	}
-	return nil
-}
-
-func (d *DB) Close() { _ = d.sql.Close() }
+// NewDB wraps the already-open, already-migrated database the servers use.
+func NewDB(d *sql.DB) *DB { return &DB{sql: d} }
 
 // tables lists every Afloat table, discovered from the database's own catalogue
 // so a migration's new table is covered the day it lands. SQLite's own tables
@@ -215,8 +154,11 @@ func (d *DB) Query(ctx context.Context, sql string) ([]map[string]any, error) {
 // 10^4, and a case never states that scale. It writes an amount as the wire
 // does, money(25000) or money('999999999999.9999'), and reads one back as the
 // wire does, moneystr(amount), which is the four-decimal string "25000.0000".
-// The two are registered on every connection of this process, which is the
-// harness's own and no server's.
+// The two are registered on the driver, so every connection of the test process
+// has them, the server's included: the suite shares the server's one database
+// handle. They exist in this test binary and never in the shipped one, so a
+// query in backend/queries must never call them (it would pass here and fail
+// in production).
 //
 // sha256hex(x) is a session or Invitation token's stored form: SQLite has no
 // hash function of its own.

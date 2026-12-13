@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -83,63 +84,130 @@ type TestDB struct {
 // NewTestDB returns a migrated, empty database, closed when the test ends. A
 // failure to create it fails the test: there is no environment in which the
 // suite quietly does not run.
+//
+// The schema is migrated once per process, into a template (migratedTemplate),
+// and each call starts from a copy of it: the same bytes goose and the baseline
+// produce, without running them again for every test.
 func NewTestDB(t *testing.T) *TestDB {
 	t.Helper()
-	d := open(t)
-	if err := sqlite.Migrate(context.Background(), d.DB); err != nil {
-		t.Fatalf("testutil: migrate %s: %v", d.Path, err)
+	tpl, err := migratedTemplate()
+	if err != nil {
+		t.Fatalf("testutil: %v", err)
 	}
-	createRowViews(t, d.DB)
+	d := openWith(t, tpl.image)
+	for _, view := range tpl.views {
+		if _, err := d.DB.ExecContext(context.Background(), view); err != nil {
+			t.Fatalf("testutil: %s\n-> %v", view, err)
+		}
+	}
 	return d
 }
 
-// createRowViews gives every table a temporary view, <table>_j, that is the
+// template is the migrated schema as the bytes of a database file, and the
+// statements that give a connection its row views.
+type template struct {
+	image []byte
+	views []string
+}
+
+// migratedTemplate migrates a database from scratch once per process and keeps
+// its file as bytes, so there is no template directory to clean up at process
+// end (a test binary has no hook for it) and no file for two packages' test
+// binaries, which run at the same time, to share. A failure is kept and fails
+// every test that asks.
+//
+// The bytes are taken after the one connection is closed, which checkpoints
+// the WAL into the main file and removes the -wal and -shm files: a database
+// file read before that would miss everything still in the WAL. The journal
+// mode is a property of the file, so a copy opens in WAL as the pragma in the
+// DSN asks anyway. A copy of the file rather than VACUUM INTO or the backup
+// API: it is the cheapest, and a closed database file is complete by itself.
+var migratedTemplate = sync.OnceValues(func() (template, error) {
+	dir, err := os.MkdirTemp("", "afloat-test-template-")
+	if err != nil {
+		return template{}, fmt.Errorf("template temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "afloat.db")
+
+	ctx := context.Background()
+	sqlDB, err := sqlite.Open(ctx, path)
+	if err != nil {
+		return template{}, fmt.Errorf("open template %s: %w", path, err)
+	}
+	if err := sqlite.Migrate(ctx, sqlDB); err != nil {
+		_ = sqlDB.Close()
+		return template{}, fmt.Errorf("migrate template %s: %w", path, err)
+	}
+	views, err := rowViewStatements(ctx, sqlDB)
+	if err != nil {
+		_ = sqlDB.Close()
+		return template{}, err
+	}
+	if err := sqlDB.Close(); err != nil {
+		return template{}, fmt.Errorf("close template %s: %w", path, err)
+	}
+	if info, err := os.Stat(path + "-wal"); err == nil && info.Size() > 0 {
+		return template{}, fmt.Errorf("template %s closed with an unchecked WAL of %d bytes", path, info.Size())
+	}
+	image, err := os.ReadFile(path)
+	if err != nil {
+		return template{}, fmt.Errorf("read template %s: %w", path, err)
+	}
+	return template{image: image, views: views}, nil
+})
+
+// rowViewStatements gives every table a temporary view, <table>_j, that is the
 // table's columns and one more, j: the row as a JSON object. It is what a test
 // compares to say a statement changed nothing (a row before and after), which
-// Postgres spelled to_jsonb(row). A temporary view lives on this connection and
-// in no schema file the schema check reads.
-func createRowViews(t *testing.T, sqlDB *sql.DB) {
-	t.Helper()
-	ctx := context.Background()
+// Postgres spelled to_jsonb(row). A temporary view lives on one connection and
+// in no schema file the schema check reads, so these are the statements to run
+// on each test's own connection; the tables are read once, from the template.
+func rowViewStatements(ctx context.Context, sqlDB *sql.DB) ([]string, error) {
 	rows, err := sqlDB.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'goose_db_version'`)
 	if err != nil {
-		t.Fatalf("testutil: list tables: %v", err)
+		return nil, fmt.Errorf("list tables: %w", err)
 	}
 	var tables []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			t.Fatalf("testutil: scan table name: %v", err)
+			_ = rows.Close()
+			return nil, fmt.Errorf("scan table name: %w", err)
 		}
 		tables = append(tables, name)
 	}
 	if err := rows.Close(); err != nil {
-		t.Fatalf("testutil: list tables: %v", err)
+		return nil, fmt.Errorf("list tables: %w", err)
 	}
+	var views []string
 	for _, table := range tables {
 		cols, err := sqlDB.QueryContext(ctx, `SELECT name FROM pragma_table_info(?1) ORDER BY cid`, table)
 		if err != nil {
-			t.Fatalf("testutil: columns of %s: %v", table, err)
+			return nil, fmt.Errorf("columns of %s: %w", table, err)
 		}
 		var pairs []string
 		for cols.Next() {
 			var name string
 			if err := cols.Scan(&name); err != nil {
-				t.Fatalf("testutil: scan column of %s: %v", table, err)
+				_ = cols.Close()
+				return nil, fmt.Errorf("scan column of %s: %w", table, err)
 			}
 			pairs = append(pairs, "'"+name+"', "+name)
 		}
 		if err := cols.Close(); err != nil {
-			t.Fatalf("testutil: columns of %s: %v", table, err)
+			return nil, fmt.Errorf("columns of %s: %w", table, err)
 		}
-		view := "CREATE TEMP VIEW " + table + "_j AS SELECT *, json_object(" + strings.Join(pairs, ", ") + ") AS j FROM main." + table
-		if _, err := sqlDB.ExecContext(ctx, view); err != nil {
-			t.Fatalf("testutil: view of %s: %v", table, err)
-		}
+		views = append(views, "CREATE TEMP VIEW "+table+"_j AS SELECT *, json_object("+strings.Join(pairs, ", ")+") AS j FROM main."+table)
 	}
+	return views, nil
 }
 
-func open(t *testing.T) *TestDB {
+func open(t *testing.T) *TestDB { return openWith(t, nil) }
+
+// openWith opens a database of the test's own, starting from image (the bytes
+// of a database file) or, for nil, from nothing.
+func openWith(t *testing.T, image []byte) *TestDB {
 	t.Helper()
 	// Not t.TempDir(): it carries the test's name, and a '#' in a subtest's name
 	// is a character the database path cannot have (sqlite.DSN).
@@ -149,6 +217,11 @@ func open(t *testing.T) *TestDB {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	path := filepath.Join(dir, "afloat.db")
+	if image != nil {
+		if err := os.WriteFile(path, image, 0o600); err != nil {
+			t.Fatalf("testutil: write %s: %v", path, err)
+		}
+	}
 	sqlDB, err := sqlite.Open(context.Background(), path)
 	if err != nil {
 		t.Fatalf("testutil: open %s: %v", path, err)

@@ -15,6 +15,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
 // Helpers shared by the User-settings tests: PATCH /me, change-password and
@@ -31,10 +32,7 @@ type member struct {
 func (h harness) seedMember(t *testing.T, householdID uuid.UUID, email, password string) member {
 	t.Helper()
 	id := h.tdb.CreateUser(t, householdID, email, "Name of "+email)
-	hash, err := auth.HashPassword(context.Background(), password)
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
+	hash := testutil.PasswordHash(t, password)
 	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: id, PasswordHash: hash, Now: sqlite.Instant{Time: h.now(), Valid: true}}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}

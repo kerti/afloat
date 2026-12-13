@@ -1,5 +1,6 @@
 # Static analysis for the Go backend. Separate from ci.yml on purpose: ci.yml's
-# `check` job mirrors `make check` step for step and nothing else belongs in it.
+# check-backend and check-frontend jobs mirror `make check` step for step and
+# nothing else belongs in them.
 #
 # Every action is pinned to a commit SHA; the trailing `# vX.Y.Z` comment is
 # what Dependabot reads and rewrites. See ci.yml's header.
@@ -34,7 +35,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          # ci.yml's check-backend saves the go.sum cache key; a job that
+          # finishes first must not save a cache without its builds (#185 B).
+          cache: false
 
       # All three codeql-action entry points resolve to the same commit - one
       # repo, three actions.

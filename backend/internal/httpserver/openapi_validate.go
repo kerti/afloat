@@ -120,7 +120,17 @@ func strictJSONBodyDecoder(body io.Reader, _ http.Header, _ *openapi3.SchemaRef,
 // MultiError is on so that every failure is collected and the reported one
 // is chosen by the rule in writeOpenAPIValidationError, not whichever check
 // kin-openapi happens to run first.
-func openapiRequestValidator() func(http.Handler) http.Handler {
+//
+// It is built once per process, not once per New: the parse is the bulk of
+// what building a server costs (YAML is slow, and slower under -race), and
+// every server wants the same middleware. Sharing is safe because nothing writes to the document after
+// this returns: withoutSecurityRequirements runs here, before any other
+// goroutine can see the doc; gorillamux.NewRouter only reads it; and a request
+// reads it, as the concurrent requests of one running server already do
+// (kin-openapi's one lazy cache, compiled patterns, is a package-level
+// sync.Map). A load failure panics on every call, as it did before: a panic
+// inside sync.OnceValue is re-raised on each later call.
+var openapiRequestValidator = sync.OnceValue(func() func(http.Handler) http.Handler {
 	registerEmailFormat()
 	registerStrictJSONDecoder()
 
@@ -151,7 +161,7 @@ func openapiRequestValidator() func(http.Handler) http.Handler {
 			validated.ServeHTTP(w, r)
 		})
 	}
-}
+})
 
 // withoutSecurityRequirements removes every security requirement from the
 // validator's copy of the spec (api.GetSpec decodes a fresh one per call).

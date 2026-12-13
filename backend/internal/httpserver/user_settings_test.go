@@ -40,10 +40,7 @@ func newSettingsFixture(t *testing.T) settingsFixture {
 	householdID := tdb.CreateHousehold(t, "Home")
 	userID := tdb.CreateUser(t, householdID, "a@example.com", "A")
 
-	hash, err := auth.HashPassword(context.Background(), settingsPassword)
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
+	hash := testutil.PasswordHash(t, settingsPassword)
 	if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{UserID: userID, PasswordHash: hash, Now: pgtypeTimestamptz(time.Now())}); err != nil {
 		t.Fatalf("UpsertCredential: %v", err)
 	}

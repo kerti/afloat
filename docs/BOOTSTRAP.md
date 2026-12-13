@@ -1746,7 +1746,8 @@ on that exact commit. It reads once and does not wait: a check still running mea
 too early. The workflow (`.github/workflows/release.yml`: `guard`, `verify`, `image`, `release`, in that
 order) lists the required checks by name, because `GITHUB_TOKEN` cannot read branch protection, so
 changing a required check means changing both, and a check the list names that the run lacks is a
-failure, not a pass. The list is `check (mirrors make check)`, `Analyze (go)`, `gitleaks (full history)`,
+failure, not a pass. The list is `check-backend (mirrors make check-backend)`,
+`check-frontend (mirrors make check-frontend)` (one `check` job until #185 split it, 13 Dec 2026), `Analyze (go)`, `gitleaks (full history)`,
 `govulncheck (Go, reachability)`, `migrations (goose, real schema)` and `conformance (black-box suite)`;
 the move to SQLite (ADR 0006, slice 5) removed `schema check (PostgreSQL 18)`, there being one engine, and
 kept the other two names, which are no longer about Postgres. A name added, renamed or removed changes in

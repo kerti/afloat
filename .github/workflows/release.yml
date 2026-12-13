@@ -82,7 +82,8 @@ jobs:
           # through. Each is the `name:` of a job in ci.yml, codeql.yml,
           # gitleaks.yml or govulncheck.yml.
           REQUIRED: |
-            check (mirrors make check)
+            check-backend (mirrors make check-backend)
+            check-frontend (mirrors make check-frontend)
             Analyze (go)
             gitleaks (full history)
             govulncheck (Go, reachability)

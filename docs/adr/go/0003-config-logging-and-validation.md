@@ -19,6 +19,8 @@ subcommand.
 Afloat's ports come from `BOOTSTRAP.md` §1 — the Go backend defaults to `16703`, and the default is
 written in the tag rather than assumed.
 
+*Amendment, 13 Dec 2026 (#280): Afloat's ports moved onto the sibling port grid (ADR-052). `PORT` now defaults to `16730`, the front door; the development Go server is `16731`. The `16703` above is history.*
+
 ## Logging: `log/slog`, structured, no dependency
 
 Standard library since 1.21. Structured output, levels, handlers, and nothing to choose.

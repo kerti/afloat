@@ -67,7 +67,7 @@ ENV VERSION=${VERSION}
 COPY --from=build /out/afloat /afloat
 COPY --from=build /licenses /licenses
 COPY --from=data --chown=65532:65532 /stage/data /data
-EXPOSE 16703
+EXPOSE 16730
 USER nonroot:nonroot
 # No shell and no curl in distroless, so the binary checks itself.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

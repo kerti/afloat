@@ -42,33 +42,18 @@ where a separator is needed.
 
 ### Ports
 
-| Service | Port |
+Afloat's ports are on the sibling port grid, ruled in Uruni's
+[ADR-052](https://github.com/kerti/uruni/blob/main/docs/ADR/052-one-port-grid-across-sibling-projects.md)
+(#280): every port a project binds is `167` + a project digit + a role digit, and **Afloat owns
+`1673x`**. This file points at the grid rather than copying it.
+
+| Role (ADR-052) | Port |
 |---|---|
-| Frontend (Vite dev server) | `5181` |
-| Backend (the app: API and SPA from one binary), in development and in release | `16703` |
+| 0, front door: Vite in development (`strictPort`), the binary in release and in the image | `16730` |
+| 1, the Go server in development, behind Vite's forwarding (`make backend-dev` sets it itself) | `16731` |
+| 4, preview (the built binary, locally) | `16734` |
 
-Chosen against three constraints, which matter more than the specific numbers:
-
-1. **Never a service's default.** `8080`, `5173`, `5432`, `3000`, `8000` are what every project
-   reaches for first, which is exactly why they collide.
-2. **Never `5000` or `7000`.** macOS binds both for AirPlay Receiver, and the resulting failure
-   blames your app.
-3. **Between 1024 and 32767.** Above that is the ephemeral range — 49152+ on macOS, 32768+ on Linux
-   — where an outbound connection can transiently hold the port, so a bind fails at random and does
-   not reproduce. Afloat's Postgres was briefly on `55432`: exactly this bug, waiting.
-
-The backend's `16703` is the one port Afloat ships on: the Go binary serves the API and the SPA
-together (§8), so the same number is the development server, the preview and the release, and a
-tunnel or reverse proxy in front of any of them points at one fact (ruled 1 Dec 2026, from `5182`).
-The rest are development-only and contiguous, because one fact is easier to hold than several, and
-`5181` sits above Vite's `5173` so it still reads as the frontend.
-
-**This is Afloat's own allocation and claims nothing about any other project.** No registry, no
-reserved block, no assumption that a neighbouring repository has heard of this table. Afloat and
-Balances are standalone (`VISION.md` §5); a genuinely shared convention would have to be written down
-on both sides to be one at all, and that is not a coupling either app is asking for. Every port here
-is a variable (`PORT` for the app), so a collision with something else on the machine is a variable,
-not a patch. The conformance suite binds no port of its own: it serves from `httptest` on one the OS picks (#276).
+`PORT` defaults to `16730`, the release front door. The conformance suite binds no port of its own: it serves from `httptest` on one the OS picks (#276).
 
 The database is a file (`DATABASE_PATH`, default `/data/afloat.db`), not a server, so it takes no port: the
 Ports table has no row for one, and no variable moves one.
@@ -1491,7 +1476,7 @@ logging) but outside the API-only group, so a static file never pays for a sessi
   `/api`), never answers a navigation to `/api/*`, and waits for the user to accept an update
   (`registerType: 'prompt'`).
 
-In development, Vite serves the frontend on 5181 and proxies `/api` to the backend on 16703.
+In development, Vite serves the frontend on 16730 (the front door) and proxies `/api` to the Go server on 16731.
 
 ### Appearance: applying it before first paint (#124)
 
@@ -1607,7 +1592,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | Variable | Default | Notes |
 |---|---|---|
 | `DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
-| `PORT` | `16703` | §1. |
+| `PORT` | `16730` | §1. |
 | `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `LOG_LEVEL` | `info` | |
 | `AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. The schema check (§7.1) runs either way. |
@@ -1622,7 +1607,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | `SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
 | `LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |
 | `LOGIN_MAX_BACKOFF` | `5m` | The backoff's cap. Not shorter than `LOGIN_FIRST_BACKOFF`. The backend refuses to boot on either violation. |
-| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16703` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
+| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16730` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 

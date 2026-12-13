@@ -10,8 +10,8 @@ func TestLoadPortNeedsNoDatabasePath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPort with nothing set: %v", err)
 	}
-	if port != 16703 {
-		t.Errorf("port = %d, want 16703", port)
+	if port != 16730 {
+		t.Errorf("port = %d, want 16730", port)
 	}
 }
 
@@ -42,8 +42,8 @@ func TestLoadPortReadsPORT(t *testing.T) {
 func TestLoadPortBlankIsTheDefault(t *testing.T) {
 	setEnv(t, map[string]string{"PORT": ""})
 	port, err := LoadPort()
-	if err != nil || port != 16703 {
-		t.Errorf("LoadPort = %d, %v; want 16703", port, err)
+	if err != nil || port != 16730 {
+		t.Errorf("LoadPort = %d, %v; want 16730", port, err)
 	}
 }
 

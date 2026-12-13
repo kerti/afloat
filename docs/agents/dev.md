@@ -31,7 +31,7 @@ above 0x7F fails a guard test.
   decision that has not landed pins today's accident. **It empties nothing of yours:** every case empties and
   re-seeds the test's own file, never the one `DATABASE_PATH` names.
 - **Frontend** (`frontend/`, React + Vite, BOOTSTRAP §3): `make frontend-install` (`npm ci`),
-  `make frontend-dev` (Vite on 5181, `/api` proxied to the backend on 16703), `make check-frontend`
+  `make frontend-dev` (Vite on 16730, `/api` proxied to the Go server on 16731, which `make backend-dev` runs), `make check-frontend`
   (typecheck, ESLint, Prettier check, Vitest with coverage; part of `make check`), `make gen-ts`
   (regenerates `src/api/schema.gen.ts` from the contract; drift fails `make check`), and
   `make frontend-build`, which builds and copies `dist` into `backend/internal/web/dist` so the

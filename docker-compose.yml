@@ -41,14 +41,14 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      PORT: "16703"
+      PORT: "16730"
       LOG_FORMAT: json
       COOKIE_SECURE: "true"
       FOUNDING_DISABLED: ${FOUNDING_DISABLED:-false}
       # Caddy's X-Forwarded-For names the visitor, so login's and register's
       # backoff key on them and not on Caddy. These ranges are Docker's DEFAULT
       # address pools, and trusting them is safe only on these conditions:
-      #   - the app's port 16703 is never published;
+      #   - the app's port 16730 is never published;
       #   - nothing but Caddy joins the web network (a container there, or the
       #     host, is a peer in these ranges and a trusted proxy);
       #   - the Caddyfile overwrites X-Forwarded-For (it sets no trusted_proxies);
@@ -60,7 +60,7 @@ services:
       TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
     # Never `ports`. The image's own HEALTHCHECK is the health Caddy waits for.
     expose:
-      - "16703"
+      - "16730"
     networks:
       - web
 

@@ -22,11 +22,11 @@ type Config struct {
 	// environment alone.
 	DatabasePath string `env:"DATABASE_PATH" envDefault:"/data/afloat.db"`
 
-	// 16703 per BOOTSTRAP.md §1: the one port Afloat ships on, the same in
-	// development and in release; deliberately not 8080, which every other
-	// project on the machine already wants, and below 32767 so it is never in
-	// the ephemeral range.
-	Port int `env:"PORT" envDefault:"16703"`
+	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the
+	// port the binary serves everything on in release and in the image. The
+	// development Go server is 16731 behind Vite, which `make backend-dev`
+	// sets itself.
+	Port int `env:"PORT" envDefault:"16730"`
 
 	// text for a terminal, json for anywhere logs are collected.
 	LogFormat string `env:"LOG_FORMAT" envDefault:"text"`

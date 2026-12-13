@@ -57,7 +57,7 @@ jobs:
           docker volume create afloat-ci-data
           # The database is a file on a named volume, which the image seeds as
           # 65532:65532; the flags are the operator compose's.
-          docker run -d --name afloat-ci -p 127.0.0.1:16703:16703 \
+          docker run -d --name afloat-ci -p 127.0.0.1:16730:16730 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
             -v afloat-ci-data:/data "$IMAGE"
       - name: Container becomes healthy
@@ -77,13 +77,13 @@ jobs:
           grep -Eq '^Uid:[[:space:]]+65532[[:space:]]+65532' /tmp/uid.txt
       - name: Health reports ok and the stamped version
         run: |
-          curl -fsS http://127.0.0.1:16703/api/health | tee /tmp/health.json
+          curl -fsS http://127.0.0.1:16730/api/health | tee /tmp/health.json
           jq -e --arg v "$VERSION_STAMP" '.status == "ok" and .version == $v' /tmp/health.json
       # An image built without the frontend serves the API alone and still passes
       # health, so this is the assertion that proves the bundle is embedded.
       - name: GET / answers the app shell
         run: |
-          curl -fsS -D /tmp/root.headers -o /tmp/root.html http://127.0.0.1:16703/
+          curl -fsS -D /tmp/root.headers -o /tmp/root.html http://127.0.0.1:16730/
           grep -qi '^content-type:[[:space:]]*text/html' /tmp/root.headers
           grep -qi '<!doctype html' /tmp/root.html
       # The header's version label is baked into the bundle at build time, from
@@ -92,7 +92,7 @@ jobs:
         run: |
           found=0
           while read -r js; do
-            curl -fsS -o /tmp/shell.js "http://127.0.0.1:16703$js"
+            curl -fsS -o /tmp/shell.js "http://127.0.0.1:16730$js"
             if grep -qF "$VERSION_STAMP" /tmp/shell.js; then found=1; fi
           done < <(grep -oE '/assets/[^"]+\.js' /tmp/root.html)
           [ "$found" = 1 ] || { echo "no script of the app shell carries $VERSION_STAMP"; exit 1; }

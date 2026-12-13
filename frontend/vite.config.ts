@@ -5,10 +5,12 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// The dev server on 5181 forwards the API to the backend on 16703 (BOOTSTRAP
-// §1), so the browser sees one origin, as it does in production where the Go
-// binary serves both (§8). AFLOAT_API_TARGET moves it.
-const apiTarget = process.env.AFLOAT_API_TARGET ?? "http://localhost:16703";
+// The dev server on 16730, the front door (ADR-052, BOOTSTRAP §1), forwards the
+// API to the Go server on 16731, so the browser sees one origin, as it does in
+// production where the binary serves both on 16730 (§8). AFLOAT_API_TARGET
+// moves it. No changeOrigin: the CSRF check compares Origin to the request's
+// Host, so the browser's Host must reach the backend unchanged.
+const apiTarget = process.env.AFLOAT_API_TARGET ?? "http://localhost:16731";
 
 // The installable PWA (PRD N14). The service worker precaches the built shell
 // and nothing else: no runtimeCaching, so no /api answer ever sits in a cache
@@ -82,10 +84,12 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5181,
+    port: 16730,
     strictPort: true,
     proxy: {
-      "/api": apiTarget,
+      // The object form, not the string shorthand: Vite turns the shorthand into
+      // changeOrigin: true, which rewrites Host to the target.
+      "/api": { target: apiTarget },
     },
   },
 });

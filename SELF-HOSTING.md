@@ -116,7 +116,7 @@ docker compose logs app
 ```text
 app-1  | {"time":"2026-12-10T17:03:54.434281746Z","level":"INFO","msg":"trusted proxies","count":2}
 app-1  | {"time":"2026-12-10T17:03:54.449457216Z","level":"INFO","msg":"schema matches this version"}
-app-1  | {"time":"2026-12-10T17:03:54.456444972Z","level":"INFO","msg":"listening","port":16703,"version":"v0.1.0-alpha.2"}
+app-1  | {"time":"2026-12-10T17:03:54.456444972Z","level":"INFO","msg":"listening","port":16730,"version":"v0.1.0-alpha.2"}
 ```
 
 A later start logs the same three lines. If the app logs a line with `"level":"ERROR"` and `"msg":"fatal"` instead of `listening`, see [Troubleshooting](#troubleshooting).
@@ -230,7 +230,7 @@ afloat-selfhost-caddy-1 192.168.117.3/24
 
 If Caddy's address is what you see, the app's trust list (`TRUSTED_PROXIES`) is not reaching Caddy. The compose file sets it to Docker's default address pools, `172.16.0.0/12` and `192.168.0.0/16`, and that is safe only while four conditions hold ([`docs/BOOTSTRAP.md` §14.5](docs/BOOTSTRAP.md#145-the-operator-stack)). Check them in order:
 
-1. The app's port `16703` is not published (the compose file only `expose`s it). If you added a `ports:` entry for `app`, remove it.
+1. The app's port `16730` is not published (the compose file only `expose`s it). If you added a `ports:` entry for `app`, remove it.
 2. Nothing but Caddy joined the `web` network. Anything else on it is a trusted proxy.
 3. Your `Caddyfile` sets no `trusted_proxies`, so that Caddy overwrites an incoming `X-Forwarded-For` with the address it saw instead of passing it on.
 4. The Docker daemon uses its **default** address pools. If the subnet printed above is outside `172.16.0.0/12` and `192.168.0.0/16` (custom `default-address-pools` in `10.0.0.0/8`, or Podman's `10.89.x`), add your pool to `TRUSTED_PROXIES` in `docker-compose.yml`, comma-separated, and `docker compose up -d`.
@@ -259,7 +259,7 @@ The compose file fixes the rest, deliberately:
 - **`COOKIE_SECURE=true`.** The session cookie is `Secure`, so a browser sends it only over HTTPS, which Caddy provides. It is not a choice here.
 - **`TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`.** The ranges Afloat believes a forwarded client address from, so that the rate limit keys on the visitor and not on Caddy. The four conditions that make it safe, and what to do if the daemon uses other address pools, are in [step 5 of First run](#5-check-that-afloat-sees-your-visitors-not-caddy).
 - **`LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
-- **`PORT=16703`, never published.** Only Caddy, on the `web` network, can reach the app.
+- **`PORT=16730`, never published.** Only Caddy, on the `web` network, can reach the app.
 - **`DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
 - **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
@@ -298,7 +298,7 @@ If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, ngi
    SERVICE   STATUS
    app       Up 12 seconds (healthy)
    ```
-4. Point your proxy at `afloat-selfhost-app-1:16703`, the app's container name and port. Your proxy must terminate HTTPS, because the session cookie is `Secure`. It must also **set** `X-Forwarded-For` to the address it saw, not pass on one it received: that is condition 3 below, applied to your proxy. Caddy's `reverse_proxy` does this by default. For any other proxy, check its documentation.
+4. Point your proxy at `afloat-selfhost-app-1:16730`, the app's container name and port. Your proxy must terminate HTTPS, because the session cookie is `Secure`. It must also **set** `X-Forwarded-For` to the address it saw, not pass on one it received: that is condition 3 below, applied to your proxy. Caddy's `reverse_proxy` does this by default. For any other proxy, check its documentation.
 5. Found your Household ([First run](#first-run) step 4), then run the check in step 5.
 
 **What the trust list means on a shared network.** `TRUSTED_PROXIES` trusts every address in `172.16.0.0/12` and `192.168.0.0/16`. Your proxy's network almost certainly falls inside those ranges, so the app believes `X-Forwarded-For` from **every** container on that network, not just your proxy. Condition 2 of [step 5](#5-check-that-afloat-sees-your-visitors-not-caddy) no longer holds. Any of those containers could then send requests under a forged visitor address and dodge the sign-in rate limit. That is acceptable if you trust everything on that network. If you do not, give your proxy a fixed address on the network and set `TRUSTED_PROXIES` in `docker-compose.yml` to that address alone, carrying the edit to every release you upgrade to.
@@ -409,6 +409,8 @@ From a release that is already SQLite, do it in this order:
 
    Compose recreates the containers whose image or settings changed (normally only the app) and leaves the others running; the volume, and so the database, is kept. The app applies its migrations on boot, then checks the schema. **If the new `Caddyfile` differs from yours, also run `docker compose restart caddy`.** The `Caddyfile` is a file mounted into the Caddy container, not part of the configuration Compose compares, so `docker compose up -d` leaves Caddy running on the old one; a restart makes it read the new file.
 6. **Check it took:** `curl https://example.com/api/health` reports the new `version`, and `docker compose logs app` ends with `schema matches this version` and `listening`.
+
+**Upgrading to the first release after `v0.1.0-alpha.2`: the app's port moved.** The app listens on `16730`, not `16703` ([ADR-052](https://github.com/kerti/uruni/blob/main/docs/ADR/052-one-port-grid-across-sibling-projects.md), #280). With the `Caddyfile` and `docker-compose.yml` taken from the new release (step 3), there is nothing more to do. With your own `Caddyfile` or proxy still pointing at `app:16703` (or `afloat-selfhost-app-1:16703`), the site answers `502` while the app itself is healthy, until you point it at `16730`. If you cannot change the proxy's target, change the existing `PORT: "16730"` line in `docker-compose.yml`'s `app` environment to `"16703"` (and its `expose` entry to match) and the app stays where it was; the healthcheck follows `PORT`. Each release ships its own `docker-compose.yml`, so carry that edit to every release you upgrade to, or move the proxy when you can.
 
 ### If the app refuses to start
 

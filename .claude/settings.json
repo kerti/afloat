@@ -33,6 +33,7 @@
   "permissions": {
     "allow": [
       "Bash(make check)",
+      "Bash(make check-backend)",
       "Bash(make check-go)",
       "Bash(make check-frontend)",
       "Bash(make doctor)",

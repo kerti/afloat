@@ -11,7 +11,7 @@ import (
 // alone and takes each name once: a second PORT tag there would fail its
 // default check. TestLoadPortDefaultMatchesLoad pins the two defaults together.
 type portOnly struct {
-	Port int `env:"PORT" envDefault:"16703"`
+	Port int `env:"PORT" envDefault:"16730"`
 }
 
 // LoadPort reads PORT and nothing else, for the one caller that must work

@@ -35,8 +35,8 @@ make doctor   # what's installed, what's missing
 make help     # every target
 ```
 
-To run the app: start the backend (`cd backend && go run ./cmd/afloat` with a `.env`
-from `.env.example`; its `DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:5181. For a single binary
+To run the app: start the backend (`make backend-dev`, with a `.env`
+from `.env.example`; its `DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:16730. For a single binary
 that serves both, `make frontend-build` before `go build`.
 
 Until v1.0, a schema change **edits `backend/internal/migrations/00001_baseline.sql` in place**
@@ -48,8 +48,8 @@ is re-loaded. See `BOOTSTRAP.md` §7.1.
 
 Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), the `sqlite3` shell for `make test-migrations`, and Docker only for `make image`.
 
-Ports — backend `16703` (the app, in development and in release), frontend dev server `5181`. Deliberately none of the usual
-defaults (`BOOTSTRAP.md` §1).
+Ports — the front door `16730` (Vite in development, the binary in release and in the image), the development Go server `16731`, preview `16734`, on the sibling port grid
+([ADR-052](https://github.com/kerti/uruni/blob/main/docs/ADR/052-one-port-grid-across-sibling-projects.md); `BOOTSTRAP.md` §1).
 
 ## Docs
 

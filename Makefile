@@ -1,6 +1,6 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
         db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend lint-install lint-install-prebuilt \
-        frontend-install frontend-dev frontend-build check-frontend image
+        frontend-install frontend-dev backend-dev frontend-build check-frontend image
 
 # `make` with no target prints help.
 .DEFAULT_GOAL := help
@@ -46,9 +46,12 @@ help:
 	@echo "  lint-install            install the pinned golangci-lint from source (the version CI uses)"
 	@echo "  lint-install-prebuilt   install it as the checksummed linux-amd64 release binary (what CI runs)"
 	@echo ""
+	@echo "Backend:"
+	@echo "  backend-dev             Go server on 16731 (PORT set by the target, the rest from .env), behind frontend-dev"
+	@echo ""
 	@echo "Frontend:"
 	@echo "  frontend-install        npm ci in frontend/"
-	@echo "  frontend-dev            Vite dev server on 5181, /api proxied to the backend on 16703"
+	@echo "  frontend-dev            Vite dev server on 16730, /api proxied to the backend on 16731"
 	@echo "  frontend-build          build frontend/ and copy it into the Go binary's embed dir"
 
 # ---- first run -------------------------------------------------------------
@@ -219,6 +222,13 @@ frontend-install:
 
 frontend-dev:
 	@cd frontend && npm run dev
+
+# The development Go server, behind Vite's forwarding (ADR-052 role 1). It sets
+# its own port: PORT is the instance's port, so it is never taken from .env.
+# Everything else comes from .env, which the binary does not read itself.
+backend-dev:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	cd backend && PORT=16731 go run ./cmd/afloat
 
 # The Go binary embeds the built frontend (BOOTSTRAP.md §8), and //go:embed
 # cannot reach a parent directory, so the build is copied into the package

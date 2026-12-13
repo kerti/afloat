@@ -157,16 +157,16 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          docker run -d --name afloat-smoke -p 127.0.0.1:16703:16703 \
+          docker run -d --name afloat-smoke -p 127.0.0.1:16730:16730 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
             -v afloat-smoke-data:/data "$IMAGE"
           for _ in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:16703/api/health -o health.json && break
+            curl -fsS http://127.0.0.1:16730/api/health -o health.json && break
             sleep 2
           done
           cat health.json
           jq -e --arg v "$TAG" '.status == "ok" and .version == $v' health.json
-          curl -fsS -D root.headers -o root.html http://127.0.0.1:16703/
+          curl -fsS -D root.headers -o root.html http://127.0.0.1:16730/
           grep -qi '^content-type:[[:space:]]*text/html' root.headers
           grep -qi '<!doctype html' root.html
       - name: Container logs on failure

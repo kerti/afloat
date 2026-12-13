@@ -2,6 +2,8 @@ module github.com/kerti/afloat/backend
 
 go 1.27
 
+toolchain go1.27.5
+
 require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/getkin/kin-openapi v0.153.0

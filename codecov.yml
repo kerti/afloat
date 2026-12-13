@@ -24,10 +24,9 @@ ignore:
   - "backend/internal/testutil/**"
   - "backend/cmd/afloat/**"
   # The conformance harness (#28) is test infrastructure, like internal/testutil
-  # above: it is the instrument, not the code under measurement, and neither
-  # backend's suite executes it. Measuring it would drag the number down with a
-  # file nobody's tests are supposed to cover.
-  - "contract/conformance/**"
+  # above: it is the instrument, not the code under measurement. Measuring it
+  # would drag the number down with a file nobody's tests are supposed to cover.
+  - "backend/internal/conformance/**"
   # openapi-typescript's output, like the Go generators' above.
   - "frontend/src/api/schema.gen.ts"
 

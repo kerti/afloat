@@ -10,8 +10,10 @@
 -- ADR 0006 R2), so every row names its own, all one fixed moment in the past.
 --
 -- Every seeded password is `conformance-correct-horse`. The hash is Argon2id
--- at the §5.1 cost (m=19456, t=2, p=1), minted once by the backend's
--- HashPassword, which verifies a PHC string by the parameters inside it.
+-- at the cheapest cost it allows (m=8, t=1, p=1), the form testutil's
+-- PasswordHash mints: the backend verifies a PHC string by the parameters
+-- inside it, so the suite does not pay the production cost per sign-in. Hashes
+-- the handlers write stay at the section 5.1 cost.
 
 INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES
     ('0192f0a0-0000-7000-8000-000000000001', 'Conformance Household',
@@ -35,8 +37,8 @@ INSERT INTO users (id, household_id, email, user_display_name, created_at, updat
 
 INSERT INTO credentials (user_id, password_hash, created_at, updated_at) VALUES
     ('0192f0a0-0000-7000-8000-0000000000a1',
-     '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg',
+     '$argon2id$v=19$m=8,t=1,p=1$w8HI8VSw5dlDn4EfAGVkYA$SwyCYUbsmL/vs0TcGJtAWtoQz6icqehkREPMEUJMsXM',
      '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
     ('0192f0a0-0000-7000-8000-0000000000c1',
-     '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg',
+     '$argon2id$v=19$m=8,t=1,p=1$w8HI8VSw5dlDn4EfAGVkYA$SwyCYUbsmL/vs0TcGJtAWtoQz6icqehkREPMEUJMsXM',
      '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');

@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kerti/afloat/conformance"
+	"github.com/kerti/afloat/backend/internal/conformance"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 // A file with two tables joined by a foreign key and goose's ledger, standing in
@@ -23,12 +24,12 @@ CREATE TABLE children (id TEXT PRIMARY KEY NOT NULL, parent_id TEXT NOT NULL REF
 CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT) STRICT;
 `
 
-// newMini returns a harness DB on a file the test made, and a second handle on
-// the same file for the test's own reads and writes.
+// newMini returns a harness DB over a database the test made, and the handle
+// itself for the test's own reads and writes (the harness's statements and the
+// test's share its one connection).
 func newMini(t *testing.T) (*conformance.DB, *sql.DB) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "afloat.db")
-	raw, err := sql.Open("sqlite", "file:"+path)
+	raw, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "afloat.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +37,7 @@ func newMini(t *testing.T) (*conformance.DB, *sql.DB) {
 	if _, err := raw.Exec(miniSchema); err != nil {
 		t.Fatal(err)
 	}
-	d, err := conformance.OpenDB(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(d.Close)
-	return d, raw
+	return conformance.NewDB(raw), raw
 }
 
 func writeSeed(t *testing.T, body string) string {
@@ -60,47 +56,6 @@ func count(t *testing.T, raw *sql.DB, table string) int {
 		t.Fatal(err)
 	}
 	return n
-}
-
-func TestOpenDBRefusesAFileThatHoldsAHousehold(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "afloat.db")
-	raw, err := sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := raw.Exec(miniSchema + `CREATE TABLE households (id TEXT PRIMARY KEY NOT NULL) STRICT;`); err != nil {
-		t.Fatal(err)
-	}
-	d, err := conformance.OpenDB(context.Background(), path)
-	if err != nil {
-		t.Fatalf("OpenDB refused a file with no Household: %v", err)
-	}
-	d.Close()
-	if _, err := raw.Exec(`INSERT INTO households (id) VALUES ('h1')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = raw.Close()
-	if d, err := conformance.OpenDB(context.Background(), path); err == nil {
-		d.Close()
-		t.Fatal("OpenDB opened a file that holds a Household, which Reset would empty")
-	}
-	raw, err = sql.Open("sqlite", "file:"+path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = raw.Close() }()
-	if n := count(t, raw, "households"); n != 1 {
-		t.Errorf("households = %d after the refusal, want 1: nothing is deleted", n)
-	}
-}
-
-func TestOpenDBRefusesAFileNoServerMade(t *testing.T) {
-	if _, err := conformance.OpenDB(context.Background(), filepath.Join(t.TempDir(), "absent.db")); err == nil {
-		t.Fatal("OpenDB created or opened a file that does not exist")
-	}
-	if _, err := conformance.OpenDB(context.Background(), ""); err == nil {
-		t.Fatal("OpenDB accepted an empty path")
-	}
 }
 
 func TestResetEmptiesEveryTableAndAppliesTheSeedUnderForeignKeys(t *testing.T) {
@@ -148,20 +103,15 @@ func TestResetRefusesASeedThatBreaksAForeignKeyAndChangesNothing(t *testing.T) {
 }
 
 func TestResetFailsOnADatabaseWithNoTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "empty.db")
-	raw, err := sql.Open("sqlite", "file:"+path)
+	raw, err := sqlite.Open(context.Background(), filepath.Join(t.TempDir(), "empty.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = raw.Close() })
 	if _, err := raw.Exec("CREATE TABLE goose_db_version (id INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
-	_ = raw.Close()
-	d, err := conformance.OpenDB(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Close()
+	d := conformance.NewDB(raw)
 	if err := d.Reset(context.Background(), writeSeed(t, "SELECT 1;")); err == nil {
 		t.Fatal("Reset passed on a database nothing had migrated")
 	}

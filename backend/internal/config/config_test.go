@@ -312,3 +312,28 @@ func TestLoadTrustedProxies(t *testing.T) {
 		})
 	}
 }
+
+// LoadFrom with a map must not read the process environment (the conformance
+// profiles rely on it), and Load (a nil map) must still read it.
+func TestLoadFromIgnoresTheProcessEnvironmentAndLoadReadsIt(t *testing.T) {
+	setEnv(t, map[string]string{"DATABASE_PATH": "/from/process.db", "PORT": "1"})
+
+	cfg, err := LoadFrom(map[string]string{"DATABASE_PATH": "/from/map.db"})
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.DatabasePath != "/from/map.db" {
+		t.Errorf("LoadFrom DatabasePath = %q, want the map's", cfg.DatabasePath)
+	}
+	if cfg.Port == 1 {
+		t.Errorf("LoadFrom read PORT from the process environment")
+	}
+
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabasePath != "/from/process.db" || cfg.Port != 1 {
+		t.Errorf("Load = %q, %d; want the process environment's", cfg.DatabasePath, cfg.Port)
+	}
+}

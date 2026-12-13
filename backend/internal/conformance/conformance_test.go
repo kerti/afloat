@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -17,36 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kerti/afloat/conformance"
+	"github.com/kerti/afloat/backend/internal/app"
+	"github.com/kerti/afloat/backend/internal/config"
+	"github.com/kerti/afloat/backend/internal/conformance"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
-// server is one running backend under test, as a black box: the harness knows
-// a base URL and the database it writes to, and nothing else, which is the
-// whole point.
+// server is one running backend under test: the harness knows a base URL and
+// the database it writes to, and speaks to the first only over HTTP.
 type server struct {
 	profile string
 	baseURL string
 	db      *conformance.DB
-}
-
-// databasePathEnv names the SQLite file the servers use, and the one the runner
-// resets, seeds and reads. Every profile's server shares it:
-// scripts/conformance.sh boots them all against one file of its own making, in a
-// temporary directory, so no run touches a developer's database. With no
-// variable the runner looks for the file a bare `go test` would have no server
-// on, in the temporary directory.
-const databasePathEnv = "AFLOAT_DATABASE_PATH"
-
-func databasePath() string {
-	return env(databasePathEnv, filepath.Join(os.TempDir(), "afloat-conformance", "afloat.db"))
-}
-
-// servers is where each profile's server answers by default, and the
-// variable that moves it. scripts/conformance.sh boots one per profile.
-var servers = map[string]struct{ envKey, fallback string }{
-	conformance.ProfileDefault:          {"AFLOAT_BASE_URL", "http://localhost:16703/api"},
-	conformance.ProfileLocalDisabled:    {"AFLOAT_LOCAL_DISABLED_BASE_URL", "http://localhost:5186/api"},
-	conformance.ProfileFoundingDisabled: {"AFLOAT_FOUNDING_DISABLED_BASE_URL", "http://localhost:5187/api"},
 }
 
 // perResponseHeaders carry a value minted per response, so two answers from
@@ -54,21 +37,95 @@ var servers = map[string]struct{ envKey, fallback string }{
 var perResponseHeaders = []string{"Date", "X-Request-Id"}
 
 const (
-	casesDir      = "cases"
-	seedFile      = "fixtures/seed.sql"
-	readinessPath = "/health"
-
-	// Short when the run is optional, because the common case is a developer
-	// running `go test ./...` with no backend up and wanting the skip
-	// immediately. Long when it is required, because then something is
-	// supposed to be starting and the wait is the point.
-	readinessLimitOptional = 2 * time.Second
+	// Relative to this package. The cases and the seed are contract artefacts
+	// and stay where they were, under contract/conformance.
+	casesDir = "../../../contract/conformance/cases"
+	seedFile = "../../../contract/conformance/fixtures/seed.sql"
 
 	// Longer than the backend's own handler timeout, so a slow answer is the
 	// backend's and not the harness giving up first.
-	requestTimeout         = 45 * time.Second
-	readinessLimitRequired = 30 * time.Second
+	requestTimeout = 45 * time.Second
 )
+
+// commonEnv is what every profile's server reads (BOOTSTRAP.md section 12),
+// spelled out and handed to config.LoadFrom, so a run means the same thing on
+// every machine and the real defaults and validation apply. LOG_FORMAT and
+// LOG_LEVEL are validated but do nothing here: the logger is cmd/afloat's, and
+// logging never changes what the server answers.
+var commonEnv = map[string]string{
+	"LOG_FORMAT":           "text",
+	"LOG_LEVEL":            "error",
+	"HTTP_READ_TIMEOUT":    "30s",
+	"HTTP_WRITE_TIMEOUT":   "60s",
+	"HTTP_IDLE_TIMEOUT":    "120s",
+	"SHUTDOWN_TIMEOUT":     "10s",
+	"SESSION_TTL":          "720h",
+	"SESSION_MAX_LIFETIME": "2160h",
+	// What cases/login.yaml's windows assume: 1s, then 2s.
+	"LOGIN_FIRST_BACKOFF": "1s",
+	"LOGIN_MAX_BACKOFF":   "5m",
+	// Off because the harness speaks plain HTTP. A Secure cookie is never sent
+	// back over http://, so leaving it on would make every session case fail
+	// for a reason that is not a divergence.
+	"COOKIE_SECURE": "false",
+	// The documented default, and what cases/health.yaml asserts.
+	"VERSION": "dev",
+}
+
+// profileEnv is what differs per profile. Only the default one migrates the
+// database. Google is on in local-disabled because a backend refuses to boot
+// with no identity provider at all; founding-disabled keeps local auth on so a
+// person can register and reach the gate, which is what refuses to found.
+var profileEnv = map[string]map[string]string{
+	conformance.ProfileDefault: {
+		"AUTO_MIGRATE": "true", "AUTH_LOCAL_ENABLED": "true", "AUTH_GOOGLE_ENABLED": "false", "FOUNDING_DISABLED": "false",
+	},
+	conformance.ProfileLocalDisabled: {
+		"AUTO_MIGRATE": "false", "AUTH_LOCAL_ENABLED": "false", "AUTH_GOOGLE_ENABLED": "true", "FOUNDING_DISABLED": "false",
+	},
+	conformance.ProfileFoundingDisabled: {
+		"AUTO_MIGRATE": "false", "AUTH_LOCAL_ENABLED": "true", "AUTH_GOOGLE_ENABLED": "false", "FOUNDING_DISABLED": "true",
+	},
+}
+
+// startServers builds one server per profile over one database: a temporary
+// SQLite file opened once, with the one connection every server and the
+// harness's own statements share, as in production. Each server is the real
+// assembly (app.NewHandler, app.NewHTTPServer) on a socket the OS picks.
+func startServers(ctx context.Context, t *testing.T) (map[string]server, *conformance.DB) {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "afloat.db")
+	sqlDB, err := sqlite.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("opening the database: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	harnessDB := conformance.NewDB(sqlDB)
+	servers := map[string]server{}
+	// The default profile first: it is the one that migrates.
+	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled} {
+		environ := maps.Clone(commonEnv)
+		maps.Copy(environ, profileEnv[profile])
+		environ["DATABASE_PATH"] = dbPath
+		cfg, err := config.LoadFrom(environ)
+		if err != nil {
+			t.Fatalf("%s: config: %v", profile, err)
+		}
+		if err := app.PrepareSchema(ctx, cfg, sqlDB); err != nil {
+			t.Fatalf("%s: preparing the schema: %v", profile, err)
+		}
+		srv := httptest.NewUnstartedServer(nil)
+		// The real http.Server settings (header cap, timeouts, OPTIONS *),
+		// with the listener httptest owns.
+		hs := app.NewHTTPServer(cfg, app.NewHandler(cfg, sqlDB))
+		srv.Config = hs
+		srv.Start()
+		t.Cleanup(srv.Close)
+		servers[profile] = server{profile: profile, baseURL: srv.URL + "/api", db: harnessDB}
+	}
+	return servers, harnessDB
+}
 
 // response is everything observable about one answer.
 type response struct {
@@ -77,73 +134,37 @@ type response struct {
 	body    []byte
 }
 
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
-
 // TestConformance is the whole harness. One test function, a subtest per
 // case, so a failure names the case.
 func TestConformance(t *testing.T) {
-	// A machine that has the backend running must never report green on a run
-	// that never happened, and a machine that does not must not fail for it.
-	required := os.Getenv("AFLOAT_REQUIRE_CONFORMANCE") == "1"
-	// `go test -short` runs the case-file tests and nothing that needs a
-	// server. That is what `make check` uses: the committed files are validated
-	// by the pre-push gate without the gate ever depending on a backend being
-	// up, or quietly running the whole suite when one happens to be. AFLOAT_REQUIRE_CONFORMANCE wins, so a required run cannot be
-	// short-circuited by a stray flag.
-	if testing.Short() && !required {
-		t.Skip("skipping: -short runs no case that needs a running backend")
-	}
-
+	// No -short escape: the suite needs no outside server, and make check-go
+	// runs it. A skip here would be a green run that never happened.
 	cases, err := conformance.Load(casesDir)
 	if err != nil {
 		t.Fatalf("loading cases: %v", err)
 	}
 
-	// Only the profiles some case uses have to be up: a server nothing runs
-	// against is not a reason to skip, or to fail.
-	limit := readinessLimitOptional
-	if required {
-		limit = readinessLimitRequired
-	}
 	ctx := context.Background()
-	db, err := conformance.OpenDB(ctx, databasePath())
-	if err != nil {
-		if required {
-			t.Fatalf("AFLOAT_REQUIRE_CONFORMANCE=1 but the database is not reachable (%s): %v", databasePathEnv, err)
-		}
-		t.Skipf("skipping: the database is not reachable (%v). "+
-			"Run `make conformance`, or set AFLOAT_REQUIRE_CONFORMANCE=1 to make this a failure.", err)
-	}
-	t.Cleanup(db.Close)
-
-	serverFor := map[string]server{}
+	servers, _ := startServers(ctx, t)
+	profiles := map[string]bool{}
 	for _, c := range cases {
-		profile := c.ProfileOf()
-		if _, done := serverFor[profile]; done {
-			continue
+		if _, ok := servers[c.ProfileOf()]; !ok {
+			t.Fatalf("case %q names profile %q, which has no server", c.Name, c.ProfileOf())
 		}
-		s := server{profile: profile, baseURL: env(servers[profile].envKey, servers[profile].fallback), db: db}
-		if err := waitReady(s, limit); err != nil {
-			if required {
-				t.Fatalf("AFLOAT_REQUIRE_CONFORMANCE=1 but the %s server is not answering at %s: %v",
-					profile, s.baseURL, err)
-			}
-			t.Skipf("skipping: the %s server is not answering at %s (%v). "+
-				"Run `make conformance`, or set AFLOAT_REQUIRE_CONFORMANCE=1 to make this a failure.",
-				profile, s.baseURL, err)
-		}
-		serverFor[profile] = s
+		profiles[c.ProfileOf()] = true
 	}
-	t.Logf("%d case(s) from %s, across %d profile(s)", len(cases), casesDir, len(serverFor))
+	t.Logf("%d case(s) from %s, across %d profile(s)", len(cases), casesDir, len(profiles))
 
+	ran := 0
+	t.Cleanup(func() {
+		if !t.Failed() && ran != len(cases) {
+			t.Errorf("ran %d of %d cases", ran, len(cases))
+		}
+	})
 	for _, c := range cases {
-		s := serverFor[c.ProfileOf()]
+		s := servers[c.ProfileOf()]
 		t.Run(c.Name, func(t *testing.T) {
+			ran++
 			r, err := runCase(ctx, s, c)
 			if err != nil {
 				t.Fatal(err)
@@ -220,25 +241,6 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 		r.ref = &ref
 	}
 	return r, nil
-}
-
-func waitReady(b server, limit time.Duration) error {
-	deadline := time.Now().Add(limit)
-	var last error
-	for time.Now().Before(deadline) {
-		req, err := http.NewRequest(http.MethodGet, b.baseURL+readinessPath, nil)
-		if err != nil {
-			return err
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-			return nil
-		}
-		last = err
-		time.Sleep(100 * time.Millisecond)
-	}
-	return last
 }
 
 func do(client *http.Client, b server, r conformance.Request) (response, error) {

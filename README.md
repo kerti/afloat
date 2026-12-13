@@ -19,7 +19,7 @@ See [`docs/VISION.md`](docs/VISION.md).
 | `frontend/` | React PWA. |
 | `contract/openapi.yaml` | The hand-written API contract. The backend's server interfaces and the frontend's types are generated from it. |
 | `contract/testdata/` | Calculation and auth fixtures the backend's unit tests read, e.g. `trajectory.json`. |
-| `contract/conformance/` | Black-box HTTP cases run against the real backend. |
+| `contract/conformance/` | HTTP cases (and the seed) the backend's `go test` runs against the real server, in-process. |
 
 - **The contract leads.** Nobody hand-edits generated code; a change starts in `openapi.yaml` and is
   regenerated.

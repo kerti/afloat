@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kerti/afloat/conformance"
+	"github.com/kerti/afloat/backend/internal/conformance"
 )
 
 // The case format is hand-written YAML, so the failure it is most likely to
@@ -224,7 +224,7 @@ func TestLoadRejectsAnEmptyDirectory(t *testing.T) {
 // The committed cases must always load, whether or not a backend is up -
 // otherwise a typo is found only on a machine running one.
 func TestCommittedFilesLoad(t *testing.T) {
-	cases, err := conformance.Load("cases")
+	cases, err := conformance.Load("../../../contract/conformance/cases")
 	if err != nil {
 		t.Fatalf("cases/: %v", err)
 	}

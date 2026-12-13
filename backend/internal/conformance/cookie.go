@@ -66,7 +66,7 @@ func expiresRelation(c SetCookie, date time.Time) (class string, ahead time.Dura
 		return "", 0, fmt.Errorf("unparseable Expires %q", raw)
 	}
 	if date.IsZero() {
-		return "", 0, fmt.Errorf("Expires %q but no Date to measure it against", raw)
+		return "", 0, fmt.Errorf("the Expires attribute %q but no Date to measure it against", raw)
 	}
 	if !at.After(date) {
 		return ExpiresPast, 0, nil
@@ -96,8 +96,8 @@ func CheckCookie(c SetCookie, want CookieExpect, date time.Time) []string {
 	if !hasMaxAge || maxAge != strconv.Itoa(*want.MaxAge) {
 		bad = append(bad, fmt.Sprintf("Max-Age %q (sent: %v), want %d", maxAge, hasMaxAge, *want.MaxAge))
 	}
-	if _, ok := c.Attrs["httponly"]; ok != *want.HttpOnly {
-		bad = append(bad, fmt.Sprintf("HttpOnly %v, want %v", ok, *want.HttpOnly))
+	if _, ok := c.Attrs["httponly"]; ok != *want.HTTPOnly {
+		bad = append(bad, fmt.Sprintf("HttpOnly %v, want %v", ok, *want.HTTPOnly))
 	}
 	if _, ok := c.Attrs["secure"]; ok != *want.Secure {
 		bad = append(bad, fmt.Sprintf("Secure %v, want %v", ok, *want.Secure))

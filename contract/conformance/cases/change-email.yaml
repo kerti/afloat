@@ -56,7 +56,7 @@
       # Both of alice's sessions, the other device's included.
       - sql: SELECT count(*) AS n FROM sessions WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{n: 2}]
-      - sql: SELECT (password_hash = '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+      - sql: SELECT (password_hash = '$argon2id$v=19$m=8,t=1,p=1$w8HI8VSw5dlDn4EfAGVkYA$SwyCYUbsmL/vs0TcGJtAWtoQz6icqehkREPMEUJMsXM') AS seeded FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
         rows: [{seeded: 1}]
       - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]

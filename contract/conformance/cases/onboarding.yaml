@@ -550,7 +550,7 @@
     - sql: |
         INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at, created_at)
         VALUES (sha256hex('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
-                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                '$argon2id$v=19$m=8,t=1,p=1$w8HI8VSw5dlDn4EfAGVkYA$SwyCYUbsmL/vs0TcGJtAWtoQz6icqehkREPMEUJMsXM', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: GET
     path: /onboarding/options
@@ -567,7 +567,7 @@
     - sql: |
         INSERT INTO onboarding_handshakes (id, email, user_display_name, locale, password_hash, expires_at, created_at)
         VALUES (sha256hex('HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH'), 'dewi@example.com', 'Dewi Putri', 'id-ID',
-                '$argon2id$v=19$m=19456,t=2,p=1$ONoBwoeQyx5Q6rcT+99mQQ$SwIz0ZviKsLDspuhSO7B6UvPvKMokTfAVA9i9RqMiUg', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                '$argon2id$v=19$m=8,t=1,p=1$w8HI8VSw5dlDn4EfAGVkYA$SwyCYUbsmL/vs0TcGJtAWtoQz6icqehkREPMEUJMsXM', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+15 minutes'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /onboarding/choice

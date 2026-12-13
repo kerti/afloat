@@ -1,7 +1,9 @@
 # Conformance harness
 
-A black-box suite of HTTP cases, run against the real backend and its real
-database (a SQLite file). Issue [#28](https://github.com/kerti/afloat/issues/28).
+A suite of HTTP cases, run against the real server and its real database (a
+SQLite file), in-process inside `go test`. Issue
+[#28](https://github.com/kerti/afloat/issues/28); run in-process since
+[#276](https://github.com/kerti/afloat/issues/276).
 
 `make check` proves the backend is well-formed, and its own suite tests *how*
 it works. This tests only *what comes out*: the answer a real server gives over
@@ -10,8 +12,8 @@ a real socket, and the rows it leaves behind, case by case, as written from
 
 Covered: every endpoint, every reachable `ErrorCode`, the session cookie
 attribute by attribute, the rows the stateful calls leave behind (where a case asserts `rows`), and the path shapes
-and body cap ruled in #56. CI runs it as the `conformance` job in
-`.github/workflows/ci.yml`.
+and body cap ruled in #56. It is part of `go test ./...`, so `make check`
+and CI's `check-backend` job run it.
 
 Not covered, on purpose: the Argon2 concurrency cap (#33) has no observable
 answer to assert without a load test. **A database that fails** is not here
@@ -26,41 +28,29 @@ P4).
 ## Running it
 
 ```sh
-make conformance          # builds the backend, boots it, runs the suite
+cd backend && go test -run TestConformance ./internal/conformance/
 ```
 
-It needs a Go toolchain and no docker. The script owns the whole lifecycle: a
-temporary directory of its own holding the SQLite file, one server per
-[profile](#profiles) started as a plain process on its §1 port against that one
-file, a readiness wait on `GET /api/health`, and a teardown that prints every
-log if anything failed and removes the directory.
+It is an ordinary Go test (`backend/internal/conformance/`) that reads the
+cases and the seed from this directory by relative path, so it runs with
+everything else in `make check` and needs no flag, script, docker or port. The
+test builds one server per [profile](#profiles) from the same assembly the
+binary uses (`backend/internal/app`: the handler stack and the `http.Server`
+settings), each from a `config.Config` that `config.LoadFrom` parses out of an
+explicit variable map (so the real defaults and validation apply, and the
+caller's environment is not read), and serves it with `httptest` on a port the
+OS picks: still a real HTTP socket. They share one SQLite file in a temporary
+directory, opened once with the backend's own `sqlite.Open`, so the one write
+connection of ADR 0006 is the harness's too.
 
-**It empties nothing of yours.** The file is the run's own, never the one a
+**It empties nothing of yours.** The file is the test's own, never the one a
 developer's `DATABASE_PATH` names; every case empties every Afloat table in it
 and applies the seed.
 
-To drive already-running servers by hand:
+`make check-go` runs it with every other package, under `-race`.
 
-```sh
-cd contract/conformance
-AFLOAT_DATABASE_PATH=/path/the/servers/use.db AFLOAT_REQUIRE_CONFORMANCE=1 go test -v ./...
-```
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `AFLOAT_BASE_URL` | `http://localhost:16703/api` | Where the `default` profile's server is |
-| `AFLOAT_LOCAL_DISABLED_BASE_URL` | `http://localhost:5186/api` | The `local-disabled` profile's server |
-| `AFLOAT_FOUNDING_DISABLED_BASE_URL` | `http://localhost:5187/api` | The `founding-disabled` profile's server |
-| `AFLOAT_DATABASE_PATH` | a file in the system temporary directory | The SQLite file every server uses, which the runner resets, seeds and reads. It must exist (a server made it) and hold no Household: the harness never creates one, and refuses a file someone uses |
-| `AFLOAT_REQUIRE_CONFORMANCE` | unset | `1` turns "no server answering" from a **skip** into a **failure** |
-
-The skip is deliberate and so is the way to remove it. A machine with no backend
-up must not fail for it, and a machine that is meant to have one must never
-report green on a run that never happened.
-
-`go test -short ./...` runs the case-file tests and nothing that needs a
-server. That is what `make check` uses, so the committed files are validated by
-the pre-push gate without the gate depending on a live backend.
+There is no skip and no `-short` escape: a run that did not happen is not green.
+The test also fails if the cases that ran are fewer than the cases loaded.
 
 ## The case format
 
@@ -105,7 +95,7 @@ the decisions in this milestone.
     rows:                # optional: queries against the database,
       - sql: SELECT count(*) AS n FROM sessions  # run after the request
         rows: [{n: 1}]
-  profile: default       # optional: which booted server it runs against
+  profile: default       # optional: which server it runs against
 ```
 
 `body_json`, `body_raw` and `body_empty` are mutually exclusive, a case with no
@@ -134,8 +124,10 @@ one with no credential, and a soft-deleted one whose credential would verify.
 Each case gets its own cookie jar. No case depends on another, and the order
 they run in means nothing.
 
-The seeded password's hash is one Argon2id PHC string at the §5.1 cost, which
-the backend verifies by the parameters inside it.
+The seeded password's hash is one Argon2id PHC string at the cheapest cost
+Argon2id allows (`m=8,t=1,p=1`), which the backend verifies by the parameters
+inside it, so the suite does not pay the production cost for every sign-in;
+hashes the handlers write stay at the §5.1 cost, and cases assert that.
 
 ### Given steps
 
@@ -147,8 +139,8 @@ do — moving a session's `expires_at` into the past rather than waiting for it.
 
 ### SQL in a case: the rules
 
-A case's SQL is SQLite's, and it runs on the harness's own connection to the
-file the servers use. Four rules keep it saying what it means.
+A case's SQL is SQLite's, and it runs on the same connection the
+servers use. Four rules keep it saying what it means.
 
 - **An instant is named.** No column defaults to the database's clock (the
   application's is passed in, ADR 0006 R2), so every hand-written `INSERT`, and
@@ -193,7 +185,7 @@ within two seconds). Any attribute the case does not expect is a failure.
 `"<re:REGEXP>"` is the one exception: it matches any string the whole of which
 the regexp matches, and nothing else in the body is loosened. It exists for the
 Budget (#130), whose answer names the Budget Period Today falls in: Today comes
-from the server's clock, which a black-box case cannot pin, so the case states
+from the server's clock, which a case cannot pin, so the case states
 the *shape* of the dates (`"<re:[0-9]{4}-[0-9]{2}-01>"`) and checks the rows
 relative to the database's own clock. Exact-date assertions live in the backend's
 suite, which injects a clock. A pattern that does not compile is refused when
@@ -220,27 +212,25 @@ rules above say how those two are written.
 
 ### Profiles
 
-A profile is one server configuration, and `scripts/conformance.sh` boots a
-server for each. A case runs against its own profile only — a case with none
-runs against `default` — so the login cases are never also run against a
-server where login is off.
+A profile is one server configuration, and the test builds a server for each. A
+case runs against its own profile only — a case with none runs against
+`default` — so the login cases are never also run against a server where login
+is off.
 
-| Profile | Differs from `default` | Port |
-|---|---|---|
-| `default` | — | `16703` |
-| `local-disabled` | `AUTH_LOCAL_ENABLED=false`, `AUTH_GOOGLE_ENABLED=true` (the backend refuses to boot with no provider), `AUTO_MIGRATE=false` | `5186` |
-| `founding-disabled` | `FOUNDING_DISABLED=true`, `AUTO_MIGRATE=false` | `5187` |
+| Profile | Differs from `default` |
+|---|---|
+| `default` | — |
+| `local-disabled` | `AUTH_LOCAL_ENABLED=false`, `AUTH_GOOGLE_ENABLED=true` (the backend refuses to boot with no provider), `AUTO_MIGRATE=false` |
+| `founding-disabled` | `FOUNDING_DISABLED=true`, `AUTO_MIGRATE=false` |
 
-The other servers share the database and start only once the default one has
-migrated it; nothing the `local-disabled` cases do writes a row, and the
+The other servers share the database, and only the default one's configuration
+migrates it; nothing the `local-disabled` cases do writes a row, and the
 `founding-disabled` ones write only what a `given: sql` step seeds (a
 registration is refused there, so a handshake or an Invitation is inserted in
-SQL, and the case sends its cookie or token itself). Only the
-profiles some case uses are waited for.
+SQL, and the case sends its cookie or token itself).
 
-Adding a profile means a constant in `case.go`, an entry in
-`conformance_test.go`'s `servers`, an `*_env` function and a `start` line in
-the script, and a §1 port.
+Adding a profile means a constant in `case.go` and an entry in
+`conformance_test.go`'s `profileEnv`.
 
 ### `same_as`: asserting a relation instead of bytes
 
@@ -296,21 +286,20 @@ harness.
 
 Settled on #28 before any of this was written.
 
-- **A Go test binary, in its own module** (`github.com/kerti/afloat/conformance`),
-  not importing the backend. A separate `go.mod` makes that structural rather
-  than a rule someone remembers: if this ever imports `backend/internal/...`,
-  the thing being tested has leaked into the thing doing the testing. Rejected:
-  hurl and schemathesis (another toolchain, and neither asserts persisted
-  rows); `bash` + `jq` (no structure to grow into); putting it in the backend's
-  suite, where it would silently become a white-box spec.
+- **A Go test, first in its own module, now in the backend's.** The harness
+  was a separate module (`github.com/kerti/afloat/conformance`) that could not
+  import the backend, which made "black box" structural while there were two
+  backends to hold to one suite. With the Kotlin backend gone (#91) it moved
+  into `backend/internal/conformance` (#276): it still speaks only HTTP to the
+  server and reads rows from the database, and shares nothing of the server's
+  code but its construction. Rejected: hurl and schemathesis (another
+  toolchain, and neither asserts persisted rows); `bash` + `jq` (no structure to
+  grow into).
 - **Hand-written expected answers.** Recording the backend's answers and
   diffing against them later would silently bless its bugs.
-- **Built and run as a plain process**, not `go run`, which wraps the server in
-  a parent that outlives a kill of itself, leaving a port bound and the next
-  run failing for a reason unrelated to the code.
 
 ## What this does not do
 
 It does not replace the backend's own suite, which tests *how* it works and
-runs in seconds. This runs slower, on demand and in CI, and tests only *what
-comes out*.
+runs in seconds. This is the slow part of `go test` (real Argon2 hashes, a
+real socket per case), and tests only *what comes out*.

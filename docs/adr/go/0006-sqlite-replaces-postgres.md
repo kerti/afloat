@@ -118,6 +118,8 @@ What the slice did where Mechanics or the issue left a choice, and what it found
 - **`make test-migrations` reads the file back with the `sqlite3` shell** (the hazard check asks whether the probe column exists; goose cannot say). It replaces `psql` as the one tool the script needs besides go; the CI job ensures it as it ensured `psql`.
 - **The harness has its own copy of `modernc.org/sqlite`** (its own module, `go.mod`; v1.64.0, libc v1.80.1). Ruled: `dependabot.yml` now covers `/contract/conformance` with the same `sqlite-and-libc` group.
 
+> **13 Dec 2026 (#276):** the harness now runs in-process, inside `go test ./...`. Its runner and the `OpenDB` / `AFLOAT_DATABASE_PATH` client of the file above became `backend/internal/conformance`, handed the one open database the servers share; the separate module, `scripts/conformance.sh`, the three fixed ports, `make conformance` and the `conformance (black-box suite)` CI job are gone. The cases, seed and assertions are unchanged. The text above is the history.
+
 ## Slice 6 findings: the operator stack, and the sheet made to match the code
 
 What the slice did where Mechanics or the issue left a choice, and what it found. Nothing here changes a ruling (R0 to R8, P1 to P8), the wire or the contract; `contract/openapi.yaml` and `contract/testdata` are untouched.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
@@ -97,8 +98,11 @@ func sessionRequirements(spec *openapi3.T) (map[string]bool, error) {
 }
 
 // contractSessionRequirements is sessionRequirements over the embedded
-// contract, which the server cannot start without.
-func contractSessionRequirements() map[string]bool {
+// contract, which the server cannot start without. Computed once per process:
+// the map is only read afterwards, and the spec it came from is a document of
+// its own that nothing else sees (the validator strips security from another).
+// A failure panics on every call, as sync.OnceValue re-raises it.
+var contractSessionRequirements = sync.OnceValue(func() map[string]bool {
 	spec, err := api.GetSpec()
 	if err != nil {
 		panic("httpserver: load embedded openapi spec: " + err.Error())
@@ -108,7 +112,7 @@ func contractSessionRequirements() map[string]bool {
 		panic("httpserver: " + err.Error())
 	}
 	return required
-}
+})
 
 // operationMiddlewaresFor is the per-operation chain mountAPI hands the
 // generated router.

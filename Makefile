@@ -1,14 +1,17 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
-        db-reset gen-oapi gen-sqlc gen-ts gen check-go conformance lint-install \
+        db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend conformance lint-install lint-install-prebuilt \
         frontend-install frontend-dev frontend-build check-frontend image
 
 # `make` with no target prints help.
 .DEFAULT_GOAL := help
 
 # One version for the lint gate, so a local pass and a CI pass mean the same
-# thing. .github/workflows/ci.yml installs exactly this via `make lint-install`;
-# bump it here and CI follows.
+# thing. .github/workflows/ci.yml installs exactly this via
+# `make lint-install-prebuilt`; bump it here and CI follows. The checksum is the
+# release's linux-amd64 tarball (golangci-lint-<version>-checksums.txt), so a
+# version bump without it fails CI's download instead of trusting a new file.
 GOLANGCI_VERSION := v2.14.0
+GOLANGCI_LINUX_AMD64_SHA256 := ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab
 
 # Where check-go writes its coverage profile, relative to backend/. Produced on
 # every run rather than behind a flag: CI uploads the profile from the same job
@@ -37,10 +40,12 @@ help:
 	@echo "  test-migrations         goose up, in-place edit and down against a throwaway SQLite file"
 	@echo "  check                   pre-push gate: pass/fail per surface"
 	@echo "  check-go                lint and test the Go backend"
+	@echo "  check-backend           check without the frontend surface (CI's check-backend job)"
 	@echo "  check-frontend          typecheck, lint, format-check, test and build the frontend"
 	@echo "  image                   build the container image as afloat:local"
 	@echo "  conformance             boot the backend and run the conformance suite against it (a file of its own)"
-	@echo "  lint-install            install the pinned golangci-lint (the version CI uses)"
+	@echo "  lint-install            install the pinned golangci-lint from source (the version CI uses)"
+	@echo "  lint-install-prebuilt   install it as the checksummed linux-amd64 release binary (what CI runs)"
 	@echo ""
 	@echo "Frontend:"
 	@echo "  frontend-install        npm ci in frontend/"
@@ -164,17 +169,34 @@ db-reset:
 # ---- workflow --------------------------------------------------------------
 # Pre-push gate: .claude/hooks/pre-push-gate.sh runs this before every
 # `git push`. .github/workflows/ci.yml mirrors it step for step, so green
-# locally ~ green in CI - a surface wired into one is wired into both.
+# locally ~ green in CI - a surface wired into one is wired into both. check is
+# check-backend plus the frontend surface, and CI runs those two halves as
+# two jobs, so a new surface goes into check-backend or check-frontend, never
+# into check's own recipe (which no CI job runs).
 #
 # A surface that does not exist yet skips; one that exists runs its real
 # steps. A surface added without steps here would ship ungated, so wire it
-# into check (and ci.yml) in the same commit that creates it.
+# into one of the two halves in the same commit that creates it.
 
-# Install the pinned linter into $(go env GOPATH)/bin. Optional locally (brew's
-# copy is fine if it matches); CI calls it so the gate is reproducible.
+# Install the pinned linter into $(go env GOPATH)/bin, compiled from source.
+# Optional locally (brew's copy is fine if it matches); CI installs the same
+# version prebuilt, with lint-install-prebuilt.
 lint-install:
 	@go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
 	@echo "ok golangci-lint $(GOLANGCI_VERSION) -> $$(go env GOPATH)/bin"
+
+# The same pinned version as a release binary, checked against its pinned
+# checksum: what CI uses, because compiling it from source costs ~50 s a run
+# (#185 D). linux-amd64 only, which is what CI runs on.
+lint-install-prebuilt:
+	@v=$(GOLANGCI_VERSION); v=$${v#v}; tmp=$$(mktemp -d); \
+	  curl -fsSL -o "$$tmp/gl.tgz" "https://github.com/golangci/golangci-lint/releases/download/v$$v/golangci-lint-$$v-linux-amd64.tar.gz" && \
+	  echo "$(GOLANGCI_LINUX_AMD64_SHA256)  $$tmp/gl.tgz" | sha256sum -c - >/dev/null && \
+	  tar -xzf "$$tmp/gl.tgz" -C "$$tmp" && \
+	  mkdir -p "$$(go env GOPATH)/bin" && \
+	  install -m 0755 "$$tmp/golangci-lint-$$v-linux-amd64/golangci-lint" "$$(go env GOPATH)/bin/golangci-lint"; \
+	  status=$$?; rm -rf "$$tmp"; exit $$status
+	@echo "ok golangci-lint $(GOLANGCI_VERSION) (prebuilt, checksum verified) -> $$(go env GOPATH)/bin"
 
 # Lint and test for the Go backend. Kept as its own target so it can be run
 # directly while working; check calls it.
@@ -230,7 +252,11 @@ check-frontend:
 conformance:
 	@./scripts/conformance.sh
 
-check:
+# The backend half of check, one line per surface: CI runs it as its own job
+# beside check-frontend (#185 C), so the two halves cost the longer of the two
+# rather than their sum. The generated-code check covers the frontend's
+# schema.gen.ts too, so this half needs frontend/node_modules as well.
+check-backend:
 	@fail=0; \
 	printf '%-32s' 'generated code'; \
 	if [ ! -e backend/go.mod ]; then echo '- skipped (not scaffolded yet)'; \
@@ -247,6 +273,11 @@ check:
 	if [ ! -e contract/conformance/go.mod ]; then echo '- skipped (not scaffolded yet)'; \
 	elif (cd contract/conformance && go build ./... && go vet ./... && go test -short ./...) >/dev/null 2>&1; then echo 'ok'; \
 	else echo 'FAIL - see: cd contract/conformance && go vet ./... && go test -short ./...'; fail=1; fi; \
+	exit $$fail
+
+check:
+	@fail=0; \
+	$(MAKE) --no-print-directory check-backend || fail=1; \
 	printf '%-32s' 'frontend/package.json'; \
 	if [ ! -e frontend/package.json ]; then echo '- skipped (not scaffolded yet)'; \
 	elif $(MAKE) --no-print-directory check-frontend >/dev/null 2>&1; then echo 'ok'; \

@@ -18,9 +18,10 @@ above 0x7F fails a guard test.
   clean `main`; from a feature branch, run it yourself when you mean to leave that branch.
 - `make check` — the pre-push gate `pre-push-gate.sh` runs. `backend/` is wired (lint, build,
   `go test -race`, coverage), `frontend/` is wired (`check-frontend`), as are generated-code drift
-  (Go and TypeScript), the env-var docs gate and the conformance case files. A new surface must be
-  wired into `check` and into `.github/workflows/ci.yml` in the same commit that creates it (the two
-  mirror step for step).
+  (Go and TypeScript), the env-var docs gate and the conformance case files. `make check` is
+  `make check-backend` plus the frontend surface, and CI runs those two halves as two jobs, so a new
+  surface goes into `check-backend` or `check-frontend` (never `check`'s own recipe, which no CI job
+  runs), in the same commit that creates it.
 - `make conformance` — boots the backend from source, three servers (one per profile) on one SQLite file,
   and runs the black-box conformance suite against them (`contract/conformance/`, issue #28). Needs a Go
   toolchain and no docker, so it is **not** in `make check` only because it builds and boots servers.
@@ -87,18 +88,23 @@ above 0x7F fails a guard test.
   `AFLOAT_DOMAIN=localhost` and `curl -k` covers most of them) and do not quote from memory. Its relative links
   are checked by hand: there is no link check in `make check`.
 - `make lint-install` — installs the `GOLANGCI_VERSION` pinned in the `Makefile`. Optional locally if
-  your own `golangci-lint` already matches; CI runs exactly this, so bump the pin in one place.
-- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has three jobs: `check`
-  runs `make check`, `migrations` runs `make test-migrations`, and `conformance` runs `make conformance`
-  — the last two take minutes and so stay out of the local gate. None needs docker, and nothing in CI
+  your own `golangci-lint` already matches. CI runs `make lint-install-prebuilt`, the same version as the
+  release's linux-amd64 binary checked against `GOLANGCI_LINUX_AMD64_SHA256` (#185 D): a version bump
+  updates both Makefile variables, or CI's download fails.
+- **CI** (`.github/workflows/ci.yml`, on `pull_request` and pushes to `main`) has four jobs:
+  `check-backend` runs `make check-backend` and `check-frontend` runs `make check-frontend` (the two
+  halves of `make check`, side by side so CI costs the longer one, #185 C), `migrations` runs
+  `make test-migrations`, and `conformance` runs `make conformance` — the last two take minutes and so
+  stay out of the local gate. Only `check-backend` saves the Go cache; every other job that sets up Go
+  passes `cache: false` (#185 B). None needs docker, and nothing in CI
   skips for want of a database: the engine is a file the test creates, so a run that did not happen is a
   failure and not a skip. (`conformance` also sets `AFLOAT_REQUIRE_CONFORMANCE=1`, so a server that never
   came up fails the job.) The job names are `release.yml`'s required list and `main`'s branch protection;
   see "Cutting a release", step 3.
 - **Coverage** is produced by the gate, not beside it. `make check-go` always writes
-  `backend/coverage.out`; the `check` job uploads it to Codecov under the flag `backend-go`. A
-  separate coverage job would be a second run of the suite and the CI-mirrors-`make check` promise
-  would stop being true. Policy
+  `backend/coverage.out`; the `check-backend` job uploads it to Codecov under the flag `backend-go`,
+  and `check-frontend` uploads the frontend's under `frontend`. A separate coverage job would be a
+  second run of the suite and the CI-mirrors-`make check` promise would stop being true. Policy
   lives in `codecov.yml`: a fixed 80% floor (not a delta gate, which would punish deleting dead
   code), **every status informational** until the numbers clear it, and an ignore list for generated
   code. The trap worth knowing: `go tool cover` counts statements, but Codecov normalises to
@@ -106,8 +112,8 @@ above 0x7F fails a guard test.
   78.76% from the local tool. Compare like for like before concluding coverage moved. Re-validate that file after editing it — a malformed one is accepted silently
   and then ignored:
   `curl -X POST --data-binary @codecov.yml https://codecov.io/validate`.
-- **The other workflows** run beside CI rather than inside it, because `check` mirrors `make check`
-  and nothing else belongs in that job: `codeql.yml` (Go, manual build mode — autobuild looks at the
+- **The other workflows** run beside CI rather than inside it, because `check-backend` and
+  `check-frontend` mirror `make check` and nothing else belongs in those jobs: `codeql.yml` (Go, manual build mode — autobuild looks at the
   repository root and finds no backend), `gitleaks.yml` (full history,
   and not the same thing as the local pre-commit pii-guard), and `govulncheck.yml` (Go only;
   reachability-based, so it reports a CVE only in a path the binary can reach). `release.yml` runs on a

@@ -63,10 +63,7 @@ func TestObsFoldUserAgentConvergesInTheStoredRow(t *testing.T) {
 			email := fmt.Sprintf("obsfold%d@example.com", i)
 			householdID := tdb.CreateHousehold(t, "Obs-fold Household")
 			userID := tdb.CreateUser(t, householdID, email, "Obs Fold")
-			hash, err := auth.HashPassword(context.Background(), password)
-			if err != nil {
-				t.Fatalf("HashPassword: %v", err)
-			}
+			hash := testutil.PasswordHash(t, password)
 			if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 				UserID:       userID,
 				PasswordHash: hash,

@@ -534,10 +534,7 @@ func TestLoginOverHTTPTrimsAPaddedEmailAndSucceeds(t *testing.T) {
 	userID := tdb.CreateUser(t, householdID, "a@example.com", "Test User")
 
 	const password = "kucing oranye di atap"
-	hash, err := auth.HashPassword(context.Background(), password)
-	if err != nil {
-		t.Fatalf("HashPassword: %v", err)
-	}
+	hash := testutil.PasswordHash(t, password)
 	if err := tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 		UserID:       userID,
 		PasswordHash: hash,

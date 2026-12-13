@@ -17,19 +17,33 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
 const goodPassword = "kucing oranye di atap"
 
 func (h harness) seedCredentialedUser(t *testing.T, email string) (uuid.UUID, uuid.UUID) {
 	t.Helper()
-	householdID := h.tdb.CreateHousehold(t, "Test Household")
-	userID := h.tdb.CreateUser(t, householdID, email, "Test User")
+	return h.seedCredentialedUserWithHash(t, email, testutil.PasswordHash(t, goodPassword))
+}
 
+// seedCredentialedUserAtRealCost is for the tests whose subject is the cost
+// of verifying (timing parity, the concurrency cap): a cheap seeded hash would
+// let them pass without the behaviour they pin.
+func (h harness) seedCredentialedUserAtRealCost(t *testing.T, email string) (uuid.UUID, uuid.UUID) {
+	t.Helper()
 	hash, err := auth.HashPassword(context.Background(), goodPassword)
 	if err != nil {
 		t.Fatalf("HashPassword: %v", err)
 	}
+	return h.seedCredentialedUserWithHash(t, email, hash)
+}
+
+func (h harness) seedCredentialedUserWithHash(t *testing.T, email, hash string) (uuid.UUID, uuid.UUID) {
+	t.Helper()
+	householdID := h.tdb.CreateHousehold(t, "Test Household")
+	userID := h.tdb.CreateUser(t, householdID, email, "Test User")
+
 	if err := h.tdb.Queries.UpsertCredential(context.Background(), db.UpsertCredentialParams{
 		UserID:       userID,
 		PasswordHash: hash,
@@ -132,7 +146,7 @@ func TestLoginFailuresAreIndistinguishable(t *testing.T) {
 // status code refuses to.
 func TestUnknownAddressPaysTheHashingCost(t *testing.T) {
 	h := newHarness(t, time.Now)
-	h.seedCredentialedUser(t, "known@example.com")
+	h.seedCredentialedUserAtRealCost(t, "known@example.com")
 
 	known := time.Now()
 	h.login(ipContext("198.51.100.10"), t, "known@example.com", "wrong password entirely")
@@ -279,7 +293,7 @@ func TestLoginConcurrencyBoundsArgon2AndAnswersEveryRequest(t *testing.T) {
 	// One account per request: the first failure on a shared address sets its
 	// backoff, and any request reading it after that would 429 instead.
 	for i := 0; i < n; i += 2 {
-		h.seedCredentialedUser(t, fmt.Sprintf("known-%d@example.com", i))
+		h.seedCredentialedUserAtRealCost(t, fmt.Sprintf("known-%d@example.com", i))
 	}
 	auth.ResetArgonPeakInFlightForTest()
 

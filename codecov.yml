@@ -1,7 +1,7 @@
 # Coverage policy for the Go backend and the frontend. Uploaded from ci.yml's
-# single `check` job, from the profiles `make check` already produces - a second job
-# re-running the suite would break the invariant that `check` mirrors
-# `make check` step for step.
+# check-backend and check-frontend jobs, from the profiles their halves of
+# `make check` already produce - a job re-running a suite would break the
+# invariant that those two jobs mirror `make check` step for step.
 #
 # Re-validate after any edit here; a malformed file is accepted silently and
 # then ignored:

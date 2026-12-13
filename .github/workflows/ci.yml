@@ -1,7 +1,10 @@
-# The remote half of the pre-push gate. `check` must mirror `make check` step
-# for step (Makefile "workflow" section, docs/agents/dev.md): green locally ~
-# green here, and a surface wired into one is wired into the other in the same
-# commit. As backends land, they gain steps in `make check` — not jobs here.
+# The remote half of the pre-push gate. `check-backend` and `check-frontend`
+# together mirror `make check` step for step (Makefile "workflow" section,
+# docs/agents/dev.md): green locally ~ green here, and a surface wired into one
+# is wired into the other in the same commit. `make check` is the two Make
+# targets of the same names run in turn; here they are two jobs side by side,
+# so CI costs the longer half rather than both (#185 C, ruled 13 Dec 2026). A
+# new surface joins one of the two halves - steps, not a new job.
 #
 # `migrations` and `conformance` are the exceptions, and deliberately so: each
 # takes minutes (a goose run through its CLI; a build and three live servers),
@@ -27,19 +30,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: check (mirrors make check)
+  check-backend:
+    name: check-backend (mirrors make check-backend)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # The one job that saves the Go cache for the go.sum key: every other job
+      # that sets up Go passes cache: false, because setup-go saves only when
+      # the key has no entry yet and the first job to finish would otherwise
+      # save a cache missing this job's race builds and generators (#185 B).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      # The frontend surface of `make check` (check-frontend). .nvmrc is the one
-      # Node version, as backend/go.mod is the one Go version.
+      # The generated-code check regenerates frontend/src/api/schema.gen.ts
+      # with the frontend's own openapi-typescript, so this half needs
+      # node_modules too. .nvmrc is the one Node version, as backend/go.mod is
+      # the one Go version.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -51,17 +60,19 @@ jobs:
       - run: make frontend-install
 
       # The pinned version from the Makefile, so the lint gate is the same one
-      # twice. check-go falls back to gofmt+vet when the binary is absent rather
-      # than failing, so prove it is really on PATH before trusting the gate.
+      # twice, as the release binary checked against the Makefile's checksum
+      # rather than compiled from source (#185 D). check-go falls back to
+      # gofmt+vet when the binary is absent rather than failing, so prove it is
+      # really on PATH before trusting the gate.
       - name: Install golangci-lint
-        run: make lint-install
+        run: make lint-install-prebuilt
 
       - name: Verify golangci-lint is on PATH
         run: golangci-lint --version
 
-      - run: make check
+      - run: make check-backend
 
-      # Both profiles are produced BY `make check` (check-go writes
+      # Each profile is produced BY its half of `make check` (check-go writes
       # backend/coverage.out, check-frontend frontend/coverage/lcov.info), so
       # these steps upload what the gate already measured rather than
       # re-running a suite - the mirror stays one run, not two.
@@ -92,6 +103,36 @@ jobs:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
+      # make check-backend reports one line per surface and swallows the
+      # detail. On a failure, re-run the parts that can fail, verbosely, so the
+      # log says what broke instead of which target to run locally.
+      - name: Diagnostics
+        if: failure()
+        run: |
+          ./scripts/check-generated.sh || true
+          ./scripts/check-env-docs.sh || true
+          make check-go || true
+
+  check-frontend:
+    name: check-frontend (mirrors make check-frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # check-frontend fails rather than installs when node_modules is missing.
+      - run: make frontend-install
+
+      # Unlike check-backend, this target prints its own detail, so a failure
+      # needs no diagnostics step.
+      - run: make check-frontend
+
+      # The upload steps' reasoning is check-backend's, above.
       - name: Upload frontend coverage
         if: github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -102,28 +143,18 @@ jobs:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      # make check reports one line per surface and swallows the detail. On a
-      # failure, re-run the parts that can fail, verbosely, so the log says what
-      # broke instead of which target to run locally.
-      - name: Diagnostics
-        if: failure()
-        run: |
-          ./scripts/check-generated.sh || true
-          ./scripts/check-env-docs.sh || true
-          make check-go || true
-          make check-frontend || true
-
   migrations:
     name: migrations (goose, real schema)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # test-migrations runs goose via `go run`.
+      # test-migrations runs goose via `go run`. No cache: check-backend saves
+      # the go.sum key (#185 B).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+          cache: false
 
       # The script reads the migrated file back with the sqlite3 shell.
       - name: Ensure sqlite3

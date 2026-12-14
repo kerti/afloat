@@ -27,7 +27,7 @@ import { ButtonLink } from "@/components/ButtonLink";
 import { compareMoney, formatAllowance, formatMoney, formatPercent, percentOf } from "@/lib/money";
 import { paceDaysOf, paceOf } from "@/lib/pace";
 import { useRetapCount } from "@/lib/retap";
-import { routes } from "@/lib/routes";
+import { periodParam, routes } from "@/lib/routes";
 
 // What silent founding hands Home through router state (R2): the name of the
 // Pocket it made. The Household and currency are read live from `me`.
@@ -37,8 +37,6 @@ function foundedPocket(state: unknown): string | null {
   const s = state as Partial<FoundedState> | null;
   return s?.founded === true && typeof s.pocket === "string" ? s.pocket : null;
 }
-
-const periodParam = "period";
 
 function withPeriod(prev: URLSearchParams, next: string | null): URLSearchParams {
   const params = new URLSearchParams(prev);

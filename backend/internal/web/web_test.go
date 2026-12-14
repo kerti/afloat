@@ -98,3 +98,49 @@ func TestEveryStaticAnswerCarriesTheCSP(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionalGetUsesAContentETag(t *testing.T) {
+	h := NewHandler(build())
+	for _, target := range []string{"/", "/sw.js", "/manifest.webmanifest", "/assets/index-abc.js"} {
+		t.Run(target, func(t *testing.T) {
+			first := get(t, h, "GET", target)
+			etag := first.Header().Get("ETag")
+			if first.Code != 200 || len(etag) < 3 || etag[0] != '"' {
+				t.Fatalf("status %d, ETag %q: want 200 and a strong quoted ETag", first.Code, etag)
+			}
+			cc := first.Header().Get("Cache-Control")
+
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", target, nil)
+			req.Header.Set("If-None-Match", etag)
+			h.ServeHTTP(rec, req)
+			if rec.Code != 304 || rec.Body.Len() != 0 {
+				t.Fatalf("matching ETag: status %d, body %q; want 304 and none", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("ETag") != etag || rec.Header().Get("Cache-Control") != cc {
+				t.Fatalf("304 headers: ETag %q, Cache-Control %q", rec.Header().Get("ETag"), rec.Header().Get("Cache-Control"))
+			}
+			if rec.Header().Get("Content-Security-Policy") != ContentSecurityPolicy {
+				t.Fatal("a 304 must carry the CSP too")
+			}
+
+			rec = httptest.NewRecorder()
+			req = httptest.NewRequest("GET", target, nil)
+			req.Header.Set("If-None-Match", `"some-other-etag"`)
+			h.ServeHTTP(rec, req)
+			if rec.Code != 200 || rec.Body.Len() == 0 {
+				t.Fatalf("a different ETag: status %d; want 200 with the body", rec.Code)
+			}
+		})
+	}
+}
+
+func TestETagFollowsContent(t *testing.T) {
+	a := NewHandler(build())
+	changed := build()
+	changed["index.html"] = &fstest.MapFile{Data: []byte("<!doctype html><title>Other</title>")}
+	b := NewHandler(changed)
+	if get(t, a, "GET", "/").Header().Get("ETag") == get(t, b, "GET", "/").Header().Get("ETag") {
+		t.Fatal("different content must not share an ETag")
+	}
+}

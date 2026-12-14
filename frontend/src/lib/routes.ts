@@ -22,6 +22,9 @@ export const routes = {
   expense: (id: string) => `/expenses/${encodeURIComponent(id)}`,
 } as const;
 
+// Home's query parameter naming a past Period (#172).
+export const periodParam = "period";
+
 // Paths that used to be screens. Each only redirects to /settings, keeping the
 // query string, so an old link (or an old ?edit=pocket:<id>) still lands.
 export const legacyRedirects = {

@@ -1,7 +1,6 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import enGB from "@/locales/en-GB.json";
-import idID from "@/locales/id-ID.json";
 import type { components } from "@/api/schema.gen";
 
 export type Locale = components["schemas"]["Locale"];
@@ -21,24 +20,41 @@ export function browserLocale(languages: readonly string[] = navigator.languages
   return defaultLocale;
 }
 
-export function initI18n(lng: Locale = browserLocale()) {
+// en-GB is bundled, being the fallback; id-ID is a chunk fetched only when a
+// screen is about to be shown in it. The bundle is added before the language
+// is applied, so Indonesian never renders as English first.
+export async function loadLocale(lng: string): Promise<void> {
+  if (lng !== "id-ID" || i18n.hasResourceBundle(lng, "translation")) return;
+  const { default: idID } = await import("@/locales/id-ID.json");
+  i18n.addResourceBundle(lng, "translation", idID, true, true);
+}
+
+// The one way to switch language after boot.
+export async function changeLocale(lng: string): Promise<void> {
+  await loadLocale(lng);
+  await i18n.changeLanguage(lng);
+}
+
+// Resolves once the starting language is ready, so main can render after it.
+export async function initI18n(lng: Locale = browserLocale()): Promise<void> {
   // <html lang> follows the active locale, so a screen reader pronounces
   // id-ID copy as Indonesian rather than with en-GB rules.
   i18n.on("languageChanged", (next) => {
     document.documentElement.lang = next;
   });
+  // Starts in en-GB, which is bundled, so init completes at once; the
+  // language asked for is switched to once its bundle is in.
   void i18n.use(initReactI18next).init({
     resources: {
       "en-GB": { translation: enGB },
-      "id-ID": { translation: idID },
     },
-    lng,
+    lng: defaultLocale,
     fallbackLng: defaultLocale,
     supportedLngs: locales,
     interpolation: { escapeValue: false },
     returnNull: false,
   });
-  return i18n;
+  if (lng !== defaultLocale) await changeLocale(lng);
 }
 
 export { i18n };

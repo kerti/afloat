@@ -2,12 +2,14 @@ import "@testing-library/jest-dom/vitest";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { server } from "./server";
-import { i18n, initI18n } from "@/i18n";
+import { i18n, initI18n, loadLocale } from "@/i18n";
 // The boot script, as index.html loads it: it sets window.afloatAppearance,
 // which the AppearanceProvider calls.
 import "../../public/appearance-init.js";
 
-initI18n("en-GB");
+void initI18n("en-GB");
+// Tests switch to id-ID with i18n.changeLanguage directly; the lazy path has its own test.
+await loadLocale("id-ID");
 
 // findBy* and waitFor wait for the fake network and a render, never for a clock,
 // so the limit only matters when the machine is starved. Idle, the slowest

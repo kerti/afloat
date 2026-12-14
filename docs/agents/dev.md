@@ -53,9 +53,17 @@ above 0x7F fails a guard test.
   (`testutil.NewTestDB`), so no test sees another's rows and none needs a cleanup. `NewIsolatedDB` and
   `NewEmptyDB` are the same file under the names a test that alters the schema, or that wants none
   migrated, reads best under.
-- **The binary's subcommands:** `afloat [serve|healthcheck]`; no argument is `serve`, anything else
-  prints usage and exits 2. `healthcheck` probes `/api/health` on `127.0.0.1:$PORT` and needs no
-  `DATABASE_PATH`. At every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
+- **The binary's subcommands:** `afloat [serve|healthcheck|reset-password <email>]`; no argument is `serve`,
+  anything else prints usage and exits 2, and only `reset-password` takes an argument. `healthcheck` probes
+  `/api/health` on `127.0.0.1:$PORT` and needs no `DATABASE_PATH`. `reset-password` (#118, `BOOTSTRAP.md`
+  §5.1) is the operator's way back in: it opens `DATABASE_PATH`, checks the schema and never migrates, then
+  in one transaction replaces the User's password hash, deletes their sessions and clears their backoff keys.
+  The password is never an argument: a terminal is prompted twice without echo, a pipe is read for one line
+  (`go run ./cmd/afloat reset-password <email> < password-file` from `backend/`, with `DATABASE_PATH` set;
+  against the stack, `docker compose exec app /afloat reset-password <email>`, with `-T` and a pipe). Exit
+  `0` done, `1` a refusal (nothing written), `2` usage. Its tests run it in-process and, for the lock
+  contention cases, as a second process (the test binary re-run as the CLI, `TestMain`).
+  Separately, at every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
   stale development database **refuses to start** and the fix is `make db-reset`.
 - **Environment variables are documented in `BOOTSTRAP.md` §12**, and `scripts/check-env-docs.sh`
   (in `make check`) treats that table as the source of truth: it fails when the backend reads a name

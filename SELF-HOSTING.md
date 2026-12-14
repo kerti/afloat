@@ -239,9 +239,37 @@ The failure is safe (nobody can forge a key) but silent, which is why this check
 
 ## Getting back in
 
-**There is no way to reset a forgotten password yet.** This release has no reset command, so a Member who has lost their password and has no signed-in device cannot get back in, and if that was the only Member the way out is to start the database again ([Upgrading](#upgrading), "start again"). A command for it, `afloat reset-password`, is planned, and the final `v0.1.0` will not ship without it.
+There is no email in this release, so a Member who has lost their password and has no signed-in device cannot reset it from the browser. You reset it on the server, with a command that sets a new password for one Member and changes nothing else. Run it with the stack up, in the app container, giving the address that Member signs in with:
 
-If other Members can still sign in, one of them can invite you again under a different email address (Settings > Members). That creates a new account and leaves the old one as it was.
+```sh
+docker compose exec app /afloat reset-password sari@example.test
+```
+
+It asks for the new password twice, and shows nothing as you type:
+
+```text
+New password: 
+Repeat the new password: 
+Password reset. Every session of that account was signed out, and its sign-in backoff cleared; it signs in with the new password.
+```
+
+The Member then signs in with the new password. What it did, and what it left alone:
+
+- **The password follows the same rules as everywhere else**: at least 10 characters, and not one on the list of commonly breached passwords. A password that breaks them is refused and nothing changes.
+- **It signs that Member out everywhere**, on every device, and nobody else. It does not sign them back in.
+- **It clears the wait after wrong passwords** that Member's account had built up, so that their own earlier attempts no longer hold them. It does not clear the wait that is tied to the visitor's own network address, so a person who had been guessing from one place can still wait out the last of it: up to `LOGIN_MAX_BACKOFF` (5 minutes by default).
+- **The password is never part of the command.** The command takes the address and nothing else, so it is not left in your shell history or visible in the process list. To give it from a script instead, pipe the password in as the first line and tell Docker not to open a terminal: `docker compose exec -T app /afloat reset-password sari@example.test < password.txt`. The password is then in that file, so delete it.
+- **The app keeps running.** The command writes to the same database file the app has open and waits its turn if the app is writing. If something holds the file for more than a few seconds it gives up and changes nothing, and you run it again. Run it as the image's own user, which `docker compose exec` does by default, and never with `-u root`: files the command creates beside the database (`afloat.db-wal`, `afloat.db-shm`) would then be owned by root, and the app, which is not root, could not write them.
+
+It refuses, exits with status 1 and changes nothing when there is no Member with that address, or the Member was removed, or the account has no password to replace:
+
+```text
+afloat reset-password: no active account has that email address. Nothing was changed.
+```
+
+A reset only replaces a password that exists: it never gives a password to an account that had none.
+
+The command is not in `v0.1.0-alpha.1` or `v0.1.0-alpha.2`, and on those releases there is no reset. If other Members can still sign in, one of them can invite you again under a different email address (Settings > Members). That creates a new account and leaves the old one as it was. If that was the only Member, the way out is to start the database again ([Upgrading](#upgrading), "start again").
 
 ## Configuration
 

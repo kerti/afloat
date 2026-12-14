@@ -151,3 +151,6 @@ backend/.sqlc-check-out/
 !backend/internal/web/dist/
 backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep
+
+# make preview: the release build's binary, database, pid file and log
+.run/

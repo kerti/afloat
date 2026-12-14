@@ -29,7 +29,14 @@ import (
 // It adds at most one login_attempts row per User, success clears it, and like
 // every key it is forgotten after a quiet gap (loginRetentionMultiple).
 func currentPasswordKeys(userID uuid.UUID) []string {
-	return []string{"current-password:" + uuid.UUID(userID).String()}
+	return []string{CurrentPasswordKey(userID)}
+}
+
+// CurrentPasswordKey is the one key currentPasswordKeys names. Exported so
+// that `afloat reset-password` clears exactly the key these operations write,
+// and a change of its format moves both.
+func CurrentPasswordKey(userID uuid.UUID) string {
+	return "current-password:" + userID.String()
 }
 
 type refusalKind int

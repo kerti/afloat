@@ -304,11 +304,18 @@ func (h *Handlers) sweepLoginAttempts(ctx context.Context, now time.Time) {
 // known address. The pair is checked in a single read. An IPv6 client is keyed
 // by its /64 (ipKeyPart).
 func backoffKeys(ctx context.Context, email string) []string {
-	keys := []string{"email:" + email}
+	keys := []string{LoginEmailKey(email)}
 	if ip := clientIPFrom(ctx); ip != "" {
 		keys = append(keys, "ip:"+ipKeyPart(ip))
 	}
 	return keys
+}
+
+// LoginEmailKey is the per-address backoff key login writes for email, which
+// the caller has normalised (NormalizeEmail). Exported so that `afloat
+// reset-password` clears exactly the key login wrote.
+func LoginEmailKey(email string) string {
+	return "email:" + email
 }
 
 // NormalizeEmail lower-cases and trims so the lookup matches the same

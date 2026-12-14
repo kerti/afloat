@@ -143,7 +143,7 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   connection refused at its own `BEGIN IMMEDIATE`). The write lock is taken at `BEGIN`, where `busy_timeout`
   waits, and not at the first write, where a deferred transaction that had read first would fail with
   `SQLITE_BUSY` instead of waiting. That is also what makes a second process on the file (`afloat
-  reset-password`, #118, once it is built), which the pool does not serialise, wait for the app's transaction
+  reset-password`, #118), which the pool does not serialise, wait for the app's transaction
   and not fail. The pragmas are set on every connection through the DSN, and are constants and not §12
   variables (ADR 0006 P7): `journal_mode(WAL)`, `busy_timeout(5000)`, `foreign_keys(ON)` (SQLite leaves it off,
   per connection, and the composite foreign keys that back tenancy mean nothing without it) and
@@ -567,7 +567,7 @@ migration of the user model — and it is the shape Balances arrived at anyway (
 user row with no credential).
 
 **No email in MVP.** Invitations are a one-time link generated and displayed in the UI, delivered by
-the inviting User. Password reset is a CLI command on the instance.
+the inviting User. Password reset is a CLI command on the instance, `afloat reset-password <email>` (§5.1).
 
 ### 5.1 Session and credential mechanics
 
@@ -803,6 +803,32 @@ the owner's sign-in, and the owner's own typos here would throttle sign-in on ev
 User it needs no address, so it has no `ip:` component, adds at most one `login_attempts` row per User,
 and decays like every other key (§5.1.1). A User with no credential row is answered as a wrong current password, verified
 against the dummy hash at the same cost, as login's dormant User is.
+
+**The operator's reset is that recipe from the command line (#118).** `afloat reset-password <email>`, run
+on the instance (`docker compose exec app /afloat reset-password <email>`), is a third subcommand of
+the one binary (§14.4) with no network surface. It loads the server's configuration, opens the same
+`DATABASE_PATH`, runs the boot-time schema check (§7.1) and **never migrates**, so a database the server
+would refuse to start against is refused with the server's own message and nothing is written; a path that
+is not an existing SQLite database (absent, empty or foreign) is refused before it is opened, so no file, `-wal`
+or `-shm` is created and no byte changes. The address is looked at before the operator is asked for
+anything, then one `BEGIN IMMEDIATE` transaction reads the User and their credential again and, in order,
+swaps the credential's hash (compare-and-swap against the hash the operator's lookup read; an account soft-deleted, or
+a password changed, since that lookup is a refusal),
+runs `DeleteSessionsForUser`, and deletes the User's `current-password:<user id>` key and login's
+`email:<lowercased address>` key (ruled 14 Dec 2026: the person's own earlier attempts no longer hold them). It never
+deletes an `ip:` key, which belongs to everyone behind that address, so a person still inside an `ip:`
+window waits it out (at most `LOGIN_MAX_BACKOFF`), and never another User's key. **No session is minted**:
+the person signs in. It may run while the server has the file open: the driver's busy timeout makes it
+queue behind a server transaction, and a lock held past the timeout is a refusal with nothing written
+(the data-directory lock, #266, is separate and not built). **The password is never an argument or a
+flag** (shell history, `ps`): on a terminal it is asked twice, without echo (`golang.org/x/term`), and
+from a pipe it is the first line of standard input. The policy (§5.1.1) and the hash (the Argon2id
+parameters and permit of a request) are the requests'. An unknown or soft-deleted address, and a dormant
+User with no credential row, are refused and nothing is written: a reset only replaces a password that
+exists and never creates one (ruled 14 Dec 2026), so it cannot invent a login for someone who never had
+one. Exit codes: `0` done, `1` a refusal (including a failed write, which names a lock only when the error is one, and a
+failed commit, which says the outcome is not known and to run the command again), `2` usage. Nothing it prints or logs
+holds the password or a hash.
 
 **A second CSRF layer behind `SameSite=Lax`.** Reject a non-safe-method request whose
 `Sec-Fetch-Site` or `Origin` names another site, before it reaches a handler —
@@ -1093,9 +1119,9 @@ replay, and the secret is shown once.
 
 - Any User can add a permanent member, and no route removes one: deactivating a member is #198. There is no
   leave and no removal here.
-- There is no password reset CLI yet (#118). It is not a prerequisite, and neither blocks: #99 (a
-  `Content-Security-Policy` and `Referrer-Policy` for the served frontend) and #110 (built: the join's key is
-  registration's, so it decays and keys on the /64 as registration does).
+- Neither the password reset CLI (#118, built: §5.1) nor #99 (a `Content-Security-Policy` and
+  `Referrer-Policy` for the served frontend) is a prerequisite, and neither blocks; #110 is built (the
+  join's key is registration's, so it decays and keys on the /64 as registration does).
 - Creating an Invitation asks for no current-password re-entry (ruled).
 - `POST /invitations` and the join answer `EMAIL_TAKEN`: an enumeration at database speed, as change-email
   already allows (§5.1.1).
@@ -1564,8 +1590,8 @@ conversation from a self-hosted app.
     which stand alone; the image (`Dockerfile`, the `afloat serve` and `afloat healthcheck`
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
     `Caddyfile` (the development compose that was renamed `docker-compose.dev.yml` is gone since slice 5); the release workflow;
-    `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118), which the alphas may go without
-    and `v0.1.0` may not. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
+    `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118, built), which the alphas went
+    without and `v0.1.0` may not. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
 
 After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo", §14.7; `PRD.md`
 §4.1).
@@ -1578,8 +1604,7 @@ After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo
 > the release gate's required-check names; (6) the Dockerfile, the operator compose, `SELF-HOSTING.md`
 > and the demo's notes; (7) converting and verifying an existing pre-release install, which commits
 > nothing. Slices 1 to 6 have landed; slice 7, then `v0.1.0`, then the in-app Backup (#243) follow. Step 10's
-> slices that are built stay built; the ones still ahead (`afloat reset-password`, #118) are written against
-> SQLite.
+> slices that are built stay built, and `afloat reset-password` (#118), written against SQLite, is one of them.
 
 ## 12. Environment variables
 
@@ -1692,9 +1717,8 @@ can spend a lot without touching a file.
 
 > **Status.** Ruled by the maintainer on 3 Dec 2026 and written down ahead of the code, as §5.1.2 was.
 > Milestone **v0.1.0 "Self-hosted MVP"** builds it slice by slice: §14.3 to §14.6 are built (the image,
-> #220; the operator stack, #221; the release workflow, #222; `SELF-HOSTING.md`, #219), except
-> `afloat reset-password` (#118), which §14.2, §14.4 and §14.5 name and which does not exist yet, and §14.7
-> is held. Until a slice merges, the artefact it names does not exist. The shape follows what the sibling projects already learned, cited by number
+> #220; the operator stack, #221; the release workflow, #222; `SELF-HOSTING.md`, #219; `afloat
+> reset-password`, #118) and §14.7 is held. Until a slice merges, the artefact it names does not exist. The shape follows what the sibling projects already learned, cited by number
 > and not restated: Balances ADR-0029 (branching and release), 0033 (versioning and the upgrade
 > contract), 0037 (the self-hostable compose stack); Uruni ADR-009 (Caddy), 010 (packaging), 017
 > (CI/CD), 018 (release and versioning) and, for the schema check, its issue #497. Where Afloat
@@ -1711,8 +1735,8 @@ Tag-driven SemVer, batched: several PRs land on `main`, then one tag cuts a rele
 `v0.1.0-alpha.1`, `v0.1.0-alpha.2` and so on, **and the milestone closes on a final tag, `v0.1.0`, not
 on another alpha** (Uruni ADR-018), so every minor ships a version an operator can pin without a
 pre-release suffix. Milestone = minor is a convention: the version is the public contract and the
-milestone only a mnemonic. The final tag also waits for `afloat reset-password` (#118): the alphas may
-ship without a way back in, `v0.1.0` may not.
+milestone only a mnemonic. The final tag waited for `afloat reset-password` (#118, built): the alphas
+could ship without a way back in, `v0.1.0` may not.
 
 The version is the **operator's upgrade contract**, what an upgrade costs whoever runs
 `docker compose pull && up -d` (Balances ADR-0033, Uruni ADR-018). From v1.0 a patch is drop-in; a
@@ -1768,8 +1792,11 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
   body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
   nothing else to call, and it reads `PORT` alone, so it works whatever `DATABASE_PATH` says); and
-  `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec`
-  (slice 07: not yet built). An unknown subcommand prints usage to stderr and exits 2.
+  `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec app
+  /afloat reset-password <email>` (§5.1 has what it does; `exec` allocates a terminal by default, which is the
+  prompt, and `-T` with a pipe on standard input is the non-interactive form; the password is never an argument). Only
+  `reset-password` takes an argument: `serve` and `healthcheck` refuse any with exit 2, as does an unknown
+  subcommand, with usage on stderr.
 - **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AUTO_MIGRATE` is
   off, and before the server listens. A difference is a refusal to start, with a non-zero exit and one log
   line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,
@@ -1837,8 +1864,7 @@ them from the release they pin, not from `main`, which may be ahead of the image
   and fails fast, naming the missing variable.
 - **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
   under §14.2 (**an upgrade from `v0.1.0-alpha.1` is a new install**: that alpha stored its data in PostgreSQL
-  and nothing carries it across, ADR 0006 R0b), getting back in (`afloat reset-password`; until #118 lands it says
-  plainly that there is no recovery), backing up by ADR 0006 R4's recipe (stop the app, copy the database file
+  and nothing carries it across, ADR 0006 R0b), getting back in (`afloat reset-password`), backing up by ADR 0006 R4's recipe (stop the app, copy the database file
   and its `-wal` and `-shm` out of the volume, start it; it says in so many words that **a copy of a running
   database is not a backup**, that the data directory must be on a local filesystem, and that the image has no
   `sqlite3`), restoring into a fresh stack, what the stack costs in memory and disk as measured and not

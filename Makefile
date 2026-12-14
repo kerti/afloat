@@ -1,6 +1,6 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
         db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend lint-install lint-install-prebuilt \
-        frontend-install frontend-dev backend-dev frontend-build check-frontend image
+        frontend-install frontend-dev backend-dev frontend-build preview preview-stop check-frontend image
 
 # `make` with no target prints help.
 .DEFAULT_GOAL := help
@@ -53,6 +53,8 @@ help:
 	@echo "  frontend-install        npm ci in frontend/"
 	@echo "  frontend-dev            Vite dev server on 16730, /api proxied to the backend on 16731"
 	@echo "  frontend-build          build frontend/ and copy it into the Go binary's embed dir"
+	@echo "  preview                 build the release binary and serve it on 16734, with its own data under .run/preview/"
+	@echo "  preview-stop            stop that instance (a no-op when none is running)"
 
 # ---- first run -------------------------------------------------------------
 # Idempotent - safe to re-run, and worth re-running after a pull that touches
@@ -241,6 +243,65 @@ frontend-build:
 	@find $(WEB_DIST) -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 	@cp -R frontend/dist/. $(WEB_DIST)/
 	@echo 'ok frontend built and copied into $(WEB_DIST)'
+
+# The release build on its own port (ADR-052 role 4): what the dev loop cannot
+# show - the service worker and its update prompt, the binary's CSP and
+# Cache-Control, the SPA fallback - for checking a build on a phone before a
+# tag. The same `go build` as the Dockerfile, minus the container.
+#
+# It has its own data under .run/preview/ (gitignored): the binary, afloat.db
+# with its -wal and -shm, the pid file and the log. It never reads .env and never
+# opens the development database. The data persists between runs; clear it by
+# hand (delete the .run/preview directory). After an in-place baseline migration
+# edit (BOOTSTRAP.md 7.1) the boot-time schema check refuses to start against the
+# old file, so clear that directory then. A fresh database needs founding to
+# sign in, hence FOUNDING_DISABLED=false; COOKIE_SECURE=false because it is
+# plain-http localhost. The environment is cleared, so nothing else in the shell
+# leaks in.
+PREVIEW_PORT := 16734
+PREVIEW_DIR  := $(CURDIR)/.run/preview
+PREVIEW_BIN  := $(PREVIEW_DIR)/afloat
+PREVIEW_LOG  := $(PREVIEW_DIR)/preview.log
+PREVIEW_PID  := $(PREVIEW_DIR)/preview.pid
+
+# Shell helpers for the pid file, used inside recipes (each recipe line is its
+# own shell, so the functions are defined on the lines that call them).
+#   kill_tree PID SIGNAL  signal PID's descendants first, then PID
+#   pid_alive FILE CMD    FILE names a live process whose command line contains
+#                         CMD; a recycled pid (a different program) reads as stale
+SHELL_PID_FUNCS := \
+  kill_tree() { for c in $$(pgrep -P "$$1" 2>/dev/null); do kill_tree "$$c" "$$2"; done; kill "$$2" "$$1" 2>/dev/null || true; }; \
+  pid_alive() { p=$$(cat "$$1" 2>/dev/null); [ -n "$$p" ] && kill -0 "$$p" 2>/dev/null && ps -p "$$p" -o command= 2>/dev/null | grep -q -- "$$2"; }
+
+preview: preview-stop frontend-build
+	@if curl -s -o /dev/null --max-time 2 http://localhost:$(PREVIEW_PORT)/ 2>/dev/null; then \
+	  echo "FAIL :$(PREVIEW_PORT) is already served by a process this clone did not start (no live $(PREVIEW_PID)) - stop it" >&2; exit 1; \
+	fi
+	@mkdir -p "$(PREVIEW_DIR)"
+	@cd backend && go build -trimpath -ldflags "-s -w" -o "$(PREVIEW_BIN)" ./cmd/afloat
+	@( cd "$(PREVIEW_DIR)" && exec env -i PATH="$$PATH" PORT=$(PREVIEW_PORT) DATABASE_PATH="$(PREVIEW_DIR)/afloat.db" \
+	   AUTO_MIGRATE=true FOUNDING_DISABLED=false COOKIE_SECURE=false \
+	   nohup "$(PREVIEW_BIN)" ) > "$(PREVIEW_LOG)" 2>&1 < /dev/null & echo $$! > "$(PREVIEW_PID)"
+	@$(SHELL_PID_FUNCS); \
+	for i in $$(seq 1 100); do \
+	  pid_alive "$(PREVIEW_PID)" '.run/preview/afloat' || break; \
+	  curl -fsS http://localhost:$(PREVIEW_PORT)/api/health >/dev/null 2>&1 && { echo "preview: http://localhost:$(PREVIEW_PORT) (log: $(PREVIEW_LOG))"; exit 0; }; \
+	  sleep 0.1; \
+	done; \
+	echo "FAIL preview failed to start (died or timed out) - tail of $(PREVIEW_LOG):" >&2; \
+	tail -n 20 "$(PREVIEW_LOG)" >&2; \
+	exit 1
+
+preview-stop:
+	@$(SHELL_PID_FUNCS); \
+	if pid_alive "$(PREVIEW_PID)" '.run/preview/afloat'; then \
+	  p=$$(cat "$(PREVIEW_PID)"); \
+	  kill_tree "$$p" -TERM; \
+	  for i in $$(seq 1 50); do kill -0 "$$p" 2>/dev/null || break; sleep 0.1; done; \
+	  kill -0 "$$p" 2>/dev/null && kill_tree "$$p" -KILL; \
+	fi; \
+	rm -f "$(PREVIEW_PID)"; \
+	echo "preview: stopped"
 
 # Typecheck, lint, formatting and the Vitest suite, with coverage (CI uploads
 # frontend/coverage/lcov.info from the same run, as it does Go's profile).

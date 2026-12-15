@@ -7,12 +7,43 @@
     <!-- Kept in step with --header (the top bar) in src/styles/theme.css, both schemes. -->
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fbfcfd" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11202a" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Afloat</title>
+    <!--
+      First-paint splash (replaced when React mounts). The --background pair is kept in step
+      with src/styles/theme.css: light #f0f3f5, dark #0c1820. It follows the OS scheme, and
+      data-appearance (set by appearance-init.js) overrides it, as theme.css does.
+    -->
+    <style>
+      .splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+        color-scheme: light dark;
+        background: light-dark(#f0f3f5, #0c1820);
+      }
+      :root[data-appearance="light"] .splash {
+        color-scheme: light;
+      }
+      :root[data-appearance="dark"] .splash {
+        color-scheme: dark;
+      }
+      .splash img {
+        width: 88px;
+        height: 88px;
+      }
+    </style>
     <!-- Applies the cached appearance before first paint; external for the CSP (#99). -->
     <script src="/appearance-init.js"></script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="splash"><img src="/icon.svg" alt="" width="88" height="88" /></div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

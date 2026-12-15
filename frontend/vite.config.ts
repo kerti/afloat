@@ -29,21 +29,25 @@ const pwa = VitePWA({
     start_url: "/",
     scope: "/",
     display: "standalone",
-    // Neutral until the brand session (PRD §9); kept in step with the light
-    // --background (the splash) and --header (the bar) tokens in
-    // src/styles/theme.css. A manifest takes one value,
-    // so the install splash stays light in dark mode; the running app's bar
-    // follows the scheme through the theme-color metas in index.html.
-    background_color: "#f0f3f5",
+    // Neutral until the brand session (PRD §9). background_color is the dark
+    // --background in src/styles/theme.css (the install splash; a manifest takes
+    // one value, so it stays dark in light mode); theme_color is the light
+    // --header. The running app's bar follows the scheme through the
+    // theme-color metas in index.html.
+    background_color: "#0c1820",
     theme_color: "#fbfcfd",
-    // Placeholder until the brand session; PNG sizes for iOS come with it.
+    // The PNGs are generated once from icon.svg with rsvg-convert. The maskable
+    // and apple-touch ones drop the rect's rounded corners (full-bleed tile), so
+    // the platform's own mask shows no dark ring; the mark is inside the safe zone.
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
-      { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "maskable" },
+      { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   },
   workbox: {
-    globPatterns: ["**/*.{js,css,html,svg,woff2}"],
+    globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
     navigateFallback: "/index.html",
     // The Go binary owns /api; an installed worker must never answer a
     // navigation there with the cached shell.

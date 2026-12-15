@@ -785,6 +785,12 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 
 ## States
 
+- **First paint** is a static splash in `index.html`, inside `#root` so React's mount replaces it:
+  the app icon (`/icon.svg`, 88px) centred on the `--background` colour, light `#f0f3f5`, dark
+  `#0c1820`, following the OS scheme and overridden by `data-appearance` as `theme.css` is. No
+  spinner, no text. The manifest's `background_color` is the dark `--background` too. A change to
+  `--background` updates both. (Confirmed by the maintainer on the phone, 15 Dec 2026. The icon
+  itself is provisional, revisited before v1.0.0.)
 - **Loading:** a small inline spinner plus text, `role="status"`. No skeletons. (Uruni `Loading.tsx`.)
   `components/states.tsx` holds `Loading` and `ErrorState`. The spinner is Phosphor `CircleNotch`
   (`regular`, an indicator) and the alert glyph `WarningCircle` (default duotone), both `aria-hidden`.

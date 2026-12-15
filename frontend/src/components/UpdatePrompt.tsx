@@ -1,18 +1,24 @@
 import { useTranslation } from "react-i18next";
 import { useRegisterSW } from "virtual:pwa-register/react";
 import { Button } from "@/components/ui/button";
+import { checkForUpdatesOnResume } from "@/lib/swUpdate";
 import { clearOfTabBar } from "@/lib/tabBar";
 
 // The service worker never swaps the app out from under the user
 // (registerType: 'prompt' in vite.config.ts): a new version waits until they
 // choose to reload. It sits where toasts do, clear of the tab bar and above it
-// (the bar is z-10), so both buttons can be tapped (#153).
+// (the bar is z-10), so both buttons can be tapped (#153). The app looks for a
+// new version each time it comes back into view (#193).
 export function UpdatePrompt() {
   const { t } = useTranslation();
   const {
     needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
-  } = useRegisterSW();
+  } = useRegisterSW({
+    onRegisteredSW(_url, registration) {
+      if (registration) checkForUpdatesOnResume(registration);
+    },
+  });
 
   if (!needRefresh) return null;
   return (

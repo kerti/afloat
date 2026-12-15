@@ -251,9 +251,18 @@ describe("Commitments", () => {
     expect(main.textContent).not.toContain("Rp3,000,000");
   });
 
-  it("is no link and no button: nothing on the panel is tappable", async () => {
+  // A Commitment row opens the Expenses list filtered to it and this Period
+  // (#192, E11); the Total is a sum of rows and opens nothing. No button.
+  it("links each Commitment to its Expenses in this Period, and the Total to nothing", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, school, tax]) }));
-    for (const row of rowsOf()) expect(row.querySelector("a,button")).toBeNull();
+    const [total, ...rows] = rowsOf();
+    expect(total!.querySelector("a,button")).toBeNull();
+    for (const row of rows) {
+      expect(row.querySelector("button")).toBeNull();
+      expect(row.querySelector("a")?.getAttribute("href")).toMatch(
+        /^\/expenses\?category=[0-9a-f-]+&period=\d{4}-\d{2}$/,
+      );
+    }
   });
 });
 

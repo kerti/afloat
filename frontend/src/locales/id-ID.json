@@ -135,7 +135,8 @@
     },
     "outcome": {
       "spent": "Terpakai"
-    }
+    },
+    "openExpenses": "{{name}}: lihat pengeluarannya"
   },
   "pwa": {
     "updateReady": "Versi baru Afloat sudah siap.",
@@ -385,7 +386,21 @@
     "categoryLabel": "Kategori",
     "descriptionLabel": "Deskripsi",
     "restore": "Pulihkan",
-    "delete": "Hapus"
+    "delete": "Hapus",
+    "filter": {
+      "button": "Saring",
+      "title": "Saring pengeluaran",
+      "category": "Kategori",
+      "pocket": "Kantong",
+      "period": "Periode",
+      "all": "Semua",
+      "apply": "Tampilkan",
+      "clear": "Hapus saringan",
+      "change": "Ubah",
+      "showing": "Menampilkan",
+      "empty": "Tidak ada pengeluaran yang cocok dengan saringan ini.",
+      "unknown": "Tidak dikenal"
+    }
   },
   "dates": {
     "today": "Hari ini",

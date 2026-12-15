@@ -1,25 +1,44 @@
+import { FunnelSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router";
-import type { Me } from "@/api/client";
-import { useCategories, useExpenses, usePockets } from "@/api/queries";
+import { useNavigate, useSearchParams } from "react-router";
+import type { ExpenseFilter, Me } from "@/api/client";
+import { useCategories, useDashboard, useExpenses, usePockets } from "@/api/queries";
 import { BackLink } from "@/components/BackLink";
+import { ExpenseFilterDialog, ExpenseFilterSummary } from "@/components/ExpenseFilterDialog";
+import { periodLabel } from "@/lib/periodLabel";
+import { Button } from "@/components/ui/button";
 import { DayGroup, ExpenseRow, FilterRow, LoadMore } from "@/components/ExpenseList";
 import { ErrorState, Loading } from "@/components/states";
 import { EmptyState, MutedText, PageTitle } from "@/components/Text";
 import { TextLink } from "@/components/TextLink";
 import { formatMoney } from "@/lib/money";
-import { fromUncategorised, routes } from "@/lib/routes";
+import { expenseFilterParams, fromUncategorised, routes } from "@/lib/routes";
+import { useDialogParam } from "@/lib/useDialogParam";
 import { useDayHeading } from "@/lib/useDayHeading";
 
 // The Household's Expenses, newest first, a page at a time behind a Load more
 // button (never infinite scroll). Every day heading is worked out from the
 // server's Today, never the device's (CLAUDE.md rule 5). `?uncategorised=true`
 // narrows it to the Expenses with no Category (#140 R8); filters live in the URL.
+// `?category=`, `?pocket=` and `?period=` filter it on the server (#192, PRD
+// E11); Home's rows link here with a Category and the Period they show.
 export function ExpensesPage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const uncategorised = params.get("uncategorised") === "true";
-  const expenses = useExpenses(uncategorised);
+  const filter: ExpenseFilter = uncategorised
+    ? {}
+    : {
+        category: params.get(expenseFilterParams.category) ?? undefined,
+        pocket: params.get(expenseFilterParams.pocket) ?? undefined,
+        period: params.get(expenseFilterParams.period) ?? undefined,
+      };
+  const filtered = Boolean(filter.category || filter.pocket || filter.period);
+  const expenses = useExpenses(uncategorised, false, filter);
+  // The Periods a filter can name are the dashboard's (already cached by Home).
+  const dashboard = useDashboard();
+  const filterDialog = useDialogParam("filter");
   const heading = useDayHeading(me.today);
   const pockets = usePockets();
   const categories = useCategories();
@@ -35,6 +54,17 @@ export function ExpensesPage({ me }: { me: Me }) {
           <PageTitle>{t("expenses.title")}</PageTitle>
           <TextLink to={routes.recycleBin}>{t("expenses.recycleBin")}</TextLink>
         </div>
+      )}
+      {!uncategorised && !filtered && (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          onClick={() => filterDialog.open("open")}
+        >
+          <FunnelSimple weight="regular" aria-hidden="true" />
+          {t("expenses.filter.button")}
+        </Button>
       )}
     </>
   );
@@ -72,6 +102,16 @@ export function ExpensesPage({ me }: { me: Me }) {
   const pocketName = new Map(pockets.data.items.map((p) => [p.id, p.pocket_display_name]));
   const categoryName = new Map(categories.data.items.map((c) => [c.id, c.category_display_name]));
   const items = expenses.data.pages.flatMap((page) => page.items);
+  // What the filter names, in words: an id that names nothing listed shows as
+  // "Unknown" rather than a raw id.
+  const shownPeriod = dashboard.data?.periods.find((p) => p.year_month === filter.period);
+  const summary = [
+    filter.category && (categoryName.get(filter.category) ?? t("expenses.filter.unknown")),
+    filter.pocket && (pocketName.get(filter.pocket) ?? t("expenses.filter.unknown")),
+    filter.period && (shownPeriod ? periodLabel(shownPeriod, t, i18n.language) : filter.period),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   // The list is ordered by day, so a day is one run of rows, across pages too.
   const days: { day: string; rows: typeof items }[] = [];
@@ -85,14 +125,39 @@ export function ExpensesPage({ me }: { me: Me }) {
     <>
       {head}
       {uncategorised && <MutedText>{t("expenses.uncategorisedFilter")}</MutedText>}
-      {!uncategorised && (expenses.data.pages[0]!.uncategorised_count ?? 0) > 0 && (
+      {filtered && (
+        <ExpenseFilterSummary
+          summary={summary}
+          onChange={() => filterDialog.open("open")}
+          onClear={() => navigate(routes.expenses)}
+        />
+      )}
+      {filterDialog.value === "open" && (
+        <ExpenseFilterDialog
+          filter={filter}
+          categories={categories.data.items}
+          pockets={pockets.data.items}
+          periods={dashboard.data?.periods ?? []}
+          close={filterDialog.close}
+          // Replaces the dialog's own entry, so back from the filtered list
+          // returns to the list as it was.
+          apply={(next) => navigate(routes.expensesFiltered(next), { replace: true })}
+        />
+      )}
+      {!uncategorised && !filtered && (expenses.data.pages[0]!.uncategorised_count ?? 0) > 0 && (
         <FilterRow to={routes.uncategorisedExpenses}>
           {t("expenses.needsCategory", { count: expenses.data.pages[0]!.uncategorised_count ?? 0 })}
         </FilterRow>
       )}
       {items.length === 0 && (
         <EmptyState>
-          {t(uncategorised ? "expenses.uncategorisedEmpty" : "expenses.empty")}
+          {t(
+            uncategorised
+              ? "expenses.uncategorisedEmpty"
+              : filtered
+                ? "expenses.filter.empty"
+                : "expenses.empty",
+          )}
         </EmptyState>
       )}
       {days.map(({ day, rows }) => (

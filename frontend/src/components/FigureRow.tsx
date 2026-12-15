@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { RowChevron } from "@/components/RowChevron";
 import { cn } from "@/lib/utils";
 
 // A read-only figure: a label and its amount, in a ListCard. The amount is
@@ -12,6 +14,8 @@ import { cn } from "@/lib/utils";
 // Confirmed on the phone preview, #155 PR 7 (D7). A `bar` (ShareBar) runs the
 // row's full width under both lines, and `small` sets its longer "spent /
 // allocation (pct)" a step down so it sits beside the name (ruled 28 Nov 2026).
+// With `to`, the whole row is a link to a route, named by `linkLabel`, and ends
+// in a chevron as every row that opens a route does (#192).
 export function FigureRow({
   bar,
   small,
@@ -20,8 +24,12 @@ export function FigureRow({
   badge,
   detail,
   muted,
+  to,
+  linkLabel,
   children,
 }: {
+  to?: string;
+  linkLabel?: string;
   bar?: ReactNode;
   small?: boolean;
   label: string;
@@ -56,6 +64,36 @@ export function FigureRow({
       )}
     </>
   );
+  if (to) {
+    // A link: the same two lines inside it, and the chevron at the end.
+    return (
+      <li>
+        <Link
+          to={to}
+          aria-label={linkLabel}
+          className={cn(
+            "flex px-3 py-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            bar ? "flex-col gap-2" : "min-h-11 items-center gap-3",
+          )}
+        >
+          {bar ? (
+            <>
+              <span className="flex min-h-11 items-center gap-3">
+                {line}
+                <RowChevron />
+              </span>
+              {bar}
+            </>
+          ) : (
+            <>
+              {line}
+              <RowChevron />
+            </>
+          )}
+        </Link>
+      </li>
+    );
+  }
   if (bar) {
     return (
       <li className="flex flex-col gap-2 px-3 py-2">

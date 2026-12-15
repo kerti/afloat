@@ -16,6 +16,14 @@ export const routes = {
   expenses: "/expenses",
   capture: "/capture",
   uncategorisedExpenses: "/expenses?uncategorised=true",
+  // The list filtered (#192): each key left out filters nothing.
+  expensesFiltered: (f: { category?: string; pocket?: string; period?: string }) => {
+    const params = new URLSearchParams();
+    if (f.category) params.set(expenseFilterParams.category, f.category);
+    if (f.pocket) params.set(expenseFilterParams.pocket, f.pocket);
+    if (f.period) params.set(expenseFilterParams.period, f.period);
+    return params.size > 0 ? `/expenses?${params}` : "/expenses";
+  },
   recycleBin: "/expenses/recycle-bin",
   // The edit route's pattern, for <Route path>; `expense(id)` builds a link.
   expensePattern: "/expenses/:id",
@@ -24,6 +32,14 @@ export const routes = {
 
 // Home's query parameter naming a past Period (#172).
 export const periodParam = "period";
+
+// The Expenses list's filter parameters (#192): a Category id, a Pocket id and
+// a Period by its `year_month`, as the server listed it.
+export const expenseFilterParams = {
+  category: "category",
+  pocket: "pocket",
+  period: "period",
+} as const;
 
 // Paths that used to be screens. Each only redirects to /settings, keeping the
 // query string, so an old link (or an old ?edit=pocket:<id>) still lands.

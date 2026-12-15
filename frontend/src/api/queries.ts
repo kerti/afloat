@@ -61,6 +61,7 @@ import {
   type InvitationPreview,
   type LocalJoinRequest,
   type LocalRegisterRequest,
+  type ExpenseFilter,
   type Me,
   type OnboardingChoiceRequest,
   type OnboardingOptions,
@@ -450,7 +451,7 @@ export const expensesKey = ["expenses"] as const;
 // Keyset paging: each page's `next` is the following request's `after`, and a
 // page without one is the last. Pages are only ever appended on demand, never
 // fetched ahead.
-export function useExpenses(uncategorised = false, deleted = false) {
+export function useExpenses(uncategorised = false, deleted = false, filter: ExpenseFilter = {}) {
   return useInfiniteQuery<
     ExpenseList,
     ApiError,
@@ -459,8 +460,8 @@ export function useExpenses(uncategorised = false, deleted = false) {
     string | undefined
   >({
     // Under expensesKey, so one invalidation moves every filtered view too.
-    queryKey: [...expensesKey, { uncategorised, deleted }],
-    queryFn: ({ pageParam }) => listExpenses(pageParam, uncategorised, deleted),
+    queryKey: [...expensesKey, { uncategorised, deleted, ...filter }],
+    queryFn: ({ pageParam }) => listExpenses(pageParam, uncategorised, deleted, filter),
     initialPageParam: undefined,
     getNextPageParam: (last) => last.next,
   });

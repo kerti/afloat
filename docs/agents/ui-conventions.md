@@ -155,9 +155,18 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   holding a **dial** and the figures that support it (ruled by the maintainer at the phone preview,
   28 Nov 2026, replacing `HeroFigure`, `FigurePair` and the Days Remaining and Remaining Daily Pool
   rows). It is a `section` labelled by "Left to spend today", a labelled figure and not a live region.
-  - **The ring** is the Budget Period: a tick a day (every fifth longer), a thin arc for the days
-    gone by to a `--marker` triangle at Today, and a thick arc for the share of the Daily Pool spent
-    in `--primary`, whose part past the whole laps the ring again in `--attention`. Two labels curve
+  - **The ring** is the Budget Period on **32 fixed day slots**, whatever the Period's length, so
+    it always divides into quarters and eighths: a tick a day from the top, clockwise, every fourth
+    slot longer. The slots past the Period's last day (1 to 4, for 31 to 28 days) are hatched in
+    `--marker` (45° stripes) from the tick ring in to the spent track's inner edge, with no ticks
+    and no track, so the ring reads as not in use there rather than as a gap. A thin arc for the
+    days gone by runs to a `--marker` triangle at Today, and a thick arc for the share of the Daily
+    Pool spent in `--primary`, flat at both ends, whose part past
+    the whole laps the ring again in `--attention`. Every arc is scaled to the Period, so the whole
+    Period and the whole Daily Pool both end at the last day, not at the top. (32 slots and the
+    sand hatching and the flat-ended spent arc are the maintainer's design, confirmed on the phone, 15 Dec 2026, #186 item 1;
+    they replace a ring of one slot a day, every fifth longer, whose day-31 tick sat beside day
+    1's.) Two labels curve
     along the outside of the ring, "<n> days left" at the marker in `--marker` and "<percent> spent"
     at the arc's end; each starts just clear of its own point and runs away from the other, so they
     never overlap, and both are read once more, plainly, to a screen reader.

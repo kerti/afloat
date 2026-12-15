@@ -239,7 +239,7 @@ export function typeInto(
   caret: number,
   locale: string,
   currency: string,
-): { draft: string; significant: number } {
+): { draft: string; significant: number; droppedPoint: boolean } {
   const sep = separators(locale);
   let head = 0;
   while (head < prev.length && head < raw.length && prev[head] === raw[head]) head++;
@@ -256,6 +256,9 @@ export function typeInto(
   let draft = "";
   let significant = 0;
   let point = -1;
+  // A typed point a zero-decimal currency had no room for: the field says so
+  // (#234), since "12.50" would otherwise become 1250 without a word.
+  let droppedPoint = false;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
     const typed = i >= head && i < insertedEnd;
@@ -264,7 +267,11 @@ export function typeInto(
     else if (typed ? ch === "." || ch === "," : ch === sep.decimal) out = ".";
     if (out === "") continue;
     if (out === ".") {
-      if (decimals === 0 || point >= 0) continue;
+      if (decimals === 0) {
+        if (typed) droppedPoint = true;
+        continue;
+      }
+      if (point >= 0) continue;
       if (draft === "") draft = "0";
       point = draft.length;
     } else if (point >= 0 ? draft.length - point > decimals : draft.length >= MAX_INT_DIGITS) {
@@ -281,7 +288,7 @@ export function typeInto(
     draft = trimmed + draft.slice(int.length);
     significant = Math.max(0, significant - removed);
   }
-  return { draft, significant };
+  return { draft, significant, droppedPoint };
 }
 
 /** Exact comparison of two wire amounts, on their digits and never as floats:

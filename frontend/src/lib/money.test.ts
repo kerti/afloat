@@ -169,11 +169,16 @@ describe("canonicalMoney and drafts", () => {
 describe("typeInto", () => {
   it("regroups and keeps the caret after the same digit", () => {
     // "999" then a 9 typed at the end.
-    expect(typeInto("999", "9999", 4, "en-GB", "IDR")).toEqual({ draft: "9999", significant: 4 });
+    expect(typeInto("999", "9999", 4, "en-GB", "IDR")).toEqual({
+      draft: "9999",
+      significant: 4,
+      droppedPoint: false,
+    });
     // A 5 typed after the first digit of 1,000: "1|,000" → "15,000".
     expect(typeInto("1,000", "15,000", 2, "en-GB", "IDR")).toEqual({
       draft: "15000",
       significant: 2,
+      droppedPoint: false,
     });
   });
 
@@ -181,7 +186,11 @@ describe("typeInto", () => {
     expect(typeInto("1.000", "1.000,", 6, "id-ID", "USD").draft).toBe("1000.");
     expect(typeInto("1,000", "1,000.", 6, "en-GB", "USD").draft).toBe("1000.");
     expect(typeInto("1,000.", "1,000..", 7, "en-GB", "USD").draft).toBe("1000.");
-    expect(typeInto("", ".", 1, "en-GB", "USD")).toEqual({ draft: "0.", significant: 2 });
+    expect(typeInto("", ".", 1, "en-GB", "USD")).toEqual({
+      draft: "0.",
+      significant: 2,
+      droppedPoint: false,
+    });
   });
 
   it("reads the locale's decimal separator already on screen", () => {
@@ -195,8 +204,27 @@ describe("typeInto", () => {
     expect(typeInto("", "9".repeat(13), 13, "en-GB", "IDR").draft).toBe("9".repeat(12));
   });
 
+  it("flags a typed decimal point only when a zero-decimal currency drops it", () => {
+    expect(typeInto("12", "12.", 3, "en-GB", "IDR").droppedPoint).toBe(true);
+    expect(typeInto("12", "12,", 3, "id-ID", "IDR").droppedPoint).toBe(true);
+    expect(typeInto("", "12.50", 5, "en-GB", "IDR")).toEqual({
+      draft: "1250",
+      significant: 4,
+      droppedPoint: true,
+    });
+    // The group separators already on screen are not typed points.
+    expect(typeInto("1,250", "1,2500", 6, "en-GB", "IDR").droppedPoint).toBe(false);
+    expect(typeInto("1.250", "1.2500", 6, "id-ID", "IDR").droppedPoint).toBe(false);
+    expect(typeInto("12", "12.", 3, "en-GB", "USD").droppedPoint).toBe(false);
+    expect(typeInto("12.5", "12.5.", 5, "en-GB", "USD").droppedPoint).toBe(false);
+  });
+
   it("collapses leading zeros and moves the caret with them", () => {
-    expect(typeInto("0", "07", 2, "en-GB", "IDR")).toEqual({ draft: "7", significant: 1 });
+    expect(typeInto("0", "07", 2, "en-GB", "IDR")).toEqual({
+      draft: "7",
+      significant: 1,
+      droppedPoint: false,
+    });
   });
 });
 

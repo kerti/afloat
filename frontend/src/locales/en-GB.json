@@ -21,6 +21,7 @@
     "categoryBucket": "Kind",
     "allocation": "Allocation",
     "amount": "Amount",
+    "noDecimals": "{{currency}} has no decimals.",
     "pocket": "Pocket",
     "category": "Category (optional)",
     "description": "Description (optional)",

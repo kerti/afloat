@@ -161,10 +161,10 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     `--marker` (45° stripes) from the tick ring in to the spent track's inner edge, with no ticks
     and no track, so the ring reads as not in use there rather than as a gap. A thin arc for the
     days gone by runs to a `--marker` triangle at Today, and a thick arc for the share of the Daily
-    Pool spent in `--primary`, flat where it leaves the top and round at its end, whose part past
+    Pool spent in `--primary`, flat at both ends, whose part past
     the whole laps the ring again in `--attention`. Every arc is scaled to the Period, so the whole
     Period and the whole Daily Pool both end at the last day, not at the top. (32 slots and the
-    sand hatching are the maintainer's design, confirmed on the phone, 15 Dec 2026, #186 item 1;
+    sand hatching and the flat-ended spent arc are the maintainer's design, confirmed on the phone, 15 Dec 2026, #186 item 1;
     they replace a ring of one slot a day, every fifth longer, whose day-31 tick sat beside day
     1's.) Two labels curve
     along the outside of the ring, "<n> days left" at the marker in `--marker` and "<percent> spent"

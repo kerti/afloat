@@ -262,25 +262,10 @@ function Arc({
   share: number;
   width: number;
   colour: string;
-  cap?: "round" | "butt" | "flat-start";
+  cap?: "round" | "butt";
 }) {
   if (share <= 0) return null;
   const length = 2 * Math.PI * r;
-  if (cap === "flat-start") {
-    // Square where it leaves the top, round where it ends.
-    const end = angleOf(Math.min(share, 1));
-    return (
-      <>
-        <Arc r={r} share={share} width={width} colour={colour} cap="butt" />
-        <circle
-          cx={C + r * Math.cos(rad(end))}
-          cy={C + r * Math.sin(rad(end))}
-          r={width / 2}
-          fill={colour}
-        />
-      </>
-    );
-  }
   return (
     <circle
       cx={C}
@@ -365,14 +350,14 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
             share={Math.min(spent, 1) * span}
             width={8}
             colour="var(--primary)"
-            cap="flat-start"
+            cap="butt"
           />
           <Arc
             r={SPENT_R}
             share={Math.min(spent - 1, 1) * span}
             width={8}
             colour="var(--attention)"
-            cap="flat-start"
+            cap="butt"
           />
         </>
       )}

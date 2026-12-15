@@ -24,9 +24,9 @@ describe("the Shell", () => {
     const bar = await screen.findByRole("banner");
     expect(bar).toHaveClass("fixed");
     expect(within(bar).getByRole("link", { name: "Afloat" })).toHaveAttribute("href", "/");
-    // The build under the name; Sign out is not in the bar but ends Settings.
+    // The build under the name, the version alone; Sign out is the bar's icon.
     expect(within(bar).getByText("dev (test)")).toBeInTheDocument();
-    expect(within(bar).queryByRole("button", { name: enGB.shell.signOut })).not.toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: enGB.shell.signOut })).toBeInTheDocument();
     const tabs = screen.getByRole("navigation", { name: enGB.shell.mainNav });
     expect(tabs).toHaveClass("fixed");
 

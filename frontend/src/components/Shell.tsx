@@ -1,11 +1,15 @@
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { ChartPie, GearSix, House, Plus, Receipt, type Icon } from "@phosphor-icons/react";
+import { ChartPie, GearSix, House, Plus, Receipt, SignOut, type Icon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, useLocation, useNavigationType } from "react-router";
-import { useUsers } from "@/api/queries";
+import type { ApiError } from "@/api/client";
+import { errorMessage } from "@/api/errors";
+import { useLogout, useUsers } from "@/api/queries";
 import { AppVersion } from "@/components/AppVersion";
 import { LogoMark } from "@/components/LogoMark";
+import { Button } from "@/components/ui/button";
+import { toastError } from "@/lib/plainToast";
 import { announceRetap } from "@/lib/retap";
 import { routes } from "@/lib/routes";
 
@@ -16,7 +20,8 @@ import { routes } from "@/lib/routes";
 // reserves the bar's height: the notch inset, its 3.5rem row and 1px border.
 // The one column, max-w-xl, is set here and screens never set their own width.
 // The bottom tab bar is fixed too, always visible, and main reserves its height
-// as well. Sign out lives at the foot of Settings, not here.
+// as well. Sign out is the top bar's right-hand icon, as in Uruni (ruled
+// 15 Dec 2026, #186; it was at the foot of Settings).
 type Tab = { to: string; icon: Icon; label: string; end?: boolean; raised?: boolean };
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -24,6 +29,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   // Warmed so the Ownership control is there when Capture opens; no UI.
   useUsers();
+  const logout = useLogout();
+
+  function signOut() {
+    // A failure is a toast; success unmounts the Shell.
+    logout.mutateAsync().catch((e: ApiError) => {
+      toastError(errorMessage(t, e));
+    });
+  }
   const { pathname, search } = useLocation();
   const navigationType = useNavigationType();
   const tabs: Tab[] = [
@@ -76,6 +89,17 @@ export function Shell({ children }: { children: ReactNode }) {
               <AppVersion />
             </div>
           </div>
+          {/* The label is on the button, not a tooltip: a tooltip is invisible
+              to a thumb. A control glyph, so regular weight. */}
+          <Button
+            variant="ghost"
+            className="size-11 shrink-0 p-0"
+            onClick={signOut}
+            disabled={logout.isPending}
+            aria-label={t("shell.signOut")}
+          >
+            <SignOut weight="regular" aria-hidden="true" />
+          </Button>
         </div>
       </header>
       <main className="pt-[calc(env(safe-area-inset-top)+3.5rem+1px+1.5rem)] pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(env(safe-area-inset-bottom)+4rem+2rem)] pl-[max(1rem,env(safe-area-inset-left))]">

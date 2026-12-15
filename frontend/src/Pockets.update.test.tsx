@@ -333,7 +333,7 @@ describe("deactivating and reactivating, from the dialog", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await user.click(await screen.findByLabelText("Show inactive Pockets (1)"));
+    await user.click(await screen.findByLabelText("Show inactive (1)"));
     // The row's accessible name carries the Inactive badge too.
     const row = screen.getByRole("button", { name: "Edit Cash, inactive" });
     expect(within(row).getByText(p.inactive)).toBeInTheDocument();
@@ -362,7 +362,7 @@ describe("deactivating and reactivating, from the dialog", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await user.click(await screen.findByLabelText("Show inactive Pockets (1)"));
+    await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash", true);
     await user.click(within(dialog).getByRole("button", { name: p.reactivate }));
     await waitFor(() => expect(state.pocketPatches).toEqual([{ active: true }]));
@@ -382,14 +382,14 @@ describe("deactivating and reactivating, from the dialog", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await user.click(await screen.findByLabelText("Show inactive Pockets (1)"));
+    await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.deactivate }));
 
     // The dialog waits for the answer, so the refetched row is already muted.
     const row = await screen.findByRole("button", { name: "Edit Cash, inactive" });
     expect(await within(row).findByText(p.inactive)).toBeInTheDocument();
-    expect(screen.getByLabelText("Show inactive Pockets (2)")).toBeChecked();
+    expect(screen.getByLabelText("Show inactive (2)")).toBeChecked();
   });
 });
 
@@ -412,7 +412,7 @@ describe("Show inactive Pockets", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    const box = await screen.findByRole("checkbox", { name: "Show inactive Pockets (2)" });
+    const box = await screen.findByRole("checkbox", { name: "Show inactive (2)" });
     expect(box).not.toBeChecked();
     expect(screen.queryByText("Old")).not.toBeInTheDocument();
 

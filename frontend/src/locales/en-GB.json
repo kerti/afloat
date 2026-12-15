@@ -2,8 +2,7 @@
   "app": {
     "name": "Afloat",
     "loading": "Loading…",
-    "retry": "Try again",
-    "devBuild": "Dev build"
+    "retry": "Try again"
   },
   "fields": {
     "reportingCurrency": "Reporting currency",
@@ -219,9 +218,9 @@
     "reactivate": "Reactivate",
     "delete": "Delete",
     "inactive": "Inactive",
-    "showInactive": "Show inactive Pockets ({{count}})",
-    "allInactive_one": "No active Pockets. {{count}} inactive Pocket hidden. Tick “Show inactive Pockets” to see it.",
-    "allInactive_other": "No active Pockets. {{count}} inactive Pockets hidden. Tick “Show inactive Pockets” to see them.",
+    "showInactive": "Show inactive ({{count}})",
+    "allInactive_one": "No active Pockets. {{count}} inactive Pocket hidden. Tick “Show inactive” to see it.",
+    "allInactive_other": "No active Pockets. {{count}} inactive Pockets hidden. Tick “Show inactive” to see them.",
     "editHeading": "Edit Pocket",
     "nameRequired": "Enter a Pocket name."
   },
@@ -345,7 +344,7 @@
     "saving": "Saving…",
     "deactivate": "Deactivate",
     "reactivate": "Reactivate",
-    "showInactive": "Show inactive Categories ({{count}})",
+    "showInactive": "Show inactive ({{count}})",
     "allocationDailyEditHint": "Optional. Clear it to give this Category no allocation for this Budget Period.",
     "delete": "Delete"
   },

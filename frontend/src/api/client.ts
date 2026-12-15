@@ -381,14 +381,22 @@ export async function restoreCategory(id: string): Promise<Category> {
 
 // One page of the Household's Expenses, newest first. `after` is the previous
 // page's opaque `next`; a page without `next` is the last.
+// The list's filters (#192, PRD E11): a Category, a Pocket and a Period by its
+// `year_month`, each optional. The server filters and derives the window.
+export type ExpenseFilter = { category?: string; pocket?: string; period?: string };
+
 export async function listExpenses(
   after?: string,
   uncategorised?: boolean,
   deleted?: boolean,
+  filter: ExpenseFilter = {},
 ): Promise<ExpenseList> {
   const params = new URLSearchParams();
   if (after !== undefined) params.set("after", after);
   if (uncategorised) params.set("uncategorised", "true");
+  if (filter.category) params.set("category_id", filter.category);
+  if (filter.pocket) params.set("pocket_id", filter.pocket);
+  if (filter.period) params.set("period", filter.period);
   // The Recycle Bin: only deleted Expenses, the last deleted first.
   if (deleted) params.set("deleted", "true");
   const query = params.size > 0 ? `?${params.toString()}` : "";

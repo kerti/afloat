@@ -313,10 +313,23 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   above zero, with no badge, no colour and no prompt (#140 R8). It sets `?uncategorised=true`; that
   view is titled "Needs a category" (27 Nov 2026), and has a "← All Expenses" `BackLink`, a `MutedText` line ("Expenses with no Category."), the same
   day-grouped list, an `EmptyState` when nothing is left, and no `FilterRow`. (Confirmed by the maintainer, 25 Nov 2026, for #140 PR 4.) `LoadMore` is a full-width
-  outline button that reads "Loading…" while it fetches. Never infinite scroll. (Uruni `web/src/
+  outline button that reads "Loading…" while it fetches. Never infinite scroll.
+  **The filter** (#192, PRD E11; confirmed by the maintainer on the phone, 15 Dec 2026; Uruni
+  `TransactionFilterDialog`): `?category=`, `?pocket=` and `?period=` (a `year_month` the server
+  listed) filter the list on the server. Unfiltered, a full-width outline "Filter" button with
+  Phosphor `FunnelSimple` (`regular`) sits under the title; the Recycle Bin link stays in the title
+  row. Filtered, `ExpenseFilterSummary` replaces it: a bordered card reading "Showing", then what the
+  filter names joined " · " (a Period by its dates, as Home's selector names it), over two
+  outline buttons, "Change" (reopens the dialog) and "Clear" (the whole list); the "Needs a
+  category" `FilterRow` is hidden, and an empty result reads "No Expenses match this filter."
+  `ExpenseFilterDialog` (`?filter=open`) holds one `Select` each for Category, Pocket and Period,
+  every one starting at "All"; inactive Categories and Pockets are offered, marked "(inactive)";
+  Periods come newest first. "Show" applies by replacing the dialog's history entry, so back
+  returns to the list as it was; "Clear" in the footer shows the whole list. (Uruni `web/src/
 screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2026, #140 PR 3b; the link and the chevron, confirmed by the maintainer, 25 Nov 2026, for #140 PR 4.)
 - `FigureRow` (`components/FigureRow.tsx`): a read-only `li` for a `ListCard`, label left, amount
-  right in `tabular-nums` medium. A negative figure is neutral, never coloured. A figure that cannot
+  right in `tabular-nums` medium; with `to` (and a `linkLabel`), the whole row is one link with a
+  hover tint, a focus ring and a trailing `RowChevron` (#192). A negative figure is neutral, never coloured. A figure that cannot
   be computed yet is hidden, not shown as zero. An optional `badge` (the "Inactive" `Badge`) sits
   beside the label, and `muted` sets the words that stand where an amount would in the muted colour at
   regular weight. (Confirmed by the maintainer, 23 Nov 2026, for #130.) More options, `detail`,
@@ -344,7 +357,11 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   half-up like every figure but the allowances; a refund can make it negative and it stays neutral. The
   row for spending with no Category is titled "Uncategorised" in the muted title (as `ExpenseRow` titles
   it), is not a link and carries no badge: Home never prompts about a missing Category ("Needs a
-  category" stays on `/expenses`). Rows keep the order the server sent. A row whose spending nets to zero still shows, as "Rp0",
+  category" stays on `/expenses`). **Every other Daily spending row, and every Commitment row but the
+  Total, is a link** (`FigureRow`'s `to`): the whole row opens `/expenses` filtered to its Category
+  and the Period Home is showing, so its Expenses add up to the figure tapped, and it ends in a
+  `RowChevron` as every row that opens a route does. Its accessible name is "{name}: see its
+  Expenses". Pocket rows open nothing. (Ruled by the maintainer, 15 Dec 2026, #192.) Rows keep the order the server sent. A row whose spending nets to zero still shows, as "Rp0",
   and an allocation of zero reads "Rp5.000 / Rp0": both are shown as they are (confirmed by the maintainer,
   27 Nov 2026). There is no meter, difference or other colour, and no live region. A section with no row shows the sentence "Nothing recorded
   yet this Period." (the Empty rule) and keeps its heading.

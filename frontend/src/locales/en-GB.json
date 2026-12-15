@@ -136,7 +136,8 @@
     },
     "outcome": {
       "spent": "Spent"
-    }
+    },
+    "openExpenses": "{{name}}: see its Expenses"
   },
   "pwa": {
     "updateReady": "A new version of Afloat is ready.",
@@ -388,7 +389,21 @@
     "categoryLabel": "Category",
     "descriptionLabel": "Description",
     "restore": "Restore",
-    "delete": "Delete"
+    "delete": "Delete",
+    "filter": {
+      "button": "Filter",
+      "title": "Filter Expenses",
+      "category": "Category",
+      "pocket": "Pocket",
+      "period": "Period",
+      "all": "All",
+      "apply": "Show",
+      "clear": "Clear",
+      "change": "Change",
+      "showing": "Showing",
+      "empty": "No Expenses match this filter.",
+      "unknown": "Unknown"
+    }
   },
   "dates": {
     "today": "Today",

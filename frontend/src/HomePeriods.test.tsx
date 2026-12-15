@@ -340,9 +340,12 @@ describe("a past Period with a Budget", () => {
     await home(signedIn(), "/?period=2026-10");
     await outcomeHero();
     const main = within(document.querySelector("main")!);
-    expect(main.getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual([
-      "/budget?period=2026-10",
-    ]);
+    // Every other link reads: a Category's Expenses in that same Period (#192).
+    const hrefs = main.getAllByRole("link").map((l) => l.getAttribute("href"));
+    expect(hrefs.filter((h) => !h?.startsWith("/expenses?"))).toEqual(["/budget?period=2026-10"]);
+    for (const h of hrefs.filter((h) => h?.startsWith("/expenses?"))) {
+      expect(h).toMatch(/&period=2026-10$/);
+    }
     expect(main.queryByRole("button", { name: /edit|add|set|save/i })).not.toBeInTheDocument();
   });
 

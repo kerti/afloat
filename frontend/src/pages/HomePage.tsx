@@ -181,6 +181,7 @@ export function HomePage({ me }: { me: Me }) {
           currency={dashboard.data.currency}
           locale={i18n.language}
           mode={me.household.allowance_mode}
+          period={dashboard.data.period.year_month}
           trajectory={dashboard.data.trajectory}
           chart={dashboard.data.chart}
           commitments={dashboard.data.commitments}
@@ -231,6 +232,7 @@ function Figures({
   currency,
   locale,
   mode,
+  period,
   trajectory,
   chart,
   commitments,
@@ -240,6 +242,7 @@ function Figures({
   currency: string;
   locale: string;
   mode: Me["household"]["allowance_mode"];
+  period: string;
   trajectory: NonNullable<Dashboard["trajectory"]>;
   chart: Dashboard["chart"];
   commitments: Dashboard["commitments"];
@@ -334,6 +337,7 @@ function Figures({
       <Breakdowns
         currency={currency}
         locale={locale}
+        period={period}
         commitments={commitments}
         categories={categories}
         pockets={pockets}
@@ -432,6 +436,7 @@ function Outcome({
       <Breakdowns
         currency={currency}
         locale={locale}
+        period={period}
         commitments={commitments}
         categories={categories}
         pockets={pockets}
@@ -446,12 +451,14 @@ function Outcome({
 function Breakdowns({
   currency,
   locale,
+  period,
   commitments,
   categories,
   pockets,
 }: {
   currency: string;
   locale: string;
+  period: string;
   commitments: Dashboard["commitments"];
   categories: Dashboard["categories"];
   pockets: Dashboard["pockets"];
@@ -464,6 +471,7 @@ function Breakdowns({
           {categories?.map((c) => (
             <CategoryRow
               key={c.category_id ?? "uncategorised"}
+              period={period}
               figure={c}
               currency={currency}
               locale={locale}
@@ -486,6 +494,7 @@ function Breakdowns({
             {commitments.items.filter(shown).map((c) => (
               <CommitmentRow
                 key={c.category_id}
+                to={routes.expensesFiltered({ category: c.category_id, period })}
                 label={c.category_display_name}
                 inactive={!c.active}
                 allocation={c.allocation}
@@ -583,6 +592,7 @@ function Share({
 }
 
 function CommitmentRow({
+  to,
   label,
   inactive,
   allocation,
@@ -590,6 +600,7 @@ function CommitmentRow({
   currency,
   locale,
 }: {
+  to?: string;
   label: string;
   inactive?: boolean;
   allocation: string;
@@ -600,6 +611,8 @@ function CommitmentRow({
   const { t } = useTranslation();
   return (
     <FigureRow
+      to={to}
+      linkLabel={to && t("dashboard.openExpenses", { name: label })}
       label={label}
       labelMuted={inactive}
       badge={inactive && <Badge>{t("pockets.inactive")}</Badge>}
@@ -630,13 +643,17 @@ function Rows({ empty, children }: { empty: boolean; children: ReactNode }) {
 }
 
 // Spent, or its Share where the Category has an allocation; no difference
-// (R15). The rows come in the order the server sent. The row for spending with no Category has no id and
-// no name, and is not a link: Home never prompts about it (E4, T11).
+// (R15). The rows come in the order the server sent. A row opens the Expenses
+// list filtered to its Category and this Period (#192, E11). The row for
+// spending with no Category has no id and no name, and is not a link: Home never
+// prompts about it (E4, T11).
 function CategoryRow({
+  period,
   figure,
   currency,
   locale,
 }: {
+  period: string;
   figure: CategoryFigure;
   currency: string;
   locale: string;
@@ -645,6 +662,15 @@ function CategoryRow({
   const inactive = figure.active === false;
   return (
     <FigureRow
+      to={
+        figure.category_id === undefined
+          ? undefined
+          : routes.expensesFiltered({ category: figure.category_id, period })
+      }
+      linkLabel={
+        figure.category_display_name &&
+        t("dashboard.openExpenses", { name: figure.category_display_name })
+      }
       label={figure.category_display_name ?? t("expenses.uncategorised")}
       labelMuted={inactive || figure.category_display_name === undefined}
       badge={inactive && <Badge>{t("pockets.inactive")}</Badge>}

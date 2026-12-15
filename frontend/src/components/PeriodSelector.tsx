@@ -1,20 +1,10 @@
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
-import type { TFunction } from "i18next";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { DashboardPeriod } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
-import { formatDateRange } from "@/lib/dates";
-
-// A Period is named by its dates, the server's `starts_on` and `ends_on`, never
-// by its `year_month`: that label is what the URL carries, and the month is not
-// what a Period is (CONTEXT.md: a Period can start on the 25th).
-// Abbreviated in the panel and its list so a Period fits one line (ruled
-// 2 Dec 2026); the arrows' names keep the long form.
-function periodLabel(p: DashboardPeriod, t: TFunction, locale: string, short = false): string {
-  return t("budget.window", formatDateRange(p.starts_on, p.ends_on, locale, short));
-}
+import { periodLabel } from "@/lib/periodLabel";
 
 /** Which Budget Period Home or the Budget screen shows: ‹ the previous Period, a themed picker
  * naming the one on screen, and the next Period ›. It reaches only the entries

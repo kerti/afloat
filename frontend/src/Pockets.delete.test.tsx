@@ -116,7 +116,7 @@ describe("deleting a Pocket", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await user.click(await screen.findByLabelText("Show inactive Pockets (1)"));
+    await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash", true);
     expect(within(dialog).getByRole("button", { name: p.reactivate })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -287,7 +287,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
     const user = userEvent.setup();
     renderApp("/settings");
 
-    await user.click(await screen.findByLabelText("Show inactive Pockets (1)"));
+    await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash", true);
     await user.click(within(dialog).getByRole("button", { name: p.reactivate }));
 

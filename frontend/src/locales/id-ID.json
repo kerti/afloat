@@ -2,8 +2,7 @@
   "app": {
     "name": "Afloat",
     "loading": "Memuat…",
-    "retry": "Coba lagi",
-    "devBuild": "Versi dev"
+    "retry": "Coba lagi"
   },
   "fields": {
     "reportingCurrency": "Mata uang pelaporan",
@@ -217,8 +216,8 @@
     "reactivate": "Aktifkan kembali",
     "delete": "Hapus",
     "inactive": "Nonaktif",
-    "showInactive": "Tampilkan kantong nonaktif ({{count}})",
-    "allInactive_other": "Tidak ada kantong aktif. {{count}} kantong nonaktif disembunyikan. Centang “Tampilkan kantong nonaktif” untuk melihatnya.",
+    "showInactive": "Tampilkan yang nonaktif ({{count}})",
+    "allInactive_other": "Tidak ada kantong aktif. {{count}} kantong nonaktif disembunyikan. Centang “Tampilkan yang nonaktif” untuk melihatnya.",
     "editHeading": "Ubah kantong",
     "nameRequired": "Masukkan nama kantong."
   },
@@ -342,7 +341,7 @@
     "saving": "Menyimpan…",
     "deactivate": "Nonaktifkan",
     "reactivate": "Aktifkan kembali",
-    "showInactive": "Tampilkan kategori nonaktif ({{count}})",
+    "showInactive": "Tampilkan yang nonaktif ({{count}})",
     "allocationDailyEditHint": "Opsional. Kosongkan jika kategori ini tidak punya alokasi pada periode anggaran ini.",
     "delete": "Hapus"
   },

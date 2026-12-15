@@ -436,7 +436,7 @@ describe("Show inactive Categories", () => {
     server.use(...defaultHandlers(withInactive()));
     const user = userEvent.setup();
     renderApp("/budget");
-    const toggle = await screen.findByRole("checkbox", { name: "Show inactive Categories (2)" });
+    const toggle = await screen.findByRole("checkbox", { name: "Show inactive (2)" });
     expect(toggle).not.toBeChecked();
     // Under the lists it widens, just above the create action.
     const daily = screen.getByRole("heading", { level: 2, name: enGB.categories.dailyHeading });

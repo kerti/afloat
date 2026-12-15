@@ -299,11 +299,6 @@ export function PocketsSection() {
         <Loading />
       ) : (
         <>
-          {inactiveCount > 0 && (
-            <CheckboxRow checked={showInactive} onChange={setShowInactive}>
-              {t("pockets.showInactive", { count: inactiveCount })}
-            </CheckboxRow>
-          )}
           {items.length === 0 ? (
             <EmptyState>
               {inactiveCount > 0
@@ -327,6 +322,12 @@ export function PocketsSection() {
                 </ListRow>
               ))}
             </ListCard>
+          )}
+          {/* Under the list it widens, above the create action, as on /budget. */}
+          {inactiveCount > 0 && (
+            <CheckboxRow checked={showInactive} onChange={setShowInactive}>
+              {t("pockets.showInactive", { count: inactiveCount })}
+            </CheckboxRow>
           )}
           <Button className="w-full" onClick={() => newParam.open("pocket")}>
             {t("pockets.addHeading")}

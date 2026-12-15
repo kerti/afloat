@@ -91,7 +91,8 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   **A dev build marks itself loudly** (version "dev" or "dev (…)", `lib/build.ts`; ruled by the
   maintainer, 11 Dec 2026, after nearly entering a real Expense on a dev instance): the line becomes
   a bold tag on `--dev` (a violet no State, action or warning uses; `--dev-foreground` white, 7.1:1
-  light, 9.0:1 dark) reading "DEV BUILD · dev (abc1234)", wherever the line appears; and the tab
+  light, 9.0:1 dark) holding the version alone, "dev (abc1234)": the "dev" in it says enough, so
+  no "DEV BUILD" prefix (ruled 15 Dec 2026, #186) — wherever the line appears; and the tab
   title reads "[dev] Afloat". The top bar keeps its own colour (a violet bar was tried and ruled too
   much). A release never shows any of it. No Uruni or Balances precedent.
 - `LogoMark` (`components/LogoMark.tsx`): the mark, `size-7`, left of the "Afloat" link in the top
@@ -111,9 +112,11 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 - `CheckboxRow` (`components/CheckboxRow.tsx`): a 20px checkbox in a 44px label ("Show inactive …").
   It takes a `className` for layout only: `justify-start` puts it left under a field (Capture's "This
   is a refund", directly under the amount) where it otherwise ends the row at the right.
-  (Uruni direction toggle; ruled 25 Nov 2026, #140 PR 3b.) On `/budget` "Show inactive Categories"
-  sits under the two Category lists it widens, just above "Add a Category", not between the
-  summary and the Commitments heading, where it read as part of the summary (27 Nov 2026).
+  (Uruni direction toggle; ruled 25 Nov 2026, #140 PR 3b.) **"Show inactive (N)"** reads the same on
+  every list, with no noun (ruled 15 Dec 2026, #186), and sits **under** the list it widens, just
+  above its create button: on `/budget` under the two Category lists, not between the summary and
+  the Commitments heading, where it read as part of the summary (27 Nov 2026); in Settings under the
+  Pockets list, as on `/budget` (15 Dec 2026).
 - **The bottom bar** (`Shell`, `styles/index.css`): `bar-glass` (the page's `--card` at 75% over a
   blur, as the top bar's glass was before it went opaque), the Capture tab on a raised rounded square in `fab-glass`
   (`--fab-shadow-near`/`--fab-shadow-far` in `theme.css`). **Always visible**: it does not hide when
@@ -282,7 +285,7 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   `MoneySetting`, so a gap's is the existing "Set your Monthly Budget" empty state and saving it
   materialises the Period), the figures, the over-allocated note and each Category's allocation per
   Bucket, with the inactive-Category rule (R9) applied to that Period's allocations. The expected
-  monthly income, "Add a Category" and "Show inactive Categories" are the current Period's and are not
+  monthly income, "Add a Category" and "Show inactive" are the current Period's and are not
   there. **Its Category dialog is titled with the Category's name and holds the allocation field alone** (no name, Kind or Deactivate and
   Delete: those are the Category's, not the Period's) and sends `PATCH /budget?period=`. **No marker,
   warning or "edited" note**: the selector alone says which Period is on screen, and the copy never
@@ -354,7 +357,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   "paid of" line; `still_due` stays on the wire, unshown). An inactive Commitment gets
   `labelMuted` and the "Inactive" `Badge`; one with an allocation of zero and nothing paid says nothing and
   is left out, as `/budget` leaves out an inactive Category without an allocation (the Total still
-  counts it; ruled by the maintainer, 27 Nov 2026). A refund shows as it is ("-Rp50.000 / Rp0"), as
+  counts it; ruled by the maintainer, 27 Nov 2026; confirmed 15 Dec 2026, #186). A refund shows as it is ("-Rp50.000 / Rp0"), as
   D7 shows "Rp0" (confirmed by the maintainer, 27 Nov 2026). No meter, words about the figures or
   live region. With no Commitment the
   section keeps its heading over "Your Commitments will appear here." (the Empty rule).
@@ -551,10 +554,12 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
     maintainer, 26 Nov 2026, #140 R11, PR 5.)
   - A screen that becomes a tab loses its "← Home"; a sub-screen keeps its back link.
   - The top bar is 3.5rem plus the top safe-area inset, in `header-bar` (Catalogue, `Shell`).
-    It holds the "Afloat" link home on the left with `AppVersion` under it, and nothing on the right.
+    It holds the "Afloat" link home on the left with `AppVersion` under it, and Sign out on the right.
     (Uruni `Shell.tsx`, without its measured `--shell-header` and banner slot.)
-  - **Sign out ends Settings**: a full-width outline button after the You section, not in the top
-    bar; a failed sign-out is an error toast. (Ruled by the maintainer, 27 Nov 2026.)
+  - **Sign out is the top bar's right-hand icon**: a 44px ghost button holding Phosphor `SignOut`
+    (`regular`, a control glyph), named "Sign out" on the button, not a tooltip, with no confirm;
+    a failed sign-out is an error toast. (Uruni `Shell.tsx`; ruled by the maintainer, 15 Dec 2026,
+    #186, replacing 27 Nov's "Sign out ends Settings".)
   - **A new screen opens at its top**: a push or replace to another path scrolls to the top; back
     and forward leave the scroll alone, and a dialog opening on the same path is not a new screen.
     **Tapping the tab already showing** scrolls to its top and refetches every query on screen,
@@ -644,7 +649,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 - **A field that is fixed** once the record exists (a Category's Kind) is shown in the edit dialog as
   the create dialog's own control, disabled, never as plain text or dropped. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.)
 - **An inactive Category row** gets a muted title, as an inactive Pocket does. The "Show inactive
-  Categories (N)" count covers only the rows still hidden: an inactive Category holding a non-zero
+  (N)" count covers only the rows still hidden: an inactive Category holding a non-zero
   allocation is always listed (R9) and is not counted, and the checkbox is absent when N is 0. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.)
 - **A record that is gone during an edit** (another member deleted it; the save answers NOT_FOUND, or
   for an allocation `VALIDATION {category_id, invalid}`) gets an error toast, a refetch of what it

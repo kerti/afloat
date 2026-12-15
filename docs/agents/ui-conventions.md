@@ -727,6 +727,11 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   decimal point; paste goes through a strict locale parser; the value on the wire is a canonical
   decimal string, never a float (Balances `NumericInput`, ADR-0056). `inputmode="decimal"`, or
   `numeric` for a zero-decimal currency.
+  In a zero-decimal currency a typed `.` or `,` is dropped and the digits after it kept, so
+  `1.250.000` typed with dots as group separators is Rp1,250,000. A dropped point, or a refused paste
+  that has one, shows a muted `role="status"` line under the field, "Rp has no decimals.", tied to
+  the field's description and gone at the next keystroke. The value saved does not change. (#234;
+  confirmed by the maintainer on the phone, 15 Dec 2026.)
 - **Settings save by control kind.** (Balances ADR-0058 §7.)
   - **A choice** (select, switch, appearance) saves on change. The new value shows at once
     (optimistic). Success is a "Saved." toast. A failure rolls the value back and raises an error

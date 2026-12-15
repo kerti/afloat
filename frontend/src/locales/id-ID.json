@@ -21,6 +21,7 @@
     "categoryBucket": "Jenis",
     "allocation": "Alokasi",
     "amount": "Jumlah",
+    "noDecimals": "{{currency}} tidak memakai desimal.",
     "pocket": "Kantong",
     "category": "Kategori (opsional)",
     "description": "Keterangan (opsional)",

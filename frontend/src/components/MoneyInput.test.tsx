@@ -107,6 +107,40 @@ describe("MoneyInput", () => {
     expect(field()).toHaveValue("1.23");
   });
 
+  it("says a zero-decimal currency has no decimals when a typed point is dropped (#234)", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.type(field(), "12.");
+    expect(screen.getByRole("status")).toHaveTextContent("Rp has no decimals.");
+    expect(field()).toHaveAccessibleDescription(/Rp has no decimals\./);
+    await user.type(field(), "5");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(field()).toHaveValue("125");
+  });
+
+  it("says so in one input event too, as a filled value arrives", () => {
+    render(<Harness />);
+    fireEvent.change(field(), { target: { value: "12.50" } });
+    expect(field()).toHaveValue("1,250");
+    expect(screen.getByRole("status")).toHaveTextContent("Rp has no decimals.");
+  });
+
+  it("says so when a paste with decimals is refused, and not for USD", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(field());
+    await user.paste("12.50");
+    expect(field()).toHaveValue("");
+    expect(screen.getByRole("status")).toHaveTextContent("Rp has no decimals.");
+  });
+
+  it("stays quiet for a currency with decimals", async () => {
+    const user = userEvent.setup();
+    render(<Harness currency="USD" />);
+    await user.type(field(), "1234.5");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("follows a value changed from outside", () => {
     const { rerender } = render(
       <MoneyInput aria-label="Amount" currency="IDR" value="5000" onChange={() => {}} />,

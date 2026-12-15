@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 
 export type DialState = "afloat" | "drifting" | "taking_on_water";
 
-/** The ring round the disc: the Budget Period as a bezel, one tick a day. The
+/** The ring round the disc: the Budget Period as a bezel, one tick a day on a
+ * fixed 32-slot ring, the slots past the Period's last day hatched. The
  * thin outer arc is the Period gone by (the today marker at its end), the thick
  * inner arc is how much of the Daily Pool is spent, and the part past all of it
  * laps the ring again in --attention, as a ShareBar does past 100%. A past
@@ -38,6 +39,10 @@ const DISC = 108;
 const TICKS_OUT = 138;
 const TIME_R = 130;
 const SPENT_R = 119;
+// The ring is 32 day slots, whatever the Period's length, so it always splits
+// into quarters and eighths; a Period of 28 to 31 days leaves 1 to 4 slots
+// before the top, hatched as not in use (#186). Every fourth slot is long.
+const SLOTS = 32;
 // The sea's surface at rest: the bottom quarter of the disc (ruled 29 Nov 2026,
 // lowered from the bottom third, the words lowered with it).
 const SEA_TOP = C + DISC - (2 * DISC) / 4;
@@ -206,19 +211,76 @@ function Sea({ y, chop, waterline }: { y: number; chop: number; waterline: numbe
   );
 }
 
+/** An annular sector from `from` (a share of the ring) round to the top. */
+function band(from: number, rOut: number, rIn: number) {
+  const a = angleOf(from);
+  const b = angleOf(1);
+  const large = 1 - from > 0.5 ? 1 : 0;
+  return [
+    `M${at(rOut, a)}`,
+    `A${rOut} ${rOut} 0 ${large} 1 ${at(rOut, b)}`,
+    `L${at(rIn, b)}`,
+    `A${rIn} ${rIn} 0 ${large} 0 ${at(rIn, a)}`,
+    "Z",
+  ].join(" ");
+}
+
+/** The slots past the Period's last day, up to the top: hatched in --marker
+ * from the tick ring in to the spent track's inner edge, so the ring reads as
+ * not in use there rather than as a gap (#186). */
+function Unused({ from, uid }: { from: number; uid: string }) {
+  if (from >= 1) return null;
+  return (
+    <>
+      <pattern
+        id={`${uid}-unused`}
+        patternUnits="userSpaceOnUse"
+        width={4}
+        height={4}
+        patternTransform="rotate(45)"
+      >
+        <line x1={0} y1={0} x2={0} y2={4} stroke="var(--marker)" strokeWidth={1.2} />
+      </pattern>
+      <path
+        data-testid="dial-unused"
+        d={band(from, TICKS_OUT, SPENT_R - 4)}
+        fill={`url(#${uid}-unused)`}
+        fillOpacity={0.8}
+      />
+    </>
+  );
+}
+
 function Arc({
   r,
   share,
   width,
   colour,
+  cap = "round",
 }: {
   r: number;
   share: number;
   width: number;
   colour: string;
+  cap?: "round" | "butt" | "flat-start";
 }) {
   if (share <= 0) return null;
   const length = 2 * Math.PI * r;
+  if (cap === "flat-start") {
+    // Square where it leaves the top, round where it ends.
+    const end = angleOf(Math.min(share, 1));
+    return (
+      <>
+        <Arc r={r} share={share} width={width} colour={colour} cap="butt" />
+        <circle
+          cx={C + r * Math.cos(rad(end))}
+          cy={C + r * Math.sin(rad(end))}
+          r={width / 2}
+          fill={colour}
+        />
+      </>
+    );
+  }
   return (
     <circle
       cx={C}
@@ -227,7 +289,7 @@ function Arc({
       fill="none"
       stroke={colour}
       strokeWidth={width}
-      strokeLinecap="round"
+      strokeLinecap={cap}
       strokeDasharray={`${length * Math.min(share, 1)} ${length}`}
       transform={`rotate(-90 ${C} ${C})`}
     />
@@ -282,6 +344,9 @@ function RingLabel({
  * from the first frame, so none hops sides or radius mid-sweep. */
 function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
   const grown = useGrowth();
+  // The Period's share of the ring: every arc and end below is scaled to it,
+  // so the whole Period and the whole Daily Pool both end where the last day does.
+  const span = ring.days / SLOTS;
   const finalElapsed = ring.today === null ? 1 : (ring.days - ring.today.daysRemaining) / ring.days;
   const elapsed = finalElapsed * grown;
   const spent = ring.spent === null ? null : ring.spent * grown;
@@ -292,26 +357,38 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
 
   return (
     <>
-      <Arc r={TIME_R} share={elapsed} width={2} colour="var(--muted-foreground)" />
+      <Arc r={TIME_R} share={elapsed * span} width={2} colour="var(--muted-foreground)" />
       {spent !== null && (
         <>
-          <Arc r={SPENT_R} share={spent} width={8} colour="var(--primary)" />
-          <Arc r={SPENT_R} share={spent - 1} width={8} colour="var(--attention)" />
+          <Arc
+            r={SPENT_R}
+            share={Math.min(spent, 1) * span}
+            width={8}
+            colour="var(--primary)"
+            cap="flat-start"
+          />
+          <Arc
+            r={SPENT_R}
+            share={Math.min(spent - 1, 1) * span}
+            width={8}
+            colour="var(--attention)"
+            cap="flat-start"
+          />
         </>
       )}
       {ring.today !== null && (
         <>
           <polygon
             points={[
-              at(TIME_R + 2, angleOf(elapsed)),
-              at(TICKS_OUT + 3, angleOf(elapsed) - 2.9),
-              at(TICKS_OUT + 3, angleOf(elapsed) + 2.9),
+              at(TIME_R + 2, angleOf(elapsed * span)),
+              at(TICKS_OUT + 3, angleOf(elapsed * span) - 2.9),
+              at(TICKS_OUT + 3, angleOf(elapsed * span) + 2.9),
             ].join(" ")}
             fill="var(--marker)"
           />
           <RingLabel
             id={`${uid}-today`}
-            deg={angleOf(finalElapsed)}
+            deg={angleOf(finalElapsed * span)}
             side={todayFirst ? "ccw" : "cw"}
             colour="var(--marker)"
           >
@@ -322,7 +399,7 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
       {spentEnd !== null && ring.spentLabel !== null && (
         <RingLabel
           id={`${uid}-spent`}
-          deg={angleOf(spentEnd)}
+          deg={angleOf(spentEnd * span)}
           side={todayFirst ? "cw" : "ccw"}
           colour={spentEnd > 1 ? "var(--attention)" : "var(--primary)"}
         >
@@ -375,8 +452,8 @@ export function HeroDial({
       <svg viewBox="0 0 300 300" aria-hidden="true" className="absolute inset-0 overflow-visible">
         {ring &&
           Array.from({ length: ring.days }, (_, day) => {
-            const deg = angleOf(day / ring.days);
-            const major = day % 5 === 0;
+            const deg = angleOf(day / SLOTS);
+            const major = day % 4 === 0;
             return (
               <line
                 key={day}
@@ -390,7 +467,20 @@ export function HeroDial({
               />
             );
           })}
-        <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
+        {ring ? (
+          <>
+            <Unused from={ring.days / SLOTS} uid={uid} />
+            <Arc
+              r={SPENT_R}
+              share={ring.days / SLOTS}
+              width={8}
+              colour="var(--border)"
+              cap="butt"
+            />
+          </>
+        ) : (
+          <circle cx={C} cy={C} r={SPENT_R} fill="none" stroke="var(--border)" strokeWidth={8} />
+        )}
         {ring && <Ring ring={ring} uid={uid} />}
         <clipPath id={`${uid}-disc`}>
           <circle cx={C} cy={C} r={DISC} />
@@ -522,7 +612,7 @@ function Faces({ faces }: { faces: { label: string; content: ReactNode }[] }) {
               aria-label={f.label}
               style={{ transform: `translateX(calc(${at * 100}% + ${drag ?? 0}px))` }}
               className={cn(
-                "col-start-1 row-start-1 flex flex-col justify-center px-4 pt-3",
+                "col-start-1 row-start-1 flex flex-col justify-center px-4 pt-3 pb-3",
                 slide && "transition-transform duration-300 ease-out",
               )}
             >

@@ -201,9 +201,11 @@ type Querier interface {
 	// other's read and write.
 	GetHouseholdCurrency(ctx context.Context, householdID uuid.UUID) (string, error)
 	// The Household's day_starts_at, which the list's effective time is an offset
-	// from. Not filtered on deleted_at, as the join it replaces was not. The id is
-	// the authenticated User's household_id, never the request's.
-	GetHouseholdDayStartsAt(ctx context.Context, householdID uuid.UUID) (string, error)
+	// from, and its period_start_day, which cuts the window of the `period` filter
+	// (#192) as the dashboard cuts it. Not filtered on deleted_at, as the join it
+	// replaces was not. The id is the authenticated User's household_id, never the
+	// request's.
+	GetHouseholdListSettings(ctx context.Context, householdID uuid.UUID) (GetHouseholdListSettingsRow, error)
 	// The read-back of a create that found its id taken: a replay when the row is
 	// the caller's own live Category, and no row for anything else (another
 	// Household's, or a deleted one).
@@ -373,6 +375,13 @@ type Querier interface {
 	// The cursor's date is on_or_before (the caller passes a date past every
 	// Expense for a first page); the rows of that day already shown come back too,
 	// and Go drops them by the cursor's tuple.
+	// The optional filters (#192, PRD E11): category_id, pocket_id and the Period's
+	// window (starts_on, ends_on, both inclusive). A NULL one filters nothing, so
+	// one statement serves every combination; a value is canonical lowercase text
+	// bound through the same TEXT_NULLUUID the keyset uses. The day lookup carries
+	// the same predicates as the row read, so a page's days are days that have a
+	// matching Expense and limit counts those. household_id sits in both WHEREs and
+	// is never optional: an id naming nothing in this Household is no row.
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error)
 	// What is pending: unjoined, unexpired, and for an address no live User holds
 	// now (a link whose address has since joined another way is not an offer any
@@ -391,9 +400,11 @@ type Querier interface {
 	// GET /expenses?uncategorised=true (#140 R8): ListExpenses with one more
 	// predicate, `category_id IS NULL`, in the day lookup and in the row read, and
 	// everything else the same (the whole days, the order Go applies, the keyset), so
-	// a cursor from either list resumes in the other. A statement of its own and not
-	// a boolean argument on ListExpenses, on purpose: the predicate has to be a
-	// literal in the text for the planner to choose the partial index
+	// a cursor from either list resumes in the other. It takes the Pocket and Period
+	// filters of ListExpenses (#192) and not a Category one: `category_id` beside
+	// `uncategorised=true` is refused before any statement runs. A statement of its
+	// own and not a boolean argument on ListExpenses, on purpose: the predicate has
+	// to be a literal in the text for the planner to choose the partial index
 	// (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
 	// category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
 	// statement's generic plan, with the flag as a parameter, cannot promise. Keep

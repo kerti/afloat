@@ -82,6 +82,8 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 		return h.listBin(ctx, user, request.Params, limit)
 	}
 
+	uncategorised := request.Params.Uncategorised != nil && *request.Params.Uncategorised
+
 	var after *cursor
 	if request.Params.After != nil {
 		c, err := decodeCursor(*request.Params.After)
@@ -91,7 +93,17 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 		after = &c
 	}
 
-	rows, err := h.listRows(ctx, user, after, limit, request.Params.Uncategorised != nil && *request.Params.Uncategorised)
+	// A Category and no Category at once has no answer; the new parameter is the
+	// one named, as the bin names the filter that has no place beside it.
+	if uncategorised && request.Params.CategoryId != nil {
+		return listValidation("category_id", "invalid"), nil
+	}
+	f, ok := filtersOf(request.Params)
+	if !ok {
+		return listValidation("period", "pattern"), nil
+	}
+
+	rows, err := h.listRows(ctx, user, after, limit, uncategorised, f)
 	if err != nil {
 		logFailure("list expenses", err)
 		return api.ListExpenses500JSONResponse{
@@ -132,10 +144,11 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 // deleted_at then id descending, keyset-paged by its own cursor, and no
 // uncategorised_count (it counts live rows, and the bin lists none).
 //
-// The bin has no filter, so ?uncategorised=true beside it is refused as
-// {uncategorised, invalid} and never answered as an unfiltered bin. A bad
-// `after` is judged first: the failures that compete are reported least
-// (field, rule), and `after` sorts before `uncategorised` (BOOTSTRAP.md §5.2).
+// The bin has no filter, so ?uncategorised=true, category_id, pocket_id or
+// period beside it is refused as {that parameter, invalid} and never answered as
+// an unfiltered bin. A bad `after` is judged first: the failures that compete are
+// reported least (field, rule), and `after` sorts before the filters, which sort
+// category_id, period, pocket_id, uncategorised (BOOTSTRAP.md §5.2).
 func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpensesParams, limit int) (api.ListExpensesResponseObject, error) {
 	params := db.ListDeletedExpensesParams{
 		HouseholdID: user.HouseholdID,
@@ -149,7 +162,14 @@ func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpenses
 		params.AfterDeletedAt = sqlite.Instant{Time: time.UnixMicro(c.deletedAt).UTC(), Valid: true}
 		params.AfterID = uuid.NullUUID{UUID: c.id, Valid: true}
 	}
-	if p.Uncategorised != nil && *p.Uncategorised {
+	switch {
+	case p.CategoryId != nil:
+		return listValidation("category_id", "invalid"), nil
+	case p.Period != nil:
+		return listValidation("period", "invalid"), nil
+	case p.PocketId != nil:
+		return listValidation("pocket_id", "invalid"), nil
+	case p.Uncategorised != nil && *p.Uncategorised:
 		return listValidation("uncategorised", "invalid"), nil
 	}
 
@@ -181,6 +201,35 @@ type listRow struct {
 	timeKey int64
 }
 
+// filters are the list's optional narrowings (#192, PRD E11). An unset one
+// filters nothing. The window is the `period` label's, cut by the Household's
+// period_start_day once the settings are read.
+type filters struct {
+	categoryID uuid.NullUUID
+	pocketID   uuid.NullUUID
+	// period is the `YYYY-MM` label, or "" for none.
+	period string
+}
+
+// filtersOf reads the filter parameters. ok is false for a `period` not shaped
+// YYYY-MM: the contract's pattern answers that first through the router, and
+// this is for a caller that does not go through it.
+func filtersOf(p api.ListExpensesParams) (f filters, ok bool) {
+	if p.CategoryId != nil {
+		f.categoryID = uuid.NullUUID{UUID: uuid.UUID(*p.CategoryId), Valid: true}
+	}
+	if p.PocketId != nil {
+		f.pocketID = uuid.NullUUID{UUID: uuid.UUID(*p.PocketId), Valid: true}
+	}
+	if p.Period != nil {
+		if _, err := time.Parse("2006-01", *p.Period); err != nil {
+			return filters{}, false
+		}
+		f.period = *p.Period
+	}
+	return f, true
+}
+
 // lastDay is a date past every Expense a Household can hold (the contract's
 // dates stop at 9999-12-31), standing for "no cursor" so that no statement
 // needs a NULL or an infinity for the top of the order.
@@ -204,17 +253,28 @@ var lastDay = period.Date{Year: 9999, Month: time.December, Day: 31}
 // A day can hold more rows than the page: it is read whole, every time a page
 // starts in it, and Go cuts it at the limit; the cost of a page is the rows of
 // the days it reads, not the rows it shows.
-func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool) ([]listRow, error) {
-	startsAt, err := h.q.GetHouseholdDayStartsAt(ctx, user.HouseholdID)
+func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool, f filters) ([]listRow, error) {
+	settings, err := h.q.GetHouseholdListSettings(ctx, user.HouseholdID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	dayStartsAt, err := period.ParseTimeOfDay(startsAt)
+	dayStartsAt, err := period.ParseTimeOfDay(settings.DayStartsAt)
 	if err != nil {
 		return nil, err
+	}
+	// The window is the dashboard's own derivation (period.Window), under the
+	// Household's current period_start_day, and both ends are inclusive.
+	var startsOn, endsOn *string
+	if f.period != "" {
+		window, err := period.Window(f.period, int(settings.PeriodStartDay))
+		if err != nil {
+			return nil, err
+		}
+		s, e := window.StartsOn.String(), window.EndsOn.String()
+		startsOn, endsOn = &s, &e
 	}
 	loc, err := time.LoadLocation(user.TimeZone)
 	if err != nil {
@@ -231,12 +291,19 @@ func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, li
 	if uncategorised {
 		expenses, err = h.q.ListUncategorisedExpenses(ctx, db.ListUncategorisedExpensesParams{
 			HouseholdID: user.HouseholdID,
+			PocketID:    f.pocketID,
+			StartsOn:    startsOn,
+			EndsOn:      endsOn,
 			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})
 	} else {
 		expenses, err = h.q.ListExpenses(ctx, db.ListExpensesParams{
 			HouseholdID: user.HouseholdID,
+			CategoryID:  f.categoryID,
+			PocketID:    f.pocketID,
+			StartsOn:    startsOn,
+			EndsOn:      endsOn,
 			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})

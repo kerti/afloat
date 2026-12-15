@@ -1,0 +1,609 @@
+# GET /expenses?category_id=&pocket_id=&period= (#192, PRD E11).
+# The filters narrow the live list on the server, singly or together, and with
+# `uncategorised`, `limit` and `after`; the list's order, its paging and the
+# Household's uncategorised_count (whatever the filter) are untouched. `period` is
+# a Budget Period's label, as GET /dashboard takes it, and the server cuts the
+# window from the Household's current period_start_day (25 here): 2026-11 is 25
+# Nov to 24 Dec 2026, both ends inclusive. A well-formed id that names nothing of
+# the Household is an empty list and never another Household's rows; a malformed
+# id or period is VALIDATION, and so are category_id beside uncategorised=true and
+# any filter beside deleted=true (the Recycle Bin stays unfiltered).
+#
+# Seeded User in Asia/Jakarta, period_start_day 25. Newest first, the whole list is
+#   ...8004-000000000004  2026-11-30  Rent  Dana
+#   ...8004-000000000005  2026-11-26  --    OVO     (uncategorised)
+#   ...8004-000000000001  2026-11-25  Food  OVO     (first day of 2026-11)
+#   ...8004-000000000002  2026-11-24  Food  Dana    (last day of 2026-10)
+#   ...8004-000000000003  2026-10-25  Food  OVO     (first day of 2026-10)
+#   ...8004-000000000090  2026-11-26  Food  OVO     DELETED
+#   ...8004-000000000091  Household 2, its own Category and Pocket
+# and uncategorised_count is 1 on every read.
+
+- name: "expenses filter - a Category and a Period keep the rows of both, the Period's ends inclusive"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-000000000001&period=2026-11"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-25", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - a Pocket alone keeps that Pocket's rows in the list's order"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?pocket_id=0192f0a0-0000-7000-8001-000000000002"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000004", "occurred_on": "2026-11-30", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000002", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000002"}, {"id": "0192f0a0-0000-7000-8004-000000000002", "occurred_on": "2026-11-24", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000002", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - all three together"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-000000000001&pocket_id=0192f0a0-0000-7000-8001-000000000001&period=2026-10"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000003", "occurred_on": "2026-10-25", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - a Pocket and a Period narrow the uncategorised list"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?uncategorised=true&pocket_id=0192f0a0-0000-7000-8001-000000000001&period=2026-11"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000005", "occurred_on": "2026-11-26", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint"}], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - a Period alone is cut from the Household's period_start_day"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?period=2026-10"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000002", "occurred_on": "2026-11-24", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000002", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}, {"id": "0192f0a0-0000-7000-8004-000000000003", "occurred_on": "2026-10-25", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - a Period with nothing in it is an empty list, not a refusal"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?period=2031-01"}
+  expect:
+    status: 200
+    body_json: {"items": [], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - another Household's Category is an empty list"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-000000000009"}
+  expect:
+    status: 200
+    body_json: {"items": [], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - another Household's Pocket is an empty list"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?pocket_id=0192f0a0-0000-7000-8001-000000000009"}
+  expect:
+    status: 200
+    body_json: {"items": [], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - a well-formed id that names nothing is an empty list"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-0000000000ff"}
+  expect:
+    status: 200
+    body_json: {"items": [], "uncategorised_count": 1}
+    cookies: {}
+
+- name: "expenses filter - limit counts the days that match, and next resumes inside the filtered list"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-000000000001&limit=2"}
+  expect:
+    status: 200
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8004-000000000001", "occurred_on": "2026-11-25", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000001", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}, {"id": "0192f0a0-0000-7000-8004-000000000002", "occurred_on": "2026-11-24", "captured_at": "2026-11-24T05:00:00Z", "amount": "25000.0000", "currency": "IDR", "pocket_id": "0192f0a0-0000-7000-8001-000000000002", "ownership": "joint", "category_id": "0192f0a0-0000-7000-8003-000000000001"}], "uncategorised_count": 1, "next": "<re:[A-Za-z0-9_-]+>"}
+    cookies: {}
+
+- name: "expenses filter - category_id beside uncategorised=true is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=0192f0a0-0000-7000-8003-000000000001&uncategorised=true"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "category_id", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - a category_id that is not a UUID is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?category_id=not-a-uuid"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "category_id", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - a pocket_id that is not a UUID is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?pocket_id=123"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "pocket_id", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - a period that is not YYYY-MM is VALIDATION pattern"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?period=2026-13"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    cookies: {}
+
+- name: "expenses filter - a period with a day is VALIDATION pattern"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?period=2026-11-25"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    cookies: {}
+
+- name: "expenses filter - the Recycle Bin beside a category_id is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?deleted=true&category_id=0192f0a0-0000-7000-8003-000000000001"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "category_id", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - the Recycle Bin beside a pocket_id is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?deleted=true&pocket_id=0192f0a0-0000-7000-8001-000000000001"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "pocket_id", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - the Recycle Bin beside a period is VALIDATION"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?deleted=true&period=2026-11"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "invalid"}}
+    cookies: {}
+
+- name: "expenses filter - the Recycle Bin beside a malformed period is VALIDATION pattern, the contract answering first"
+  issue: "192"
+  given:
+    - sql: |
+          UPDATE households SET period_start_day = 25 WHERE id = '0192f0a0-0000-7000-8000-000000000001';
+          INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000002', 'dave@example.com', 'Dave', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO pockets (id, household_id, pocket_display_name, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO',    true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Dana',   true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO categories (id, household_id, category_display_name, bucket, active, deleted_at, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Food',   'daily',      true, NULL, '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Rent',   'commitment', true, NULL, '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8003-000000000009', '0192f0a0-0000-7000-8000-000000000002', 'Theirs', 'daily',      true, NULL, '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          INSERT INTO expenses (id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, deleted_at, description, created_at, updated_at) VALUES
+            ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000002', '0192f0a0-0000-7000-8000-000000000001', '2026-11-24', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000003', '0192f0a0-0000-7000-8000-000000000001', '2026-10-25', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000004', '0192f0a0-0000-7000-8000-000000000001', '2026-11-30', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8003-000000000002', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000005', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T05:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', NULL, NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000090', '0192f0a0-0000-7000-8000-000000000001', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8003-000000000001', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+            ('0192f0a0-0000-7000-8004-000000000091', '0192f0a0-0000-7000-8000-000000000002', '2026-11-26', NULL, '2026-11-24T06:00:00.000Z', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000009', '0192f0a0-0000-7000-8003-000000000009', NULL, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+    - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
+      status: 204
+  request: {"method": "GET", "path": "/expenses?deleted=true&period=2026-13"}
+  expect:
+    status: 400
+    body_json: {"code": "VALIDATION", "args": {"field": "period", "rule": "pattern"}}
+    cookies: {}

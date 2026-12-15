@@ -1563,10 +1563,10 @@ paths:
       summary: The caller's Household's live Expenses, newest first, or its Recycle Bin.
       description: |
         Every Expense of the caller's Household that is not deleted, **all
-        Periods together, newest first**, a page at a time. The one filter is
-        `uncategorised` (below): nothing in the request names a Household, a
-        Period, a Pocket or a Category. An empty Household answers
-        `{"items": [], "uncategorised_count": 0}`.
+        Periods together by default, newest first**, a page at a time. The
+        filters are `uncategorised`, `category_id`, `pocket_id` and `period`
+        (below): nothing in the request names a Household. An empty Household
+        answers `{"items": [], "uncategorised_count": 0}`.
 
         **`deleted=true` reads the Recycle Bin instead** (PRD E6): the same
         wrapper and the same paging, but **only** the Household's deleted
@@ -1577,8 +1577,12 @@ paths:
         bin: it counts live rows and the bin lists none. `deleted=false` and an
         absent parameter are the same, the live list; a value that is not a
         boolean is `VALIDATION {field: deleted, rule: invalid}`. The bin has no
-        filter, so `deleted=true` with `uncategorised=true` is `VALIDATION
-        {field: uncategorised, rule: invalid}`, never a silently unfiltered bin.
+        filter, so `deleted=true` with `uncategorised=true`, `category_id`,
+        `pocket_id` or `period` is `VALIDATION {field: <that parameter>, rule:
+        invalid}` (the first by name when several are sent), never a silently
+        unfiltered bin. A `period` that is not shaped `YYYY-MM` is `{period,
+        pattern}` whatever else is sent: the contract's check answers before the
+        handler's.
         A cursor of the live list is not a cursor of the bin and the other way
         round (each names a position in its own order): one used on the other
         is `VALIDATION {field: after, rule: invalid}`. No snapshot is held, as
@@ -1597,6 +1601,36 @@ paths:
         issued for either list is accepted by the other and resumes after that
         position: nothing repeats and nothing is skipped on account of the
         switch.
+
+        **`category_id`, `pocket_id` and `period`** filter the live list (PRD
+        E11), each optional, each combinable with the others, with
+        `uncategorised`, with `limit` and with `after`. `category_id` and
+        `pocket_id` keep the Expenses that name that Category or Pocket, whether
+        it is active or not. `period` is a Period's label, the `YYYY-MM` of
+        `GET /dashboard`, and keeps the Expenses whose `occurred_on` falls in
+        its window: from its start day to the day before the next, both
+        inclusive, cut from the Household's **current** `period_start_day`
+        exactly as the dashboard cuts it. The server derives the window and the
+        client works out no date. The filters are applied in the database with
+        the Household, and they apply to the page's days as well as its rows, so
+        `limit` counts days that have a matching Expense and `next` is omitted
+        on the last matching page. A filter hides nothing from any figure:
+        `uncategorised_count` stays the Household's whole count, **whatever the
+        filter**, and the dashboard is not read. A well-formed id that names no
+        Category or Pocket of the caller's Household (another Household's, a
+        deleted one, an unknown one) is **not an error**: the list is empty
+        (`{"items": [], ...}`, no `next`), so a foreign id is never told from a
+        missing one. A `period` with no Expense, a future one, or one before the
+        Household's first Budget is likewise an empty list: this is a filter and
+        not the dashboard's lookup of a Period. A `category_id` or `pocket_id`
+        that is not a UUID is `VALIDATION {field: category_id | pocket_id, rule:
+        invalid}`; a `period` not shaped `YYYY-MM` is `VALIDATION {field:
+        period, rule: pattern}`. `category_id` beside `uncategorised=true` has
+        no answer (a Category and no Category) and is `VALIDATION {field:
+        category_id, rule: invalid}`; `pocket_id` and `period` beside
+        `uncategorised=true` narrow it. A cursor is accepted whatever the
+        filters: it names a position in the order, so one issued under other
+        filters resumes after that position among the rows that match now.
 
         **`uncategorised_count`** is on every read of the live list (and absent
         from the Recycle Bin's): the number
@@ -1663,6 +1697,48 @@ paths:
             `deleted=true`.
           schema:
             type: boolean
+        - name: category_id
+          in: query
+          required: false
+          description: |
+            Only the Expenses that name this Category. A UUID; anything else is
+            `VALIDATION {field: category_id, rule: invalid}`, as is `uncategorised=true`
+            beside it and `deleted=true` beside it. A well-formed id that names
+            no Category of the caller's Household gives an empty list, never an
+            error and never another Household's rows.
+          schema:
+            type: string
+            format: uuid
+        - name: pocket_id
+          in: query
+          required: false
+          description: |
+            Only the Expenses that name this Pocket. A UUID; anything else is
+            `VALIDATION {field: pocket_id, rule: invalid}`, as is `deleted=true`
+            beside it. A well-formed id that names no Pocket of the caller's
+            Household gives an empty list.
+          schema:
+            type: string
+            format: uuid
+        - name: period
+          in: query
+          required: false
+          description: |
+            Only the Expenses dated inside this Budget Period, as its label: the
+            `YYYY-MM` of the calendar month in which it starts, as `GET
+            /dashboard` takes it (CONTEXT.md, Budget Period). The server derives
+            the window, both ends inclusive, from the Household's current
+            `period_start_day`. One not shaped `YYYY-MM` is `VALIDATION {field:
+            period, rule: pattern}`, whether or not `deleted=true` is beside it
+            (the contract's check answers first); a well-formed one beside
+            `deleted=true` is `VALIDATION {field: period, rule: invalid}`.
+            Unlike the dashboard's, any
+            well-formed label is accepted: a Period with no Expense, a future one
+            or one before the first Budget lists nothing.
+          schema:
+            type: string
+            pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
+            example: '2026-10'
         - name: deleted
           in: query
           required: false

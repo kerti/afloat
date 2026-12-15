@@ -1881,6 +1881,32 @@ type ListExpensesParams struct {
 	// `deleted=true`.
 	Uncategorised *bool `form:"uncategorised,omitempty" json:"uncategorised,omitempty"`
 
+	// CategoryId Only the Expenses that name this Category. A UUID; anything else is
+	// `VALIDATION {field: category_id, rule: invalid}`, as is `uncategorised=true`
+	// beside it and `deleted=true` beside it. A well-formed id that names
+	// no Category of the caller's Household gives an empty list, never an
+	// error and never another Household's rows.
+	CategoryId *openapi_types.UUID `form:"category_id,omitempty" json:"category_id,omitempty"`
+
+	// PocketId Only the Expenses that name this Pocket. A UUID; anything else is
+	// `VALIDATION {field: pocket_id, rule: invalid}`, as is `deleted=true`
+	// beside it. A well-formed id that names no Pocket of the caller's
+	// Household gives an empty list.
+	PocketId *openapi_types.UUID `form:"pocket_id,omitempty" json:"pocket_id,omitempty"`
+
+	// Period Only the Expenses dated inside this Budget Period, as its label: the
+	// `YYYY-MM` of the calendar month in which it starts, as `GET
+	// /dashboard` takes it (CONTEXT.md, Budget Period). The server derives
+	// the window, both ends inclusive, from the Household's current
+	// `period_start_day`. One not shaped `YYYY-MM` is `VALIDATION {field:
+	// period, rule: pattern}`, whether or not `deleted=true` is beside it
+	// (the contract's check answers first); a well-formed one beside
+	// `deleted=true` is `VALIDATION {field: period, rule: invalid}`.
+	// Unlike the dashboard's, any
+	// well-formed label is accepted: a Period with no Expense, a future one
+	// or one before the first Budget lists nothing.
+	Period *string `form:"period,omitempty" json:"period,omitempty"`
+
 	// Deleted `true` lists the Recycle Bin: only the Household's deleted Expenses,
 	// newest deletion first. `false` or absent lists the live ones. A value
 	// that cannot be read as a boolean at all is `VALIDATION {field:
@@ -2636,6 +2662,45 @@ func (siw *ServerInterfaceWrapper) ListExpenses(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "uncategorised"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "uncategorised", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "category_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "category_id", r.URL.Query(), &params.CategoryId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "category_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "category_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pocket_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pocket_id", r.URL.Query(), &params.PocketId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pocket_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pocket_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "period" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "period", r.URL.Query(), &params.Period, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
 		}
 		return
 	}

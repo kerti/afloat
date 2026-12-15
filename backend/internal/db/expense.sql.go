@@ -180,19 +180,26 @@ func (q *Queries) GetHouseholdCurrency(ctx context.Context, householdID uuid.UUI
 	return reporting_currency, err
 }
 
-const getHouseholdDayStartsAt = `-- name: GetHouseholdDayStartsAt :one
-SELECT day_starts_at FROM households
+const getHouseholdListSettings = `-- name: GetHouseholdListSettings :one
+SELECT day_starts_at, period_start_day FROM households
 WHERE id = ?1
 `
 
+type GetHouseholdListSettingsRow struct {
+	DayStartsAt    string
+	PeriodStartDay int32
+}
+
 // The Household's day_starts_at, which the list's effective time is an offset
-// from. Not filtered on deleted_at, as the join it replaces was not. The id is
-// the authenticated User's household_id, never the request's.
-func (q *Queries) GetHouseholdDayStartsAt(ctx context.Context, householdID uuid.UUID) (string, error) {
-	row := q.db.QueryRowContext(ctx, getHouseholdDayStartsAt, householdID)
-	var day_starts_at string
-	err := row.Scan(&day_starts_at)
-	return day_starts_at, err
+// from, and its period_start_day, which cuts the window of the `period` filter
+// (#192) as the dashboard cuts it. Not filtered on deleted_at, as the join it
+// replaces was not. The id is the authenticated User's household_id, never the
+// request's.
+func (q *Queries) GetHouseholdListSettings(ctx context.Context, householdID uuid.UUID) (GetHouseholdListSettingsRow, error) {
+	row := q.db.QueryRowContext(ctx, getHouseholdListSettings, householdID)
+	var i GetHouseholdListSettingsRow
+	err := row.Scan(&i.DayStartsAt, &i.PeriodStartDay)
+	return i, err
 }
 
 const getLiveCategoryActive = `-- name: GetLiveCategoryActive :one
@@ -427,20 +434,32 @@ const listExpenses = `-- name: ListExpenses :many
 SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.amount, e.currency, e.pocket_id, e.category_id, e.description, e.ownership, e.owner_user_id, e.created_at, e.updated_at, e.deleted_at FROM expenses e
 WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
+  AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR e.category_id = CAST(?2 AS TEXT_NULLUUID))
+  AND (CAST(?3 AS TEXT_NULLUUID) IS NULL OR e.pocket_id = CAST(?3 AS TEXT_NULLUUID))
+  AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on >= CAST(?4 AS TEXT_NULLSTRING))
+  AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on <= CAST(?5 AS TEXT_NULLSTRING))
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
       WHERE d.household_id = ?1
         AND d.deleted_at IS NULL
-        AND d.occurred_on <= ?2
+        AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR d.category_id = CAST(?2 AS TEXT_NULLUUID))
+        AND (CAST(?3 AS TEXT_NULLUUID) IS NULL OR d.pocket_id = CAST(?3 AS TEXT_NULLUUID))
+        AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on >= CAST(?4 AS TEXT_NULLSTRING))
+        AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on <= CAST(?5 AS TEXT_NULLSTRING))
+        AND d.occurred_on <= ?6
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT ?3
+      LIMIT ?7
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListExpensesParams struct {
 	HouseholdID uuid.UUID
+	CategoryID  uuid.NullUUID
+	PocketID    uuid.NullUUID
+	StartsOn    *string
+	EndsOn      *string
 	OnOrBefore  string
 	DayLimit    int64
 }
@@ -467,8 +486,23 @@ type ListExpensesParams struct {
 // The cursor's date is on_or_before (the caller passes a date past every
 // Expense for a first page); the rows of that day already shown come back too,
 // and Go drops them by the cursor's tuple.
+// The optional filters (#192, PRD E11): category_id, pocket_id and the Period's
+// window (starts_on, ends_on, both inclusive). A NULL one filters nothing, so
+// one statement serves every combination; a value is canonical lowercase text
+// bound through the same TEXT_NULLUUID the keyset uses. The day lookup carries
+// the same predicates as the row read, so a page's days are days that have a
+// matching Expense and limit counts those. household_id sits in both WHEREs and
+// is never optional: an id naming nothing in this Household is no row.
 func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error) {
-	rows, err := q.db.QueryContext(ctx, listExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
+	rows, err := q.db.QueryContext(ctx, listExpenses,
+		arg.HouseholdID,
+		arg.CategoryID,
+		arg.PocketID,
+		arg.StartsOn,
+		arg.EndsOn,
+		arg.OnOrBefore,
+		arg.DayLimit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -511,21 +545,30 @@ SELECT e.id, e.household_id, e.occurred_on, e.occurred_time, e.captured_at, e.am
 WHERE e.household_id = ?1
   AND e.deleted_at IS NULL
   AND e.category_id IS NULL
+  AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR e.pocket_id = CAST(?2 AS TEXT_NULLUUID))
+  AND (CAST(?3 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on >= CAST(?3 AS TEXT_NULLSTRING))
+  AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on <= CAST(?4 AS TEXT_NULLSTRING))
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
       WHERE d.household_id = ?1
         AND d.deleted_at IS NULL
         AND d.category_id IS NULL
-        AND d.occurred_on <= ?2
+        AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR d.pocket_id = CAST(?2 AS TEXT_NULLUUID))
+        AND (CAST(?3 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on >= CAST(?3 AS TEXT_NULLSTRING))
+        AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on <= CAST(?4 AS TEXT_NULLSTRING))
+        AND d.occurred_on <= ?5
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT ?3
+      LIMIT ?6
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
 
 type ListUncategorisedExpensesParams struct {
 	HouseholdID uuid.UUID
+	PocketID    uuid.NullUUID
+	StartsOn    *string
+	EndsOn      *string
 	OnOrBefore  string
 	DayLimit    int64
 }
@@ -535,15 +578,24 @@ type ListUncategorisedExpensesParams struct {
 // GET /expenses?uncategorised=true (#140 R8): ListExpenses with one more
 // predicate, `category_id IS NULL`, in the day lookup and in the row read, and
 // everything else the same (the whole days, the order Go applies, the keyset), so
-// a cursor from either list resumes in the other. A statement of its own and not
-// a boolean argument on ListExpenses, on purpose: the predicate has to be a
-// literal in the text for the planner to choose the partial index
+// a cursor from either list resumes in the other. It takes the Pocket and Period
+// filters of ListExpenses (#192) and not a Category one: `category_id` beside
+// `uncategorised=true` is refused before any statement runs. A statement of its
+// own and not a boolean argument on ListExpenses, on purpose: the predicate has
+// to be a literal in the text for the planner to choose the partial index
 // (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
 // category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
 // statement's generic plan, with the flag as a parameter, cannot promise. Keep
 // the two bodies in step.
 func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error) {
-	rows, err := q.db.QueryContext(ctx, listUncategorisedExpenses, arg.HouseholdID, arg.OnOrBefore, arg.DayLimit)
+	rows, err := q.db.QueryContext(ctx, listUncategorisedExpenses,
+		arg.HouseholdID,
+		arg.PocketID,
+		arg.StartsOn,
+		arg.EndsOn,
+		arg.OnOrBefore,
+		arg.DayLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

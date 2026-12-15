@@ -5,7 +5,7 @@ import {
   type QueryClientConfig,
 } from "@tanstack/react-query";
 import { ApiError } from "./client";
-import { browserLocale, i18n } from "@/i18n";
+import { browserLocale, changeLocale } from "@/i18n";
 
 export const meKey = ["me"] as const;
 
@@ -17,7 +17,7 @@ export async function clearSession(qc: QueryClient): Promise<void> {
   await qc.cancelQueries();
   // The next person at this device is not the last User: back to the
   // browser's language until someone signs in.
-  void i18n.changeLanguage(browserLocale());
+  void changeLocale(browserLocale());
   qc.setQueryData(meKey, null);
   qc.removeQueries({ predicate: (q) => q.queryKey[0] !== meKey[0] });
 }

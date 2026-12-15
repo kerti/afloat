@@ -93,11 +93,13 @@ export const dashboardPeriodKey = (period: string | null) =>
 // (`Me.today`'s rule): the day rolls over while the app is open, and nothing
 // else would tell a stale Home. `period` is a past Period's label (#172), the
 // URL's `?period=`; null is the current Period.
+export const dashboardQueryOptions = (period: string | null = null) => ({
+  queryKey: dashboardPeriodKey(period),
+  queryFn: () => getDashboard(period ?? undefined),
+});
+
 export function useDashboard(period: string | null = null) {
-  return useQuery<Dashboard, ApiError>({
-    queryKey: dashboardPeriodKey(period),
-    queryFn: () => getDashboard(period ?? undefined),
-  });
+  return useQuery<Dashboard, ApiError>(dashboardQueryOptions(period));
 }
 
 // The dashboard is made of the Budget, the Categories' allocations, the
@@ -109,20 +111,23 @@ const invalidateDashboard = (qc: QueryClient) => qc.invalidateQueries({ queryKey
 
 // The session probe (contract: "A 401 means show the login screen"). A 401 is
 // an answer, not a failure, so it resolves to null instead of throwing.
+// Shared with the boot prefetch (main.tsx), so the two cannot drift.
+export const meQueryOptions = {
+  queryKey: meKey,
+  queryFn: async (): Promise<Me | null> => {
+    try {
+      return await getMe();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return null;
+      throw err;
+    }
+  },
+  retry: false,
+  staleTime: 60_000,
+};
+
 export function useMe() {
-  return useQuery<Me | null, ApiError>({
-    queryKey: meKey,
-    queryFn: async () => {
-      try {
-        return await getMe();
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) return null;
-        throw err;
-      }
-    },
-    retry: false,
-    staleTime: 60_000,
-  });
+  return useQuery<Me | null, ApiError>(meQueryOptions);
 }
 
 export function useAuthMethods() {

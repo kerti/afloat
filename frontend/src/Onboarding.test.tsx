@@ -17,7 +17,10 @@ async function register(
   user: ReturnType<typeof userEvent.setup>,
   { email = "dewi@example.com", password = "kucing oranye di atap", name = "" } = {},
 ) {
-  await user.type(await screen.findByLabelText("Email"), email);
+  // Register is a lazy screen: until its chunk is in, the router keeps the
+  // sign-in screen mounted, whose Email field would otherwise take the typing.
+  await screen.findByLabelText("Your name (optional)");
+  await user.type(screen.getByLabelText("Email"), email);
   await user.type(screen.getByLabelText("Password"), password);
   if (name) await user.type(screen.getByLabelText("Your name (optional)"), name);
   await user.click(screen.getByRole("button", { name: "Continue" }));

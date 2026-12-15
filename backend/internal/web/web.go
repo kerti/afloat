@@ -9,7 +9,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"io"
 	"io/fs"
 	"net/http"
@@ -59,6 +61,7 @@ func NewHandler(fsys fs.FS) http.Handler {
 	if _, err := fs.Stat(fsys, "index.html"); err != nil {
 		return nil
 	}
+	etags := etagsOf(fsys)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Set before any branch, so the 404s carry it too.
 		w.Header().Set("Content-Security-Policy", ContentSecurityPolicy)
@@ -77,11 +80,31 @@ func NewHandler(fsys fs.FS) http.Handler {
 			}
 			name = "index.html"
 		}
-		serveFile(w, r, fsys, name)
+		serveFile(w, r, fsys, name, etags[name])
 	})
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) {
+// etagsOf hashes every file once, at startup: the files are embedded and cannot
+// change under a running binary. Strong validators, so a conditional GET for
+// index.html, sw.js or the manifest answers 304 rather than the whole file.
+func etagsOf(fsys fs.FS) map[string]string {
+	etags := map[string]string{}
+	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(b)
+		etags[p] = `"` + hex.EncodeToString(sum[:16]) + `"`
+		return nil
+	})
+	return etags
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name, etag string) {
 	f, err := fsys.Open(name)
 	if err != nil {
 		http.NotFound(w, r)
@@ -106,8 +129,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, fsys fs.FS, name string) 
 	}
 	w.Header().Del("Pragma")
 	w.Header().Del("Expires")
-	// The embedded files carry no modification time, so ETag-less
-	// revalidation falls back to a full response: correct, and the files are
-	// small. http.ServeContent picks the Content-Type from the extension.
+	// The embedded files carry no modification time, so the content hash is the
+	// validator: ServeContent answers a matching If-None-Match with 304 and
+	// picks the Content-Type from the extension.
+	if etag != "" {
+		w.Header().Set("ETag", etag)
+	}
 	http.ServeContent(w, r, name, time.Time{}, rs)
 }

@@ -38,7 +38,7 @@ describe("pockets list", () => {
 
     await user.click(await screen.findByRole("link", { name: "Settings" }));
 
-    const rows = await within(screen.getByRole("region", { name: "Pockets" })).findAllByRole(
+    const rows = await within(await screen.findByRole("region", { name: "Pockets" })).findAllByRole(
       "listitem",
     );
     expect(rows.map((r) => r.textContent)).toEqual(["Cash", "BCA debit", "OVO"]);

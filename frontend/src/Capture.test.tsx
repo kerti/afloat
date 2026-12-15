@@ -399,10 +399,12 @@ describe("Capture", () => {
     expect(screen.getByRole("button", { name: /^Date, / })).toBeDisabled();
     expect(screen.getByRole("button", { name: enGB.dates.addTime })).toBeDisabled();
     await user.click(screen.getByRole("link", { name: enGB.shell.tabs.settings }));
+    // Settings is a lazy chunk: Capture stays on screen until it has loaded,
+    // so the Add is released only once the person has really left.
+    await screen.findByRole("heading", { level: 2, name: enGB.settings.household.title });
     release();
 
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
-    await screen.findByRole("heading", { level: 2, name: enGB.settings.household.title });
     expect(
       screen.queryByRole("heading", { level: 1, name: enGB.home.title }),
     ).not.toBeInTheDocument();

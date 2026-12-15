@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { SearchSelect } from "@/components/ui/search-select";
+import { changeLocale } from "@/i18n";
 import { useAppearance } from "@/lib/useAppearance";
 import { toastPlain } from "@/lib/plainToast";
 import { useChoice } from "@/lib/useChoice";
@@ -54,16 +55,14 @@ export function YouSection({ me }: { me: Me }) {
 }
 
 function ProfileSubsection({ me }: { me: Me }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const rename = useUpdateMe();
   const patch = useUpdateMe();
   const zones = useMemo(() => timeZoneNames(me.time_zone), [me.time_zone]);
   // The language flips here, before the "Saved." toast, so the toast is worded
   // in the language just chosen rather than the one it replaced.
   const [locale, chooseLocale] = useChoice<string>(me.locale, (v) =>
-    patch
-      .mutateAsync({ locale: v as Me["locale"] })
-      .then((saved) => i18n.changeLanguage(saved.locale)),
+    patch.mutateAsync({ locale: v as Me["locale"] }).then((saved) => changeLocale(saved.locale)),
   );
   const { choose, settle } = useAppearance();
   const [appearance, chooseAppearance] = useChoice<Me["appearance"]>(me.appearance, (v) => {

@@ -210,19 +210,19 @@ function paceWords(
       ? paceOf(figures.trajectory_variance, currency, locale)
       : null;
   const paceSentence = pace
-    ? pace.direction === "on"
-      ? t("dashboard.pace.on")
+    ? pace.direction === "even"
+      ? t("dashboard.pace.even")
       : t(`dashboard.pace.${pace.direction}`, { amount: pace.amount })
     : undefined;
   const paceFigure = pace
-    ? pace.direction === "on"
-      ? t("dashboard.pace.on")
+    ? pace.direction === "even"
+      ? t("dashboard.pace.even")
       : t(`dashboard.pace.${pace.direction}By`, { amount: pace.amount })
     : undefined;
   const days = figures.buffer_days !== undefined ? paceDaysOf(figures.buffer_days, locale) : null;
   const daysFigure = days
-    ? days.direction === "on"
-      ? t("dashboard.pace.on")
+    ? days.direction === "even"
+      ? t("dashboard.pace.even")
       : t(`dashboard.pace.${days.direction}ByDays`, { days: days.days })
     : undefined;
   return { paceSentence, paceFigure, daysFigure };
@@ -286,7 +286,7 @@ function Figures({
           {
             label: t("dashboard.faces.figures"),
             content: (
-              <ListCard>
+              <ListCard bare>
                 <FigureRow label={t("fields.allowanceMode")}>
                   {t(`settings.household.allowanceModes.${mode}`)}
                 </FigureRow>

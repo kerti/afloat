@@ -4,9 +4,23 @@ import { cn } from "@/lib/utils";
 // A divided list of tappable rows. Tapping a row opens its edit dialog, so a
 // row has no chevron (docs/agents/ui-conventions.md, Editing surfaces).
 
-export function ListCard({ label, children }: { label?: string; children: ReactNode }) {
+export function ListCard({
+  label,
+  bare,
+  children,
+}: {
+  label?: string;
+  bare?: boolean;
+  children: ReactNode;
+}) {
+  // Bare: rows straight on a surface that is already a card (the hero), with
+  // hairlines between them and no border of their own, so cards never nest.
+  // The rows' own inset is pulled back so their text lines up with the card's.
   return (
-    <ul aria-label={label} className="flex flex-col divide-y rounded-md border">
+    <ul
+      aria-label={label}
+      className={bare ? "-mx-3 flex flex-col divide-y" : "flex flex-col divide-y rounded-md border"}
+    >
       {children}
     </ul>
   );

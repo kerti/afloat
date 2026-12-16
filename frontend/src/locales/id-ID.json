@@ -86,15 +86,15 @@
       "taking_on_water": "Nyaris tenggelam"
     },
     "pace": {
-      "ahead": "{{amount}} di depan laju",
-      "behind": "{{amount}} di belakang laju",
-      "on": "Sesuai laju",
+      "surplus": "Surplus {{amount}} terhadap target",
+      "deficit": "Defisit {{amount}} terhadap target",
+      "even": "Pas",
       "label": "Laju",
-      "aheadBy": "{{amount}} di depan",
-      "behindBy": "{{amount}} di belakang",
+      "surplusBy": "Surplus {{amount}}",
+      "deficitBy": "Defisit {{amount}}",
       "daysLabel": "Laju dalam hari",
-      "aheadByDays": "{{days}} hari di depan",
-      "behindByDays": "{{days}} hari di belakang",
+      "surplusByDays": "Surplus {{days}} hari",
+      "deficitByDays": "Defisit {{days}} hari",
       "startsTomorrow": "Mulai besok"
     },
     "chart": {

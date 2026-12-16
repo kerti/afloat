@@ -87,15 +87,15 @@
       "taking_on_water": "Taking on water"
     },
     "pace": {
-      "ahead": "{{amount}} ahead of pace",
-      "behind": "{{amount}} behind pace",
-      "on": "On pace",
+      "surplus": "{{amount}} surplus against the target",
+      "deficit": "{{amount}} deficit against the target",
+      "even": "Even",
       "label": "Pace",
-      "aheadBy": "{{amount}} ahead",
-      "behindBy": "{{amount}} behind",
+      "surplusBy": "{{amount}} surplus",
+      "deficitBy": "{{amount}} deficit",
       "daysLabel": "Pace in days",
-      "aheadByDays": "{{days}} days ahead",
-      "behindByDays": "{{days}} days behind",
+      "surplusByDays": "{{days}}-day surplus",
+      "deficitByDays": "{{days}}-day deficit",
       "startsTomorrow": "Starts tomorrow"
     },
     "chart": {

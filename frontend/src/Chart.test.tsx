@@ -79,7 +79,7 @@ describe("the chart card", () => {
   it("is one image named by the pace sentence, with the server's sentence and no other", async () => {
     await home(signedIn(dashboardOf(pointsOf())));
     const image = await chartImage();
-    expect(image).toHaveAttribute("aria-label", "Rp420,000 ahead of pace");
+    expect(image).toHaveAttribute("aria-label", "Rp420,000 surplus against the target");
     expect(screen.getAllByRole("img", { name: /./ })).toHaveLength(1);
   });
 
@@ -88,14 +88,14 @@ describe("the chart card", () => {
     expect(await chartImage()).toHaveAttribute("aria-label", enGB.dashboard.chart.label);
   });
 
-  it("reads 'On pace' from the displayed amount, as the pace line does", async () => {
+  it("reads 'Even' from the displayed amount, as the pace line does", async () => {
     await home(signedIn(dashboardOf(pointsOf(), "-0.4000")));
-    expect(await chartImage()).toHaveAttribute("aria-label", "On pace");
+    expect(await chartImage()).toHaveAttribute("aria-label", "Even");
   });
 
   it("is named in Indonesian when the locale is", async () => {
     await home(signedIn(dashboardOf(pointsOf(), "-420000.0000"), "id-ID"));
-    expect(await chartImage()).toHaveAttribute("aria-label", "Rp420.000 di belakang laju");
+    expect(await chartImage()).toHaveAttribute("aria-label", "Defisit Rp420.000 terhadap target");
   });
 
   it("is the hero's third face, after the dial and the figures", async () => {

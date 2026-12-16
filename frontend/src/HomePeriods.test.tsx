@@ -313,15 +313,15 @@ describe("a past Period with a Budget", () => {
     expect(row(enGB.budget.dailyPool)).toHaveTextContent("Rp6,000,000");
     expect(row(enGB.dashboard.outcome.spent)).toHaveTextContent("Rp4,500,000");
     expect(row(enGB.dashboard.baseline)).toHaveTextContent("Rp193,548");
-    expect(row(enGB.dashboard.pace.label)).toHaveTextContent("Rp1,500,000 ahead");
-    expect(row(enGB.dashboard.pace.daysLabel)).toHaveTextContent("7.8 days ahead");
+    expect(row(enGB.dashboard.pace.label)).toHaveTextContent("Rp1,500,000 surplus");
+    expect(row(enGB.dashboard.pace.daysLabel)).toHaveTextContent("7.8-day surplus");
     expect(screen.queryByText(enGB.dashboard.pace.startsTomorrow)).not.toBeInTheDocument();
   });
 
   it("has the whole chart, every day settled and none in progress", async () => {
     await home(signedIn(), "/?period=2026-10");
     const image = await screen.findByRole("img", { name: /./ });
-    expect(image).toHaveAttribute("aria-label", "Rp1,500,000 ahead of pace");
+    expect(image).toHaveAttribute("aria-label", "Rp1,500,000 surplus against the target");
     const rows = within(await screen.findByRole("table")).getAllByRole("row");
     expect(rows).toHaveLength(31 + 1);
     expect(screen.queryByText(enGB.dashboard.chart.inProgress)).not.toBeInTheDocument();

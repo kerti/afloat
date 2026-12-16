@@ -469,6 +469,12 @@ type Querier interface {
 	// a sound. Inactive Categories and Pockets count; active rides along for the
 	// breakdowns. Both joins are on the composite key the foreign keys use.
 	PeriodSpend(ctx context.Context, arg PeriodSpendParams) ([]PeriodSpendRow, error)
+	// The Periods that exist after a label, oldest first: those with a materialisation
+	// marker, whether or not they hold a Monthly Budget or any allocation. What a
+	// Category written into an earlier Period is carried into (#133): a Period that
+	// exists has been read, so its own copy has already run and will not run again.
+	// Labels sort as dates (YYYY-MM).
+	PeriodsAfter(ctx context.Context, arg PeriodsAfterParams) ([]string, error)
 	// Readiness probe for GET /health. A round-trip through the pool proves more
 	// than a bare Ping: it takes the connection, executes, and scans, which is the
 	// path every real query takes. A pool that is exhausted or pointed at a file the

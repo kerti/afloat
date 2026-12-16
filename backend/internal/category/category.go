@@ -175,7 +175,7 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 		if allocation == nil {
 			return nil
 		}
-		at, err := budget.Locate(ctx, q, now, user)
+		at, household, err := budget.LocateHousehold(ctx, q, now, user)
 		if err != nil {
 			return opaque("resolve the period", err)
 		}
@@ -184,6 +184,10 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 		}
 		if err := budget.SetAllocation(ctx, q, user.HouseholdID, at, row.ID, *allocation, now); err != nil {
 			return opaque("set the allocation", err)
+		}
+		// A member in a later time zone may have materialised a later Period already.
+		if err := budget.CarryCategoryIntoLaterPeriods(ctx, q, user.HouseholdID, int(household.PeriodStartDay), at.Period, row.ID, now); err != nil {
+			return opaque("carry the category into later periods", err)
 		}
 		return nil
 	})
@@ -527,7 +531,9 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 // copy's own rule for one Category. A Period it was deleted and put back within
 // already holds its allocation and gets none written. It never invents an amount:
 // a Daily Category whose allocation there is "none", or that never had one, gets none,
-// and so does one that no other Period holds an allocation for.
+// and so does one that no other Period holds an allocation for. The same carry
+// runs over every later Period that exists (#133): a member in a later time zone
+// may have materialised one while this Category was deleted.
 //
 // Whichever of this and a request materialising the Period runs first, the
 // Category ends with exactly one row for the Period: ON CONFLICT DO NOTHING on
@@ -575,7 +581,7 @@ func (h *Handlers) PutBackCategory(ctx context.Context, request api.PutBackCateg
 		if !deletedAt.Valid {
 			return nil
 		}
-		at, err := budget.Locate(ctx, q, now, user)
+		at, household, err := budget.LocateHousehold(ctx, q, now, user)
 		if err != nil {
 			return opaque("resolve the period", err)
 		}
@@ -584,6 +590,9 @@ func (h *Handlers) PutBackCategory(ctx context.Context, request api.PutBackCateg
 		}
 		if err := budget.CarryCategoryForward(ctx, q, user.HouseholdID, at.Period, id, now); err != nil {
 			return opaque("carry the category forward", err)
+		}
+		if err := budget.CarryCategoryIntoLaterPeriods(ctx, q, user.HouseholdID, int(household.PeriodStartDay), at.Period, id, now); err != nil {
+			return opaque("carry the category into later periods", err)
 		}
 		return nil
 	})

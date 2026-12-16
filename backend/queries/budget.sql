@@ -170,3 +170,14 @@ SELECT m.year_month
 FROM monthly_budgets m
 WHERE m.household_id = sqlc.arg(household_id)
 ORDER BY m.year_month;
+
+-- The Periods that exist after a label, oldest first: those with a materialisation
+-- marker, whether or not they hold a Monthly Budget or any allocation. What a
+-- Category written into an earlier Period is carried into (#133): a Period that
+-- exists has been read, so its own copy has already run and will not run again.
+-- Labels sort as dates (YYYY-MM).
+-- name: PeriodsAfter :many
+SELECT b.year_month
+FROM budgets b
+WHERE b.household_id = sqlc.arg(household_id) AND b.year_month > sqlc.arg(year_month)
+ORDER BY b.year_month;

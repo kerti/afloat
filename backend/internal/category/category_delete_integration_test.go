@@ -659,9 +659,11 @@ func TestAPutBackCarriesFromALaterPeriodWhenNoEarlierOneHoldsAnAllocation(t *tes
 // NOT EXISTS, and the put-back's own, are what make this hold.)
 func TestAPutBackRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *testing.T) {
 	f := newFixture(t)
-	_, ctx := f.member(t, "Home", "a@example.com")
 	const rounds = 25
 	for round := range rounds {
+		// A Household of its own each round: the clock goes back to November, and a
+		// Period the last round read would hold the new Category's allocation (#133).
+		_, ctx := f.member(t, "Home", fmt.Sprintf("a%d@example.com", round))
 		rent := newID(t)
 		f.setClock(t, "2026-11-10T10:00:00+07:00")
 		assertCreated(t, f.create(ctx, t, rent, fmt.Sprintf("Rent %d", round), api.Commitment, ptr("3000000")))

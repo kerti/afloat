@@ -231,12 +231,12 @@ export async function logout(): Promise<void> {
   await request("/auth/logout", { method: "POST" });
 }
 
-// The Household's Users, oldest first: an id and a name each, never an address.
+// The Household's Users, by display name: an id and a name each, never an address.
 export async function listUsers(): Promise<UserList> {
   return (await request("/users")).json() as Promise<UserList>;
 }
 
-// The Household's pending Invitations, oldest first: never a token.
+// The Household's pending Invitations, by invited email: never a token.
 export async function listInvitations(): Promise<InvitationList> {
   return (await request("/invitations")).json() as Promise<InvitationList>;
 }

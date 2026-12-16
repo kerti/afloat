@@ -93,7 +93,7 @@ func TestAnAllocationIsSetInTheCurrentPeriodAndMovesTheFigures(t *testing.T) {
 
 	got := f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"), alloc(food, "2000000.5"))
 
-	if listed(got) != rent.String()+"=3000000.0000,"+food.String()+"=2000000.5000" {
+	if listed(got) != food.String()+"=2000000.5000,"+rent.String()+"=3000000.0000" {
 		t.Errorf("allocations = %q", listed(got))
 	}
 	// A Commitment moves the Daily Pool; a Daily Category only Unallocated.
@@ -146,7 +146,7 @@ func TestZeroIsAnAllocationAndNullClearsADailyCategoryOnly(t *testing.T) {
 	// "0" is an allocation: a retired Commitment is freed this way, and stays on
 	// the list at 0.0000.
 	got := f.mustPatchAllocs(ctx, t, "", alloc(rent, "0"))
-	if listed(got) != rent.String()+"=0.0000,"+food.String()+"=2000000.0000" || got.CommitmentsBudget != "0.0000" || deref(got.DailyPool) != "9000000.0000" {
+	if listed(got) != food.String()+"=2000000.0000,"+rent.String()+"=0.0000" || got.CommitmentsBudget != "0.0000" || deref(got.DailyPool) != "9000000.0000" {
 		t.Errorf("after zeroing: %q commitments %s pool %s", listed(got), got.CommitmentsBudget, deref(got.DailyPool))
 	}
 
@@ -330,11 +330,11 @@ func TestAMonthlyBudgetOnlyAndAnAllocationOnlyPatchEachLeaveTheOtherAlone(t *tes
 	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"), alloc(food, "2000000"))
 
 	got := f.patch(ctx, t, "10000000")
-	if listed(got) != rent.String()+"=3000000.0000,"+food.String()+"=2000000.0000" || deref(got.MonthlyBudget) != "10000000.0000" {
+	if listed(got) != food.String()+"=2000000.0000,"+rent.String()+"=3000000.0000" || deref(got.MonthlyBudget) != "10000000.0000" {
 		t.Errorf("a Monthly Budget only: %q monthly %s", listed(got), deref(got.MonthlyBudget))
 	}
 	got = f.mustPatchAllocs(ctx, t, "", alloc(food, "1"))
-	if listed(got) != rent.String()+"=3000000.0000,"+food.String()+"=1.0000" || deref(got.MonthlyBudget) != "10000000.0000" {
+	if listed(got) != food.String()+"=1.0000,"+rent.String()+"=3000000.0000" || deref(got.MonthlyBudget) != "10000000.0000" {
 		t.Errorf("one allocation only: %q monthly %s", listed(got), deref(got.MonthlyBudget))
 	}
 }

@@ -2,13 +2,13 @@
 -- authenticated User's household_id, never anything the request supplied
 -- (BOOTSTRAP.md section 4).
 
--- Every Pocket not deleted, inactive ones included. created_at then id: a
--- rename or a deactivation must not reshuffle the list, and the order is
--- independent of the database's collation.
+-- Every Pocket not deleted, inactive ones included. Sent by name: the caller
+-- sorts in Go (internal/namesort), because SQLite folds ASCII only. id here
+-- keeps the statement deterministic.
 -- name: ListPockets :many
 SELECT * FROM pockets
 WHERE household_id = sqlc.arg(household_id) AND deleted_at IS NULL
-ORDER BY created_at, id;
+ORDER BY id;
 
 -- ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 -- row is the id already being held (see GetLivePocket). A name clash is not

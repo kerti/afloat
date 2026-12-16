@@ -58,7 +58,7 @@ func TestCreateAndListCategoriesThroughTheRouter(t *testing.T) {
 	}
 
 	rec = f.doAt(http.MethodGet, "/api/categories", "")
-	wantList := `{"items":[` + want + `,{"active":true,"bucket":"daily","category_display_name":"Groceries","id":"` + catID2 + `"}]}`
+	wantList := `{"items":[{"active":true,"bucket":"daily","category_display_name":"Groceries","id":"` + catID2 + `"},` + want + `]}`
 	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != wantList {
 		t.Errorf("list = %d %s, want 200 %s", rec.Code, got, wantList)
 	}

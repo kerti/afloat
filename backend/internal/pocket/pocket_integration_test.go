@@ -432,9 +432,9 @@ func TestAnEmptyHouseholdListsAnEmptyNonNilSlice(t *testing.T) {
 	}
 }
 
-// Creation order, stable under a rename or a deactivation, and the list carries
-// the inactive and never the deleted or another Household's.
-func TestTheListIsInCreationOrderAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
+// Name order, a rename moves a Pocket (#188), and the list carries the
+// inactive and never the deleted or another Household's.
+func TestTheListIsInNameOrderAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	_, foreign := f.member(t, "Other", "b@example.com")
@@ -453,8 +453,8 @@ func TestTheListIsInCreationOrderAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
 	got := f.list(ctx, t)
 	want := []api.Pocket{
 		{Id: ids[0], PocketDisplayName: "Aardvark", Active: true},
-		{Id: ids[1], PocketDisplayName: "Yankee", Active: false},
 		{Id: ids[3], PocketDisplayName: "Whiskey", Active: true},
+		{Id: ids[1], PocketDisplayName: "Yankee", Active: false},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("items = %+v, want %+v", got, want)
@@ -466,19 +466,20 @@ func TestTheListIsInCreationOrderAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
 	}
 }
 
-// created_at ties break on id, so the order is total.
-func TestEqualCreationInstantsOrderByID(t *testing.T) {
+// The root collation: case and accents fold, so the order is the one a reader
+// expects and SQLite's byte order is not.
+func TestTheListIsInRootCollationOrder(t *testing.T) {
 	f := newFixture(t)
-	householdID, ctx := f.member(t, "Home", "a@example.com")
-	low := uuid.MustParse("019212e0-0000-7000-8000-000000000001")
-	high := uuid.MustParse("019212e0-0000-7000-8000-000000000002")
-	for _, id := range []uuid.UUID{high, low} {
-		f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES (?1, ?2, ?3, '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`,
-			id, householdID, id.String())
+	_, ctx := f.member(t, "Home", "a@example.com")
+	for _, name := range []string{"zebra", "\u00c9clair", "apple", "Banana"} {
+		assertCreated(t, f.create(ctx, t, newID(t), name))
 	}
-	got := f.list(ctx, t)
-	if len(got) != 2 || got[0].Id != low || got[1].Id != high {
-		t.Errorf("items = %+v, want %s then %s", got, low, high)
+	var names []string
+	for _, p := range f.list(ctx, t) {
+		names = append(names, p.PocketDisplayName)
+	}
+	if want := "apple,Banana,\u00c9clair,zebra"; strings.Join(names, ",") != want {
+		t.Errorf("order = %v, want %s", names, want)
 	}
 }
 

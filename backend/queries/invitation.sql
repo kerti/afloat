@@ -36,7 +36,8 @@ RETURNING id, invited_email, created_at, expires_at;
 
 -- What is pending: unjoined, unexpired, and for an address no live User holds
 -- now (a link whose address has since joined another way is not an offer any
--- more). created_at then id: independent of the database's collation. Selects
+-- more). Sent by invited email: the caller sorts in Go (internal/namesort); id
+-- here keeps the statement deterministic. Selects
 -- neither token_hash nor created_by, so neither can reach the wire.
 -- name: ListPendingInvitations :many
 SELECT i.id, i.invited_email, i.created_at, i.expires_at
@@ -48,7 +49,7 @@ WHERE i.household_id = sqlc.arg(household_id)
       SELECT 1 FROM users u
       WHERE lower(u.email) = lower(i.invited_email) AND u.deleted_at IS NULL
   )
-ORDER BY i.created_at, i.id;
+ORDER BY i.id;
 
 -- A real delete. Zero rows is the caller's NOT_FOUND, the same for an unknown
 -- id, another Household's and a joined one. An expired row that a stale list

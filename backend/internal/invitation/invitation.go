@@ -28,6 +28,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/namesort"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
@@ -59,8 +60,8 @@ func New(d Deps) *Handlers {
 	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
-// ListInvitations answers the caller's Household's pending Invitations, oldest
-// first. The Household is the authenticated User's, taken from the context and
+// ListInvitations answers the caller's Household's pending Invitations, by
+// invited email. The Household is the authenticated User's, taken from the context and
 // never from the request, and the SELECT filters on it in SQL. It selects
 // neither the token's hash nor the inviter, so neither can reach the wire.
 func (h *Handlers) ListInvitations(ctx context.Context, _ api.ListInvitationsRequestObject) (api.ListInvitationsResponseObject, error) {
@@ -85,6 +86,7 @@ func (h *Handlers) ListInvitations(ctx context.Context, _ api.ListInvitationsReq
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+	namesort.Sort(rows, func(r db.ListPendingInvitationsRow) string { return r.InvitedEmail }, func(r db.ListPendingInvitationsRow) uuid.UUID { return r.ID })
 	items := make([]api.Invitation, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, wire(row.ID, row.InvitedEmail, row.CreatedAt, row.ExpiresAt))

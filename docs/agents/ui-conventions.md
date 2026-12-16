@@ -379,7 +379,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
 - **Home's Commitments section (D6)** (confirmed by the maintainer on the phone preview, 27 Nov 2026,
   for #155 PR 9, per R16.) A `Section` ("Commitments") between Daily spending and Pockets, holding a
   `ListCard` of `FigureRow`s: a "Total" row first, then one row per Commitment in the order the server
-  sent (the Category list's order, not by name). Every row, the Total's too, reads as D7's share
+  sent (the Category list's order, which is by name). Every row, the Total's too, reads as D7's share
   figure, paid for spent: "Rp1.500.000 / Rp2.000.000 (75%)", `small`, over a `ShareBar` (ruled
   28 Nov 2026, retiring the status words "still due", "Paid" and "more than you set aside" and the
   "paid of" line; `still_due` stays on the wire, unshown). An inactive Commitment gets

@@ -513,7 +513,7 @@
       commitments_budget: "2500000.0000"
       daily_pool: "3500000.0000"
       unallocated: "3200000.0000"
-      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2500000.0000"}, {category_id: "0192f0a0-0000-7000-8003-000000000002", allocation: "300000.0000"}]
+      allocations: [{category_id: "0192f0a0-0000-7000-8003-000000000002", allocation: "300000.0000"}, {category_id: "0192f0a0-0000-7000-8003-000000000001", allocation: "2500000.0000"}]
     rows:
       - sql: |
           SELECT (SELECT count(*) FROM budgets) AS budgets,

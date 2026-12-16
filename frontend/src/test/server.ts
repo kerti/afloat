@@ -63,10 +63,10 @@ export type State = {
   mePatches?: UpdateMeBody[];
   emailChanges?: ChangeEmailBody[];
   passwordChanges?: ChangePasswordBody[];
-  // The fake server's Users, oldest first (GET /users). Absent: the caller
+  // The fake server's Users, in the order given (GET /users, which sorts by name). Absent: the caller
   // alone, as `me` stands. Set it to two for a Household with another member.
   users?: User[];
-  // The fake server's Pockets in creation order, and every POST /pockets body
+  // The fake server's Pockets in the order given (the real one sorts by name), and every POST /pockets body
   // it was sent, for a test to assert on.
   pockets?: Pocket[];
   pocketPosts?: CreatePocketBody[];
@@ -98,7 +98,7 @@ export type State = {
   expenseRestores?: string[];
   // Ids of Pockets an Expense references: DELETE answers 409 POCKET_IN_USE.
   pocketsInUse?: string[];
-  // The fake server's Categories in creation order, and every POST /categories
+  // The fake server's Categories in the order given (the real one sorts by name), and every POST /categories
   // body it was sent.
   categories?: Category[];
   categoryPosts?: CreateCategoryBody[];

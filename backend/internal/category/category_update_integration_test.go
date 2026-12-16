@@ -190,7 +190,7 @@ func TestAnInactiveCategoryCanBeRenamedAndStaysInTheListInCreationOrder(t *testi
 		{Id: second, CategoryDisplayName: "Alpha", Bucket: api.Commitment, Active: true},
 	}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Errorf("list = %+v, want %+v (inactive kept, creation order unmoved)", got, want)
+		t.Errorf("list = %+v, want %+v (inactive kept, in name order)", got, want)
 	}
 }
 
@@ -330,7 +330,7 @@ func TestUnknownForeignAndDeletedIdsAreOneNotFound(t *testing.T) {
 			t.Errorf("state %d changed:\n%s\n%s", i, before[i], after[i])
 		}
 	}
-	if got := f.list(bob, t); len(got) != 2 || got[0].CategoryDisplayName != "Rent" || !got[0].Active || got[1].Active {
+	if got := f.list(bob, t); len(got) != 2 || got[0].CategoryDisplayName != "Fun" || got[0].Active || got[1].CategoryDisplayName != "Rent" || !got[1].Active {
 		t.Errorf("Bob's list = %+v, want his two Categories as they were", got)
 	}
 }

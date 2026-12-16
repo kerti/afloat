@@ -97,7 +97,7 @@ func TestCommitmentsAddUpWhatCountsAndLeaveEverythingElseOut(t *testing.T) {
 
 	// Rent: 2.500.000 set, 2.300.000 paid. Tax: 1.000.000 set, 1.200.000 paid, 200.000 more than set aside.
 	// School: 0 set, -50.000 paid (a refund). Gym: 300.000 set, nothing paid, inactive.
-	want := "Rent 2500000.0000/2300000.0000/200000.0000 | Tax 1000000.0000/1200000.0000/-200000.0000 | School 0.0000/-50000.0000/50000.0000 | Gym 300000.0000/0.0000/300000.0000!" +
+	want := "Gym 300000.0000/0.0000/300000.0000! | Rent 2500000.0000/2300000.0000/200000.0000 | School 0.0000/-50000.0000/50000.0000 | Tax 1000000.0000/1200000.0000/-200000.0000" +
 		" ; 3800000.0000/3450000.0000/350000.0000"
 	if g := commitmentRows(got); g != want {
 		t.Errorf("commitments = %s\nwant        %s", g, want)

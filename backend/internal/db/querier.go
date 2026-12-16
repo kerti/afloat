@@ -148,8 +148,9 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	// The Period's allocations, for the Categories that are live, active or
 	// inactive, non-null only (a Category with none is absent). bucket rides along
-	// because the figures sum by it. The order follows the Category list's, so the
-	// wire is stable.
+	// because the figures sum by it, and the name rides along so the caller can put
+	// the rows in the Category list's order (by name, in Go: internal/namesort).
+	// c.id keeps the SQL order deterministic.
 	CurrentAllocations(ctx context.Context, arg CurrentAllocationsParams) ([]CurrentAllocationsRow, error)
 	// The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (sqlite.Money, error)
@@ -334,8 +335,8 @@ type Querier interface {
 	// (BOOTSTRAP.md section 4). A Category carries no allocation: that is the Budget's
 	// (queries/budget.sql).
 	// Every Category not deleted, inactive ones included, the two buckets
-	// together. created_at then id: a rename or a deactivation must not reshuffle
-	// the list, and the order is independent of the database's collation.
+	// together. Sent by name: the caller sorts in Go (internal/namesort), because
+	// SQLite folds ASCII only. id here keeps the statement deterministic.
 	ListCategories(ctx context.Context, householdID uuid.UUID) ([]Category, error)
 	// The Recycle Bin (GET /expenses?deleted=true): only the Household's deleted
 	// Expenses, deleted_at DESC then id DESC, keyset-paged. The order is declared,
@@ -385,15 +386,16 @@ type Querier interface {
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error)
 	// What is pending: unjoined, unexpired, and for an address no live User holds
 	// now (a link whose address has since joined another way is not an offer any
-	// more). created_at then id: independent of the database's collation. Selects
+	// more). Sent by invited email: the caller sorts in Go (internal/namesort); id
+	// here keeps the statement deterministic. Selects
 	// neither token_hash nor created_by, so neither can reach the wire.
 	ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]ListPendingInvitationsRow, error)
 	// Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md section 4).
-	// Every Pocket not deleted, inactive ones included. created_at then id: a
-	// rename or a deactivation must not reshuffle the list, and the order is
-	// independent of the database's collation.
+	// Every Pocket not deleted, inactive ones included. Sent by name: the caller
+	// sorts in Go (internal/namesort), because SQLite folds ASCII only. id here
+	// keeps the statement deterministic.
 	ListPockets(ctx context.Context, householdID uuid.UUID) ([]Pocket, error)
 	// ---- the uncategorised list and its count -----------------------------------
 	//
@@ -410,10 +412,10 @@ type Querier interface {
 	// statement's generic plan, with the flag as a parameter, cannot promise. Keep
 	// the two bodies in step.
 	ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error)
-	// The Household's live Users, oldest first (GET /users). The Household is the
+	// The Household's live Users (GET /users), sent by display name: the caller
+	// sorts in Go (internal/namesort). The Household is the
 	// authenticated User's, never the request's; users_household_id_idx serves the
-	// filter. created_at then id: independent of the database's collation, and a
-	// rename never reorders the list. Never selects email: the list's wire shape
+	// filter. id keeps the statement deterministic. Never selects email: the list's wire shape
 	// has none (D14 of #199), and the row type would otherwise carry one to the
 	// handler for nothing.
 	ListUsersByHousehold(ctx context.Context, householdID uuid.UUID) ([]ListUsersByHouseholdRow, error)

@@ -336,7 +336,7 @@ func TestANewPeriodCopiesTheAllocationsAsTheyStand(t *testing.T) {
 	f.clock.set(t, "2026-12-05T10:00:00+07:00")
 	got := f.get(ctx, t)
 
-	if listed(got) != rent.String()+"=3200000.0000,"+food.String()+"=1000000.0000" {
+	if listed(got) != food.String()+"=1000000.0000,"+rent.String()+"=3200000.0000" {
 		t.Errorf("allocations = %q, want each as it stands", listed(got))
 	}
 	if deref(got.DailyPool) != "5800000.0000" || deref(got.Unallocated) != "4800000.0000" {
@@ -426,7 +426,7 @@ func TestOnlyNonNullAllocationsOfCategoriesThatAreNotDeletedAreCarried(t *testin
 	if v := f.allocationShape(t, householdID); !strings.HasSuffix(v, "2026-12 Inactive 1000.0000; 2026-12 Live 1000.0000; 2026-12 Zero 0.0000") {
 		t.Errorf("allocations = %q: want Inactive, Live and Zero carried (a zero is an allocation), not Deleted or Cleared", v)
 	}
-	if listed(got) != live.String()+"=1000.0000,"+inactive.String()+"=1000.0000,"+zero.String()+"=0.0000" {
+	if listed(got) != inactive.String()+"=1000.0000,"+live.String()+"=1000.0000,"+zero.String()+"=0.0000" {
 		t.Errorf("allocations = %q", listed(got))
 	}
 }
@@ -582,7 +582,7 @@ func TestTenancyAllocationsNeverCrossHouseholds(t *testing.T) {
 	}
 	// 3. Nothing of the other's ever lands on one's own Period, whichever order
 	// they are first read in.
-	if theirGot := f.get(theirCtx, t); listed(theirGot) != theirRent.String()+"=7000000.0000,"+theirFood.String()+"=999.0000" {
+	if theirGot := f.get(theirCtx, t); listed(theirGot) != theirFood.String()+"=999.0000,"+theirRent.String()+"=7000000.0000" {
 		t.Errorf("their November allocations = %q", listed(theirGot))
 	}
 	if v := f.allocationShape(t, mine); v != "2026-10 Rent 1000000.0000; 2026-11 Rent 1000000.0000" {

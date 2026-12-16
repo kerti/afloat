@@ -146,15 +146,15 @@ const listPockets = `-- name: ListPockets :many
 
 SELECT id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at FROM pockets
 WHERE household_id = ?1 AND deleted_at IS NULL
-ORDER BY created_at, id
+ORDER BY id
 `
 
 // Pockets (PRD S10). Tenant-scoped in SQL: every statement filters on the
 // authenticated User's household_id, never anything the request supplied
 // (BOOTSTRAP.md section 4).
-// Every Pocket not deleted, inactive ones included. created_at then id: a
-// rename or a deactivation must not reshuffle the list, and the order is
-// independent of the database's collation.
+// Every Pocket not deleted, inactive ones included. Sent by name: the caller
+// sorts in Go (internal/namesort), because SQLite folds ASCII only. id here
+// keeps the statement deterministic.
 func (q *Queries) ListPockets(ctx context.Context, householdID uuid.UUID) ([]Pocket, error) {
 	rows, err := q.db.QueryContext(ctx, listPockets, householdID)
 	if err != nil {

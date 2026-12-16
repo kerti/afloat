@@ -47,7 +47,7 @@
         rows: []
 
 
-- name: pockets - the list is in creation order, inactive ones included, deleted and foreign ones not
+- name: pockets - the list is by name, inactive ones included, deleted and foreign ones not
   issue: "121"
   given:
     - sql: |
@@ -71,8 +71,8 @@
     status: 200
     body_json:
       items:
-        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
         - {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Dana, active: false}
+        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
     cookies: {}
     rows:
       - sql: SELECT id, household_id, pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM pockets ORDER BY id
@@ -83,14 +83,15 @@
           - {id: 0192f0a0-0000-7000-8001-000000000009, household_id: 0192f0a0-0000-7000-8000-000000000002, name: Theirs, active: 1, deleted: 0}
 
 
-- name: pockets - creation order is not alphabetical order, and a rename does not move a Pocket
-  issue: "121"
+- name: pockets - the list is by name under the root collation, so case and accents fold, and a rename moves a Pocket
+  issue: "188"
   given:
     - sql: |
         INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Zeta', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Alpha', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
-        UPDATE pockets SET pocket_display_name = 'Zeta', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = '0192f0a0-0000-7000-8001-000000000001'
+          ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'zebra', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8001-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Éclair', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8001-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'apple', '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8001-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'Banana', '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -105,8 +106,10 @@
     status: 200
     body_json:
       items:
-        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: Zeta, active: true}
-        - {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Alpha, active: true}
+        - {id: 0192f0a0-0000-7000-8001-000000000003, pocket_display_name: apple, active: true}
+        - {id: 0192f0a0-0000-7000-8001-000000000004, pocket_display_name: Banana, active: true}
+        - {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Éclair, active: true}
+        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: zebra, active: true}
     cookies: {}
 
 

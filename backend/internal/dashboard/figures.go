@@ -12,6 +12,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/namesort"
 	"github.com/kerti/afloat/backend/internal/trajectory"
 )
 
@@ -110,6 +111,8 @@ func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budge
 	if err != nil {
 		return Assembly{}, false, fmt.Errorf("list categories: %w", err)
 	}
+	// The Commitments follow the Category list's order, which is by name.
+	namesort.Sort(live, func(c db.Category) string { return c.CategoryDisplayName }, func(c db.Category) uuid.UUID { return c.ID })
 	// The allocations in force are the rows the pool was made of: one rule, read
 	// once.
 	breakdown, err := FoldBreakdown(expenses, live, current.Allocations, at)

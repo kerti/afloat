@@ -273,9 +273,9 @@ func TestRestoreBringsBackTheSamePocketAndKeepsActive(t *testing.T) {
 	if got := f.rowWithout(t, inactive, "deleted_at", "updated_at"); got != beforeInactive {
 		t.Errorf("restore changed a column other than deleted_at and updated_at:\n%s\n%s", beforeInactive, got)
 	}
-	// Back in the list, in its original creation-order place, and editable.
-	if got := f.list(ctx, t); len(got) != 3 || got[1].Id != active || got[2].Id != inactive {
-		t.Errorf("list = %+v, want the Keeper and both, in creation order", got)
+	// Back in the list, in its place by name, and editable.
+	if got := f.list(ctx, t); len(got) != 3 || got[0].Id != inactive || got[2].Id != active {
+		t.Errorf("list = %+v, want the Keeper and both, in name order", got)
 	}
 	assertUpdated(t, f.update(ctx, t, active, ptr("Cash"), nil))
 }

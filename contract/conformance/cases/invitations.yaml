@@ -21,7 +21,7 @@
 # A database that fails is not a case here: backend/internal/httpserver/outage_test.go
 # holds the route to its 500 with the cookie left alone (#27), for every route.
 
-- name: invitations - the list is the pending ones only, oldest first, and never a token
+- name: invitations - the list is the pending ones only, by invited email, and never a token
   issue: "202"
   given:
     - &seed
@@ -36,7 +36,7 @@
           ('0192f0a0-0000-7000-8002-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'bob@example.com', sha256hex('ddddddddddddddddddddddddddddddddddddddddddd'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-01-05T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
           ('0192f0a0-0000-7000-8002-000000000005', '0192f0a0-0000-7000-8000-000000000002', 'theirs@example.com', sha256hex('eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-06T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
           ('0192f0a0-0000-7000-8002-000000000006', '0192f0a0-0000-7000-8000-000000000002', 'pending@example.com', sha256hex('fffffffffffffffffffffffffffffffffffffffffff'), '0192f0a0-0000-7000-8000-0000000000d1', '2026-01-07T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL),
-          ('0192f0a0-0000-7000-8002-000000000007', '0192f0a0-0000-7000-8000-000000000001', 'earlier@example.com', sha256hex('ggggggggggggggggggggggggggggggggggggggggggg'), '0192f0a0-0000-7000-8000-0000000000a1', '2025-12-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL)
+          ('0192f0a0-0000-7000-8002-000000000007', '0192f0a0-0000-7000-8000-000000000001', 'earlier@example.com', sha256hex('ggggggggggggggggggggggggggggggggggggggggggg'), '0192f0a0-0000-7000-8000-0000000000a1', '2026-02-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', NULL)
     - &login
       request:
         method: POST
@@ -54,7 +54,7 @@
       items:
         - id: 0192f0a0-0000-7000-8002-000000000007
           invited_email: earlier@example.com
-          created_at: "2025-12-01T00:00:00Z"
+          created_at: "2026-02-01T00:00:00Z"
           expires_at: "2999-01-01T00:00:00Z"
         - id: 0192f0a0-0000-7000-8002-000000000001
           invited_email: pending@example.com

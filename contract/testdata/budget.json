@@ -9,7 +9,7 @@
     "never an error, and is sent as such (S9; whether and how a zero or negative pool is shown is the trajectory",
     "slice's: Q-06, answered in #155). Every figure is a string at exactly four decimals. `monthly_budget` null means none has",
     "been set: the Daily Pool and Unallocated are then omitted, the Commitments Budget is not. A Category with a",
-    "null `allocation` has none and is absent from `allocations`, which lists live Categories in creation order.",
+    "null `allocation` has none and is absent from `allocations`, which lists live Categories in name order.",
     "The categories are created in the order written. Every expected value was worked out independently of the",
     "backend, with exact decimal arithmetic."
   ],
@@ -30,7 +30,7 @@
         {"name": "Groceries", "bucket": "daily", "allocation": "2000000", "active": true, "deleted": false},
         {"name": "Transport", "bucket": "daily", "allocation": "1000000", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "3000000.0000", "daily_pool": "6000000.0000", "unallocated": "3000000.0000", "allocations": [{"category": "Rent", "allocation": "3000000.0000"}, {"category": "Groceries", "allocation": "2000000.0000"}, {"category": "Transport", "allocation": "1000000.0000"}]}
+      "expected": {"commitments_budget": "3000000.0000", "daily_pool": "6000000.0000", "unallocated": "3000000.0000", "allocations": [{"category": "Groceries", "allocation": "2000000.0000"}, {"category": "Rent", "allocation": "3000000.0000"}, {"category": "Transport", "allocation": "1000000.0000"}]}
     },
     {
       "name": "Daily allocations beyond the Daily Pool leave Unallocated negative (S9: information, not an error)",
@@ -39,7 +39,7 @@
         {"name": "Rent", "bucket": "commitment", "allocation": "3000000", "active": true, "deleted": false},
         {"name": "Groceries", "bucket": "daily", "allocation": "7000000", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "3000000.0000", "daily_pool": "6000000.0000", "unallocated": "-1000000.0000", "allocations": [{"category": "Rent", "allocation": "3000000.0000"}, {"category": "Groceries", "allocation": "7000000.0000"}]}
+      "expected": {"commitments_budget": "3000000.0000", "daily_pool": "6000000.0000", "unallocated": "-1000000.0000", "allocations": [{"category": "Groceries", "allocation": "7000000.0000"}, {"category": "Rent", "allocation": "3000000.0000"}]}
     },
     {
       "name": "No Daily allocations: Unallocated is the Daily Pool",
@@ -88,7 +88,7 @@
         {"name": "Rent", "bucket": "commitment", "allocation": "3000000", "active": true, "deleted": false},
         {"name": "Old gym", "bucket": "commitment", "allocation": "500000", "active": false, "deleted": false}
       ],
-      "expected": {"commitments_budget": "3500000.0000", "daily_pool": "5500000.0000", "unallocated": "5500000.0000", "allocations": [{"category": "Rent", "allocation": "3000000.0000"}, {"category": "Old gym", "allocation": "500000.0000"}]}
+      "expected": {"commitments_budget": "3500000.0000", "daily_pool": "5500000.0000", "unallocated": "5500000.0000", "allocations": [{"category": "Old gym", "allocation": "500000.0000"}, {"category": "Rent", "allocation": "3000000.0000"}]}
     },
     {
       "name": "An inactive Daily Category still counts against Unallocated",
@@ -117,7 +117,7 @@
         {"name": "School", "bucket": "commitment", "allocation": "1250000", "active": true, "deleted": false},
         {"name": "Groceries", "bucket": "daily", "allocation": "2000000", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "5500000.0000", "daily_pool": "6500000.0000", "unallocated": "4500000.0000", "allocations": [{"category": "Rent", "allocation": "3500000.0000"}, {"category": "Insurance", "allocation": "750000.0000"}, {"category": "School", "allocation": "1250000.0000"}, {"category": "Groceries", "allocation": "2000000.0000"}]}
+      "expected": {"commitments_budget": "5500000.0000", "daily_pool": "6500000.0000", "unallocated": "4500000.0000", "allocations": [{"category": "Groceries", "allocation": "2000000.0000"}, {"category": "Insurance", "allocation": "750000.0000"}, {"category": "Rent", "allocation": "3500000.0000"}, {"category": "School", "allocation": "1250000.0000"}]}
     },
     {
       "name": "Cents are exact: four decimals in, four out, no rounding",
@@ -126,7 +126,7 @@
         {"name": "Rent", "bucket": "commitment", "allocation": "0.0001", "active": true, "deleted": false},
         {"name": "Groceries", "bucket": "daily", "allocation": "10.1234", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "0.0001", "daily_pool": "1000.4999", "unallocated": "990.3765", "allocations": [{"category": "Rent", "allocation": "0.0001"}, {"category": "Groceries", "allocation": "10.1234"}]}
+      "expected": {"commitments_budget": "0.0001", "daily_pool": "1000.4999", "unallocated": "990.3765", "allocations": [{"category": "Groceries", "allocation": "10.1234"}, {"category": "Rent", "allocation": "0.0001"}]}
     },
     {
       "name": "The largest amount the type holds, allocated in full, leaves a Daily Pool of zero",
@@ -143,7 +143,7 @@
         {"name": "Rent", "bucket": "commitment", "allocation": "999999999999.9999", "active": true, "deleted": false},
         {"name": "Insurance", "bucket": "commitment", "allocation": "999999999999.9999", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "1999999999999.9998", "daily_pool": "-999999999999.9999", "unallocated": "-999999999999.9999", "allocations": [{"category": "Rent", "allocation": "999999999999.9999"}, {"category": "Insurance", "allocation": "999999999999.9999"}]}
+      "expected": {"commitments_budget": "1999999999999.9998", "daily_pool": "-999999999999.9999", "unallocated": "-999999999999.9999", "allocations": [{"category": "Insurance", "allocation": "999999999999.9999"}, {"category": "Rent", "allocation": "999999999999.9999"}]}
     },
     {
       "name": "No Monthly Budget yet: the Commitments Budget is there, the Daily Pool and Unallocated are omitted",
@@ -152,7 +152,7 @@
         {"name": "Rent", "bucket": "commitment", "allocation": "3000000", "active": true, "deleted": false},
         {"name": "Groceries", "bucket": "daily", "allocation": "2000000", "active": true, "deleted": false}
       ],
-      "expected": {"commitments_budget": "3000000.0000", "allocations": [{"category": "Rent", "allocation": "3000000.0000"}, {"category": "Groceries", "allocation": "2000000.0000"}]}
+      "expected": {"commitments_budget": "3000000.0000", "allocations": [{"category": "Groceries", "allocation": "2000000.0000"}, {"category": "Rent", "allocation": "3000000.0000"}]}
     },
     {
       "name": "No Monthly Budget and no Category: only a zero Commitments Budget",

@@ -198,7 +198,7 @@ const listCategories = `-- name: ListCategories :many
 
 SELECT id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at FROM categories
 WHERE household_id = ?1 AND deleted_at IS NULL
-ORDER BY created_at, id
+ORDER BY id
 `
 
 // Categories (PRD S8). Tenant-scoped in SQL: every statement filters on the
@@ -206,8 +206,8 @@ ORDER BY created_at, id
 // (BOOTSTRAP.md section 4). A Category carries no allocation: that is the Budget's
 // (queries/budget.sql).
 // Every Category not deleted, inactive ones included, the two buckets
-// together. created_at then id: a rename or a deactivation must not reshuffle
-// the list, and the order is independent of the database's collation.
+// together. Sent by name: the caller sorts in Go (internal/namesort), because
+// SQLite folds ASCII only. id here keeps the statement deterministic.
 func (q *Queries) ListCategories(ctx context.Context, householdID uuid.UUID) ([]Category, error) {
 	rows, err := q.db.QueryContext(ctx, listCategories, householdID)
 	if err != nil {

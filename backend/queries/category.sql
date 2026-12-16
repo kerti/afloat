@@ -4,12 +4,12 @@
 -- (queries/budget.sql).
 
 -- Every Category not deleted, inactive ones included, the two buckets
--- together. created_at then id: a rename or a deactivation must not reshuffle
--- the list, and the order is independent of the database's collation.
+-- together. Sent by name: the caller sorts in Go (internal/namesort), because
+-- SQLite folds ASCII only. id here keeps the statement deterministic.
 -- name: ListCategories :many
 SELECT * FROM categories
 WHERE household_id = sqlc.arg(household_id) AND deleted_at IS NULL
-ORDER BY created_at, id;
+ORDER BY id;
 
 -- ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 -- row is the id already being held (see GetLiveCategory). A name clash is not

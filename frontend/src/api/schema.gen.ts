@@ -398,8 +398,9 @@ export interface paths {
         };
         /**
          * The caller's Household's Users.
-         * @description Every User of the caller's Household that is not deleted, oldest first
-         *     (`created_at`, then `id`), so a list always holds at least the caller.
+         * @description Every User of the caller's Household that is not deleted, by
+         *     `user_display_name` (the root collation, then `id`), so a list always
+         *     holds at least the caller.
          *     All of them have the same access (PRD S2: no roles), so nothing here
          *     says more than who they are. Never paginated: a Household holds a
          *     handful. The Household is the caller's own, from the session; nothing in
@@ -429,8 +430,8 @@ export interface paths {
          * The caller's Household's pending Invitations.
          * @description The Invitations that are still **pending**: not yet joined, not yet
          *     expired, and for an address no live User holds now (a link whose address
-         *     has since joined by another way is not pending), oldest first
-         *     (`created_at`, then `id`). Never a token or anything it could be derived
+         *     has since joined by another way is not pending), by
+         *     `invited_email` (the root collation, then `id`). Never a token or anything it could be derived
          *     from: the token is shown once, in the answer to the create, and is not
          *     kept. Never paginated: the list is bounded by the sweep each create
          *     makes of the Household's expired rows, and by how many Users can create
@@ -552,9 +553,9 @@ export interface paths {
         /**
          * The caller's Household's Pockets.
          * @description Every Pocket of the caller's Household that is not deleted, active or
-         *     inactive (an inactive one carries `active: false`), in creation order
-         *     (`created_at`, then `id`). A rename or a deactivation never moves a
-         *     Pocket in the order, and the client does not re-sort. Never paginated:
+         *     inactive (an inactive one carries `active: false`), by name
+         *     (`pocket_display_name`, under the root collation, then `id`). A rename
+         *     moves a Pocket in the order, and the client does not re-sort. Never paginated:
          *     a Household holds a handful. An empty Household answers
          *     `{"items": []}`. The Household is the caller's own, from the session;
          *     nothing in the request names one.
@@ -740,10 +741,11 @@ export interface paths {
         /**
          * The caller's Household's Categories.
          * @description Every Category of the caller's Household that is not deleted, active or
-         *     inactive (an inactive one carries `active: false`), in creation order
-         *     (`created_at`, then `id`), the two buckets together: the client groups
-         *     them. A Category carries no allocation: what is planned for it in the
-         *     current Budget Period is `GET /budget`'s `allocations`, joined by id.
+         *     inactive (an inactive one carries `active: false`), by name
+         *     (`category_display_name`, under the root collation, then `id`), the two
+         *     buckets together: the client groups them, and does not re-sort. A
+         *     Category carries no allocation: what is planned for it in the current
+         *     Budget Period is `GET /budget`'s `allocations`, joined by id.
          *     Never paginated. An empty Household answers `{"items": []}`. The
          *     Household is the caller's own, from the session; nothing in the request
          *     names one.
@@ -1703,7 +1705,7 @@ export interface components {
             user_display_name: string;
         };
         /**
-         * @description The Household's live Users, oldest first. An object rather than a bare
+         * @description The Household's live Users by display name. An object rather than a bare
          *     array so it can grow without breaking a client.
          */
         UserList: {
@@ -1736,8 +1738,8 @@ export interface components {
             expires_at: string;
         };
         /**
-         * @description The Household's pending Invitations, oldest first. An object rather than
-         *     a bare array so it can grow without breaking a client.
+         * @description The Household's pending Invitations by invited email. An object rather
+         *     than a bare array so it can grow without breaking a client.
          */
         InvitationList: {
             items: components["schemas"]["Invitation"][];
@@ -1829,7 +1831,7 @@ export interface components {
             active: boolean;
         };
         /**
-         * @description The Household's Pockets in creation order. An object rather than a bare
+         * @description The Household's Pockets by name. An object rather than a bare
          *     array so it can grow without breaking a client.
          */
         PocketList: {
@@ -1903,7 +1905,7 @@ export interface components {
             active: boolean;
         };
         /**
-         * @description The Household's Categories in creation order. An object rather than a
+         * @description The Household's Categories by name. An object rather than a
          *     bare array so it can grow without breaking a client.
          */
         CategoryList: {
@@ -2161,7 +2163,7 @@ export interface components {
             monthly_budget?: components["schemas"]["Money"];
             /**
              * @description The allocations in force whose Category is
-             *     live (active or inactive), in the Categories' creation order. A Category with
+             *     live (active or inactive), in the Categories' order (by name). A Category with
              *     none is absent: the client reads that as "no allocation". Empty
              *     while no Category has one.
              */
@@ -2327,7 +2329,7 @@ export interface components {
             still_due: components["schemas"]["Money"];
             /**
              * @description One row for each live Commitment Category, active or inactive, in
-             *     the Category list's order (oldest first, then by `category_id`). A
+             *     the Category list's order (by name, then `category_id`). A
              *     Commitment always has an allocation, so every row has one, zero
              *     included. Never empty.
              */
@@ -3156,7 +3158,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Household's Users, oldest first. */
+            /** @description The Household's Users, by display name. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3178,7 +3180,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The pending Invitations, oldest first. */
+            /** @description The pending Invitations, by invited email. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3284,7 +3286,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Pockets, in creation order. */
+            /** @description The Pockets, by name. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3447,7 +3449,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Categories, in creation order. */
+            /** @description The Categories, by name. */
             200: {
                 headers: {
                     [name: string]: unknown;

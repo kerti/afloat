@@ -280,7 +280,7 @@ function Figures({
         stateLabel={
           trajectory.state === undefined ? undefined : t(`dashboard.state.${trajectory.state}`)
         }
-        ring={chart && ringOf(chart.points, trajectory.days_remaining, t, locale)}
+        ring={chart && ringOf(chart.points, trajectory, t, locale)}
         dialLabel={t("dashboard.faces.dial")}
         faces={[
           {
@@ -517,50 +517,53 @@ function Breakdowns({
   );
 }
 
-// The dial's ring, from the chart's points: the Period's length is theirs, the
-// pool is the target line's end and what is spent is Today's actual, so the
-// share is the Daily Pool's, Commitments apart. Worked out here for now; the
-// maintainer means to move it to the server (28 Nov 2026). The percent is
-// whole, toward zero, as a Share's; the arc's length is for drawing only.
+// The dial's ring, from the chart's points: the Period's length is theirs. The
+// spent share is the server's (`spent_share`: whole, toward zero, signed, and
+// absent when there is no Daily Pool to read against), and the arc is drawn
+// from that same whole percent so the arc and its label never disagree. A
+// negative share draws no arc. Today's elapsed share is the server's too.
 function ringOf(
   points: NonNullable<Dashboard["chart"]>["points"],
-  daysRemaining: number,
+  trajectory: NonNullable<Dashboard["trajectory"]>,
   t: TFunction,
   locale: string,
 ): DialRing {
-  const pool = points[points.length - 1]!.target;
-  const actual = points.find((p) => p.in_progress)?.actual;
-  const percent = actual === undefined ? null : percentOf(actual, pool);
+  const daysRemaining = trajectory.days_remaining;
+  const share = trajectory.spent_share;
   return {
     days: points.length,
-    today: { daysRemaining, label: t("dashboard.dial.daysLeft", { count: daysRemaining }) },
-    spent: percent === null ? null : Number(actual) / Number(pool),
+    today: {
+      daysRemaining,
+      label: t("dashboard.dial.daysLeft", { count: daysRemaining }),
+      elapsed: Number(trajectory.today_elapsed_share) / 100,
+    },
+    spent: share === undefined ? null : Number(share) / 100,
     spentLabel:
-      percent === null
+      share === undefined
         ? null
-        : t("dashboard.dial.spent", { percent: formatPercent(percent, locale) }),
+        : t("dashboard.dial.spent", { percent: formatPercent(Number(share), locale) }),
   };
 }
 
 // A past Period's ring: every day gone by and no marker, and the share of the
-// Daily Pool spent over the whole of it, from the server's two figures. As
-// ringOf, the percent is whole and toward zero and the arc's length is for
-// drawing only; there is no share of a pool at or below zero.
+// Daily Pool spent over the whole of it, the server's `spent_share`. As ringOf,
+// the arc is drawn from that whole percent; absent against a pool at or below
+// zero.
 function outcomeRing(
   days: number,
   outcome: NonNullable<Dashboard["outcome"]>,
   t: TFunction,
   locale: string,
 ): DialRing {
-  const percent = percentOf(outcome.settled_spend, outcome.daily_pool);
+  const share = outcome.spent_share;
   return {
     days,
     today: null,
-    spent: percent === null ? null : Number(outcome.settled_spend) / Number(outcome.daily_pool),
+    spent: share === undefined ? null : Number(share) / 100,
     spentLabel:
-      percent === null
+      share === undefined
         ? null
-        : t("dashboard.dial.spent", { percent: formatPercent(percent, locale) }),
+        : t("dashboard.dial.spent", { percent: formatPercent(Number(share), locale) }),
   };
 }
 

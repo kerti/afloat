@@ -51,6 +51,7 @@ const dashboardOf = (over: Partial<Dashboard> = {}): Dashboard => ({
     days_remaining: 17,
     remaining_daily_pool: "3458620.7586",
     baseline_daily_budget: "100000.0000",
+    today_elapsed_share: "25",
   },
   ...over,
 });

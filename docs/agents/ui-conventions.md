@@ -172,7 +172,14 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     1's.) Two labels curve
     along the outside of the ring, "<n> days left" at the marker in `--marker` and "<percent> spent"
     at the arc's end; each starts just clear of its own point and runs away from the other, so they
-    never overlap, and both are read once more, plainly, to a screen reader.
+    never overlap, and both are read once more, plainly, to a screen reader. The "% spent" and
+    its arc are the server's `spent_share` (whole, toward zero, signed, absent when there is no
+    Daily Pool; a negative share draws no arc), so the arc and its label never disagree (#187).
+    Today's share gone by (#295) is a solid arc on the
+    days arc's radius, in `--muted-foreground` at 40% opacity (more muted than the days arc),
+    from the marker into Today's slot, as long as the server's `today_elapsed_share` of one
+    slot; it grows with the rest of the ring, is drawn settled under reduced motion, and a
+    past Period has none (confirmed by the maintainer on the phone preview, 16 Dec 2026; no Uruni or Balances precedent).
   - **The disc**'s top three quarters hold the label (medium), the figure (the display role: bold,
     `tabular-nums`, neutral whatever its sign, never coloured or clamped) and "of <Today's
     allowance>" (muted), left out when the allowance is zero or less. Sizes are in `cqw`, shares of

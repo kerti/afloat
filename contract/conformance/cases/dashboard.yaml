@@ -50,6 +50,12 @@
       # length and the baseline in force is its slope: the quotient is the
       # number of days settled, exactly, whatever the Period's length.
       trajectory.buffer_days: "<re:[1-9][0-9]?\\.0000>"
+      # Nothing is spent, so the Spent Share is 0 of a positive pool (present,
+      # not absent); how much of Today has gone by depends on the clock, so only
+      # its form and range are asserted here, and the instant-level answers are
+      # the backend's own (contract/testdata/periods.json, dashboard.json).
+      trajectory.spent_share: "0"
+      trajectory.today_elapsed_share: "<re:[0-9]|[1-9][0-9]>"
 
 - name: dashboard - a fully committed Household has no pace, so neither trajectory_variance nor buffer_days
   issue: "155"
@@ -81,7 +87,11 @@
     cookies: {}
     body_json_at:
       trajectory.remaining_daily_pool: "-500000.0000"
+      # Today's marker does not depend on the pool, so Today Elapsed is there
+      # while the Spent Share, a share of nothing, is not.
+      trajectory.today_elapsed_share: "<re:[0-9]|[1-9][0-9]>"
     body_absent:
+      - trajectory.spent_share
       - trajectory.state
       - trajectory.baseline_daily_budget
       - trajectory.trajectory_variance

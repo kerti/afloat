@@ -106,12 +106,20 @@ func (h *Handlers) GetDashboard(ctx context.Context, request api.GetDashboardReq
 			return internalError(), nil
 		}
 	}
+	// Today Elapsed is of the same instant and the same zone and day start as
+	// Today above, so the share and the day it is a share of cannot disagree.
+	todayElapsed, err := todayElapsedOf(now, user.TimeZone, household.DayStartsAt)
+	if err != nil {
+		slog.Error("get dashboard: today elapsed", sqlite.ErrAttr(err))
+		return internalError(), nil
+	}
 	// allowance_mode comes from the same read as the Position and not from the
 	// snapshot: a setting the snapshot reads never enters the Period Day
 	// arithmetic (BOOTSTRAP §4), and a mode changed between the two is an
 	// answer as of a moment earlier, never a mix.
 	out, err := h.readSnapshot(ctx, user.HouseholdID, query{
 		at: at, named: named, startDay: int(household.PeriodStartDay), mode: trajectory.Mode(household.AllowanceMode),
+		todayElapsed: todayElapsed,
 	})
 	switch {
 	case errors.Is(err, errInvalidPeriod):
@@ -132,6 +140,23 @@ type query struct {
 	named    string
 	startDay int
 	mode     trajectory.Mode
+	// todayElapsed is the whole percent of Today gone by at the request's one
+	// clock (period.TodayElapsed), read only for the current Period.
+	todayElapsed int
+}
+
+// todayElapsedOf is Today Elapsed for the Household's zone and day start, the
+// two settings budget.LocateHousehold read Today from.
+func todayElapsedOf(now time.Time, timeZone, dayStartsAt string) (int, error) {
+	loc, err := time.LoadLocation(timeZone)
+	if err != nil {
+		return 0, fmt.Errorf("load time zone: %w", err)
+	}
+	start, err := period.ParseTimeOfDay(dayStartsAt)
+	if err != nil {
+		return 0, fmt.Errorf("read day_starts_at: %w", err)
+	}
+	return period.TodayElapsed(now, loc, start), nil
 }
 
 // readSnapshot answers the dashboard from one snapshot: the one connection is
@@ -202,6 +227,7 @@ func read(ctx context.Context, q db.Querier, householdID uuid.UUID, req query) (
 		if assembly.Past {
 			out.Outcome = assembly.outcomeOnTheWire()
 		} else {
+			assembly.TodayElapsed = req.todayElapsed
 			out.Trajectory = assembly.trajectoryOnTheWire()
 		}
 		out.Categories = assembly.Breakdown.categoriesOnTheWire()

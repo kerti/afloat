@@ -8,7 +8,7 @@ import {
   useUpdateBudget,
   useUpdateCategory,
 } from "@/api/queries";
-import type { ApiError, Category } from "@/api/client";
+import type { ApiError, Bucket, Category } from "@/api/client";
 import { errorMessage } from "@/api/errors";
 import { DetailActions } from "@/components/DetailActions";
 import { Field, Form } from "@/components/Form";
@@ -27,7 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { canonicalMoney, roundMoney } from "@/lib/money";
 import { clampName } from "@/lib/codePoints";
-import { toastError, toastSaved } from "@/lib/plainToast";
+import { toastError, toastPlain, toastSaved } from "@/lib/plainToast";
 
 type FieldKey = "name" | "allocation";
 
@@ -53,12 +53,14 @@ function isGone(err: ApiError): boolean {
   );
 }
 
-// The Category edit dialog: its name and its allocation for the current Period,
-// and the record-level act (Deactivate or Reactivate). Its Kind is shown, never
-// changed. A name is the Category's (PATCH /categories/{id}); an allocation is the
-// Budget's (PATCH /budget), so Save sends only the parts that changed, the name
-// first. If the name saves and the allocation then fails, the name stays saved,
-// the dialog stays open with the error, and a retry sends the allocation alone.
+// The Category edit dialog: its name, its Kind and its allocation for the current
+// Period, and the record-level act (Deactivate or Reactivate). Save is ONE request
+// carrying only the parts that changed (PATCH /categories/{id}: the name, the Kind
+// and the allocation share a transaction), so a refusal leaves everything as it
+// was and the dialog stays open with the error. A past Period's dialog is its
+// allocation alone, which is that Period's Budget (PATCH /budget?period=). A Kind
+// switch re-reads every Period, so its toast says so (#312); the Kind is the one
+// field that does that.
 export function CategoryEditDialog({
   category,
   period,
@@ -88,7 +90,9 @@ export function CategoryEditDialog({
   const updateBudget = useUpdateBudget(period);
   const past = period !== null;
   const qc = useQueryClient();
-  const commitment = category.bucket === "commitment";
+  // The Kind as chosen in the dialog: the hint beside the allocation follows it.
+  const [bucket, setBucket] = useState<Bucket>(category.bucket);
+  const commitment = bucket === "commitment";
   // Initialised from the record, never reset in an effect.
   const shownStored = roundMoney(stored ?? "", currency);
   const [name, setName] = useState(category.category_display_name);
@@ -103,11 +107,13 @@ export function CategoryEditDialog({
   const [deleting, setDeleting] = useState(false);
 
   const nameChanged = !past && name.trim() !== category.category_display_name;
+  const bucketChanged = !past && bucket !== category.bucket;
   const allocationChanged = canonicalMoney(allocation) !== canonicalMoney(shownStored);
-  const unchanged = !nameChanged && !allocationChanged;
+  const unchanged = !nameChanged && !bucketChanged && !allocationChanged;
+  // An allocation is optional for either Kind (#312): it has no local rule.
   const local: Record<FieldKey, string | null> = {
     name: !past && name.trim() === "" ? t("categories.nameRequired") : null,
-    allocation: commitment && allocation === "" ? t("categories.allocationRequired") : null,
+    allocation: null,
   };
   const serverField = serverFieldOf(err);
   const message = (k: FieldKey) =>
@@ -128,25 +134,35 @@ export function CategoryEditDialog({
     e.preventDefault();
     if (pending || unchanged) return;
     setSubmitted(true);
-    if (local.name || local.allocation) return;
+    if (local.name) return;
     setPending(true);
     setErr(null);
     try {
-      if (nameChanged) {
+      // "0" is an allocation; so is none, which clears it (null), for either Kind.
+      const wireAllocation = allocation === "" ? null : allocation;
+      if (past) {
+        await updateBudget.mutateAsync({
+          allocations: [{ category_id: category.id, allocation: wireAllocation }],
+        });
+      } else {
         await updateCategory.mutateAsync({
           id: category.id,
-          body: { category_display_name: name },
+          body: {
+            ...(nameChanged && { category_display_name: name }),
+            ...(bucketChanged && { bucket }),
+            ...(allocationChanged && { allocation: wireAllocation }),
+          },
         });
       }
-      if (allocationChanged) {
-        // "0" is an allocation; only a Daily Category may be cleared, to null.
-        await updateBudget.mutateAsync({
-          allocations: [
-            { category_id: category.id, allocation: allocation === "" ? null : allocation },
-          ],
-        });
+      if (bucketChanged) {
+        toastPlain(
+          t(commitment ? "toast.kindToCommitment" : "toast.kindToDaily", {
+            name: nameChanged ? name.trim() : category.category_display_name,
+          }),
+        );
+      } else {
+        toastSaved();
       }
-      toastSaved();
       close();
     } catch (e) {
       const failure = e as ApiError;
@@ -222,7 +238,14 @@ export function CategoryEditDialog({
           {!past && (
             <Field>
               <Label htmlFor="category-bucket">{t("fields.categoryBucket")}</Label>
-              <Select value={category.bucket} disabled>
+              <Select
+                value={bucket}
+                disabled={pending}
+                onValueChange={(v) => {
+                  setBucket(v as Bucket);
+                  setErr(null);
+                }}
+              >
                 <SelectTrigger id="category-bucket" />
                 <SelectContent>
                   <SelectItem value="daily">{t("categories.kindDaily")}</SelectItem>
@@ -252,7 +275,7 @@ export function CategoryEditDialog({
               <FieldHint>
                 {t(
                   commitment
-                    ? "categories.allocationCommitmentHint"
+                    ? "categories.allocationCommitmentEditHint"
                     : "categories.allocationDailyEditHint",
                 )}
               </FieldHint>

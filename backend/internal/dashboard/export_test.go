@@ -1,6 +1,9 @@
 package dashboard
 
-import "github.com/kerti/afloat/backend/internal/api"
+import (
+	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/db"
+)
 
 // The wire conversions are unexported (the handler is their one caller); the
 // external tests read them through these.
@@ -12,3 +15,7 @@ func (c Commitments) OnTheWireForTest() *api.Commitments { return c.onTheWire() 
 func (a Assembly) TrajectoryOnTheWireForTest() *api.Trajectory { return a.trajectoryOnTheWire() }
 
 func (a Assembly) OutcomeOnTheWireForTest() *api.PeriodOutcome { return a.outcomeOnTheWire() }
+
+func ListedCommitmentsForTest(categories []db.Category, rows []db.PeriodSpendRow, allocations []db.CurrentAllocationsRow) []db.Category {
+	return listedCommitments(categories, rows, allocations)
+}

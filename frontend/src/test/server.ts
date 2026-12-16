@@ -116,6 +116,8 @@ export type State = {
   deletedCategoryIndex?: Record<string, number>;
   // A code the next PATCH /budget answers with instead of applying (then cleared).
   budgetPatchFails?: ErrorBody["code"];
+  // The next PATCH /categories/:id is refused with this code and writes nothing.
+  categoryPatchFails?: ErrorBody["code"];
   // The fake server's Budget for the current Period (absent: a first read
   // answers an empty one), and every PATCH /budget body, in order.
   budget?: Budget;
@@ -175,6 +177,12 @@ export const emptyBudget: Budget = {
 
 // The Budget's figures from its allocations, as the server computes them (exact,
 // four decimals, the Daily Pool and Unallocated only once a Monthly Budget is set).
+// An amount at exactly four decimals, as the server answers it.
+function canonicalAmount(a: string): string {
+  const [int = "0", frac = ""] = a.split(".");
+  return `${int}.${frac.padEnd(4, "0")}`;
+}
+
 function withFigures(b: Budget, categories: Category[]): Budget {
   const sum = (bucket: Category["bucket"]) =>
     b.allocations
@@ -676,14 +684,6 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       if (list.some((c) => c.category_display_name.toLowerCase() === name.toLowerCase())) {
         return HttpResponse.json(envelope("NAME_TAKEN"), { status: 409 });
       }
-      if (body.bucket === "commitment" && (body.allocation ?? null) === null) {
-        return HttpResponse.json(
-          envelope("VALIDATION", { field: "allocation", rule: "required" }),
-          {
-            status: 400,
-          },
-        );
-      }
       const category: Category = {
         id: body.id,
         category_display_name: name,
@@ -720,6 +720,11 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       const body = (await request.json()) as UpdateCategoryBody;
       (state.categoryPatches ??= []).push({ id: params.id as string, body });
       const list = (state.categories ??= []);
+      if (state.categoryPatchFails) {
+        const code = state.categoryPatchFails;
+        state.categoryPatchFails = undefined;
+        return HttpResponse.json(envelope(code), { status: code === "INTERNAL" ? 500 : 400 });
+      }
       const held = list.find((c) => c.id === params.id);
       if (!held) return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
       const name = body.category_display_name?.trim();
@@ -739,6 +744,23 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       }
       if (name !== undefined) held.category_display_name = name;
       if (body.active !== undefined) held.active = body.active;
+      if (body.bucket !== undefined && body.bucket !== held.bucket) {
+        // As the server: a switch moves the allocation between the Commitments
+        // Budget and Unallocated, and no allocation row changes.
+        held.bucket = body.bucket;
+        if (state.budget) state.budget = withFigures(state.budget, list);
+      }
+      if (body.allocation !== undefined) {
+        // As the server: the same save writes the current Period's allocation
+        // (null is none, for either Kind), and the figures follow.
+        const cur = state.budget ?? emptyBudget;
+        const rest = cur.allocations.filter((x) => x.category_id !== held.id);
+        const next =
+          body.allocation === null
+            ? rest
+            : [...rest, { category_id: held.id, allocation: canonicalAmount(body.allocation) }];
+        state.budget = withFigures({ ...cur, allocations: next }, list);
+      }
       return HttpResponse.json(held);
     }),
     // Soft delete, as the handler: unknown is 404, one held by an earlier Period
@@ -886,7 +908,7 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       }
       // As the handler: a repeated category_id is `unique`; then, item by item in
       // the order sent, a Category that is not a live one of this Household is
-      // `invalid`, and null for a Commitment is `allocation required`.
+      // `invalid`. null is none, for either Kind.
       const items = body.allocations ?? [];
       const bad = (field: string, rule: string) =>
         HttpResponse.json(envelope("VALIDATION", { field, rule }), { status: 400 });
@@ -896,9 +918,6 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       for (const item of items) {
         const known = state.categories?.find((c) => c.id === item.category_id);
         if (!known) return bad("category_id", "invalid");
-        if (item.allocation === null && known.bucket === "commitment") {
-          return bad("allocation", "required");
-        }
       }
       const held = (state.budget ??= emptyBudget);
       if (body.monthly_budget !== undefined) {

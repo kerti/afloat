@@ -286,9 +286,11 @@ type allocationChange struct {
 // nothing, not even by materialising a Period. A category_id listed twice is
 // `unique`; then, item by item in the order sent, a Category that is not a live
 // one of this Household is `invalid` (unknown, another Household's and deleted
-// are one answer), and `null` for a Commitment is `required` (PRD S8: a
-// Commitment always has an allocation; the bucket is fixed at creation, so what
-// is read here cannot change before the write). The checked changes come back
+// are one answer). `null` is none for a Category of either Kind (PRD S8, #312
+// ruling 4), so the bucket is not read here at all: nothing a switch of Kind can
+// change between this check and the write is a thing the check decides. The
+// liveness read is outside the transaction, and ChangeAllocation asks again
+// inside it. The checked changes come back
 // sorted by Category id, the order the transaction writes them in: two requests
 // that touch the same Categories in opposite orders would otherwise each hold
 // a row the other is waiting on. Exactly one of changes, refusal and err is
@@ -310,25 +312,20 @@ func (h *Handlers) checkAllocations(ctx context.Context, user db.User, items *[]
 	if err != nil {
 		return nil, nil, fmt.Errorf("list categories: %w", err)
 	}
-	bucketOf := make(map[[16]byte]string, len(categories))
+	liveCategory := make(map[[16]byte]bool, len(categories))
 	for _, c := range categories {
-		bucketOf[c.ID] = c.Bucket
+		liveCategory[c.ID] = true
 	}
 
 	changes := make([]allocationChange, 0, len(*items))
 	for _, item := range *items {
-		bucket, live := bucketOf[item.CategoryId]
-		if !live {
+		if !liveCategory[item.CategoryId] {
 			return nil, updateValidation("category_id", "invalid"), nil
 		}
 		change := allocationChange{categoryID: item.CategoryId}
 		// The contract requires the key, so Get fails only for a null.
 		amount, getErr := item.Allocation.Get()
-		if getErr != nil {
-			if api.Bucket(bucket) == api.Commitment {
-				return nil, updateValidation("allocation", "required"), nil
-			}
-		} else {
+		if getErr == nil {
 			d, err := decimal.NewFromString(amount)
 			if err != nil {
 				// Unreachable: the contract's pattern admits only what parses.

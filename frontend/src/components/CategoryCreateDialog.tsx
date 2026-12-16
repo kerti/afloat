@@ -52,8 +52,8 @@ export function CategoryCreateDialog({
   const local: Record<FieldKey, string | null> = {
     name: name.trim() === "" ? t("categories.nameRequired") : null,
     bucket: bucket === "" ? t("categories.kindRequired") : null,
-    allocation:
-      bucket === "commitment" && allocation === "" ? t("categories.allocationRequired") : null,
+    // An allocation is optional for either Kind (#312).
+    allocation: null,
   };
   const serverField: FieldKey | null = !err
     ? null

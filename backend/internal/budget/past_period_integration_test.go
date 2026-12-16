@@ -373,7 +373,7 @@ func TestARefusedBodyOnAGapLeavesItAGap(t *testing.T) {
 	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "5000000", alloc([16]byte{9}, "1"))); got != "category_id invalid" {
 		t.Errorf("refusal = %q", got)
 	}
-	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "", alloc(h.rent, ""))); got != "allocation required" {
+	if got := refusal(t, f.patchPeriod(h.ctx, t, "2026-09", "", alloc(h.rent, "1"), alloc(h.rent, "2"))); got != "category_id unique" {
 		t.Errorf("refusal = %q", got)
 	}
 

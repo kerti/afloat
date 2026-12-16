@@ -49,8 +49,9 @@ type Commitments struct {
 // Period; the accepted distortion waits for the plan object (Q-20).
 //
 // categories is in the Category list's order, which is by name, and is the order of the rows. A
-// Commitment always has an allocation; one that somehow has none reads as zero,
-// as the Daily Pool already reads it, and the row stays.
+// Commitment may have no allocation (#312 ruling 4: optional for either Kind);
+// one with none reads as zero, as the Daily Pool already reads it, and the row
+// stays.
 func FoldCommitments(rows []db.PeriodSpendRow, categories []db.Category, allocations []db.CurrentAllocationsRow, at budget.Position) (Commitments, error) {
 	var out Commitments
 	index := map[uuid.UUID]int{}

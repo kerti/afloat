@@ -89,8 +89,14 @@ is a figure the Household sets, never a sum derived from Categories. _Avoid_: Li
 (each implies enforcement Afloat does not perform).
 
 **Category**: A household-defined bucket an Expense is classified into — Groceries, Transport, Rent.
-Each Category carries a name and a `bucket` of `daily` or `commitment` (below), fixed at creation. What
-is planned for it is its **allocation**, which belongs to a Period's Budget, not to the Category.
+Each Category carries a name and a `bucket` of `daily` or `commitment` (below; in the UI it is the
+Category's **Kind**), chosen at creation and **switchable** (#312): a switch writes that one column and
+nothing else, and **every Period, the past ones included, then reads the Category the new way at once**:
+its allocation moves between the Commitments Budget and Unallocated, and its Expenses between the daily
+bucket's spend and the Commitment's `paid`, so the Daily Pool, the pace, the State and the Commitments of every
+Period are recomputed (§Recalculation). Nothing is rewritten, so **Undo is switching it back**, which restores
+every figure exactly; a switch is never refused for what it does to a figure, and there is no confirmation
+step. What is planned for it is its **allocation**, which belongs to a Period's Budget, not to the Category.
 _Avoid_: Budget (as a noun for a category — the scratch drafts' term "Budget/category" is retired), Tag.
 
 **Budget**: The Household's plan for one Budget Period: its Monthly Budget and its Category
@@ -110,11 +116,14 @@ re-cuts the window and moves which label Today falls in, and rewrites no row.
 
 **Allocation**: What a Category is planned at **in one Budget Period**: a value of that Period's Budget,
 not a property of the Category, so a Period's allocation never moves when a later Period's does.
-Optional for a Daily Category and required for a Commitment; zero is an allocation, and a Commitment's
-is never cleared (a Daily Category's can be: "none" is a value too). Changing one changes the
+Optional for **both Kinds** (#312, ruling 4); zero is an allocation, and so can be cleared: "none" is a value
+too. **A Commitment with none reads as Rp0** in the Commitments Budget (and its row on Home reads zero). None
+and zero add the same to every figure but differ in three places, left as they are: what is carried (a following
+Period carries a zero but nothing for a "none"), what `CATEGORY_IN_USE` counts (only a non-null allocation), and
+whether a past Period lists a Commitment that has no Expense there (a zero lists it, a "none" does not). Changing one changes the
 **current** Period's Budget only; a following Period carries it forward as it stands when it is first
 read. A Commitment's allocation is part of the Commitments Budget and so moves the Daily Pool; a Daily
-Category's moves only Unallocated.
+Category's moves only Unallocated. A Category's Kind decides which of the two it is, in every Period.
 
 **Deleting a Category** is soft and is the Undo-able act: it takes the Category out of every figure of the
 current Period at once, touches no allocation row, and a restore returns the figures exactly. It is
@@ -133,10 +142,12 @@ is "none", or that never had one, comes back with none.
 **Commitment**: A Category whose spending is large, largely non-discretionary, and lumpy in time —
 rent, insurance premiums, school fees, annual taxes, a planned appliance purchase. Commitment
 spending is **excluded from every daily figure**: it does not reduce the Daily Pool's per-day maths,
-does not move Trajectory Variance, and does not affect State. A Commitment Category **must** have an
-allocation in every Period; that is the point of it. _Avoid_: Fixed cost, Bill.
+does not move Trajectory Variance, and does not affect State. A Commitment Category normally has an
+allocation, which is what sets the money aside in the Daily Pool; one with none sets nothing aside (it reads as
+Rp0, #312 ruling 4) but its spending is still left out of the daily figures and still reported as `paid`.
+_Avoid_: Fixed cost, Bill.
 
-**Daily Category**: Any Category that is not a Commitment. Its allocation is optional.
+**Daily Category**: Any Category that is not a Commitment. Its allocation is optional, as a Commitment's is.
 
 **Commitments Budget**: `Σ allocation` over Commitment Categories for the Period.
 
@@ -218,8 +229,8 @@ reading the State.
 spending**: it is made from settled days only, so buying a coffee does not move it. A rate that fell
 every time you bought coffee would punish in real time, which §3 of `VISION.md` forbids. It is not
 frozen against recomputation: nothing is stored (Recalculation, below), so it still moves inside the
-day when something else it is made from changes: a future-dated Expense, an edit of a past Expense, or a
-change of the Budget.
+day when something else it is made from changes: a future-dated Expense, an edit of a past Expense, a
+change of the Budget, or a switch of a Category's Kind.
 
 **Left to Spend Today**: `Today's Allowance − today's daily-bucket spend`. **This is the hero figure.**
 It ticks down through the day, which is correct — it is a wallet, not a grade. May go negative, and is
@@ -506,9 +517,10 @@ allocation, as they stand: an edit is a plain overwrite of that row, so there is
 no date on a row. Two overlapping edits of one field resolve as the transaction that commits last wins.
 The same holds for each Category's allocation, where "none" is a value and means none, and for the
 carry-forward into a Period nobody had read, which copies the nearest earlier Period's rows as they stand.
-**Any change of the Daily Pool is one**: the Monthly Budget, or a Commitment's allocation (which moves the
-Commitments Budget and so the pool). A Daily Category's allocation moves only Unallocated, and no figure of
-the trajectory.
+**Any change of the Daily Pool is one**: the Monthly Budget, a Commitment's allocation (which moves the
+Commitments Budget and so the pool), or **a switch of a Category's Kind** (#312), which moves its allocation
+between the Commitments Budget and Unallocated, in this Period and in every other. A Daily Category's
+allocation moves only Unallocated, and no figure of the trajectory.
 
 A Period keeps **no account of its edits** (the maintainer's follow-up ruling on #172: the history is
 dropped). No figure ever read it, and it only existed to key rows by a day and to break a tie between a
@@ -586,9 +598,11 @@ Everything else on a past Period's screen is the current Period's, for that Peri
 - **The chart** is the whole Period: the target `T(j) = j × P / D` and the cumulative actual, which has a value
   on every day (no point is "in progress").
 - **Categories and Pockets** list that Period's Expenses against that Period's allocations.
-- **Commitments** list only the Commitment Categories that hold an allocation **in that Period** (ruling 12): a
-  Commitment made later, or never allocated in it, is no Commitment of it, and an Expense dated in it is
-  still in the Pockets. Its `paid` is every live Expense in the Period, there being no Today to stop at.
+- **Commitments** list a Commitment Category that holds an allocation **or has an Expense in that Period** (#312
+  ruling 5, which reverses #172 ruling 12): money never drops out of a Period's figures. One with an Expense and no
+  allocation is a row at an allocation of zero, still due negative; a Commitment made later, or never allocated and
+  never spent against in it, is no Commitment of it. Its `paid` is every live Expense in the Period, there being no
+  Today to stop at. (The current Period lists every live Commitment, as always.)
 - **A gap** (no Monthly Budget; an allocation without one does not make a Budget) reads as **no Budget**, as the
   current Period does before one is set: no figures, only the Period's window. It is listed and selectable
   from the Household's first Period with a Monthly Budget to the current Period, so a Household that skipped a
@@ -604,7 +618,15 @@ Every figure above is derived from current data on read. There are no stored agg
 snapshots in the MVP. Editing or deleting a past Expense correctly changes the past — including
 yesterday's State as displayed in history. That is the intended behaviour: Afloat shows what is true
 now, not what it believed at the time. Today's Allowance is frozen against *today's spending*, not against
-this: a future-dated Expense, an edit of a past one or a change of the Budget moves it inside the day.
+this: a future-dated Expense, an edit of a past one, a change of the Budget or a switch of a Category's Kind moves
+it inside the day.
+
+**The principle (#312, ruling 1): past figures are read from today's records, and any edit is reversible.** Afloat
+snapshots nothing, so a change that moves a past Period's figures is allowed, as long as it can be undone: editing
+a past Expense does it, and so does **switching a Category's Kind**, which re-reads every Period at once and is
+undone by switching back (§Money and buckets, Category). It follows that no act of editing a Category's
+classification is refused for what it does to a past figure, and that a Kind switch asks no confirmation and wears
+no warning: the save says what it did (a toast), and the figures are the information.
 
 ### Worked check
 
@@ -637,7 +659,9 @@ rent paid on day 2:
 | Single pool (rent hits the daily pool) | **−9.33d** | taking on water |
 
 The warm-up rule hides the single-pool result for three days and no longer. The bucket split, not the
-warm-up rule, is what makes the first week of a Period readable.
+warm-up rule, is what makes the first week of a Period readable. (The comparison assumes the rent is set aside as
+the Commitment's allocation; one with no allocation keeps its spending out of the daily figures but sets nothing
+aside, so the pool is not reduced until an allocation is set.)
 
 **The target line under a change of the Budget.** There is no continuity to preserve, because there is
 no seam: `P` 6.000.000 → 7.500.000 on day 11 is a Daily Pool of 7.500.000, and the target runs straight
@@ -693,9 +717,10 @@ the day it is read.
 > the money went.
 
 > **Q:** "Rent came out on the 2nd and the app says I'm still afloat. Is it broken?"
-> **A:** No. Rent is a Commitment Category, so it never touches the daily figures. Your Daily Pool was
-> already reduced by the rent allocation when the Period began. Commitments are reported on their own
-> line — planned versus paid.
+> **A:** No. Rent is a Commitment Category, so it never touches the daily figures. If you set rent aside as
+> its allocation, your Daily Pool was already reduced by it when the Period began; a Commitment with no
+> allocation sets nothing aside, so the pool is not reduced, though its spending is still kept out of the daily
+> figures. Commitments are reported on their own line — planned versus paid.
 
 > **Q:** "My spouse paid for dinner from her own card. Whose Expense is it?"
 > **A:** Whichever the Household intends for attribution — Ownership captures intent, not who tapped

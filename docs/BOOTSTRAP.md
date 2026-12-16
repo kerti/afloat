@@ -486,7 +486,7 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   Period: a repeated key is `VALIDATION {field: category_id, rule: unique}`; then, item by item in the order
   sent (the handler's rules; the contract's own failure is the least by (field, rule) as a string, so with
   11 or more items `allocations.10` sorts before `allocations.2`), a key that is unknown, another Household's or deleted is `{category_id, invalid}` (one answer for
-  the three, so a foreign id is never confirmed), and `null` for a Commitment is `{allocation, required}`.
+  the three, so a foreign id is never confirmed); `null` is none for a Category of either Kind (#312), so no handler rule reads the bucket.
   The write is **one transaction** (the Period's materialising, the Monthly Budget if sent, and every
   item; the answer is read after it commits, next bullet), one upsert per item, each checking in the same
   statement that the Category is the Household's own and live; zero rows rolls everything back and answers

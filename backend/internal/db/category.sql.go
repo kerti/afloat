@@ -308,40 +308,47 @@ const updateCategory = `-- name: UpdateCategory :one
 UPDATE categories SET
     category_display_name = coalesce(?1, category_display_name),
     active                = coalesce(CAST(?2 AS INTEGER_NULLBOOL), active),
-    updated_at            = CASE WHEN (category_display_name, active)
+    bucket                = coalesce(?3, bucket),
+    updated_at            = CASE WHEN (category_display_name, active, bucket)
                                       IS NOT (
                                           coalesce(?1, category_display_name),
-                                          coalesce(CAST(?2 AS INTEGER_NULLBOOL), active)
+                                          coalesce(CAST(?2 AS INTEGER_NULLBOOL), active),
+                                          coalesce(?3, bucket)
                                       )
-                                 THEN CAST(?3 AS TEXT_INSTANT) ELSE updated_at END
-WHERE id = ?4 AND household_id = ?5 AND deleted_at IS NULL
+                                 THEN CAST(?4 AS TEXT_INSTANT) ELSE updated_at END
+WHERE id = ?5 AND household_id = ?6 AND deleted_at IS NULL
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
 type UpdateCategoryParams struct {
 	CategoryDisplayName *string
 	Active              *bool
+	Bucket              *string
 	Now                 sqlite.Instant
 	ID                  uuid.UUID
 	HouseholdID         uuid.UUID
 }
 
-// Rename and/or (de)activate, merge-style, in one statement so a rename and a
-// deactivation sent by two writers both land. Both arguments are sqlc.narg so
-// that a false for active is a value and not "absent"; neither column is
-// nullable, so coalesce cannot be mistaken for "clear". bucket is not here:
-// it is fixed at creation (#130 C7). A row that is another Household's, unknown
-// or deleted is no row: the caller answers all three NOT_FOUND. A rename into a
-// held name is refused by the handler before this statement runs. Deactivating
-// touches no allocation, so no figure moves.
+// Rename, (de)activate and/or switch the Kind (bucket), merge-style, in one
+// statement so a rename and a deactivation sent by two writers both land. Every
+// argument is sqlc.narg so that a false for active is a value and not "absent";
+// no column is nullable, so coalesce cannot be mistaken for "clear". A switch of
+// bucket writes this one column and nothing else: no allocation and no Expense
+// row moves, and every figure of every Period reads the new bucket at once
+// (#312). A row that is another Household's, unknown or deleted is no row: the
+// caller answers all three NOT_FOUND. A rename into a held name is refused by
+// the handler before this statement runs. Deactivating touches no allocation,
+// so no figure moves.
 //
 // updated_at moves only when a column's value does (#137; the row-wise IS NOT
-// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
+// as in UpdateExpense), bucket included, so a {} or a resend of the stored
+// values, a bucket equal to the stored one among them, is a no-op (BOOTSTRAP.md
+// section 4), and to the caller's clock (ADR 0006 R2).
 func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error) {
 	row := q.db.QueryRowContext(ctx, updateCategory,
 		arg.CategoryDisplayName,
 		arg.Active,
+		arg.Bucket,
 		arg.Now,
 		arg.ID,
 		arg.HouseholdID,

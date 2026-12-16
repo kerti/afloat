@@ -130,10 +130,9 @@ func TestCreateCategoryRefusals(t *testing.T) {
 		{"a missing id", `{"category_display_name":"Rent","bucket":"daily"}`, validation("id", "required")},
 		{"a v4 id", `{"id":"4b5e1b0e-3a0f-4c5b-8d6f-0a1b2c3d4e5f","category_display_name":"Rent","bucket":"daily"}`, validation("id", "pattern")},
 		{"the nil UUID", `{"id":"00000000-0000-0000-0000-000000000000","category_display_name":"Rent","bucket":"daily"}`, validation("id", "pattern")},
-		// A Commitment's allocation, after the name.
-		{"a Commitment with no allocation", `{` + id + `,"category_display_name":"Rent","bucket":"commitment"}`, validation("allocation", "required")},
-		{"a Commitment with a null allocation", `{` + id + `,"category_display_name":"Rent","bucket":"commitment","allocation":null}`, validation("allocation", "required")},
-		{"a blank name beats a missing allocation", `{` + id + `,"category_display_name":" ","bucket":"commitment"}`, validation("category_display_name", "required")},
+		// A Commitment's allocation is optional (#312 ruling 4): the name's rule
+		// still applies to it.
+		{"a blank name on a Commitment with no allocation", `{` + id + `,"category_display_name":" ","bucket":"commitment"}`, validation("category_display_name", "required")},
 		// Not the declared shape.
 		{"a bucket outside the enum", `{` + id + `,"category_display_name":"Rent","bucket":"weekly"}`, invalid},
 		{"a bucket in the wrong case", `{` + id + `,"category_display_name":"Rent","bucket":"Daily"}`, invalid},

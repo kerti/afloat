@@ -136,7 +136,7 @@ func TestAPatchNeverTouchesAnotherPeriod(t *testing.T) {
 	}
 }
 
-func TestZeroIsAnAllocationAndNullClearsADailyCategoryOnly(t *testing.T) {
+func TestZeroIsAnAllocationAndNullClearsACategoryOfEitherKind(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
@@ -169,22 +169,30 @@ func TestZeroIsAnAllocationAndNullClearsADailyCategoryOnly(t *testing.T) {
 	}
 }
 
-// R10: a Commitment's allocation is never null, and the refusal writes nothing,
-// not even what the same request carried that was fine.
-func TestNullForACommitmentIsRefusedAndWritesNothing(t *testing.T) {
+// #312 ruling 4: an allocation is optional for both Kinds, so null clears a
+// Commitment's too, an inactive one included. The row reads none (not zero),
+// the Commitments Budget loses it, and the Daily Pool takes it back.
+func TestNullClearsACommitmentsAllocationAndItReadsAsNoneNotZero(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
 	food := f.category(t, householdID, "Food", "daily")
 	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, rent)
-	before := f.everything(t)
+	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"), alloc(food, "1000000"))
 
-	resp := f.patchAllocs(ctx, t, "9000000", alloc(food, "1000000"), alloc(rent, ""))
-	if got := refusal(t, resp); got != "allocation required" {
-		t.Errorf("refusal = %q, want allocation required (an inactive Commitment is still a Commitment)", got)
+	got := f.mustPatchAllocs(ctx, t, "", alloc(rent, ""))
+
+	if listed(got) != food.String()+"=1000000.0000" || got.CommitmentsBudget != "0.0000" || deref(got.DailyPool) != "9000000.0000" {
+		t.Errorf("after clearing: %q commitments %s pool %s", listed(got), got.CommitmentsBudget, deref(got.DailyPool))
 	}
-	if after := f.everything(t); after != before {
-		t.Errorf("a refused request wrote:\n%s\n%s", before, after)
+	if v := f.allocationShape(t, householdID); v != "2026-11 Food 1000000.0000; 2026-11 Rent none" {
+		t.Errorf("allocations = %q, want the Commitment's row to say none", v)
+	}
+	// And it can be set again: none is a value of the Period, not a state of
+	// the Category.
+	got = f.mustPatchAllocs(ctx, t, "", alloc(rent, "2500000"))
+	if got.CommitmentsBudget != "2500000.0000" {
+		t.Errorf("commitments after setting again = %s", got.CommitmentsBudget)
 	}
 }
 
@@ -253,7 +261,7 @@ func TestTheHandlersRulesAreAppliedInAFixedOrder(t *testing.T) {
 		want  string
 	}{
 		{"a repeat outranks everything", []api.AllocationChange{alloc(unknown, "1"), alloc(rent, ""), alloc(food, "1"), alloc(food, "2")}, "category_id unique"},
-		{"null for a Commitment, then an unknown id", []api.AllocationChange{alloc(rent, ""), alloc(unknown, "1")}, "allocation required"},
+		{"null for a Commitment, then an unknown id", []api.AllocationChange{alloc(rent, ""), alloc(unknown, "1")}, "category_id invalid"},
 		{"an unknown id, then null for a Commitment", []api.AllocationChange{alloc(unknown, "1"), alloc(rent, "")}, "category_id invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

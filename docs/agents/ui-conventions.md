@@ -692,8 +692,15 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   [Deactivate or Reactivate | Delete], footer [Save]. The Category edit dialog reads: name, Kind,
   allocation, DetailActions with [Deactivate or Reactivate | Delete], footer [Save]. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3; Delete added, 24 Nov 2026, for #130 PR 4.) A screen with more than three buttons needs a
   reason. (Uruni `Locations.tsx`, `DetailActions.tsx`; ruled 22 Nov.)
-- **A field that is fixed** once the record exists (a Category's Kind) is shown in the edit dialog as
-  the create dialog's own control, disabled, never as plain text or dropped. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.)
+- **A field that can still change** once the record exists (a Category's Kind, #312) is the create
+  dialog's own control in the edit dialog, enabled, and saved with the dialog's other fields through the
+  one Save, **which is one request** (name, Kind and the current Period's allocation land together or not
+  at all, so a refusal leaves the dialog open over unchanged data), and its usual feedback: no confirmation dialog, no badge. A save that changed what other
+  figures read says so in its toast, one sentence. **A field that is fixed** once the record exists is
+  shown as the create dialog's own control, disabled, never as plain text or dropped. (The disabled
+  rule was confirmed by the maintainer, 23 Nov 2026, for #130 PR 3, when the Kind was fixed; the
+  enabled Kind and the toast sentence were confirmed by the maintainer on the phone preview, 16 Dec 2026,
+  for #312.)
 - **An inactive Category row** gets a muted title, as an inactive Pocket does. The "Show inactive
   (N)" count covers only the rows still hidden: an inactive Category holding a non-zero
   allocation is always listed (R9) and is not counted, and the checkbox is absent when N is 0. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.)

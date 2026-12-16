@@ -47,7 +47,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
 - **A list of changes in a `PATCH`** (`PATCH /budget`'s `allocations`): an array of `{key, value}`, the
   value required and nullable (an absent key is a contract failure, never a clear). Checked in full
   before anything is written (repeat `unique`, then per item `invalid` for an unknown, foreign or deleted
-  key, `required` for `null` on a Commitment), written in one transaction in key order so two requests
+  key; `null` is none, for either Kind), written in one transaction in key order so two requests
   need no lock order, each upsert checking tenancy and liveness in its own statement. An answer built from several
   statements is read from one `BeginRead` snapshot (`GET /budget`, and `PATCH /budget` after its
   write commits: a failed read then is a `500` with the change saved).

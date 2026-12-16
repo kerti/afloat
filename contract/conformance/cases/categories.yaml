@@ -8,7 +8,7 @@
 # (inactive Categories still hold theirs).
 #
 # What a Category is planned at is the Budget's, per Period (PRD S8): a create
-# may carry an `allocation`, required for a Commitment, written in the same
+# may carry an `allocation`, optional for either Kind (#312 ruling 4), written in the same
 # transaction to the current Period's Budget, and bringing the
 # Period into being if this is the first request to find it missing (S13). The
 # seed is one Household with period_start_day 1 and day_starts_at 04:00, and
@@ -986,8 +986,8 @@
         rows:
           - {category_id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", allocation: "7000000.0000", written: "2000"}
 
-- name: "categories - a Commitment with no allocation is refused: allocation is required"
-  issue: "130"
+- name: "categories - a Commitment with no allocation is created with none: the Category and nothing in the Budget"
+  issue: "312"
   given:
     - request:
         method: POST
@@ -1003,16 +1003,15 @@
       Content-Type: application/json
     body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment"}'
   expect:
-    status: 400
-    body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
+    status: 201
+    body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
       - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
-          - {categories: 0, budgets: 0, allocations: 0}
-
-- name: "categories - a Commitment with a null allocation is refused: allocation is required"
-  issue: "130"
+          - {categories: 1, budgets: 0, allocations: 0}
+- name: "categories - a Commitment with a null allocation is created with none too"
+  issue: "312"
   given:
     - request:
         method: POST
@@ -1028,16 +1027,15 @@
       Content-Type: application/json
     body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":null}'
   expect:
-    status: 400
-    body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
+    status: 201
+    body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
       - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
         rows:
-          - {categories: 0, budgets: 0, allocations: 0}
-
-- name: "categories - a refused Commitment leaves the id free"
-  issue: "130"
+          - {categories: 1, budgets: 0, allocations: 0}
+- name: "categories - a Commitment created with no allocation is replayed as stored"
+  issue: "312"
   given:
     - request:
         method: POST
@@ -1046,21 +1044,28 @@
           Content-Type: application/json
         body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
       status: 204
+    - request:
+        method: POST
+        path: /categories
+        headers:
+          Content-Type: application/json
+        body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment"}'
+      status: 201
   request:
     method: POST
     path: /categories
     headers:
       Content-Type: application/json
-    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment"}'
+    body: '{"id":"0192f0a0-0000-7000-8003-000000000001","category_display_name":"Rent","bucket":"commitment","allocation":"3000000"}'
   expect:
-    status: 400
-    body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
+    status: 200
+    body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
     cookies: {}
     rows:
-      - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
-        rows: []
-
-- name: "categories - the name rule is checked before the Commitment's allocation"
+      - sql: SELECT (SELECT count(*) FROM categories) AS categories, (SELECT count(*) FROM budgets) AS budgets, (SELECT count(*) FROM allocations) AS allocations
+        rows:
+          - {categories: 1, budgets: 0, allocations: 0}
+- name: "categories - the name rule applies to a Commitment with no allocation"
   issue: "130"
   given:
     - request:
@@ -1116,8 +1121,8 @@
           - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
           - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
-- name: "categories - a Commitment with no allocation and an own deleted id is the allocation's 400, not 409"
-  issue: "130"
+- name: "categories - a Commitment with no allocation and an own deleted id is ID_TAKEN"
+  issue: "312"
   given:
     - sql: |
         INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
@@ -1140,8 +1145,8 @@
       Content-Type: application/json
     body: '{"id":"0192f0a0-0000-7000-8003-000000000003","category_display_name":"Gone","bucket":"commitment"}'
   expect:
-    status: 400
-    body_json: {"code": "VALIDATION", "args": {"field": "allocation", "rule": "required"}}
+    status: 409
+    body_json: {"code": "ID_TAKEN"}
     cookies: {}
     rows:
       - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id

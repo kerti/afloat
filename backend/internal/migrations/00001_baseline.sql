@@ -389,8 +389,10 @@ CREATE TABLE categories (
     id                    TEXT PRIMARY KEY NOT NULL,
     household_id          TEXT NOT NULL REFERENCES households (id),
     category_display_name TEXT NOT NULL,
-    -- Fixed at creation (#130 C7): a flip would move the Category's allocation
-    -- between the Commitments Budget and Unallocated in every Period at once.
+    -- Switchable (#312): a flip moves the Category's allocation between the
+    -- Commitments Budget and Unallocated, and its Expenses between daily spend
+    -- and the Commitment's paid, in every Period at once, because every figure
+    -- is read from this column on read and none is stored. Nothing else changes.
     bucket                TEXT NOT NULL,
     -- Deactivated is not deleted: an inactive Category stays in the list, keeps
     -- labelling its Expenses, keeps its name and keeps its allocation.

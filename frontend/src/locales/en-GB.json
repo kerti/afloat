@@ -293,7 +293,9 @@
     "deleted": "Deleted {{name}}.",
     "undo": "Undo",
     "edit": "Edit",
-    "restored": "Restored {{name}}."
+    "restored": "Restored {{name}}.",
+    "kindToCommitment": "Saved. {{name}} is now a Commitment in every Budget Period, past ones included.",
+    "kindToDaily": "Saved. {{name}} is now Daily in every Budget Period, past ones included."
   },
   "dialog": {
     "close": "Close"
@@ -334,8 +336,8 @@
     "kindDaily": "Daily",
     "nameRequired": "Enter a Category name.",
     "kindRequired": "Choose a kind.",
-    "allocationRequired": "Enter an allocation.",
-    "allocationCommitmentHint": "What this Commitment is planned at for this Budget Period. Enter 0 if it has none yet.",
+    "allocationCommitmentHint": "Optional. What this Commitment sets aside for this Budget Period. With none, it sets nothing aside.",
+    "allocationCommitmentEditHint": "Optional. Clear it and this Commitment sets nothing aside for this Budget Period.",
     "allocationDailyHint": "Optional. What this Category is planned at for this Budget Period.",
     "noAllocation": "No allocation",
     "editHeading": "Edit Category",

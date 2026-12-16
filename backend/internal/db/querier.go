@@ -583,18 +583,21 @@ type Querier interface {
 	// login_attempts_backoff_until_idx.
 	SweepLoginAttempts(ctx context.Context, arg SweepLoginAttemptsParams) (int64, error)
 	TouchSession(ctx context.Context, arg TouchSessionParams) error
-	// Rename and/or (de)activate, merge-style, in one statement so a rename and a
-	// deactivation sent by two writers both land. Both arguments are sqlc.narg so
-	// that a false for active is a value and not "absent"; neither column is
-	// nullable, so coalesce cannot be mistaken for "clear". bucket is not here:
-	// it is fixed at creation (#130 C7). A row that is another Household's, unknown
-	// or deleted is no row: the caller answers all three NOT_FOUND. A rename into a
-	// held name is refused by the handler before this statement runs. Deactivating
-	// touches no allocation, so no figure moves.
+	// Rename, (de)activate and/or switch the Kind (bucket), merge-style, in one
+	// statement so a rename and a deactivation sent by two writers both land. Every
+	// argument is sqlc.narg so that a false for active is a value and not "absent";
+	// no column is nullable, so coalesce cannot be mistaken for "clear". A switch of
+	// bucket writes this one column and nothing else: no allocation and no Expense
+	// row moves, and every figure of every Period reads the new bucket at once
+	// (#312). A row that is another Household's, unknown or deleted is no row: the
+	// caller answers all three NOT_FOUND. A rename into a held name is refused by
+	// the handler before this statement runs. Deactivating touches no allocation,
+	// so no figure moves.
 	//
 	// updated_at moves only when a column's value does (#137; the row-wise IS NOT
-	// as in UpdateExpense), so a {} or a resend of the stored values is a no-op
-	// (BOOTSTRAP.md section 4), and to the caller's clock (ADR 0006 R2).
+	// as in UpdateExpense), bucket included, so a {} or a resend of the stored
+	// values, a bucket equal to the stored one among them, is a no-op (BOOTSTRAP.md
+	// section 4), and to the caller's clock (ADR 0006 R2).
 	UpdateCategory(ctx context.Context, arg UpdateCategoryParams) (Category, error)
 	// ---- the edit -------------------------------------------------------------
 	//

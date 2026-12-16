@@ -240,8 +240,8 @@ type Allocation struct {
 // clear, so `null` is always something the caller wrote.
 type AllocationChange struct {
 	// Allocation A `MoneyInput`, or `null` where a write may say "none": what a Category
-	// is planned at when it is created or changed (a Commitment's `null` is the
-	// required-allocation rule, a Daily Category's is none), and the
+	// is planned at when it is created or changed (`null` is none, for either
+	// Kind), and the
 	// Household's expected monthly income, where `null` clears it. The pattern is
 	// `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
 	// `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
@@ -283,9 +283,11 @@ type AuthMethods struct {
 
 // Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 // `commitment` is money committed before the Period starts, a `daily`
-// Category is spent from the Daily Pool. Chosen at creation and never
-// changed, because a change would move the Category's allocation between
-// the Commitments Budget and Unallocated in every Period at once.
+// Category is spent from the Daily Pool. Chosen at creation and switchable
+// (`PATCH /categories/{id}`): a switch moves the Category's allocation
+// between the Commitments Budget and Unallocated, and its Expenses between
+// daily spend and the Commitment's `paid`, in every Period at once, and
+// switching back restores every figure.
 type Bucket string
 
 // Budget The Household's plan for one Budget Period (CONTEXT.md): its Monthly
@@ -370,8 +372,8 @@ type BudgetPeriod struct {
 }
 
 // Category A household-defined bucket an Expense is classified into (PRD S8,
-// CONTEXT.md): a name and a bucket, no allocation (that is the Budget's,
-// per Period). A Category on the wire is never deleted, but it may be
+// CONTEXT.md): a name and a bucket (its Kind), no allocation (that is the
+// Budget's, per Period). A Category on the wire is never deleted, but it may be
 // inactive: kept for what it labels and for its allocation, and not
 // offered for new capture.
 type Category struct {
@@ -381,9 +383,11 @@ type Category struct {
 
 	// Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 	// `commitment` is money committed before the Period starts, a `daily`
-	// Category is spent from the Daily Pool. Chosen at creation and never
-	// changed, because a change would move the Category's allocation between
-	// the Commitments Budget and Unallocated in every Period at once.
+	// Category is spent from the Daily Pool. Chosen at creation and switchable
+	// (`PATCH /categories/{id}`): a switch moves the Category's allocation
+	// between the Commitments Budget and Unallocated, and its Expenses between
+	// daily spend and the Commitment's `paid`, in every Period at once, and
+	// switching back restores every figure.
 	Bucket              Bucket `json:"bucket"`
 	CategoryDisplayName string `json:"category_display_name"`
 
@@ -596,9 +600,10 @@ type Commitments struct {
 	CommitmentsBudget Money `json:"commitments_budget"`
 
 	// Items One row for each live Commitment Category, active or inactive, in
-	// the Category list's order (by name, then `category_id`). A
-	// Commitment always has an allocation, so every row has one, zero
-	// included. Never empty.
+	// the Category list's order (by name, then `category_id`). A Commitment
+	// with no allocation in the Period reads as zero, so every row has an
+	// `allocation`. In a past Period it is listed when it holds an allocation
+	// there or has an Expense dated there. Never empty.
 	Items []CommitmentFigure `json:"items"`
 
 	// Paid A decimal serialised as a string at exactly four decimal places (PRD
@@ -625,12 +630,12 @@ type Commitments struct {
 }
 
 // CreateCategoryRequest A new Category. `allocation` is what it is planned at in the current
-// Budget Period: required for a Commitment (`null` is as absent), optional
-// for a Daily Category, where absent and `null` both mean none.
+// Budget Period: optional for both Kinds, where absent and `null` both
+// mean none.
 type CreateCategoryRequest struct {
 	// Allocation A `MoneyInput`, or `null` where a write may say "none": what a Category
-	// is planned at when it is created or changed (a Commitment's `null` is the
-	// required-allocation rule, a Daily Category's is none), and the
+	// is planned at when it is created or changed (`null` is none, for either
+	// Kind), and the
 	// Household's expected monthly income, where `null` clears it. The pattern is
 	// `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
 	// `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
@@ -644,9 +649,11 @@ type CreateCategoryRequest struct {
 
 	// Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 	// `commitment` is money committed before the Period starts, a `daily`
-	// Category is spent from the Daily Pool. Chosen at creation and never
-	// changed, because a change would move the Category's allocation between
-	// the Commitments Budget and Unallocated in every Period at once.
+	// Category is spent from the Daily Pool. Chosen at creation and switchable
+	// (`PATCH /categories/{id}`): a switch moves the Category's allocation
+	// between the Commitments Budget and Unallocated, and its Expenses between
+	// daily spend and the Commitment's `paid`, in every Period at once, and
+	// switching back restores every figure.
 	Bucket              Bucket `json:"bucket"`
 	CategoryDisplayName string `json:"category_display_name"`
 
@@ -1302,8 +1309,8 @@ type Money = string
 type MoneyInput = string
 
 // MoneyInputOrNull A `MoneyInput`, or `null` where a write may say "none": what a Category
-// is planned at when it is created or changed (a Commitment's `null` is the
-// required-allocation rule, a Daily Category's is none), and the
+// is planned at when it is created or changed (`null` is none, for either
+// Kind), and the
 // Household's expected monthly income, where `null` clears it. The pattern is
 // `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
 // `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
@@ -1722,13 +1729,39 @@ type UpdateBudgetRequest struct {
 }
 
 // UpdateCategoryRequest What a Category may change, merge-style: a property left out is
-// unchanged, and none is required. `id`, `household_id`, `bucket` and any
-// other property are not accepted, and `null` is not accepted for either
-// listed one. What a Category is planned at is not here: it is the
-// Budget's (`PATCH /budget`).
+// unchanged, and none is required. `id`, `household_id` and any other
+// property are not accepted. `null` is not accepted for any listed
+// property **but `allocation`**, the one property of this request that
+// takes it (it means none). `allocation` is what the Category is planned at
+// in the **current** Budget Period, as `CreateCategoryRequest` carries it;
+// `PATCH /budget` remains the Budget screen's bulk path and the only way
+// to change a past Period's. Everything sent is one transaction.
 type UpdateCategoryRequest struct {
 	// Active `false` deactivates the Category, `true` reactivates it.
-	Active              *bool   `json:"active,omitempty"`
+	Active *bool `json:"active,omitempty"`
+
+	// Allocation A `MoneyInput`, or `null` where a write may say "none": what a Category
+	// is planned at when it is created or changed (`null` is none, for either
+	// Kind), and the
+	// Household's expected monthly income, where `null` clears it. The pattern is
+	// `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
+	// `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
+	// as a body that is not the declared shape instead of as the pattern (a
+	// test pins that the two stay equal). Everything `MoneyInput` says about
+	// the spelling applies.
+	//
+	//
+	// Example: 3000000
+	Allocation nullable.Nullable[MoneyInputOrNull] `json:"allocation,omitempty"`
+
+	// Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
+	// `commitment` is money committed before the Period starts, a `daily`
+	// Category is spent from the Daily Pool. Chosen at creation and switchable
+	// (`PATCH /categories/{id}`): a switch moves the Category's allocation
+	// between the Commitments Budget and Unallocated, and its Expenses between
+	// daily spend and the Commitment's `paid`, in every Period at once, and
+	// switching back restores every figure.
+	Bucket              *Bucket `json:"bucket,omitempty"`
 	CategoryDisplayName *string `json:"category_display_name,omitempty"`
 }
 
@@ -1781,8 +1814,8 @@ type UpdateHouseholdRequest struct {
 	AllowanceMode *AllowanceMode `json:"allowance_mode,omitempty"`
 
 	// ExpectedMonthlyIncome A `MoneyInput`, or `null` where a write may say "none": what a Category
-	// is planned at when it is created or changed (a Commitment's `null` is the
-	// required-allocation rule, a Daily Category's is none), and the
+	// is planned at when it is created or changed (`null` is none, for either
+	// Kind), and the
 	// Household's expected monthly income, where `null` clears it. The pattern is
 	// `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
 	// `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
@@ -2108,7 +2141,7 @@ type ServerInterface interface {
 	// DeleteCategory Delete a Category.
 	// (DELETE /categories/{id})
 	DeleteCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
-	// UpdateCategory Rename, deactivate or reactivate a Category.
+	// UpdateCategory Rename, deactivate, reactivate or switch the Kind of a Category.
 	// (PATCH /categories/{id})
 	UpdateCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
 	// RestoreCategory Restore a deleted Category.
@@ -2260,7 +2293,7 @@ func (_ Unimplemented) DeleteCategory(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateCategory Rename, deactivate or reactivate a Category.
+// UpdateCategory Rename, deactivate, reactivate or switch the Kind of a Category.
 // (PATCH /categories/{id})
 func (_ Unimplemented) UpdateCategory(w http.ResponseWriter, r *http.Request, id CategoryId) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -6309,7 +6342,7 @@ type StrictServerInterface interface {
 	// DeleteCategory Delete a Category.
 	// (DELETE /categories/{id})
 	DeleteCategory(ctx context.Context, request DeleteCategoryRequestObject) (DeleteCategoryResponseObject, error)
-	// UpdateCategory Rename, deactivate or reactivate a Category.
+	// UpdateCategory Rename, deactivate, reactivate or switch the Kind of a Category.
 	// (PATCH /categories/{id})
 	UpdateCategory(ctx context.Context, request UpdateCategoryRequestObject) (UpdateCategoryResponseObject, error)
 	// RestoreCategory Restore a deleted Category.

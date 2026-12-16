@@ -49,8 +49,8 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   before anything is written (repeat `unique`, then per item `invalid` for an unknown, foreign or deleted
   key; `null` is none, for either Kind), written in one transaction in key order so two requests
   need no lock order, each upsert checking tenancy and liveness in its own statement. An answer built from several
-  statements is read from one `BeginRead` snapshot (`GET /budget`, and `PATCH /budget` after its
-  write commits: a failed read then is a `500` with the change saved).
+  statements is read from one snapshot: a `BeginRead` one for `GET /budget`, and for `PATCH /budget`
+  its own write transaction before the commit (#264), so a failed read is a `500` with nothing saved.
 - **A read of derived figures** (`GET /dashboard`, #155): `budget.EnsurePeriod` first (it may write once
   per Period, `HEAD` included, committed on its own), then everything the answer holds from one
   `BeginRead` snapshot, the Household row too (the currency a figure is stated in is read

@@ -154,11 +154,11 @@ func (h *Handlers) readSnapshot(ctx context.Context, householdID uuid.UUID, at P
 // different fields both land.
 // What can be refused is refused before anything is written (checkAllocations).
 // Materialising, the Monthly Budget and every allocation are one transaction, so
-// a failure at any of them changes nothing. The answer is read afterwards, from
-// a snapshot of its own, the one GET reads from (readSnapshot): the maintainer's
-// ruling on #130, so that no answer can be half of a concurrent edit. A failure
-// of that read answers 500 with the change committed; the save stands, and
-// repeating the request is safe (a PATCH of absolute values).
+// a failure at any of them changes nothing. The answer is read in that same
+// transaction, before it commits, by the code GET reads with (read): this
+// transaction is the one writer, so the answer is this request's change and
+// nothing else, never half of a concurrent edit (#130), and a failure of the
+// read rolls the change back with the rest (#264).
 func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetRequestObject) (api.UpdateBudgetResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -215,6 +215,7 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 		return refusal, nil
 	}
 
+	var out api.Budget
 	err = h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
 		// Named, above, ran outside this transaction, so a period_start_day
 		// change that committed since can have moved Today's Period and every
@@ -248,6 +249,10 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 				return err
 			}
 		}
+		out, err = read(ctx, q, user.HouseholdID, where)
+		if err != nil {
+			return fmt.Errorf("read the answer: %w", err)
+		}
 		return nil
 	})
 	switch {
@@ -262,13 +267,6 @@ func (h *Handlers) UpdateBudget(ctx context.Context, request api.UpdateBudgetReq
 	case err != nil:
 		// Never the request's body or an amount in the log.
 		slog.Error("update budget", sqlite.ErrAttr(err))
-		return updateInternalError(), nil
-	}
-	out, err := h.readSnapshot(ctx, user.HouseholdID, where)
-	if err != nil {
-		// The change is committed. Not a rollback, and not a 200 either: the
-		// caller is told the answer failed and may repeat the request.
-		slog.Error("update budget: read the answer", sqlite.ErrAttr(err))
 		return updateInternalError(), nil
 	}
 	return api.UpdateBudget200JSONResponse(out), nil

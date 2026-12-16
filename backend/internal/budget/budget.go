@@ -539,6 +539,36 @@ func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID uuid.U
 	return nil
 }
 
+// CarryCategoryIntoLaterPeriods carries one Category into every Period after p
+// that already exists, oldest first, by CarryCategoryForward (#133). Each User's
+// Today comes from their own time zone, so a Household member still in p can write
+// the Category's allocation there after another has materialised a later Period,
+// whose own copy has run and will not run again. Each later Period sources from
+// the nearest earlier one holding a row for the Category, so the order of the
+// loop does not change what lands; oldest first only reads naturally. It fills only an
+// absent row and never overwrites, so each later Period ends as it would have had
+// the write landed before the Period was first read, and an edit is not cascaded.
+//
+// periodStartDay is the Household's current one: a label's window is
+// period.Window's, the one derivation. The caller is inside the write transaction
+// that wrote the Category into p.
+func CarryCategoryIntoLaterPeriods(ctx context.Context, q *db.Queries, householdID uuid.UUID, periodStartDay int, p period.Period, categoryID uuid.UUID, now time.Time) error {
+	labels, err := q.PeriodsAfter(ctx, db.PeriodsAfterParams{HouseholdID: householdID, YearMonth: p.YearMonth})
+	if err != nil {
+		return fmt.Errorf("list the later periods: %w", err)
+	}
+	for _, label := range labels {
+		later, err := period.Window(label, periodStartDay)
+		if err != nil {
+			return err
+		}
+		if err := CarryCategoryForward(ctx, q, householdID, later, categoryID, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SetAllocation records a Category's allocation in the Period the writer is in,
 // which the caller has materialised in the same transaction: ChangeAllocation
 // for an amount.

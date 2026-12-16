@@ -36,7 +36,9 @@
 #   ...8003-000000000013  Cinema    daily       deleted   LAST Period 800
 #   ...8003-000000000014  Books     daily       deleted   LAST Period: cleared to none
 #   ...8003-000000000015  Never     daily       deleted   none ever
-# The allocations never change in any case: every row asserts all of them.
+# Every case asserts all the allocations. The seed also holds a marker for NEXT
+# Period (a member in a later time zone has read it), so a restore that writes a
+# row this Period writes one there too, by the same rule (#133); no other row moves.
 
 - name: "category restore - a deleted Commitment comes back as it was, and its allocation is untouched"
   issue: "130"
@@ -105,6 +107,7 @@
       - sql: SELECT category_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS current_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month')) AS previous_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '+1 month')) AS next_period, coalesce(moneystr(allocation), 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "3000000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
@@ -147,6 +150,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "1000000.0000"}
@@ -349,6 +353,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2900000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "800.0000"}
@@ -395,6 +400,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "800.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "800.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "800.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
       - sql: SELECT moneystr(allocation) AS amount FROM allocations WHERE category_id = '0192f0a0-0000-7000-8003-000000000013' AND year_month = strftime('%Y-%m', 'now', '+3 hours')
         rows: [{"amount": "800.0000"}]
@@ -551,6 +557,7 @@
       - sql: SELECT category_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS current_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month')) AS previous_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '+1 month')) AS next_period, coalesce(moneystr(allocation), 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "3000000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
@@ -635,6 +642,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2900000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "800.0000"}
@@ -716,6 +724,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2900000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "2900000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000005", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "100000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000012", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "1000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000013", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "800.0000"}
@@ -795,6 +804,7 @@
       - sql: SELECT category_id, (year_month = strftime('%Y-%m', 'now', '+3 hours')) AS current_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month')) AS previous_period, (year_month = strftime('%Y-%m', 'now', '+3 hours', 'start of month', '+1 month')) AS next_period, coalesce(moneystr(allocation), 'none') AS amount FROM allocations ORDER BY category_id, year_month
         rows:
           - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "3000000.0000"}
+          - {"category_id": "0192f0a0-0000-7000-8003-000000000001", "current_period": 0, "previous_period": 0, "next_period": 1, "amount": "3000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000002", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "2000000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000003", "current_period": 1, "previous_period": 0, "next_period": 0, "amount": "500000.0000"}
           - {"category_id": "0192f0a0-0000-7000-8003-000000000004", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "2900000.0000"}

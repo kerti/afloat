@@ -133,7 +133,13 @@ deleted is **deactivated**, which changes no figure. **Restoring** is "as if it 
 deleted in the figures come back exactly; after a following Period was first read (its carry-forward
 skipped the Category) the restore gives the Category what that carry-forward would have, its allocation
 as it stands in the nearest earlier Period that holds one for it. A Daily Category whose allocation there
-is "none", or that never had one, comes back with none.
+is "none", or that never had one, comes back with none. **Each User's Today comes from their own time zone**, so a
+Household's members can sit in different Periods, and one may have first read Period N+1 while another still in N
+creates a Category with an allocation or restores one (#133): the create and the restore then carry the Category
+into every later Period that already exists, oldest first, by the same rule (an absent row is filled, a row already
+there is never overwritten, so an edit is not cascaded), and each of them ends as it would have had the write landed first.
+A Category so carried holds an amount in a later Period, so deleting it is refused as in use (`CATEGORY_IN_USE`), as it is
+for any Category a following Period has carried; that refusal is #313's to revisit.
 
 > **Cross-app note:** Balances reserves **Category** for *Income* categories and **Tag** for
 > user-defined grouping labels. Afloat's Category is a *spending* bucket. The two apps own separate

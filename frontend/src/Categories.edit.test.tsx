@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
-import { alice, defaultHandlers, emptyBudget, server, type State } from "@/test/server";
+import { http, HttpResponse } from "msw";
+import { alice, defaultHandlers, emptyBudget, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
 import { dashboardKey } from "@/api/queries";
 import enGB from "@/locales/en-GB.json";
@@ -80,7 +81,7 @@ describe("editing a Category", () => {
     ).toBeVisible();
   });
 
-  it("treats a Category deleted meanwhile, answered 400 {category_id, invalid} on an allocation-only save, as gone: a toast, a refetch and a close", async () => {
+  it("treats a Category deleted meanwhile, answered NOT_FOUND on a save that carries an allocation, as gone: a toast, a refetch and a close", async () => {
     const state = rentAndGroceries();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -92,7 +93,8 @@ describe("editing a Category", () => {
     await user.click(save());
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
     expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.NOT_FOUND);
-    expect(state.budgetPatches).toHaveLength(1);
+    expect(state.categoryPatches).toHaveLength(1);
+    expect(state.budgetPatches).toBeUndefined();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /^Edit Groceries, / })).not.toBeInTheDocument(),
@@ -110,7 +112,7 @@ describe("editing a Category", () => {
     expect(Array.from((nameField() as HTMLInputElement).value)).toHaveLength(60);
   });
 
-  it("opens on a tap of the row with its name, fixed Kind and allocation, and Save is disabled until something changes", async () => {
+  it("opens on a tap of the row with its name, Kind and allocation, and Save is disabled until something changes", async () => {
     server.use(...defaultHandlers(rentAndGroceries()));
     const user = userEvent.setup();
     const view = renderApp("/budget");
@@ -118,7 +120,7 @@ describe("editing a Category", () => {
     expect(view.param("edit")).toBe("category:a");
     expect(nameField()).toHaveValue("Rent");
     expect(allocationField()).toHaveValue("3,000,000");
-    expect(screen.getByRole("combobox", { name: enGB.fields.categoryBucket })).toBeDisabled();
+    expect(screen.getByRole("combobox", { name: enGB.fields.categoryBucket })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: enGB.fields.categoryBucket })).toHaveTextContent(
       c.kindCommitment,
     );
@@ -147,7 +149,7 @@ describe("editing a Category", () => {
     expect(await screen.findByRole("button", { name: /^Edit Housing, / })).toBeInTheDocument();
   });
 
-  it("changes an allocation with one PATCH /budget, sends the string, refreshes the figures and not the name", async () => {
+  it("changes an allocation with one PATCH /categories, sends the string, refreshes the figures and not the name", async () => {
     const state = rentAndGroceries();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -158,10 +160,8 @@ describe("editing a Category", () => {
     await user.click(save());
 
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
-    expect(state.budgetPatches).toEqual([
-      { allocations: [{ category_id: "b", allocation: "2000000" }] },
-    ]);
-    expect(state.categoryPatches).toBeUndefined();
+    expect(state.categoryPatches).toEqual([{ id: "b", body: { allocation: "2000000" } }]);
+    expect(state.budgetPatches).toBeUndefined();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     const daily = within(screen.getByRole("region", { name: c.dailyHeading }));
     expect(await daily.findByRole("button", { name: /^Edit Groceries, / })).toHaveTextContent(
@@ -169,7 +169,7 @@ describe("editing a Category", () => {
     );
   });
 
-  it("sends both parts when both changed, the name first, and one toast", async () => {
+  it("sends the name and the allocation in one request when both changed, and one toast", async () => {
     const state = rentAndGroceries();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -181,8 +181,10 @@ describe("editing a Category", () => {
     await user.type(allocationField(), "1");
     await user.click(save());
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
-    expect(state.categoryPatches).toHaveLength(1);
-    expect(state.budgetPatches).toEqual([{ allocations: [{ category_id: "b", allocation: "1" }] }]);
+    expect(state.categoryPatches).toEqual([
+      { id: "b", body: { category_display_name: "Food", allocation: "1" } },
+    ]);
+    expect(state.budgetPatches).toBeUndefined();
   });
 
   it('sends "0" as an allocation, and null only when a Daily allocation is cleared', async () => {
@@ -196,9 +198,7 @@ describe("editing a Category", () => {
     await user.type(allocationField(), "0");
     await user.click(save());
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
-    expect(state.budgetPatches![0]).toEqual({
-      allocations: [{ category_id: "b", allocation: "0" }],
-    });
+    expect(state.categoryPatches![0]).toEqual({ id: "b", body: { allocation: "0" } });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await screen.findByRole("button", { name: /^Edit Groceries, / })).toHaveTextContent(
       "Rp0",
@@ -208,25 +208,28 @@ describe("editing a Category", () => {
     await user.clear(allocationField());
     await user.click(save());
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(2));
-    expect(state.budgetPatches![1]).toEqual({
-      allocations: [{ category_id: "b", allocation: null }],
-    });
+    expect(state.categoryPatches![1]).toEqual({ id: "b", body: { allocation: null } });
+    expect(state.budgetPatches).toBeUndefined();
     expect(await screen.findByRole("button", { name: /^Edit Groceries, / })).toHaveTextContent(
       c.noAllocation,
     );
   });
 
-  it("never sends null for a Commitment: a cleared allocation is a client error and nothing is sent", async () => {
+  it("sends null to clear a Commitment's allocation too: none is a value for either Kind", async () => {
     const state = rentAndGroceries();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
     renderApp("/budget");
     await openEdit(user, "Rent");
+    expect(screen.getByText(c.allocationCommitmentEditHint)).toBeInTheDocument();
     await user.clear(allocationField());
     await user.click(save());
-    expect(await screen.findByText(c.allocationRequired)).toBeInTheDocument();
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(state.categoryPatches).toEqual([{ id: "a", body: { allocation: null } }]);
     expect(state.budgetPatches).toBeUndefined();
-    expect(toastMock).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: /^Edit Rent, / })).toHaveTextContent(
+      c.noAllocation,
+    );
   });
 
   it("gives a Daily Category with no allocation a blank field, and sending nothing when left blank", async () => {
@@ -303,20 +306,19 @@ describe("editing a Category", () => {
     await user.click(save());
 
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-    expect(state.budgetPatches).toHaveLength(1);
+    expect(state.categoryPatches).toHaveLength(1);
     await waitFor(() => expect(client.getQueryState(dashboardKey)?.isInvalidated).toBe(true));
   });
 
-  it("maps a nested allocation VALIDATION to the allocation field", async () => {
+  it("maps an allocation VALIDATION to the allocation field", async () => {
     const state = rentAndGroceries();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
     renderApp("/budget");
-    const { http, HttpResponse } = await import("msw");
     server.use(
-      http.patch("/api/budget", () =>
+      http.patch("/api/categories/:id", () =>
         HttpResponse.json(
-          { code: "VALIDATION", args: { field: "allocations.0.allocation", rule: "pattern" } },
+          { code: "VALIDATION", args: { field: "allocation", rule: "pattern" } },
           { status: 400 },
         ),
       ),
@@ -329,8 +331,8 @@ describe("editing a Category", () => {
     expect(allocationField()).toHaveAttribute("aria-invalid", "true");
   });
 
-  it("keeps a saved name when the allocation then fails, and a retry sends the allocation alone", async () => {
-    const state = rentAndGroceries({ budgetPatchFails: "INTERNAL" });
+  it("writes nothing when the save is refused, keeps the dialog open, and a retry sends the same one request", async () => {
+    const state = rentAndGroceries({ categoryPatchFails: "INTERNAL" });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
     renderApp("/budget");
@@ -343,14 +345,149 @@ describe("editing a Category", () => {
 
     expect(await screen.findByText(enGB.errors.INTERNAL)).toBeInTheDocument();
     expect(toastMock).not.toHaveBeenCalled();
-    expect(state.categoryPatches).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: c.editHeading })).toBeInTheDocument();
+    // Nothing was written: the name and the allocation are as they were.
+    expect(state.categories!.find((x) => x.id === "b")!.category_display_name).toBe("Groceries");
+    expect(state.budget!.allocations.find((x) => x.category_id === "b")!.allocation).toBe(
+      "1500000.0000",
+    );
+
     await user.click(save());
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
-    expect(state.categoryPatches).toHaveLength(1);
-    expect(state.budgetPatches).toHaveLength(2);
-    expect(state.budgetPatches![1]).toEqual({
-      allocations: [{ category_id: "b", allocation: "7" }],
-    });
+    const sent = { id: "b", body: { category_display_name: "Food", allocation: "7" } };
+    expect(state.categoryPatches).toEqual([sent, sent]);
+    expect(state.budgetPatches).toBeUndefined();
+  });
+});
+
+describe("switching a Category's Kind (#312)", () => {
+  const kind = () => screen.getByRole("combobox", { name: enGB.fields.categoryBucket });
+  async function chooseKind(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(kind());
+    await user.click(await screen.findByRole("option", { name }));
+  }
+
+  it("enables the Kind select and sends the new bucket alone, then moves the row and the figures", async () => {
+    const state = rentAndGroceries();
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Rent");
+    expect(kind()).toBeEnabled();
+    expect(save()).toBeDisabled();
+
+    await chooseKind(user, c.kindDaily);
+    expect(save()).toBeEnabled();
+    await user.click(save());
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(state.categoryPatches).toEqual([{ id: "a", body: { bucket: "daily" } }]);
+    expect(state.budgetPatches).toBeUndefined();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The Category now lists under Daily, and the Budget's figures follow.
+    const daily = within(await screen.findByRole("region", { name: c.dailyHeading }));
+    expect(await daily.findByRole("button", { name: /^Edit Rent, / })).toBeInTheDocument();
+    expect(screen.getByText("Commitments Budget").nextSibling).toHaveTextContent("Rp0");
+    expect(screen.getByText("Daily Pool").nextSibling).toHaveTextContent("Rp9,000,000");
+  });
+
+  it("says in the toast what the switch did, in one sentence, and raises no other toast", async () => {
+    const state = rentAndGroceries();
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Groceries");
+    await chooseKind(user, c.kindCommitment);
+    await user.click(save());
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(toastMock).toHaveBeenCalledWith(
+      "Saved. Groceries is now a Commitment in every Budget Period, past ones included.",
+      expect.objectContaining({ duration: 4000 }),
+    );
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
+  it("sends the Kind, a rename and an allocation in one PATCH", async () => {
+    const state = rentAndGroceries();
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Groceries");
+    await user.clear(nameField());
+    await user.type(nameField(), "Insurance");
+    await chooseKind(user, c.kindCommitment);
+    await user.clear(allocationField());
+    await user.type(allocationField(), "700000");
+    await user.click(save());
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(state.categoryPatches).toEqual([
+      {
+        id: "b",
+        body: { category_display_name: "Insurance", bucket: "commitment", allocation: "700000" },
+      },
+    ]);
+    expect(state.budgetPatches).toBeUndefined();
+    expect(toastMock.mock.calls[0]![0]).toContain("Insurance");
+  });
+
+  it("does not send a Kind that was chosen and then put back", async () => {
+    const state = rentAndGroceries();
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Rent");
+    await chooseKind(user, c.kindDaily);
+    await chooseKind(user, c.kindCommitment);
+    expect(save()).toBeDisabled();
+    expect(state.categoryPatches).toBeUndefined();
+  });
+
+  it("makes the hint beside the allocation follow the Kind chosen, not the stored one", async () => {
+    server.use(...defaultHandlers(rentAndGroceries()));
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Groceries");
+    expect(screen.getByText(c.allocationDailyEditHint)).toBeInTheDocument();
+    await chooseKind(user, c.kindCommitment);
+    expect(screen.getByText(c.allocationCommitmentEditHint)).toBeInTheDocument();
+    expect(screen.queryByText(c.allocationDailyEditHint)).not.toBeInTheDocument();
+  });
+
+  it("invalidates the dashboard, the Budget and the Categories, so Home and Budget show the new figures", async () => {
+    const state = rentAndGroceries();
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    const { client } = renderApp("/budget");
+    await openEdit(user, "Rent");
+    // Fresh entries, so only the switch can mark them stale.
+    client.setQueryData(dashboardKey, { currency: "IDR" });
+    client.setQueryData(["dashboard", "2026-10"], { currency: "IDR" });
+    await chooseKind(user, c.kindDaily);
+    await user.click(save());
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(client.getQueryState(dashboardKey)?.isInvalidated).toBe(true));
+    expect(client.getQueryState(["dashboard", "2026-10"])?.isInvalidated).toBe(true);
+  });
+
+  it("keeps the dialog open with the error when the switch is refused", async () => {
+    const state = rentAndGroceries();
+    server.use(
+      http.patch("/api/categories/:id", () =>
+        HttpResponse.json(envelope("INTERNAL"), { status: 500 }),
+      ),
+      ...defaultHandlers(state),
+    );
+    const user = userEvent.setup();
+    renderApp("/budget");
+    await openEdit(user, "Rent");
+    await chooseKind(user, c.kindDaily);
+    await user.click(save());
+    expect(await screen.findByText(enGB.errors.INTERNAL)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: c.editHeading })).toBeInTheDocument();
+    expect(toastMock).not.toHaveBeenCalled();
   });
 });
 

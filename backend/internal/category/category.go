@@ -96,9 +96,9 @@ func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesReque
 // read-back decides (the caller's own live Category is a replay, 200, as stored,
 // the rest of the body neither compared nor applied; anything else is ID_TAKEN).
 //
-// The order of checks is the contract's, then the name, then the Commitment's
-// allocation (PRD S8: required, `null` is as absent, "0" is an allocation), then
-// the database. A body that is invalid is refused whatever the id holds.
+// The order of checks is the contract's, then the name, then the database. The
+// allocation is optional for either Kind (PRD S8: absent and `null` are none, "0"
+// is an allocation). A body that is invalid is refused whatever the id holds.
 //
 // The whole create is one write transaction: the name is read (NAME_TAKEN is a
 // read, and the unique index is the backstop), then the insert, and with an
@@ -129,7 +129,7 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 	}
 
 	var allocation *decimal.Decimal
-	// Absent and null both mean none here (a Commitment refuses either below).
+	// Absent and null both mean none, for either Kind (#312 ruling 4).
 	if amount, getErr := body.Allocation.Get(); getErr == nil {
 		d, err := decimal.NewFromString(amount)
 		if err != nil {
@@ -137,9 +137,6 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 			return validation("allocation", "pattern"), nil
 		}
 		allocation = &d
-	}
-	if body.Bucket == api.Commitment && allocation == nil {
-		return validation("allocation", "required"), nil
 	}
 
 	id := body.Id
@@ -207,12 +204,26 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 	}
 }
 
-// UpdateCategory renames, deactivates or reactivates a Category. Merge
-// semantics, one statement, last write wins per field (BOOTSTRAP.md §4), as
-// UpdatePocket: a field left out is not touched, and two writers of different
-// fields both land. Deactivating keeps the name, the place in the list and the
-// Category's allocation, so no figure moves; it is not a delete. The bucket is
-// not a property of the request, so it cannot be changed here (PRD S8, #130 C7).
+// UpdateCategory renames, deactivates, reactivates or switches the Kind of a
+// Category, and sets its current-Period allocation. Merge semantics, last
+// write wins per field (BOOTSTRAP.md §4), as UpdatePocket: a field left out is
+// not touched, and two writers of different fields both land. Deactivating keeps the name, the place
+// in the list and the Category's allocation, so no figure moves; it is not a
+// delete.
+//
+// A switch of bucket (#312) writes the one column and nothing else: no
+// allocation and no Expense row is rewritten, and every Period, the past ones
+// included, reads the Category the new way from the next read (the figures are
+// derived on read, never stored). Switching back restores them exactly. A bucket
+// equal to the stored one writes nothing, updated_at included (the statement's
+// row-wise comparison). A switch is never refused for what it does to a figure,
+// and no write-time rule is left for it to break: an allocation is optional for
+// either Kind (#312 ruling 4).
+//
+// An allocation, for the current Period only (absent is unchanged, null is none,
+// an amount is set), rides in the same transaction as the other columns
+// (writeAllocation), so a save is all or nothing: a held name or a failed
+// allocation leaves the name, the bucket, active and the allocation as they were.
 //
 // The Household is the authenticated User's, taken from the context and never
 // from the request, and the UPDATE filters on it in SQL. An id that is unknown,
@@ -220,8 +231,8 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 // included: nothing here confirms another Household's id. The contract's rules
 // and the name rule run before the statement, so a foreign id with a bad body
 // answers what an unknown one does. Without a name it is the one statement and
-// the answer is the row the UPDATE returns; a rename is a write transaction, as
-// a Pocket's.
+// the answer is the row the UPDATE returns; a rename, a switch of bucket or an
+// allocation is one write transaction (BEGIN IMMEDIATE), as a Pocket's rename.
 func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategoryRequestObject) (api.UpdateCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -242,11 +253,43 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 		}, nil
 	}
 
+	// The request's one clock: the row's updated_at and, with an allocation, the
+	// Period Day and what materialising and the allocation row stamp.
+	now := h.now()
 	params := db.UpdateCategoryParams{
 		ID:          request.Id,
 		HouseholdID: user.HouseholdID,
 		Active:      body.Active,
-		Now:         sqlite.Instant{Time: h.now(), Valid: true},
+		Now:         sqlite.Instant{Time: now, Valid: true},
+	}
+	// An allocation: key absent is unchanged, null is none, a MoneyInput is set.
+	var allocation *sqlite.Money
+	if body.Allocation.IsSpecified() {
+		allocation = &sqlite.Money{}
+		if amount, getErr := body.Allocation.Get(); getErr == nil {
+			d, err := decimal.NewFromString(amount)
+			if err != nil {
+				// Unreachable: the contract's pattern admits only what parses.
+				return api.UpdateCategory400JSONResponse{
+					BadRequestJSONResponse: api.BadRequestJSONResponse{
+						Code: api.VALIDATION,
+						Args: &map[string]interface{}{"field": "allocation", "rule": "pattern"},
+					},
+				}, nil
+			}
+			*allocation = sqlite.Money{Decimal: d, Valid: true}
+		}
+	}
+	if body.Bucket != nil {
+		if !body.Bucket.Valid() {
+			// Unreachable: bucket is an enum, and the validator refuses a word
+			// outside it first (INVALID_JSON_BODY).
+			return api.UpdateCategory400JSONResponse{
+				BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+			}, nil
+		}
+		bucket := string(*body.Bucket)
+		params.Bucket = &bucket
 	}
 	if body.CategoryDisplayName != nil {
 		name, rule := auth.CheckBoundedName(*body.CategoryDisplayName, maxCategoryDisplayNameCodePoints)
@@ -263,27 +306,33 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 
 	var row db.Category
 	var err error
-	if params.CategoryDisplayName == nil {
+	if params.CategoryDisplayName == nil && params.Bucket == nil && allocation == nil {
 		row, err = h.q.UpdateCategory(ctx, params)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = errNotFound
 		}
 	} else {
-		// A rename decides before it writes: NOT_FOUND, then a held name.
+		// A rename decides before it writes: NOT_FOUND, then a held name. The
+		// Category's own columns are written first and the allocation after them,
+		// so a refusal at any step rolls back the lot: nothing here calls the
+		// pool, and every statement is on this transaction.
 		err = h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
-			if _, err := q.GetCategoryState(ctx, db.GetCategoryStateParams{ID: params.ID, HouseholdID: user.HouseholdID}); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return errNotFound
+			if params.CategoryDisplayName != nil {
+				if _, err := q.GetCategoryState(ctx, db.GetCategoryStateParams{ID: params.ID, HouseholdID: user.HouseholdID}); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return errNotFound
+					}
+					return opaque("read the category", err)
 				}
-				return opaque("read the category", err)
+				held, err := q.CategoryNameHeld(ctx, db.CategoryNameHeldParams{HouseholdID: user.HouseholdID, Name: *params.CategoryDisplayName, ExceptID: params.ID})
+				if err != nil {
+					return opaque("check the name", err)
+				}
+				if held {
+					return errNameTaken
+				}
 			}
-			held, err := q.CategoryNameHeld(ctx, db.CategoryNameHeldParams{HouseholdID: user.HouseholdID, Name: *params.CategoryDisplayName, ExceptID: params.ID})
-			if err != nil {
-				return opaque("check the name", err)
-			}
-			if held {
-				return errNameTaken
-			}
+			var err error
 			row, err = q.UpdateCategory(ctx, params)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errNotFound
@@ -291,7 +340,10 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 			if err != nil {
 				return opaque("update", err)
 			}
-			return nil
+			if allocation == nil {
+				return nil
+			}
+			return h.writeAllocation(ctx, q, user, row.ID, *allocation, now)
 		})
 	}
 	switch {
@@ -312,6 +364,41 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+}
+
+// writeAllocation is the allocation half of an UpdateCategory, in the same write
+// transaction as the Category's own columns: the Period Today is in is brought
+// into being as PATCH /budget does, then the amount (an invalid Money is none)
+// is written with the Budget's own statement, so the two paths cannot differ. An
+// amount equal to the stored one, none equal to none included, writes nothing.
+// The Category was updated a statement ago in this transaction, so it is live.
+func (h *Handlers) writeAllocation(ctx context.Context, q *db.Queries, user db.User, id uuid.UUID, amount sqlite.Money, now time.Time) error {
+	at, err := budget.Locate(ctx, q, now, user)
+	if err != nil {
+		return opaque("resolve the period", err)
+	}
+	if err := budget.Materialise(ctx, q, user.HouseholdID, at.Period, now); err != nil {
+		return opaque("materialise the period", err)
+	}
+	stored, err := q.CurrentAllocations(ctx, db.CurrentAllocationsParams{HouseholdID: user.HouseholdID, YearMonth: at.Period.YearMonth})
+	if err != nil {
+		return opaque("read the allocations", err)
+	}
+	// CurrentAllocations lists non-null allocations of live Categories only, so a
+	// Category it does not list has none, a NULL row included.
+	var held *decimal.Decimal
+	for _, row := range stored {
+		if row.CategoryID == id && row.Allocation.Valid {
+			held = &row.Allocation.Decimal
+		}
+	}
+	if (held == nil && !amount.Valid) || (held != nil && amount.Valid && held.Equal(amount.Decimal)) {
+		return nil
+	}
+	if err := budget.ChangeAllocation(ctx, q, user.HouseholdID, at, id, amount, now); err != nil {
+		return opaque("write the allocation", err)
+	}
+	return nil
 }
 
 // DeleteCategory is a soft delete: the row stays with deleted_at set, and it is

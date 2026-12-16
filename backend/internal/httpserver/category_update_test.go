@@ -91,10 +91,24 @@ func TestUpdateCategoryRefusals(t *testing.T) {
 		{"NUL in the name", `{"category_display_name":"Re\u0000nt"}`, "VALIDATION", map[string]any{"field": "category_display_name", "rule": "pattern"}},
 		{"a bad name beside a deactivation", `{"category_display_name":" ","active":false}`, "VALIDATION", map[string]any{"field": "category_display_name", "rule": "required"}},
 
-		// The bucket is fixed at creation: it is not a property of the request.
-		{"bucket", `{"bucket":"daily"}`, "INVALID_JSON_BODY", nil},
-		{"bucket beside a valid rename", `{"category_display_name":"Housing","bucket":"daily"}`, "INVALID_JSON_BODY", nil},
-		{"the allocation belongs to the Budget", `{"allocation":"1"}`, "INVALID_JSON_BODY", nil},
+		// The bucket can be switched (#312), so only a bucket that is not one of
+		// the two words, or not a word, is refused: an enum miss is the shape's
+		// failure, as everywhere.
+		{"a bucket outside the enum", `{"bucket":"weekly"}`, "INVALID_JSON_BODY", nil},
+		{"a bucket in the wrong case", `{"bucket":"Daily"}`, "INVALID_JSON_BODY", nil},
+		{"a null bucket", `{"bucket":null}`, "INVALID_JSON_BODY", nil},
+		{"a numeric bucket", `{"bucket":1}`, "INVALID_JSON_BODY", nil},
+		{"a bad bucket beside a valid rename", `{"category_display_name":"Housing","bucket":"weekly"}`, "INVALID_JSON_BODY", nil},
+		// The allocation is the one property that takes a MoneyInput or null, with
+		// the Budget's own spelling rules and rule names (#312).
+		{"allocation in exponent notation", `{"allocation":"3e6"}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"a negative allocation", `{"allocation":"-1"}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"five decimals are refused, never rounded", `{"allocation":"1.00001"}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"13 integer digits", `{"allocation":"1000000000000"}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"the empty string", `{"allocation":""}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"a bad allocation beside a valid rename", `{"category_display_name":"Housing","allocation":"x"}`, "VALIDATION", map[string]any{"field": "allocation", "rule": "pattern"}},
+		{"an allocation as a JSON number", `{"allocation":3000000}`, "INVALID_JSON_BODY", nil},
+		{"an allocation as a boolean", `{"allocation":true}`, "INVALID_JSON_BODY", nil},
 		{"null name", `{"category_display_name":null}`, "INVALID_JSON_BODY", nil},
 		{"null active", `{"active":null}`, "INVALID_JSON_BODY", nil},
 		{"active as a string", `{"active":"false"}`, "INVALID_JSON_BODY", nil},
@@ -296,18 +310,17 @@ func TestPatchBudgetSetsAllocationsAndAnswersTheWholeBudgetThroughTheRouter(t *t
 		t.Errorf("patch = %d %s\nwant     200 %s", rec.Code, got, want)
 	}
 
-	// null clears a Daily Category and is refused for a Commitment.
+	// null clears an allocation, a Daily Category's and a Commitment's alike
+	// (#312 ruling 4): the row reads none, and the Commitments Budget loses it.
 	rec = f.do(http.MethodPatch, `{"allocations":[{"category_id":"`+catV7b+`","allocation":null}]}`)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), catV7b) {
 		t.Errorf("null for a Daily Category = %d %s, want 200 without it", rec.Code, rec.Body.String())
 	}
-	before := f.writtenCategories(t)
 	rec = f.do(http.MethodPatch, `{"allocations":[{"category_id":"`+catV7+`","allocation":null}]}`)
-	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusBadRequest || got != `{"args":{"field":"allocation","rule":"required"},"code":"VALIDATION"}` {
-		t.Errorf("null for a Commitment = %d %s, want 400 VALIDATION allocation required", rec.Code, got)
-	}
-	if after := f.writtenCategories(t); after != before {
-		t.Errorf("a refused request wrote:\n%s\n%s", before, after)
+	wantCleared := `{"allocations":[],"commitments_budget":"0.0000","daily_pool":"9000000.0000","monthly_budget":"9000000.0000",` +
+		`"period":{"ends_on":"2026-11-30","starts_on":"2026-11-01","year_month":"2026-11"},"unallocated":"9000000.0000"}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != wantCleared {
+		t.Errorf("null for a Commitment = %d %s\nwant                  200 %s", rec.Code, got, wantCleared)
 	}
 }
 
@@ -422,5 +435,50 @@ func TestPatchBudgetHandlerRefusalsOnTheWire(t *testing.T) {
 	}
 	if after := f.writtenCategories(t); after != before {
 		t.Errorf("a refused request wrote:\n%s\n%s", before, after)
+	}
+}
+
+// PATCH /categories/{id} carries the current Period's allocation in the same
+// transaction as the rest: a set, a switch with it, and a null that clears it.
+func TestUpdateCategoryCarriesTheAllocationThroughTheRouter(t *testing.T) {
+	f := newBudgetFixture(t)
+	f.createRent(t)
+
+	rec := f.patchCategory(catV7, `{"bucket":"daily","allocation":"1200000.5"}`)
+	want := `{"active":true,"bucket":"daily","category_display_name":"Rent","id":"` + catV7 + `"}`
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+		t.Fatalf("switch with an allocation = %d %s, want 200 %s", rec.Code, got, want)
+	}
+	if rec = f.do(http.MethodGet, ""); !strings.Contains(rec.Body.String(), `"allocation":"1200000.5000"`) ||
+		!strings.Contains(rec.Body.String(), `"commitments_budget":"0.0000"`) {
+		t.Errorf("budget after = %s, want the new amount, now under Unallocated", rec.Body.String())
+	}
+
+	// null clears it, for a Category of either Kind.
+	rec = f.patchCategory(catV7, `{"bucket":"commitment","allocation":null}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = f.do(http.MethodGet, ""); strings.Contains(rec.Body.String(), catV7) {
+		t.Errorf("budget after clearing = %s, want the Category absent", rec.Body.String())
+	}
+}
+
+// A held name refuses the whole save: the allocation beside it is not written.
+func TestUpdateCategoryWithAHeldNameWritesNoAllocation(t *testing.T) {
+	f := newBudgetFixture(t)
+	f.createRent(t)
+	if rec := f.doAt(http.MethodPost, "/api/categories", `{"id":"`+catV7b+`","category_display_name":"Food","bucket":"daily"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("create = %d", rec.Code)
+	}
+	before := f.writtenCategories(t)
+
+	rec := f.patchCategory(catV7b, `{"category_display_name":"rent","bucket":"commitment","allocation":"9"}`)
+
+	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusConflict || got != `{"code":"NAME_TAKEN"}` {
+		t.Errorf("held name = %d %s, want 409 NAME_TAKEN", rec.Code, got)
+	}
+	if after := f.writtenCategories(t); after != before {
+		t.Errorf("a refused save wrote:\n%s\n%s", before, after)
 	}
 }

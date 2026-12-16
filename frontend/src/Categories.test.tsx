@@ -178,7 +178,7 @@ describe("adding a Category", () => {
     expect(screen.getByText("Unallocated").nextSibling).toHaveTextContent("Rp6,000,000");
   });
 
-  it("requires an allocation for a Commitment and sends nothing without it", async () => {
+  it("creates a Commitment with no allocation, omitting the field, and says what none means", async () => {
     const state = signedIn({ budget: planned });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -187,11 +187,19 @@ describe("adding a Category", () => {
 
     await user.type(screen.getByLabelText(enGB.fields.categoryDisplayName), "Rent");
     await chooseType(user, enGB.fields.categoryBucket, c.kindCommitment);
+    expect(screen.getByText(c.allocationCommitmentHint)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: c.add }));
 
-    expect(await screen.findByText(c.allocationRequired)).toBeInTheDocument();
-    expect(state.categoryPosts).toBeUndefined();
-    expect(toastMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(state.categoryPosts).toEqual([
+      {
+        id: expect.stringMatching(v7),
+        category_display_name: "Rent",
+        bucket: "commitment",
+      },
+    ]);
+    const commitments = within(await screen.findByRole("region", { name: c.commitmentsHeading }));
+    expect(await commitments.findByText("Rent")).toBeInTheDocument();
   });
 
   it("asks for a name and a type, and sends nothing", async () => {

@@ -77,8 +77,8 @@ func (a Assembly) RemainingDailyPool() decimal.Decimal {
 // A Position whose Today is after the Period's last day is a past Period (#172
 // ruling 6): every day has settled, so the spend folds with nothing today and
 // nothing in the future, the outcome is read by trajectory.Settled instead of
-// Calculate, and only the Commitments that hold an allocation in that Period
-// are listed (ruling 12).
+// Calculate, and only the Commitments that hold an allocation or an Expense in
+// that Period are listed (listedCommitments).
 func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budget.Position, mode trajectory.Mode) (a Assembly, ok bool, err error) {
 	current, err := budget.ReadCurrent(ctx, q, householdID, at.Period.YearMonth)
 	if err != nil {
@@ -120,11 +120,11 @@ func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budge
 		return Assembly{}, false, err
 	}
 	past := at.Period.EndsOn.Before(at.Today)
-	commitmentCategories, commitmentRows := live, expenses
+	commitmentCategories := live
 	if past {
-		commitmentCategories, commitmentRows = withAllocatedCommitments(live, expenses, current.Allocations)
+		commitmentCategories = listedCommitments(live, expenses, current.Allocations)
 	}
-	commitments, err := FoldCommitments(commitmentRows, commitmentCategories, current.Allocations, at)
+	commitments, err := FoldCommitments(expenses, commitmentCategories, current.Allocations, at)
 	if err != nil {
 		return Assembly{}, false, err
 	}
@@ -162,34 +162,36 @@ func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budge
 	}, true, nil
 }
 
-// withAllocatedCommitments is a past Period's Commitments (#172 ruling 12): a
-// Commitment Category lists there only if the Period holds an allocation row for
-// it, so one made after the Period, or never allocated in it, is not shown as a
-// Commitment of a Period it was not part of. Its Expenses stay in the Pockets and
-// in no Commitment total, so the rows are dropped with it: FoldCommitments
-// refuses an Expense that names a Commitment it was not given.
-func withAllocatedCommitments(categories []db.Category, rows []db.PeriodSpendRow, allocations []db.CurrentAllocationsRow) ([]db.Category, []db.PeriodSpendRow) {
-	held := make(map[uuid.UUID]bool, len(allocations))
+// listedCommitments is a past Period's Commitment Categories (#172 ruling 6, as
+// #312 ruling 5 amended ruling 12): a Commitment Category lists there when the
+// Period holds an allocation row for it **or** has an Expense of it, so one made
+// after the Period, or never allocated and never spent in it, is not shown as a
+// Commitment of a Period it was not part of, while money is never dropped: an
+// Expense of a Commitment reaches its `paid` whether or not an allocation was
+// ever set (it reads as zero, still due negative). Every Expense row is kept, so
+// FoldCommitments is never handed a row for a Commitment it was not given. A
+// Daily Category is untouched. The current Period lists every live Commitment,
+// as before, and does not call this.
+func listedCommitments(categories []db.Category, rows []db.PeriodSpendRow, allocations []db.CurrentAllocationsRow) []db.Category {
+	listed := make(map[uuid.UUID]bool, len(allocations))
 	for _, a := range allocations {
 		if a.Allocation.Valid {
-			held[a.CategoryID] = true
+			listed[a.CategoryID] = true
 		}
 	}
-	keptCategories := make([]db.Category, 0, len(categories))
-	for _, c := range categories {
-		if api.Bucket(c.Bucket) == api.Commitment && !held[c.ID] {
-			continue
-		}
-		keptCategories = append(keptCategories, c)
-	}
-	keptRows := make([]db.PeriodSpendRow, 0, len(rows))
 	for _, r := range rows {
-		if api.Bucket(r.Bucket) == api.Commitment && !held[r.CategoryID.UUID] {
+		if r.CategoryID.Valid {
+			listed[r.CategoryID.UUID] = true
+		}
+	}
+	kept := make([]db.Category, 0, len(categories))
+	for _, c := range categories {
+		if api.Bucket(c.Bucket) == api.Commitment && !listed[c.ID] {
 			continue
 		}
-		keptRows = append(keptRows, r)
+		kept = append(kept, c)
 	}
-	return keptCategories, keptRows
+	return kept
 }
 
 // outcomeOnTheWire is a past Period's answer in place of the trajectory (#172

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/oapi-codegen/nullable"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/testutil"
@@ -20,7 +21,8 @@ import (
 
 // UpdateCategory against a real SQLite file, no t.Parallel (ADR-0004): the table of
 // UpdatePocket's rows, plus what only a Category has, an allocation that a
-// rename or a deactivation must never move and a bucket that can never change.
+// rename or a deactivation must never move and a bucket that can be switched
+// without rewriting anything (#312).
 
 func (f fixture) update(ctx context.Context, t *testing.T, id uuid.UUID, name *string, active *bool) api.UpdateCategoryResponseObject {
 	t.Helper()
@@ -527,5 +529,270 @@ func TestAnUpdateFailureLogsNoCategoryName(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "Secret Savings Name") {
 		t.Errorf("a Category's name reached the log: %s", buf.String())
+	}
+}
+
+// ---- the Kind (bucket) can be switched (#312) -----------------------------
+
+func (f fixture) switchTo(ctx context.Context, t *testing.T, id uuid.UUID, name *string, bucket api.Bucket) api.UpdateCategoryResponseObject {
+	t.Helper()
+	resp, err := f.handlers.UpdateCategory(ctx, api.UpdateCategoryRequestObject{
+		Id:   id,
+		Body: &api.UpdateCategoryRequest{CategoryDisplayName: name, Bucket: &bucket},
+	})
+	if err != nil {
+		t.Fatalf("UpdateCategory returned an error: %v", err)
+	}
+	return resp
+}
+
+// A switch writes the one column: the allocation row, the name and created_at
+// are as they were, and a switch back leaves the Category as it began.
+func TestASwitchWritesTheBucketAloneAndSwitchingBackRestoresIt(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
+	allocations := f.allocationRows(t)
+	created := f.scalar(t, `SELECT created_at FROM categories WHERE id = ?1`, id)
+
+	f.advance(time.Minute)
+	got := assertUpdated(t, f.switchTo(ctx, t, id, nil, api.Daily))
+	if got.Bucket != api.Daily || got.CategoryDisplayName != "Rent" || !got.Active {
+		t.Errorf("switch = %+v, want Rent, active, Daily", got)
+	}
+	if f.allocationRows(t) != allocations {
+		t.Errorf("a switch rewrote an allocation:\n%s\n%s", allocations, f.allocationRows(t))
+	}
+	if f.scalar(t, `SELECT created_at FROM categories WHERE id = ?1`, id) != created {
+		t.Error("a switch changed created_at")
+	}
+
+	got = assertUpdated(t, f.switchTo(ctx, t, id, nil, api.Commitment))
+	if got.Bucket != api.Commitment {
+		t.Errorf("switch back = %+v, want a Commitment", got)
+	}
+	if f.allocationRows(t) != allocations {
+		t.Error("switching back changed an allocation")
+	}
+}
+
+// A bucket equal to the stored one is a no-op: updated_at stays (#194's bug to
+// avoid: a comparator that left the new column out would move it, or one that
+// compared before coalescing would).
+func TestASwitchToTheStoredBucketChangesNothingAndKeepsUpdatedAt(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
+	before := f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id)
+
+	f.advance(time.Hour)
+	assertUpdated(t, f.switchTo(ctx, t, id, nil, api.Commitment))
+	assertUpdated(t, f.switchTo(ctx, t, id, ptr("Rent"), api.Commitment))
+	if after := f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id); after != before {
+		t.Errorf("updated_at = %s after a no-op, want %s", after, before)
+	}
+
+	// A real switch moves it, and moves it to the request's clock.
+	assertUpdated(t, f.switchTo(ctx, t, id, nil, api.Daily))
+	if after := f.scalar(t, `SELECT updated_at FROM categories WHERE id = ?1`, id); after == before {
+		t.Error("a real switch left updated_at as it was")
+	}
+}
+
+// A rename and a switch in one PATCH land together or not at all: a held name
+// refuses the whole thing and the bucket is not written.
+func TestARenameAndASwitchInOnePatchLandTogetherOrNotAtAll(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	rent, food := newID(t), newID(t)
+	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
+	assertCreated(t, f.create(ctx, t, food, "Food", api.Daily, nil))
+
+	got := assertUpdated(t, f.switchTo(ctx, t, food, ptr("Dining"), api.Commitment))
+	if got.CategoryDisplayName != "Dining" || got.Bucket != api.Commitment {
+		t.Errorf("rename and switch = %+v, want Dining, a Commitment", got)
+	}
+
+	assertUpdateStatus(t, f.switchTo(ctx, t, food, ptr("rent"), api.Daily), "409 NAME_TAKEN")
+	if bucket := f.scalar(t, `SELECT bucket FROM categories WHERE id = ?1`, food); bucket != "commitment" {
+		t.Errorf("bucket = %s after a refused rename, want it unswitched", bucket)
+	}
+}
+
+// Another Household's Category and a deleted one are one NOT_FOUND, and the
+// foreign one is not switched.
+func TestASwitchOfAnotherHouseholdsOrADeletedCategoryIsNotFoundAndWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	_, foreign := f.member(t, "Other", "b@example.com")
+	theirs, gone := newID(t), newID(t)
+	assertCreated(t, f.create(foreign, t, theirs, "Theirs", api.Daily, nil))
+	assertCreated(t, f.create(ctx, t, gone, "Old", api.Daily, nil))
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
+
+	assertNotFound(t, f.switchTo(ctx, t, theirs, nil, api.Commitment))
+	assertNotFound(t, f.switchTo(ctx, t, gone, nil, api.Commitment))
+	assertNotFound(t, f.switchTo(ctx, t, newID(t), nil, api.Commitment))
+	for _, id := range []uuid.UUID{theirs, gone} {
+		if bucket := f.scalar(t, `SELECT bucket FROM categories WHERE id = ?1`, id); bucket != "daily" {
+			t.Errorf("a refused switch wrote: bucket = %s", bucket)
+		}
+	}
+}
+
+// ---- the allocation rides in the same transaction (#312) -------------------
+
+// updateWith sends any of the properties of an UpdateCategory request; a nil
+// bucket and a nil name are left out, and allocation is the request's own
+// nullable (unset leaves the key out, a null clears it).
+func (f fixture) updateWith(ctx context.Context, t *testing.T, id uuid.UUID, name *string, bucket *api.Bucket, allocation nullable.Nullable[string]) api.UpdateCategoryResponseObject {
+	t.Helper()
+	resp, err := f.handlers.UpdateCategory(ctx, api.UpdateCategoryRequestObject{
+		Id:   id,
+		Body: &api.UpdateCategoryRequest{CategoryDisplayName: name, Bucket: bucket, Allocation: allocation},
+	})
+	if err != nil {
+		t.Fatalf("UpdateCategory returned an error: %v", err)
+	}
+	return resp
+}
+
+func set(amount string) nullable.Nullable[string] { return nullable.NewNullableWithValue(amount) }
+func none() nullable.Nullable[string]             { return nullable.NewNullNullable[string]() }
+func bucketOf(b api.Bucket) *api.Bucket           { return &b }
+
+// everything is every Category, allocation and marker row, whole.
+func (f fixture) everything(t *testing.T) string {
+	t.Helper()
+	return f.scalar(t, `SELECT (SELECT coalesce(group_concat(j, char(10) ORDER BY id), '') FROM categories_j) || '|' ||
+	                           f_allocs.v || '|' || (SELECT coalesce(group_concat(year_month, ',' ORDER BY year_month), '') FROM budgets)
+	                    FROM (SELECT coalesce(group_concat(a.j, char(10) ORDER BY year_month, category_id), '') AS v FROM allocations_j a) f_allocs`)
+}
+
+// A Kind switch and an allocation in one request land together: the bucket, and
+// the amount in the current Period.
+func TestASwitchAndAnAllocationInOneRequestLandTogether(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
+
+	got := assertUpdated(t, f.updateWith(ctx, t, id, nil, bucketOf(api.Daily), set("1000000")))
+
+	if got.Bucket != api.Daily {
+		t.Errorf("bucket = %s, want Daily", got.Bucket)
+	}
+	if v := f.allocations(t); v != "2026-11 Rent 1000000.0000" {
+		t.Errorf("allocations = %q, want the new amount in the current Period", v)
+	}
+}
+
+// A refusal anywhere writes nothing at all: a held name with a switch and an
+// allocation beside it leaves the bucket and the allocation as they were.
+func TestARenameIntoAHeldNameWithAnAllocationWritesNeitherAndNothingElse(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	rent, food := newID(t), newID(t)
+	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
+	assertCreated(t, f.create(ctx, t, food, "Food", api.Daily, ptr("500000")))
+	before := f.everything(t)
+
+	f.advance(time.Hour)
+	assertUpdateStatus(t, f.updateWith(ctx, t, food, ptr("rent"), bucketOf(api.Commitment), set("9")), "409 NAME_TAKEN")
+
+	if after := f.everything(t); after != before {
+		t.Errorf("a refused save wrote:\n%s\n%s", before, after)
+	}
+}
+
+// A failure after the Category's own columns were written (here, the allocation
+// insert) rolls those back too: the save is one transaction.
+func TestAnAllocationThatFailsToWriteRollsBackTheRenameAndTheSwitch(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Food", api.Daily, nil))
+	before := f.everything(t)
+	f.exec(t, `CREATE TRIGGER block_allocations BEFORE INSERT ON allocations BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
+
+	f.advance(time.Hour)
+	assertUpdateStatus(t, f.updateWith(ctx, t, id, ptr("Dining"), bucketOf(api.Commitment), set("5")), "500")
+
+	if after := f.everything(t); after != before {
+		t.Errorf("a failed save left something behind:\n%s\n%s", before, after)
+	}
+}
+
+// null clears a Commitment's allocation (none, for either Kind), and it can be
+// set again.
+func TestNullClearsACommitmentsAllocationThroughTheCategory(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
+
+	assertUpdated(t, f.updateWith(ctx, t, id, nil, nil, none()))
+	if v := f.allocations(t); v != "2026-11 Rent none" {
+		t.Errorf("allocations = %q, want a none row", v)
+	}
+	assertUpdated(t, f.updateWith(ctx, t, id, nil, nil, set("0")))
+	if v := f.allocations(t); v != "2026-11 Rent 0.0000" {
+		t.Errorf("allocations = %q, want zero", v)
+	}
+}
+
+// An allocation equal to the stored one writes nothing: no row's updated_at
+// moves, the Category's included; and a key left out changes nothing.
+func TestAnAllocationEqualToTheStoredOneIsANoOp(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	id := newID(t)
+	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("3000000")))
+	before := f.everything(t)
+
+	f.advance(time.Hour)
+	assertUpdated(t, f.updateWith(ctx, t, id, nil, nil, set("3000000")))
+	assertUpdated(t, f.updateWith(ctx, t, id, ptr("Rent"), bucketOf(api.Commitment), set("3000000.0000")))
+	assertUpdated(t, f.updateWith(ctx, t, id, nil, nil, nil))
+	if after := f.everything(t); after != before {
+		t.Errorf("a no-op wrote:\n%s\n%s", before, after)
+	}
+
+	// None over none too: a Category with no allocation cleared again.
+	daily := newID(t)
+	assertCreated(t, f.create(ctx, t, daily, "Food", api.Daily, nil))
+	before = f.everything(t)
+	assertUpdated(t, f.updateWith(ctx, t, daily, nil, nil, none()))
+	if after := f.everything(t); after != before {
+		t.Errorf("clearing none wrote:\n%s\n%s", before, after)
+	}
+}
+
+// The first allocation of a Category created without one brings the current
+// Period into being, as PATCH /budget does, and another Household's Category or
+// a deleted one is the same NOT_FOUND with nothing written.
+func TestAnAllocationMaterialisesThePeriodAndATenancyRefusalWritesNothing(t *testing.T) {
+	f := newFixture(t)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	_, foreign := f.member(t, "Other", "b@example.com")
+	mine, theirs, gone := newID(t), newID(t), newID(t)
+	assertCreated(t, f.create(ctx, t, mine, "Food", api.Daily, nil))
+	assertCreated(t, f.create(foreign, t, theirs, "Theirs", api.Daily, nil))
+	assertCreated(t, f.create(ctx, t, gone, "Old", api.Daily, nil))
+	f.exec(t, `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, gone)
+	before := f.everything(t)
+
+	assertNotFound(t, f.updateWith(ctx, t, theirs, nil, nil, set("5")))
+	assertNotFound(t, f.updateWith(ctx, t, gone, nil, nil, set("5")))
+	assertNotFound(t, f.updateWith(ctx, t, newID(t), nil, nil, set("5")))
+	if after := f.everything(t); after != before {
+		t.Errorf("a refused allocation wrote:\n%s\n%s", before, after)
+	}
+
+	assertUpdated(t, f.updateWith(ctx, t, mine, nil, nil, set("250000")))
+	if v := f.allocations(t); v != "2026-11 Food 250000.0000" || f.markers(t) != "2026-11" {
+		t.Errorf("allocations = %q, markers = %q, want the Period brought into being with the amount", v, f.markers(t))
 	}
 }

@@ -417,15 +417,14 @@ func TestAnInvalidBodyIsRefusedBeforeTheIdIsConsidered(t *testing.T) {
 	for name, id := range map[string]uuid.UUID{"free": newID(t), "own": mine, "foreign": theirs, "own and deleted": deleted} {
 		t.Run(name, func(t *testing.T) {
 			assertValidation(t, f.create(ctx, t, id, "   ", api.Daily, nil), "category_display_name", "required")
-			// A Commitment with no allocation is refused before the id too.
-			assertValidation(t, f.create(ctx, t, id, "Rent", api.Commitment, nil), "allocation", "required")
+			assertValidation(t, f.create(ctx, t, id, "   ", api.Commitment, nil), "category_display_name", "required")
 		})
 	}
 }
 
-// The name rule is checked before the allocation: a body with both wrong is the
-// name's 400.
-func TestTheNameRuleIsCheckedBeforeTheAllocationRule(t *testing.T) {
+// The name rule applies to a Commitment as to any Category, with or without an
+// allocation (which is optional for either Kind, #312 ruling 4).
+func TestTheNameRuleAppliesToACommitmentWithNoAllocation(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	assertValidation(t, f.create(ctx, t, newID(t), "  ", api.Commitment, nil), "category_display_name", "required")
@@ -496,19 +495,24 @@ func TestARefusedNameWritesNothingAndTheIdStaysFree(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, id, "Rent 2", api.Commitment, ptr("1")))
 }
 
-// ---- the Commitment's allocation (PRD S8, #130 C9) -------------------------
+// ---- the allocation, optional for either Kind (PRD S8, #312 ruling 4) ------
 
-func TestACommitmentWithoutAnAllocationIsRefusedAndWritesNothing(t *testing.T) {
+// A Commitment is created with no allocation as a Daily Category is: the row,
+// and nothing in the Budget (no allocation row, and no Period brought into
+// being, as for a Daily one).
+func TestACommitmentWithoutAnAllocationIsCreatedAndWritesNoBudget(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 
-	assertValidation(t, f.create(ctx, t, id, "Rent", api.Commitment, nil), "allocation", "required")
+	got := assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, nil))
 
-	if f.count(t, "categories") != 0 || f.count(t, "allocations") != 0 || f.markers(t) != "" {
-		t.Error("a refused Commitment wrote something")
+	if got.Bucket != api.Commitment {
+		t.Errorf("bucket = %s, want commitment", got.Bucket)
 	}
-	assertCreated(t, f.create(ctx, t, id, "Rent", api.Commitment, ptr("1")))
+	if f.count(t, "categories") != 1 || f.count(t, "allocations") != 0 || f.markers(t) != "" {
+		t.Error("a Commitment with no allocation wrote something besides the Category")
+	}
 }
 
 func TestACommitmentAllocatedZeroIsAccepted(t *testing.T) {

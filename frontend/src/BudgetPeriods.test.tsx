@@ -228,7 +228,7 @@ describe("a past Period's Budget", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps the dialog's name field on the current Period, and PATCHes no Period", async () => {
+  it("keeps the dialog's name field on the current Period, and saves through the Category, not a Period's Budget", async () => {
     const user = userEvent.setup();
     const state = signedIn();
     await budgetScreen(state);
@@ -239,7 +239,12 @@ describe("a past Period's Budget", () => {
     await user.clear(field);
     await user.type(field, "3100000");
     await user.click(within(dialog).getByRole("button", { name: enGB.categories.save }));
-    await waitFor(() => expect(state.budgetPatchPeriods).toEqual([null]));
+    await waitFor(() =>
+      expect(state.categoryPatches).toEqual([{ id: "a", body: { allocation: "3100000" } }]),
+    );
+    // The current Period's allocation rides in the Category's own PATCH (one
+    // transaction, #312); only a past Period's dialog sends PATCH /budget.
+    expect(state.budgetPatchPeriods).toBeUndefined();
   });
 
   it("is a gap: the empty state, editable, and setting the Monthly Budget materialises it", async () => {

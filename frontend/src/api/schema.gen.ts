@@ -766,21 +766,21 @@ export interface paths {
          *     is not deleted (active or inactive) is `409 NAME_TAKEN`.
          *
          *     A body that is invalid is refused whatever the id holds. A new Category
-         *     is always active. `bucket` is chosen here and never changes.
+         *     is always active. `bucket` is chosen here, and can be switched later
+         *     (`PATCH /categories/{id}`).
          *
          *     `category_display_name` follows the Household's name rules
          *     (BOOTSTRAP.md §5.1.1): trimmed, not blank, at most 60 code points.
          *
          *     `allocation` is what the Category is planned at in the current Budget
-         *     Period (PRD S8). It is **required for a Commitment**: absent or `null`
-         *     is `VALIDATION {field: allocation, rule: required}`, and `"0"` is an
-         *     allocation. It is optional for a Daily Category, where absent or
-         *     `null` means none. It is written in the same transaction as the
-         *     Category, to the Budget of the Period the caller's Today is in, dated
-         *     that Today; like `GET /budget`, a create that carries one brings that
-         *     Period into being if it is the first request to find it missing. The
-         *     failure order is: the contract's rules, the name, the Commitment's
-         *     allocation, then the database.
+         *     Period (PRD S8). It is **optional for both Kinds**: absent or `null`
+         *     means none, and `"0"` is an allocation. A Commitment with none reads as
+         *     0 in the Commitments Budget. It is written in the same transaction as
+         *     the Category, to the Budget of the Period the caller's Today is in,
+         *     dated that Today; like `GET /budget`, a create that carries one brings
+         *     that Period into being if it is the first request to find it missing.
+         *     The failure order is: the contract's rules, the name, then the
+         *     database.
          */
         post: operations["createCategory"];
         delete?: never;
@@ -851,7 +851,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename, deactivate or reactivate a Category.
+         * Rename, deactivate, reactivate or switch the Kind of a Category.
          * @description Merge-style, as `PATCH /pockets/{id}`: a property left out is unchanged,
          *     none is required, and `{}` is a no-op that answers the Category as it
          *     stands. Two writers of different properties both land. The answer is the
@@ -865,10 +865,38 @@ export interface paths {
          *     another case is not a clash. A rename applies to every Budget Period
          *     alike: it changes a label, never a figure.
          *
-         *     `bucket` cannot be changed (a flip would move the Category's allocation
-         *     between the Commitments Budget and Unallocated in every Period at once):
-         *     it is not a property of the request, so sending one is
-         *     `INVALID_JSON_BODY`.
+         *     `bucket` (the Kind, as a user reads it) can be **switched**, `daily` to
+         *     `commitment` or back, alone or with the other properties. A switch
+         *     changes how the Category is **read**, in **every Budget Period at once,
+         *     the past ones included**: its allocation moves between the Commitments
+         *     Budget (and so the Daily Pool) and Unallocated, and its Expenses move
+         *     between the daily bucket's spend and the Commitment's `paid`, so every
+         *     figure (Daily Pool, pace, State, Commitments) of every Period is read the
+         *     new way. The switch itself rewrites nothing: no allocation and no Expense
+         *     row changes, the Category's `bucket` is the only value it writes, and
+         *     Afloat keeps no snapshot of what a Period read before. **Undo is switching back**, which
+         *     restores every figure exactly. A switch is never refused because of what
+         *     it does to a Period's figures. A `bucket` equal to the stored one
+         *     changes nothing (the row's `updated_at` stays), as a name or `active`
+         *     sent at its stored value does. `null` is not accepted, and a value that
+         *     is neither `daily` nor `commitment` is `INVALID_JSON_BODY`, as an enum
+         *     miss is everywhere.
+         *
+         *     `allocation` sets what the Category is planned at **in the current
+         *     Budget Period** (the one the caller's Today is in, brought into being
+         *     first if this is the first request to find it missing, as `PATCH
+         *     /budget` does): a `MoneyInput` sets it, `"0"` is an allocation, and
+         *     `null` clears it to none, for a Category of either Kind (a Commitment
+         *     with none reads as 0 in the Commitments Budget). A property left out
+         *     is unchanged. It is the same value `PATCH /budget`'s `allocations`
+         *     writes, with the same spelling rules (`VALIDATION {field: allocation,
+         *     rule: pattern}` for a bad one; a JSON number or boolean is
+         *     `INVALID_JSON_BODY`), and an amount equal to the stored one writes no
+         *     allocation row (the current Period is still brought into being first,
+         *     as `PATCH /budget` does). **The whole request is one transaction, all or nothing**: a
+         *     rename into a held name (`409 NAME_TAKEN`) or an allocation that cannot
+         *     be written leaves the name, the `bucket`, `active` and the allocation
+         *     as they were. An allocation never moves the Category's `updated_at`.
          *
          *     `active: false` deactivates: the Category keeps its name, its place in
          *     the list, what it labels and **its allocation**, so no figure moves, and
@@ -912,9 +940,8 @@ export interface paths {
          *     given it, the allocation of the nearest earlier Period that holds one for
          *     it, as it stands (bringing the
          *     current Period into being first, as a first read does, if no request
-         *     has). A Commitment therefore always comes back with an allocation. A Daily
-         *     Category whose allocation there was `none`, or that never had one, comes
-         *     back with none. A Category that already has an allocation in the current
+         *     has). A Category whose allocation there was `none`, or that never had
+         *     one (a Commitment included), comes back with none. A Category that already has an allocation in the current
          *     Period (deleted and restored within it) gets nothing written. A restore
          *     racing the Period's first read leaves exactly one allocation row, never an
          *     error. A restore of a Category that is not deleted writes nothing. (After a
@@ -1026,16 +1053,14 @@ export interface paths {
          *     when it is first read). Each item is a
          *     `category_id` and an `allocation`, a `MoneyInput` or `null`; a Category
          *     not listed is untouched. `"0"` is an allocation (it is how a retired
-         *     Commitment is freed). `null` means none, and is allowed only for a
-         *     **Daily** Category: for a **Commitment** it is
-         *     `VALIDATION {field: allocation, rule: required}`, because a Commitment
-         *     always has an allocation (PRD S8). Both keys of an item are required:
+         *     Commitment is freed). `null` means none and clears it, for a Category
+         *     of either Kind: a Commitment with none reads as 0 in the Commitments
+         *     Budget (PRD S8). Both keys of an item are required:
          *     an item without `allocation` is a contract failure, never a clear.
          *
          *     Checked before anything is written, after the contract's own rules: a
          *     `category_id` listed twice is `VALIDATION {field: category_id, rule:
-         *     unique}`; then, item by item in the order sent, a `null` for a
-         *     Commitment (`allocation`, `required`) or a `category_id` that is
+         *     unique}`; then, item by item in the order sent, a `category_id` that is
          *     unknown, another Household's or deleted (`category_id`, `invalid`, the
          *     same answer in all three). A Category that stops being live between the
          *     check and the write is answered the same way, with nothing written.
@@ -1114,8 +1139,11 @@ export interface paths {
          *     what each Commitment Category is set at, what has been paid against it
          *     and what is still due, apart from every daily figure. It is omitted
          *     while there is no Monthly Budget and while the Household has no live
-         *     Commitment Category. For a past Period it lists only the Commitments
-         *     that hold an allocation in that Period (#172 ruling 12).
+         *     Commitment Category. The current Period lists every live Commitment. A
+         *     past Period lists a Commitment when it holds an allocation there **or**
+         *     has an Expense dated there (one with neither is not listed), so money
+         *     never drops out of a Period's figures; one with Expenses and no
+         *     allocation reads as an allocation of zero.
          *
          *     `chart` is the cumulative target line against the cumulative actual line
          *     for the whole Period (PRD D5), one point per Period Day, computed from
@@ -1894,29 +1922,36 @@ export interface components {
         };
         /**
          * @description What a Category may change, merge-style: a property left out is
-         *     unchanged, and none is required. `id`, `household_id`, `bucket` and any
-         *     other property are not accepted, and `null` is not accepted for either
-         *     listed one. What a Category is planned at is not here: it is the
-         *     Budget's (`PATCH /budget`).
+         *     unchanged, and none is required. `id`, `household_id` and any other
+         *     property are not accepted. `null` is not accepted for any listed
+         *     property **but `allocation`**, the one property of this request that
+         *     takes it (it means none). `allocation` is what the Category is planned at
+         *     in the **current** Budget Period, as `CreateCategoryRequest` carries it;
+         *     `PATCH /budget` remains the Budget screen's bulk path and the only way
+         *     to change a past Period's. Everything sent is one transaction.
          */
         UpdateCategoryRequest: {
             category_display_name?: string;
             /** @description `false` deactivates the Category, `true` reactivates it. */
             active?: boolean;
+            bucket?: components["schemas"]["Bucket"];
+            allocation?: components["schemas"]["MoneyInputOrNull"];
         };
         /**
          * @description Which side of the Monthly Budget a Category is on (CONTEXT.md): a
          *     `commitment` is money committed before the Period starts, a `daily`
-         *     Category is spent from the Daily Pool. Chosen at creation and never
-         *     changed, because a change would move the Category's allocation between
-         *     the Commitments Budget and Unallocated in every Period at once.
+         *     Category is spent from the Daily Pool. Chosen at creation and switchable
+         *     (`PATCH /categories/{id}`): a switch moves the Category's allocation
+         *     between the Commitments Budget and Unallocated, and its Expenses between
+         *     daily spend and the Commitment's `paid`, in every Period at once, and
+         *     switching back restores every figure.
          * @enum {string}
          */
         Bucket: "daily" | "commitment";
         /**
          * @description A household-defined bucket an Expense is classified into (PRD S8,
-         *     CONTEXT.md): a name and a bucket, no allocation (that is the Budget's,
-         *     per Period). A Category on the wire is never deleted, but it may be
+         *     CONTEXT.md): a name and a bucket (its Kind), no allocation (that is the
+         *     Budget's, per Period). A Category on the wire is never deleted, but it may be
          *     inactive: kept for what it labels and for its allocation, and not
          *     offered for new capture.
          */
@@ -1943,8 +1978,8 @@ export interface components {
         };
         /**
          * @description A new Category. `allocation` is what it is planned at in the current
-         *     Budget Period: required for a Commitment (`null` is as absent), optional
-         *     for a Daily Category, where absent and `null` both mean none.
+         *     Budget Period: optional for both Kinds, where absent and `null` both
+         *     mean none.
          */
         CreateCategoryRequest: {
             /**
@@ -2138,8 +2173,8 @@ export interface components {
         };
         /**
          * @description A `MoneyInput`, or `null` where a write may say "none": what a Category
-         *     is planned at when it is created or changed (a Commitment's `null` is the
-         *     required-allocation rule, a Daily Category's is none), and the
+         *     is planned at when it is created or changed (`null` is none, for either
+         *     Kind), and the
          *     Household's expected monthly income, where `null` clears it. The pattern is
          *     `MoneyInput`'s, written out because OpenAPI 3.0 ignores the siblings of a
          *     `$ref`, and a `nullable` over an `allOf` reports a breach of the pattern
@@ -2359,9 +2394,10 @@ export interface components {
             still_due: components["schemas"]["Money"];
             /**
              * @description One row for each live Commitment Category, active or inactive, in
-             *     the Category list's order (by name, then `category_id`). A
-             *     Commitment always has an allocation, so every row has one, zero
-             *     included. Never empty.
+             *     the Category list's order (by name, then `category_id`). A Commitment
+             *     with no allocation in the Period reads as zero, so every row has an
+             *     `allocation`. In a past Period it is listed when it holds an allocation
+             *     there or has an Expense dated there. Never empty.
              */
             items: components["schemas"]["CommitmentFigure"][];
         };

@@ -290,7 +290,9 @@
     "deleted": "{{name}} dihapus.",
     "undo": "Urungkan",
     "edit": "Ubah",
-    "restored": "{{name}} dipulihkan."
+    "restored": "{{name}} dipulihkan.",
+    "kindToCommitment": "Tersimpan. {{name}} kini menjadi komitmen di setiap periode anggaran, termasuk yang lalu.",
+    "kindToDaily": "Tersimpan. {{name}} kini menjadi harian di setiap periode anggaran, termasuk yang lalu."
   },
   "dialog": {
     "close": "Tutup"
@@ -331,8 +333,8 @@
     "kindDaily": "Harian",
     "nameRequired": "Masukkan nama kategori.",
     "kindRequired": "Pilih jenis.",
-    "allocationRequired": "Masukkan alokasi.",
-    "allocationCommitmentHint": "Rencana untuk komitmen ini pada periode anggaran ini. Isi 0 jika belum ada.",
+    "allocationCommitmentHint": "Opsional. Jumlah yang disisihkan komitmen ini pada periode anggaran ini. Jika kosong, tidak ada yang disisihkan.",
+    "allocationCommitmentEditHint": "Opsional. Kosongkan agar komitmen ini tidak menyisihkan apa pun pada periode anggaran ini.",
     "allocationDailyHint": "Opsional. Rencana untuk kategori ini pada periode anggaran ini.",
     "noAllocation": "Belum ada alokasi",
     "editHeading": "Ubah kategori",

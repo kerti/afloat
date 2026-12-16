@@ -105,7 +105,7 @@ describe("HeroDial's ring with no Today", () => {
         label="Left"
         figure="Rp1"
         dialLabel="Today"
-        ring={{ ...ring, today: { daysRemaining: 10, label: "10 days left" } }}
+        ring={{ ...ring, today: { daysRemaining: 10, label: "10 days left", elapsed: 0.25 } }}
       />,
     );
     expect(container.querySelector("polygon")).not.toBeNull();
@@ -153,5 +153,51 @@ describe("HeroDial's 32-slot ring", () => {
   it("hatches nothing without a ring", () => {
     const { container } = render(<HeroDial label="Spent" figure="Rp1" dialLabel="Outcome" />);
     expect(container.querySelector("[data-testid=dial-unused]")).toBeNull();
+  });
+});
+
+// Today's share gone by (#295): a muted arc on the days arc's radius, from the
+// marker into Today's slot, as long as that fraction of one slot.
+describe("HeroDial's Today elapsed arc", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const ring = { days: 30, spent: 0.5, spentLabel: "50% spent" };
+  const today = (elapsed: number) => ({ daysRemaining: 10, label: "10 days left", elapsed });
+  const arc = (container: HTMLElement) =>
+    container.querySelector<SVGCircleElement>("[data-testid='dial-today-elapsed']");
+
+  it("is a fraction of one slot long, starting at the marker", () => {
+    const { container } = render(
+      <HeroDial
+        label="Left"
+        figure="Rp1"
+        dialLabel="Today"
+        ring={{ ...ring, today: today(0.5) }}
+      />,
+    );
+    const circle = arc(container)!;
+    const length = 2 * Math.PI * 130;
+    expect(circle.getAttribute("stroke-dasharray")).toBe(`${length * (0.5 / 32)} ${length}`);
+    // 20 of 30 days gone by, on a 32-slot ring: 20/32 of the turn from the top
+    expect(circle.getAttribute("transform")).toBe(`rotate(${-90 + 360 * (20 / 32)} 150 150)`);
+    expect(circle).toHaveAttribute("stroke", "var(--muted-foreground)");
+    expect(circle.closest("svg")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("is left out when none of Today has gone by, and for a past Period", () => {
+    const first = render(
+      <HeroDial label="Left" figure="Rp1" dialLabel="Today" ring={{ ...ring, today: today(0) }} />,
+    );
+    expect(arc(first.container)).toBeNull();
+    first.unmount();
+    const past = render(
+      <HeroDial label="Spent" figure="Rp1" dialLabel="Outcome" ring={{ ...ring, today: null }} />,
+    );
+    expect(arc(past.container)).toBeNull();
   });
 });

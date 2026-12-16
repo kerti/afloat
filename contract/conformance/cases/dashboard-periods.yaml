@@ -61,6 +61,8 @@
       # V = P - S, and the baseline is P / D floored.
       outcome.daily_pool: "4000000.0000"
       outcome.settled_spend: "500000.0000"
+      # 500.000 of 4.000.000 is 12.5%, rounded toward zero.
+      outcome.spent_share: "12"
       outcome.baseline_daily_budget: "129032.2580"
       outcome.trajectory_variance: "3500000.0000"
       outcome.buffer_days: "27.1250"

@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"math/big"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -41,6 +43,10 @@ type Assembly struct {
 	// force Today (R16): no Commitment Expense is in any daily figure, and it is
 	// paid here.
 	Commitments Commitments
+	// TodayElapsed is Today Elapsed (CONTEXT.md): the whole percent of Today gone
+	// by at the request's clock. Assemble leaves it zero: it holds no clock, and
+	// the caller that does (read) sets it from period.TodayElapsed.
+	TodayElapsed int
 }
 
 // DaysRemaining is r: the days left counting Today, so the last day reads 1. It
@@ -190,6 +196,7 @@ func (a Assembly) outcomeOnTheWire() *api.PeriodOutcome {
 	out := &api.PeriodOutcome{
 		DailyPool:    money(a.DailyPool),
 		SettledSpend: money(a.Spend.Settled),
+		SpentShare:   spentShare(a.Spend.Settled, a.DailyPool),
 	}
 	if a.Pace != nil {
 		b, v, days := money(a.Pace.BaselineDailyBudget), money(a.Pace.TrajectoryVariance), money(a.Pace.BufferDays)
@@ -224,6 +231,10 @@ func (a Assembly) trajectoryOnTheWire() *api.Trajectory {
 		TodaysAllowance:    money(a.Figures.TodaysAllowance),
 		DaysRemaining:      a.DaysRemaining(),
 		RemainingDailyPool: money(a.RemainingDailyPool()),
+		// What the chart's in-progress point holds as its actual: what has
+		// settled and what is spent today.
+		SpentShare:        spentShare(a.Spend.Settled.Add(a.Spend.Today), a.DailyPool),
+		TodayElapsedShare: strconv.Itoa(a.TodayElapsed),
 	}
 	if a.Figures.Pace != nil {
 		b := money(a.Figures.Pace.BaselineDailyBudget)
@@ -245,4 +256,21 @@ func (a Assembly) trajectoryOnTheWire() *api.Trajectory {
 // trailing zeros.
 func money(d decimal.Decimal) api.Money {
 	return d.StringFixed(4)
+}
+
+// spentShare is the Spent Share (CONTEXT.md): spent as a whole percent of the
+// Daily Pool, rounded toward zero, nil while the pool is zero or below (there is
+// no share of nothing). It is worked on the scaled integers, never a float or a
+// rounded quotient, so 99.9999% is 99 and 100 only once the pool is reached; a
+// net refund keeps its sign and rounds toward zero as well (-0.4% is 0, never
+// -0), which is what the client's percentOf answered before the server took the
+// figure over.
+func spentShare(spent, pool decimal.Decimal) *api.Share {
+	if !pool.IsPositive() {
+		return nil
+	}
+	// Money is exact at four decimals, so shifting by four is exact.
+	num := new(big.Int).Mul(spent.Shift(4).BigInt(), big.NewInt(100))
+	share := new(big.Int).Quo(num, pool.Shift(4).BigInt()).String()
+	return &share
 }

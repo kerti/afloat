@@ -1935,6 +1935,18 @@ export interface components {
          */
         Money: string;
         /**
+         * @description One figure's share of another, as a whole percent rounded toward zero
+         *     (so 99.6% is `"99"`, and `"100"` only once the whole is reached), sent
+         *     as a string of an integer: `"75"`, never a JSON number, never a decimal
+         *     point. It may exceed 100 (`"132"`: more is spent than was set aside) and
+         *     is signed where the figure is (net refunds make a negative share, `"-10"`,
+         *     and a share that rounds to nothing is `"0"`, never `"-0"`). Worked out
+         *     on the server from exact figures (CONTEXT.md §Spent Share), so the
+         *     client draws what it is given and derives no ratio.
+         * @example 75
+         */
+        Share: string;
+        /**
          * @description A non-negative decimal sent as a string: at most 12 integer digits and
          *     at most 4 decimals, no sign, no exponent, no separator and no
          *     whitespace. More than four decimals is refused and never rounded. The
@@ -2269,6 +2281,11 @@ export interface components {
          *       Period, the number the ring's "spent" is made of. Signed (a refund
          *       subtracts). Both are sent so the ring and a later comparison between
          *       Periods need no second read.
+         *     - `spent_share`: the **Spent Share** (CONTEXT.md §Spent Share): `settled_spend`
+         *       as a share of `daily_pool`, the ring's "spent" figure and its arc, so
+         *       the client states and draws it and works out no ratio. Absent while the
+         *       Daily Pool is at or below zero (there is no share of nothing), never
+         *       `null`.
          *     - `baseline_daily_budget`, `trajectory_variance`, `buffer_days` and
          *       `state`: as on `Trajectory`, and **all four omitted together while the
          *       Daily Pool is at or below zero** (the Period was fully committed: no
@@ -2279,6 +2296,7 @@ export interface components {
         PeriodOutcome: {
             daily_pool: components["schemas"]["Money"];
             settled_spend: components["schemas"]["Money"];
+            spent_share?: components["schemas"]["Share"];
             baseline_daily_budget?: components["schemas"]["Money"];
             trajectory_variance?: components["schemas"]["Money"];
             /**
@@ -2484,6 +2502,23 @@ export interface components {
          *       Present exactly when `trajectory_variance` is, and absent exactly when
          *       it is (the Period's first day, and while the Household is fully
          *       committed), never `null`.
+         *     - `spent_share`: the **Spent Share** (CONTEXT.md §Spent Share): what the
+         *       daily bucket has spent so far in the Period (what has settled plus
+         *       what is spent today, the in-progress point of `chart`'s `actual`) as a
+         *       share of the Period's Daily Pool, the dial's ring and its "spent"
+         *       figure. A `Share`: whole percent toward zero, which may exceed 100.
+         *       Absent while the Daily Pool is at or below zero (fully committed:
+         *       there is no share of nothing), never `null`.
+         *     - `today_elapsed_share`: **Today Elapsed** (CONTEXT.md §Today Elapsed):
+         *       how much of Today, the Household's Period Day in its time zone, has
+         *       gone by at the instant the server answered, a `Share` from `"0"` to
+         *       `"99"` (`"100"` is never reached inside Today). Taken from Today's real
+         *       start and end instants (a Period Day begins at `day_starts_at` on the
+         *       wall clock), so a day of 23 or 25 hours in a zone with daylight saving
+         *       is a share of its own length. It moves only when the dashboard is
+         *       read again, never on a timer. Present whenever `trajectory` is,
+         *       fully committed included: the dial's Today marker does not depend on
+         *       the pool.
          *
          *     Only a Commitment's Expense is left out of these figures: an
          *     uncategorised Expense is Daily. Nothing here says what the Household
@@ -2509,6 +2544,8 @@ export interface components {
              * @example -1.5000
              */
             buffer_days?: string;
+            spent_share?: components["schemas"]["Share"];
+            today_elapsed_share: components["schemas"]["Share"];
         };
         /**
          * @description The reading of the trajectory (CONTEXT.md §State; PRD D2): `afloat`,

@@ -20,7 +20,8 @@
     "`invalid_labels`: strings that are not a `year_month`. `invalid_period_start_days`: values outside 1 to 28.",
     "Every expected value was worked out by hand from the calendar and the zones' published rules (Jakarta",
     "UTC+7 and Makassar UTC+8 with no daylight saving, New York UTC-5/-4 switching on 2026-03-08 and",
-    "2026-11-01, Auckland UTC+13 in November, Los Angeles UTC-8 in November), not derived from the backend."
+    "2026-11-01, Auckland UTC+13 in November, Los Angeles UTC-8 in November), not derived from the backend.",
+    "`today_elapsed` rows (issue #187/#295): the share of Today (the Period Day containing `now`, `today`) that has gone by at `now`, whole percent rounded toward zero, so 0 to 99 and never 100. It is measured between Today's real first instant (the wall clock reaching `day_starts_at` on `today`) and the next day's, so `day_hours` is 23 or 25 across a daylight-saving change and 24 otherwise. Worked out in exact integer milliseconds from the zone database (Python zoneinfo), not from the backend."
   ],
   "today": [
     {"name": "Jakarta, one second before 04:00 is still yesterday", "now": "2026-11-23T20:59:59Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "expected": "2026-11-23"},
@@ -114,6 +115,29 @@
     {"name": "start day 28, a leap February's 28th opens a 29-day Period", "today": "2028-02-28", "period_start_day": 28, "days": 29, "elapsed": 0, "remaining": 29},
     {"name": "start day 28, 29 February, the second day", "today": "2028-02-29", "period_start_day": 28, "days": 29, "elapsed": 1, "remaining": 28},
     {"name": "start day 28, the last day of the leap Period", "today": "2028-03-27", "period_start_day": 28, "days": 29, "elapsed": 28, "remaining": 1}
+  ],
+  "today_elapsed": [
+    {"name": "Jakarta: exactly 04:00 opens the day at 0", "now": "2026-11-13T21:00:00Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-14", "day_hours": 24, "expected": "0"},
+    {"name": "Jakarta: one millisecond after 04:00 is still 0", "now": "2026-11-13T21:00:00.001Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-14", "day_hours": 24, "expected": "0"},
+    {"name": "Jakarta: 1% of 24h is 14m24s, one millisecond short of it is 0", "now": "2026-11-13T21:14:23.999Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-14", "day_hours": 24, "expected": "0"},
+    {"name": "Jakarta: exactly 14m24s in is 1", "now": "2026-11-13T21:14:24Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-14", "day_hours": 24, "expected": "1"},
+    {"name": "Jakarta: 16:00 is half of a 04:00 day", "now": "2026-11-14T09:00:00Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-14", "day_hours": 24, "expected": "50"},
+    {"name": "Jakarta: 03:59:59.999 is the day before, one millisecond from its end, 99 and never 100", "now": "2026-11-13T20:59:59.999Z", "time_zone": "Asia/Jakarta", "day_starts_at": "04:00", "today": "2026-11-13", "day_hours": 24, "expected": "99"},
+    {"name": "Jakarta, a midnight day start: 23:59:59.999 is 99", "now": "2026-11-14T16:59:59.999Z", "time_zone": "Asia/Jakarta", "day_starts_at": "00:00", "today": "2026-11-14", "day_hours": 24, "expected": "99"},
+    {"name": "Jakarta, a midnight day start: 00:00 opens the next day at 0", "now": "2026-11-14T17:00:00Z", "time_zone": "Asia/Jakarta", "day_starts_at": "00:00", "today": "2026-11-15", "day_hours": 24, "expected": "0"},
+    {"name": "New York 04:00, the 23-hour day (clocks go forward on 8 Mar): its first instant", "now": "2026-03-07T09:00:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-03-07", "day_hours": 23, "expected": "0"},
+    {"name": "New York 04:00, the 23-hour day: 18 hours in, before the jump", "now": "2026-03-08T03:00:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-03-07", "day_hours": 23, "expected": "78"},
+    {"name": "New York 04:00, the 23-hour day: 22h30 in, after the jump (a 24-hour day would say 93)", "now": "2026-03-08T07:30:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-03-07", "day_hours": 23, "expected": "97"},
+    {"name": "New York 04:00, the 23-hour day: one millisecond before its end", "now": "2026-03-08T07:59:59.999Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-03-07", "day_hours": 23, "expected": "99"},
+    {"name": "New York 04:00, the 23-hour day is over: the next day opens at 0", "now": "2026-03-08T08:00:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-03-08", "day_hours": 24, "expected": "0"},
+    {"name": "New York 04:00, the 25-hour day (clocks go back on 1 Nov): its first instant", "now": "2026-10-31T08:00:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-10-31", "day_hours": 25, "expected": "0"},
+    {"name": "New York 04:00, the 25-hour day: 22h30 in, in the repeated 01:30 (a 24-hour day would say 93)", "now": "2026-11-01T06:30:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-10-31", "day_hours": 25, "expected": "90"},
+    {"name": "New York 04:00, the 25-hour day: one millisecond before its end", "now": "2026-11-01T08:59:59.999Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-10-31", "day_hours": 25, "expected": "99"},
+    {"name": "New York 04:00, the 25-hour day is over: the next day opens at 0", "now": "2026-11-01T09:00:00Z", "time_zone": "America/New_York", "day_starts_at": "04:00", "today": "2026-11-01", "day_hours": 24, "expected": "0"},
+    {"name": "London, a midnight start, the 23-hour day (clocks go forward on 29 Mar): 11h30 in is half", "now": "2026-03-29T11:30:00Z", "time_zone": "Europe/London", "day_starts_at": "00:00", "today": "2026-03-29", "day_hours": 23, "expected": "50"},
+    {"name": "London, a midnight start, the 23-hour day: one millisecond before its end", "now": "2026-03-29T22:59:59.999Z", "time_zone": "Europe/London", "day_starts_at": "00:00", "today": "2026-03-29", "day_hours": 23, "expected": "99"},
+    {"name": "London, a midnight start, the 25-hour day (clocks go back on 25 Oct): 12h30 in is half", "now": "2026-10-25T11:30:00Z", "time_zone": "Europe/London", "day_starts_at": "00:00", "today": "2026-10-25", "day_hours": 25, "expected": "50"},
+    {"name": "London, a midnight start, the 25-hour day: one millisecond before its end", "now": "2026-10-25T23:59:59.999Z", "time_zone": "Europe/London", "day_starts_at": "00:00", "today": "2026-10-25", "day_hours": 25, "expected": "99"}
   ],
   "invalid_labels": ["", "2026", "2026-1", "2026-13", "2026-00", "26-11", "2026-11-01", "2026/11", " 2026-11", "2026-11 ", "abcd-ef"],
   "invalid_period_start_days": [-1, 0, 29, 31, 100]

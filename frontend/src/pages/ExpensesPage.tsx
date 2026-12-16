@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { FunnelSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router";
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { DayGroup, ExpenseRow, FilterRow, LoadMore } from "@/components/ExpenseList";
 import { ErrorState, Loading } from "@/components/states";
 import { EmptyState, MutedText, PageTitle } from "@/components/Text";
+import { SearchField } from "@/components/SearchField";
 import { TextLink } from "@/components/TextLink";
 import { formatMoney } from "@/lib/money";
 import { expenseFilterParams, fromUncategorised, routes } from "@/lib/routes";
@@ -22,14 +24,49 @@ import { useDayHeading } from "@/lib/useDayHeading";
 // narrows it to the Expenses with no Category (#140 R8); filters live in the URL.
 // `?category=`, `?pocket=` and `?period=` filter it on the server (#192, PRD
 // E11); Home's rows link here with a Category and the Period they show.
+// `?q=` searches it on the server (#309): the field is local state while typed
+// and reaches the URL, replacing the entry, after a pause.
+const SEARCH_DEBOUNCE_MS = 300;
+
 export function ExpensesPage({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const uncategorised = params.get("uncategorised") === "true";
+  const urlQ = params.get(expenseFilterParams.q) ?? "";
+  const [draft, setDraft] = useState(urlQ);
+  // The last text this page wrote to the URL, so only a change from elsewhere
+  // (Back, a link) overwrites what is being typed.
+  const written = useRef(urlQ);
+  useEffect(() => {
+    if (urlQ !== written.current) {
+      written.current = urlQ;
+      setDraft(urlQ);
+    }
+  }, [urlQ]);
+  useEffect(() => {
+    const next = draft.trim();
+    if (next === urlQ) return;
+    const timer = setTimeout(() => {
+      written.current = next;
+      setParams(
+        (prev) => {
+          const out = new URLSearchParams(prev);
+          if (next) out.set(expenseFilterParams.q, next);
+          else out.delete(expenseFilterParams.q);
+          return out;
+        },
+        { replace: true },
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [draft, urlQ, setParams]);
+  const searching = urlQ.trim() !== "";
+  const q = searching ? urlQ.trim() : undefined;
   const filter: ExpenseFilter = uncategorised
-    ? {}
+    ? { q }
     : {
+        q,
         category: params.get(expenseFilterParams.category) ?? undefined,
         pocket: params.get(expenseFilterParams.pocket) ?? undefined,
         period: params.get(expenseFilterParams.period) ?? undefined,
@@ -55,17 +92,25 @@ export function ExpensesPage({ me }: { me: Me }) {
           <TextLink to={routes.recycleBin}>{t("expenses.recycleBin")}</TextLink>
         </div>
       )}
-      {!uncategorised && !filtered && (
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          onClick={() => filterDialog.open("open")}
-        >
-          <FunnelSimple weight="regular" aria-hidden="true" />
-          {t("expenses.filter.button")}
-        </Button>
-      )}
+      <div className="flex gap-2">
+        <SearchField
+          className="flex-1"
+          value={draft}
+          onChange={setDraft}
+          label={t("expenses.search.label")}
+          placeholder={t("expenses.search.placeholder")}
+        />
+        {!uncategorised && !filtered && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={t("expenses.filter.button")}
+            onClick={() => filterDialog.open("open")}
+          >
+            <FunnelSimple weight="regular" aria-hidden="true" />
+          </Button>
+        )}
+      </div>
     </>
   );
 
@@ -129,7 +174,7 @@ export function ExpensesPage({ me }: { me: Me }) {
         <ExpenseFilterSummary
           summary={summary}
           onChange={() => filterDialog.open("open")}
-          onClear={() => navigate(routes.expenses)}
+          onClear={() => navigate(routes.expensesFiltered({ q }))}
         />
       )}
       {filterDialog.value === "open" && (
@@ -141,23 +186,30 @@ export function ExpensesPage({ me }: { me: Me }) {
           close={filterDialog.close}
           // Replaces the dialog's own entry, so back from the filtered list
           // returns to the list as it was.
-          apply={(next) => navigate(routes.expensesFiltered(next), { replace: true })}
+          apply={(next) => navigate(routes.expensesFiltered({ ...next, q }), { replace: true })}
         />
       )}
-      {!uncategorised && !filtered && (expenses.data.pages[0]!.uncategorised_count ?? 0) > 0 && (
-        <FilterRow to={routes.uncategorisedExpenses}>
-          {t("expenses.needsCategory", { count: expenses.data.pages[0]!.uncategorised_count ?? 0 })}
-        </FilterRow>
-      )}
+      {!uncategorised &&
+        !filtered &&
+        !searching &&
+        (expenses.data.pages[0]!.uncategorised_count ?? 0) > 0 && (
+          <FilterRow to={routes.uncategorisedExpenses}>
+            {t("expenses.needsCategory", {
+              count: expenses.data.pages[0]!.uncategorised_count ?? 0,
+            })}
+          </FilterRow>
+        )}
       {items.length === 0 && (
         <EmptyState>
-          {t(
-            uncategorised
-              ? "expenses.uncategorisedEmpty"
-              : filtered
-                ? "expenses.filter.empty"
-                : "expenses.empty",
-          )}
+          {searching
+            ? t("expenses.search.empty", { q })
+            : t(
+                uncategorised
+                  ? "expenses.uncategorisedEmpty"
+                  : filtered
+                    ? "expenses.filter.empty"
+                    : "expenses.empty",
+              )}
         </EmptyState>
       )}
       {days.map(({ day, rows }) => (

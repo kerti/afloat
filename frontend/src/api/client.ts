@@ -383,7 +383,8 @@ export async function restoreCategory(id: string): Promise<Category> {
 // page's opaque `next`; a page without `next` is the last.
 // The list's filters (#192, PRD E11): a Category, a Pocket and a Period by its
 // `year_month`, each optional. The server filters and derives the window.
-export type ExpenseFilter = { category?: string; pocket?: string; period?: string };
+// `q` is the search text (#309), trimmed, empty meaning none; the server searches.
+export type ExpenseFilter = { category?: string; pocket?: string; period?: string; q?: string };
 
 export async function listExpenses(
   after?: string,
@@ -397,6 +398,7 @@ export async function listExpenses(
   if (filter.category) params.set("category_id", filter.category);
   if (filter.pocket) params.set("pocket_id", filter.pocket);
   if (filter.period) params.set("period", filter.period);
+  if (filter.q) params.set("q", filter.q);
   // The Recycle Bin: only deleted Expenses, the last deleted first.
   if (deleted) params.set("deleted", "true");
   const query = params.size > 0 ? `?${params.toString()}` : "";

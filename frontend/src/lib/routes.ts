@@ -17,11 +17,13 @@ export const routes = {
   capture: "/capture",
   uncategorisedExpenses: "/expenses?uncategorised=true",
   // The list filtered (#192): each key left out filters nothing.
-  expensesFiltered: (f: { category?: string; pocket?: string; period?: string }) => {
+  // `q` is the search text (#309); applying or clearing a filter keeps it.
+  expensesFiltered: (f: { category?: string; pocket?: string; period?: string; q?: string }) => {
     const params = new URLSearchParams();
     if (f.category) params.set(expenseFilterParams.category, f.category);
     if (f.pocket) params.set(expenseFilterParams.pocket, f.pocket);
     if (f.period) params.set(expenseFilterParams.period, f.period);
+    if (f.q) params.set(expenseFilterParams.q, f.q);
     return params.size > 0 ? `/expenses?${params}` : "/expenses";
   },
   recycleBin: "/expenses/recycle-bin",
@@ -39,6 +41,7 @@ export const expenseFilterParams = {
   category: "category",
   pocket: "pocket",
   period: "period",
+  q: "q",
 } as const;
 
 // Paths that used to be screens. Each only redirects to /settings, keeping the

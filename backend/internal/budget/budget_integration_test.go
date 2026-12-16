@@ -892,8 +892,9 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 		nothing = "nothing"
 		whole   = "whole"
 	)
-	// "whole" rows fail only the read of the answer, which both GET and PATCH
-	// make after their writes have committed.
+	// "whole" rows fail only the read of the answer, which GET makes after its
+	// materialising has committed. PATCH reads its answer inside its write
+	// transaction (#264), so for a change every row leaves nothing.
 	for _, tc := range []struct {
 		name string
 		brk  breakingBeginner
@@ -910,6 +911,8 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 		{"commit", breakingBeginner{failCommit: true}, true, nothing},
 		{"the Monthly Budget read", breakingBeginner{failOn: marker("CurrentMonthlyBudget")}, true, whole},
 		{"the allocation read", breakingBeginner{failOn: marker("CurrentAllocations")}, true, whole},
+		{"the Monthly Budget read, a change alone", breakingBeginner{failOn: marker("CurrentMonthlyBudget")}, false, nothing},
+		{"the allocation read, a change alone", breakingBeginner{failOn: marker("CurrentAllocations")}, false, nothing},
 		{"the Monthly Budget write", breakingBeginner{failOn: marker("UpsertMonthlyBudget")}, false, nothing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -954,16 +957,12 @@ func TestAFailureWhileMaterialisingLeavesNoMarkerAndAnswers500(t *testing.T) {
 				assertLeft("after a failed read")
 			}
 
-			// The same for a change. What it writes is one transaction and never
-			// leaves a half; its answer is read after that commits, so a failure
-			// of the read is a 500 with the change saved (the maintainer's
-			// ruling), and a failure of the write is a 500 with nothing changed.
+			// The same for a change. What it writes and the answer it reads are
+			// one transaction (#264), so any failure is a 500 with nothing
+			// changed: what the GET above left, and no more.
 			uresp := f.patchResp(ctx, t, "9000000")
 			if got, ok := uresp.(api.UpdateBudget500JSONResponse); !ok || got.Code != api.INTERNAL {
 				t.Errorf("UpdateBudget = %#v, want 500 INTERNAL", uresp)
-			}
-			if tc.left == whole && tc.get {
-				wantMonthly = "2026-10 123456.0000; 2026-11 9000000.0000" // the change overwrote the copy
 			}
 			assertLeft("after a failed change")
 			for _, secret := range []string{"123456", "654321", "9000000", "Home", "Rent", "a@example.com"} {

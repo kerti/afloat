@@ -13,6 +13,8 @@ describe("the Settings screen", () => {
     renderApp("/settings");
 
     await screen.findByRole("region", { name: "Password" });
+    // Members loads on its own queries: Password alone does not mean it is in.
+    await screen.findByRole("heading", { level: 3, name: "Pending invitations" });
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Settings");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Household",

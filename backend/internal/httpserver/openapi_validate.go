@@ -152,6 +152,12 @@ var openapiRequestValidator = sync.OnceValue(func() func(http.Handler) http.Hand
 		// router matches no Host header: silencing this skips the Host-header
 		// warning nethttp-middleware prints for any spec that declares a server.
 		SilenceServersWarning: true,
+		// The generated handlers (oapi-codegen >= 2.9.0) bind a kept validated
+		// value in place of decoding the body. kin-openapi's value keeps only
+		// the last of a duplicate key and matches names case-sensitively, so
+		// a body the strict decode refuses as INVALID_JSON_BODY would reach
+		// the handler. Discarding it keeps the decode on the raw bytes.
+		DiscardValidatedValue: true,
 		ErrorHandlerWithOpts:  writeOpenAPIValidationError,
 	})
 	return func(next http.Handler) http.Handler {

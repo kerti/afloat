@@ -66,12 +66,12 @@ type Querier interface {
 	// (#130 C8). A delete of a Category and this copy cannot interleave: both run in
 	// a write transaction, and the one writer serialises them.
 	//
-	// With a category_id it carries that Category alone, which is what a restore does
+	// With a category_id it carries that Category alone, which is what a put-back does
 	// (the source then comes from CopySource with the same category_id): the same
 	// rule, so there is one place that decides what a Period starts with. A Category
 	// that already has a row in the Period is left alone (nothing to carry: it was
-	// deleted and restored within the Period, or the copy already took it), and ON
-	// CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
+	// deleted and put back within the Period, or the copy already took it), and ON
+	// CONFLICT DO NOTHING on the natural key covers a copy and a put-back that meet on
 	// the same row, so the second writes nothing and fails nothing.
 	CopyAllocationsForward(ctx context.Context, arg CopyAllocationsForwardParams) (int64, error)
 	// Carries the Monthly Budget from the source into the Period being materialised,
@@ -88,7 +88,7 @@ type Querier interface {
 	// is "none"). The target is never its own source: the comparisons
 	// are strict and the WHERE excludes it, whether or not this request created its marker.
 	//
-	// With a category_id the question is the same for ONE Category (a restore carrying
+	// With a category_id the question is the same for ONE Category (a put-back carrying
 	// a Category the Period's copy skipped while it was deleted, #130 C8): the nearest
 	// earlier Period that holds an allocation row FOR IT, a Monthly Budget or another
 	// Category's row not counting. The Period's copy may have come from a Period that
@@ -172,7 +172,7 @@ type Querier interface {
 	// expression the unique index uses. Across the whole instance, like
 	// LiveUserHoldsEmail, because users_email_idx is.
 	EmailHeldByOther(ctx context.Context, arg EmailHeldByOtherParams) (bool, error)
-	// The name a deleted Category will be restored under: the one it holds.
+	// The name a deleted Category will be put back under: the one it holds.
 	GetCategoryName(ctx context.Context, arg GetCategoryNameParams) (string, error)
 	// The first statement of a delete, in the delete's own transaction (BEGIN
 	// IMMEDIATE, so the one writer holds everything it reads until commit): answers
@@ -185,14 +185,14 @@ type Querier interface {
 	// A User with no row here is DORMANT: present, owns data, cannot yet
 	// authenticate. A legitimate state, so this returning no rows is not an error.
 	GetCredentialByUserID(ctx context.Context, userID uuid.UUID) (Credential, error)
-	// A restore is one write transaction of statements in this order (#140 X10,
+	// A put-back is one write transaction of statements in this order (#140 X10,
 	// X11): GetExpense, then, only when the Expense is deleted, GetLivePocketActive
 	// and GetLiveCategoryActive (the create's own statements, the Pocket first), then
-	// RestoreExpense. There is no Household read: a restore reads no currency (the
+	// PutBackExpense. There is no Household read: a put-back reads no currency (the
 	// Expense already carries its own) and changes no Pocket or Category.
 	// The Expense in ANY state, scoped by household_id. This is the one read of a
-	// deleted Expense besides the bin, on purpose: restoring a live one is the
-	// idempotent success and a deleted one is what is being restored. No row is
+	// deleted Expense besides the bin, on purpose: putting back a live one is the
+	// idempotent success and a deleted one is what is being put back. No row is
 	// unknown or another Household's.
 	GetExpense(ctx context.Context, arg GetExpenseParams) (Expense, error)
 	GetHouseholdByID(ctx context.Context, id uuid.UUID) (Household, error)
@@ -290,7 +290,7 @@ type Querier interface {
 	// (ADR 0006 R2): a window is "active" when this is after now, and the seconds
 	// left are the difference, both worked out in the caller (auth/backoff.go).
 	GetLoginBackoff(ctx context.Context, keys []string) (sqlite.Instant, error)
-	// The name a deleted Pocket will be restored under: the one it holds. Any state,
+	// The name a deleted Pocket will be put back under: the one it holds. Any state,
 	// scoped to the Household, like GetPocketState.
 	GetPocketName(ctx context.Context, arg GetPocketNameParams) (string, error)
 	// The Pocket's own row, after GetLiveHouseholdID, and what the writer decides
@@ -496,7 +496,7 @@ type Querier interface {
 	// only the backstop (docs/adr/go/0006, Mechanics). A create passes its own id as
 	// except_id, so a replay of it is not a clash with itself.
 	PocketNameHeld(ctx context.Context, arg PocketNameHeldParams) (bool, error)
-	// The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
+	// The Undo of SoftDeleteCategory, as PutBackPocket: clears deleted_at and
 	// returns the row, active as it was. Idempotent (a live Category is a row and
 	// comes back unchanged). Another Household's or an unknown id is no row.
 	// A held name is what re-entering the partial unique name index would trip: the
@@ -504,22 +504,22 @@ type Querier interface {
 	// NAME_TAKEN with the row still deleted (the index is the backstop). This
 	// statement writes no allocation: the handler carries the Category forward after it, in the same
 	// transaction (budget.CarryCategoryForward).
-	RestoreCategory(ctx context.Context, arg RestoreCategoryParams) (Category, error)
+	PutBackCategory(ctx context.Context, arg PutBackCategoryParams) (Category, error)
 	// The Undo of SoftDeleteExpense: clears deleted_at and returns the row, every
 	// other column as it was. Called only for a row GetExpense found deleted, with
 	// its references checked, so no row here would be a statement that disagrees with
 	// its own read. updated_at is the caller's clock and moves
 	// because this statement did the work.
-	RestoreExpense(ctx context.Context, arg RestoreExpenseParams) (Expense, error)
+	PutBackExpense(ctx context.Context, arg PutBackExpenseParams) (Expense, error)
 	// The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
 	// as it was. Idempotent: a Pocket that is not deleted is a row and comes back
-	// unchanged (updated_at moves only when this statement restored). A row that is
+	// unchanged (updated_at moves only when this statement put back). A row that is
 	// another Household's or unknown is no row. A held name is what re-entering the
 	// partial unique index would trip: the handler looks the name up first, inside
 	// the transaction, and answers NAME_TAKEN with the row still deleted (two
-	// restores into one name are serialised by the one writer, so the second finds
+	// put-backs into one name are serialised by the one writer, so the second finds
 	// the first's row, and the index is only the backstop).
-	RestorePocket(ctx context.Context, arg RestorePocketParams) (Pocket, error)
+	PutBackPocket(ctx context.Context, arg PutBackPocketParams) (Pocket, error)
 	// A real delete. Zero rows is the caller's NOT_FOUND, the same for an unknown
 	// id, another Household's and a joined one. An expired row that a stale list
 	// still showed is unjoined, so it is deleted too.
@@ -528,9 +528,9 @@ type Querier interface {
 	// deleted_at is kept, and updated_at moves only for the statement that did the
 	// work. Called only after GetCategoryState and a clear guard. It touches no
 	// allocation: a delete drops the Category out of every figure because reads join
-	// live Categories, and a restore brings the figures back exactly.
+	// live Categories, and a put-back brings the figures back exactly.
 	SoftDeleteCategory(ctx context.Context, arg SoftDeleteCategoryParams) (int64, error)
-	// ---- delete, the Recycle Bin and restore ----------------------------------
+	// ---- delete, the Recycle Bin and put-back ----------------------------------
 	//
 	// A soft delete: the row stays and the bin never empties (#140 R11). No
 	// statement in this file hard-deletes, on purpose.

@@ -199,8 +199,8 @@ func TestARepeatDeleteIsNeverRefused(t *testing.T) {
 	assertLastPocketOnDelete(t, f.del(ctx, t, a))
 }
 
-// Restore and create add to the set, so they unblock a removal.
-func TestRestoreAndCreateGiveTheHouseholdAnotherActivePocket(t *testing.T) {
+// Put back and create add to the set, so they unblock a removal.
+func TestPutBackAndCreateGiveTheHouseholdAnotherActivePocket(t *testing.T) {
 	f := newFixture(t)
 	ctx, _, a := f.lastOnly(t)
 	b := newID(t)
@@ -208,7 +208,7 @@ func TestRestoreAndCreateGiveTheHouseholdAnotherActivePocket(t *testing.T) {
 	assertDeleted(t, f.del(ctx, t, b))
 	assertLastPocketOnDelete(t, f.del(ctx, t, a))
 
-	assertRestored(t, f.restore(ctx, t, b))
+	assertPutBack(t, f.putBack(ctx, t, b))
 	assertDeleted(t, f.del(ctx, t, a))
 
 	c := newID(t)

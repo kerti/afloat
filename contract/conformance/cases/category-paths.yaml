@@ -1,5 +1,5 @@
 # The path-parameter table of #106 item 1, run against PATCH, DELETE and
-# POST .../restore of /categories/{id}, as pocket-paths.yaml and
+# POST .../put-back of /categories/{id}, as pocket-paths.yaml and
 # pocket-paths-delete.yaml do against the Pocket's: how every shape of a path parameter
 # is answered, through the real router and the generated binder. A parameter is
 # percent-decoded exactly once (#65); for a uuid the binder refuses everything that
@@ -11,9 +11,9 @@
 # would check on the ENCODED form and so refuse the encoded spelling of a valid
 # id). Every row asserts the Category row: a mis-decoded id is a hazard to a write.
 # The DELETE rows (#130, PR 4) are the verb a mis-decoded id would hurt most: every
-# refusal leaves the Category live, every accepted spelling deletes it. The restore
-# rows run the shapes that differ there; as for a Pocket's restore, an empty
-# parameter (/categories//restore) is not a path that does not exist: {id} matches
+# refusal leaves the Category live, every accepted spelling deletes it. The put-back
+# rows run the shapes that differ there; as for a Pocket's put back, an empty
+# parameter (/categories//put-back) is not a path that does not exist: {id} matches
 # the empty segment and the binder refuses it, 400 invalid.
 #
 # The Category every case starts with: 0192f0a0-0000-7000-8003-000000000001, Rent,
@@ -632,9 +632,9 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-# ---- POST /categories/{id}/restore (#130, PR 4) --------------------------------
+# ---- POST /categories/{id}/put-back (#130, PR 4) --------------------------------
 
-- name: "category paths restore - %2541 binds %41, which is not a uuid is a malformed id"
+- name: "category paths put back - %2541 binds %41, which is not a uuid is a malformed id"
   issue: "106"
   given: &seeded-deleted
     - sql: |
@@ -650,7 +650,7 @@
       status: 204
   request:
     method: POST
-    path: /categories/%2541/restore
+    path: /categories/%2541/put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -660,12 +660,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - an encoded slash is a malformed id"
+- name: "category paths put back - an encoded slash is a malformed id"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/a%2fb/restore
+    path: /categories/a%2fb/put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -675,12 +675,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - a semicolon is a malformed id"
+- name: "category paths put back - a semicolon is a malformed id"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/a;b/restore
+    path: /categories/a;b/put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -690,12 +690,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - not a uuid at all is a malformed id"
+- name: "category paths put back - not a uuid at all is a malformed id"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/not-a-uuid/restore
+    path: /categories/not-a-uuid/put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -705,12 +705,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - an empty parameter is a malformed id, not a missing path"
+- name: "category paths put back - an empty parameter is a malformed id, not a missing path"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories//restore
+    path: /categories//put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -720,12 +720,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - a trailing slash matches no route"
+- name: "category paths put back - a trailing slash matches no route"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore/
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back/
   expect:
     status: 404
     same_as:
@@ -737,12 +737,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 1}]
 
 
-- name: "category paths restore - upper case names the same Category"
+- name: "category paths put back - upper case names the same Category"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/0192F0A0-0000-7000-8003-000000000001/restore
+    path: /categories/0192F0A0-0000-7000-8003-000000000001/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -752,12 +752,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
-- name: "category paths restore - urn:uuid: names the same Category"
+- name: "category paths put back - urn:uuid: names the same Category"
   issue: "106"
   given: *seeded-deleted
   request:
     method: POST
-    path: /categories/urn:uuid:0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/urn:uuid:0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -767,12 +767,12 @@
         rows: [{"name": "Rent", "active": 1, "deleted": 0}]
 
 
-- name: "category paths restore - a method the restore path does not serve is not allowed"
+- name: "category paths put back - a method the put-back path does not serve is not allowed"
   issue: "106"
   given: *seeded-deleted
   request:
     method: DELETE
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 405
     body_empty: true

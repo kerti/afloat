@@ -182,15 +182,15 @@ func status(resp any) string {
 		code = r.Code
 	case api.DeleteExpense500JSONResponse:
 		return "500"
-	case api.RestoreExpense200JSONResponse:
+	case api.PutBackExpense200JSONResponse:
 		return "200"
-	case api.RestoreExpense400JSONResponse:
+	case api.PutBackExpense400JSONResponse:
 		code, args = r.Code, r.Args
-	case api.RestoreExpense401JSONResponse:
+	case api.PutBackExpense401JSONResponse:
 		return "401"
-	case api.RestoreExpense404JSONResponse:
+	case api.PutBackExpense404JSONResponse:
 		code = r.Code
-	case api.RestoreExpense500JSONResponse:
+	case api.PutBackExpense500JSONResponse:
 		return "500"
 	case api.ListExpenses200JSONResponse:
 		return "200"

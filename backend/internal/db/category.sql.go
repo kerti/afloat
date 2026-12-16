@@ -133,7 +133,7 @@ type GetCategoryNameParams struct {
 	HouseholdID uuid.UUID
 }
 
-// The name a deleted Category will be restored under: the one it holds.
+// The name a deleted Category will be put back under: the one it holds.
 func (q *Queries) GetCategoryName(ctx context.Context, arg GetCategoryNameParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getCategoryName, arg.ID, arg.HouseholdID)
 	var category_display_name string
@@ -240,7 +240,7 @@ func (q *Queries) ListCategories(ctx context.Context, householdID uuid.UUID) ([]
 	return items, nil
 }
 
-const restoreCategory = `-- name: RestoreCategory :one
+const putBackCategory = `-- name: PutBackCategory :one
 UPDATE categories SET
     deleted_at = NULL,
     updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
@@ -248,13 +248,13 @@ WHERE id = ?2 AND household_id = ?3
 RETURNING id, household_id, category_display_name, bucket, active, created_at, updated_at, deleted_at
 `
 
-type RestoreCategoryParams struct {
+type PutBackCategoryParams struct {
 	Now         sqlite.Instant
 	ID          uuid.UUID
 	HouseholdID uuid.UUID
 }
 
-// The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
+// The Undo of SoftDeleteCategory, as PutBackPocket: clears deleted_at and
 // returns the row, active as it was. Idempotent (a live Category is a row and
 // comes back unchanged). Another Household's or an unknown id is no row.
 // A held name is what re-entering the partial unique name index would trip: the
@@ -262,8 +262,8 @@ type RestoreCategoryParams struct {
 // NAME_TAKEN with the row still deleted (the index is the backstop). This
 // statement writes no allocation: the handler carries the Category forward after it, in the same
 // transaction (budget.CarryCategoryForward).
-func (q *Queries) RestoreCategory(ctx context.Context, arg RestoreCategoryParams) (Category, error) {
-	row := q.db.QueryRowContext(ctx, restoreCategory, arg.Now, arg.ID, arg.HouseholdID)
+func (q *Queries) PutBackCategory(ctx context.Context, arg PutBackCategoryParams) (Category, error) {
+	row := q.db.QueryRowContext(ctx, putBackCategory, arg.Now, arg.ID, arg.HouseholdID)
 	var i Category
 	err := row.Scan(
 		&i.ID,
@@ -295,7 +295,7 @@ type SoftDeleteCategoryParams struct {
 // deleted_at is kept, and updated_at moves only for the statement that did the
 // work. Called only after GetCategoryState and a clear guard. It touches no
 // allocation: a delete drops the Category out of every figure because reads join
-// live Categories, and a restore brings the figures back exactly.
+// live Categories, and a put-back brings the figures back exactly.
 func (q *Queries) SoftDeleteCategory(ctx context.Context, arg SoftDeleteCategoryParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, softDeleteCategory, arg.Now, arg.ID, arg.HouseholdID)
 	if err != nil {

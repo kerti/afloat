@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// DELETE /categories/{id} and POST /categories/{id}/restore through the whole
+// DELETE /categories/{id} and POST /categories/{id}/put-back through the whole
 // stack: the cross-site guard, the session check, the binder, the spec
 // validator and the handler, over a real database and a pinned clock (#130,
 // PR 4). The handlers' own behaviour is tested in the category package; this is
@@ -20,8 +20,8 @@ func (f budgetFixture) delCategory(id string, mutate ...func(*http.Request)) *ht
 	return f.doAt(http.MethodDelete, "/api/categories/"+id, "", mutate...)
 }
 
-func (f budgetFixture) restoreCategory(id string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
-	return f.doAt(http.MethodPost, "/api/categories/"+id+"/restore", "", mutate...)
+func (f budgetFixture) putBackCategory(id string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
+	return f.doAt(http.MethodPost, "/api/categories/"+id+"/put-back", "", mutate...)
 }
 
 func (f budgetFixture) categoryDeleted(t *testing.T, id string) (set bool) {
@@ -33,7 +33,7 @@ func (f budgetFixture) categoryDeleted(t *testing.T, id string) (set bool) {
 	return set
 }
 
-func TestDeleteAndRestoreACategoryThroughTheRouter(t *testing.T) {
+func TestDeleteAndPutBackACategoryThroughTheRouter(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	if rec := f.doAt(http.MethodPost, "/api/categories", `{"id":"`+catV7b+`","category_display_name":"Food","bucket":"daily"}`); rec.Code != http.StatusCreated {
@@ -80,11 +80,11 @@ func TestDeleteAndRestoreACategoryThroughTheRouter(t *testing.T) {
 		t.Errorf("a repeat DELETE changed the row:\n%s\n%s", first, after)
 	}
 
-	// Restore: the Category as it was, still inactive; idempotent; and the
+	// Put back: the Category as it was, still inactive; idempotent; and the
 	// figures come back exactly.
 	want := `{"active":false,"bucket":"commitment","category_display_name":"Rent","id":"` + catV7 + `"}`
-	for _, label := range []string{"restore", "a repeat restore"} {
-		rec := f.restoreCategory(catV7)
+	for _, label := range []string{"put back", "a repeat put back"} {
+		rec := f.putBackCategory(catV7)
 		if rec.Code != http.StatusOK || body(rec) != want {
 			t.Errorf("%s = %d %s, want 200 %s", label, rec.Code, body(rec), want)
 		}
@@ -95,13 +95,13 @@ func TestDeleteAndRestoreACategoryThroughTheRouter(t *testing.T) {
 	back := `{"allocations":[{"allocation":"3000000.0000","category_id":"` + catV7 + `"}],"commitments_budget":"3000000.0000","daily_pool":"6000000.0000","monthly_budget":"9000000.0000",` +
 		`"period":{"ends_on":"2026-11-30","starts_on":"2026-11-01","year_month":"2026-11"},"unallocated":"6000000.0000"}`
 	if got := body(f.do(http.MethodGet, "")); got != back {
-		t.Errorf("budget after the restore = %s, want %s", got, back)
+		t.Errorf("budget after the put-back = %s, want %s", got, back)
 	}
 }
 
-// The name was released by the delete; a restore into a name that was taken
+// The name was released by the delete; a put-back into a name that was taken
 // since, in either bucket, is 409 NAME_TAKEN, and the Category stays deleted.
-func TestRestoreACategoryIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
+func TestPutBackACategoryIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	if rec := f.delCategory(catV7); rec.Code != http.StatusNoContent {
@@ -112,12 +112,12 @@ func TestRestoreACategoryIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
 	}
 	before := f.categoryRow(t, catV7)
 
-	rec := f.restoreCategory(catV7)
+	rec := f.putBackCategory(catV7)
 	if rec.Code != http.StatusConflict || body(rec) != `{"code":"NAME_TAKEN"}` {
-		t.Errorf("restore = %d %s, want 409 NAME_TAKEN", rec.Code, body(rec))
+		t.Errorf("put back = %d %s, want 409 NAME_TAKEN", rec.Code, body(rec))
 	}
 	if after := f.categoryRow(t, catV7); after != before {
-		t.Errorf("a refused restore changed the row:\n%s\n%s", before, after)
+		t.Errorf("a refused put back changed the row:\n%s\n%s", before, after)
 	}
 }
 
@@ -170,7 +170,7 @@ func (f budgetFixture) allocationRows(t *testing.T) string {
 
 // Unknown and foreign ids are one answer, for both operations, byte for byte
 // (and the same bytes PATCH gives); another Household's rows do not change.
-func TestCategoryDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
+func TestCategoryDeleteAndPutBackNotFoundIsOneAnswer(t *testing.T) {
 	f := newBudgetFixture(t)
 	other := f.tdb.CreateHousehold(t, "Other")
 	theirsID := f.tdb.CreateCategory(t, other, "Theirs", "daily")
@@ -183,7 +183,7 @@ func TestCategoryDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 
 	for name, call := range map[string]func(string) *httptest.ResponseRecorder{
 		"DELETE":  func(id string) *httptest.ResponseRecorder { return f.delCategory(id) },
-		"restore": func(id string) *httptest.ResponseRecorder { return f.restoreCategory(id) },
+		"putBack": func(id string) *httptest.ResponseRecorder { return f.putBackCategory(id) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ref := call(unknownCategory)
@@ -208,21 +208,21 @@ func TestCategoryDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 }
 
 // Both are protected before anything else about the request is read.
-func TestCategoryDeleteAndRestoreWithoutASessionAre401(t *testing.T) {
+func TestCategoryDeleteAndPutBackWithoutASessionAre401(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	before := f.categoryRow(t, catV7)
 	noCookie := func(r *http.Request) { r.Header.Del("Cookie") }
 
 	for name, rec := range map[string]*httptest.ResponseRecorder{
-		"DELETE":                    f.delCategory(catV7, noCookie),
-		"DELETE, a bad id":          f.delCategory("not-a-uuid", noCookie),
-		"DELETE, an unknown id":     f.delCategory(unknownCategory, noCookie),
-		"restore":                   f.restoreCategory(catV7, noCookie),
-		"restore, a bad id":         f.restoreCategory("not-a-uuid", noCookie),
-		"restore, an unknown id":    f.restoreCategory(unknownCategory, noCookie),
-		"restore, a malformed path": f.restoreCategory("%2541", noCookie),
-		"restore, an empty id":      f.restoreCategory("", noCookie),
+		"DELETE":                     f.delCategory(catV7, noCookie),
+		"DELETE, a bad id":           f.delCategory("not-a-uuid", noCookie),
+		"DELETE, an unknown id":      f.delCategory(unknownCategory, noCookie),
+		"putBack":                    f.putBackCategory(catV7, noCookie),
+		"put back, a bad id":         f.putBackCategory("not-a-uuid", noCookie),
+		"put back, an unknown id":    f.putBackCategory(unknownCategory, noCookie),
+		"put back, a malformed path": f.putBackCategory("%2541", noCookie),
+		"put back, an empty id":      f.putBackCategory("", noCookie),
 	} {
 		if rec.Code != http.StatusUnauthorized || body(rec) != `{"code":"UNAUTHORIZED"}` {
 			t.Errorf("%s = %d %s, want 401 UNAUTHORIZED", name, rec.Code, body(rec))
@@ -235,8 +235,8 @@ func TestCategoryDeleteAndRestoreWithoutASessionAre401(t *testing.T) {
 
 // The cross-site guard covers every non-safe method and answers before the
 // session, the binder and the handler, so a refused request deletes nothing and
-// restores nothing, and an id that would not bind is refused first.
-func TestCrossSiteCategoryDeleteAndRestoreAreBlockedAndChangeNothing(t *testing.T) {
+// puts back nothing, and an id that would not bind is refused first.
+func TestCrossSiteCategoryDeleteAndPutBackAreBlockedAndChangeNothing(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	if rec := f.doAt(http.MethodPost, "/api/categories", `{"id":"`+catV7b+`","category_display_name":"Gone","bucket":"daily"}`); rec.Code != http.StatusCreated {
@@ -254,16 +254,16 @@ func TestCrossSiteCategoryDeleteAndRestoreAreBlockedAndChangeNothing(t *testing.
 		r.Header.Set("Origin", "http://evil.example")
 	}
 	for name, rec := range map[string]*httptest.ResponseRecorder{
-		"DELETE, cross-site":                 f.delCategory(catV7, cross),
-		"DELETE, a foreign Origin":           f.delCategory(catV7, foreignOrigin),
-		"DELETE, cross-site, a bad id":       f.delCategory("not-a-uuid", cross),
-		"DELETE, cross-site, no session":     f.delCategory(catV7, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
-		"DELETE, cross-site, an unknown id":  f.delCategory(unknownCategory, cross),
-		"restore, cross-site":                f.restoreCategory(catV7b, cross),
-		"restore, a foreign Origin":          f.restoreCategory(catV7b, foreignOrigin),
-		"restore, cross-site, a bad id":      f.restoreCategory("not-a-uuid", cross),
-		"restore, cross-site, no session":    f.restoreCategory(catV7b, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
-		"restore, cross-site, an unknown id": f.restoreCategory(unknownCategory, cross),
+		"DELETE, cross-site":                  f.delCategory(catV7, cross),
+		"DELETE, a foreign Origin":            f.delCategory(catV7, foreignOrigin),
+		"DELETE, cross-site, a bad id":        f.delCategory("not-a-uuid", cross),
+		"DELETE, cross-site, no session":      f.delCategory(catV7, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
+		"DELETE, cross-site, an unknown id":   f.delCategory(unknownCategory, cross),
+		"put back, cross-site":                f.putBackCategory(catV7b, cross),
+		"put back, a foreign Origin":          f.putBackCategory(catV7b, foreignOrigin),
+		"put back, cross-site, a bad id":      f.putBackCategory("not-a-uuid", cross),
+		"put back, cross-site, no session":    f.putBackCategory(catV7b, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
+		"put back, cross-site, an unknown id": f.putBackCategory(unknownCategory, cross),
 	} {
 		if rec.Code != http.StatusForbidden || body(rec) != `{"code":"CROSS_SITE_REQUEST_BLOCKED"}` {
 			t.Errorf("%s = %d %s, want 403 CROSS_SITE_REQUEST_BLOCKED", name, rec.Code, body(rec))
@@ -336,28 +336,28 @@ func TestDeleteCategoryPathParameterShapes(t *testing.T) {
 	}
 }
 
-// The restore route has the same binder: a malformed id is the same 400 (an
+// The put-back route has the same binder: a malformed id is the same 400 (an
 // empty one included), a spelling uuid.Parse accepts is the same Category, and a
 // trailing slash matches no route.
-func TestRestoreCategoryPathParameterShapes(t *testing.T) {
+func TestPutBackCategoryPathParameterShapes(t *testing.T) {
 	const invalid = `{"code":"VALIDATION","args":{"field":"id","rule":"invalid"}}`
 
 	for _, tc := range []struct {
 		name, target string
 		status       int
 		body         string
-		restored     bool
+		putBack      bool
 	}{
-		{"%2541 binds %41", "/api/categories/%2541/restore", 400, invalid, false},
-		{"an encoded slash", "/api/categories/a%2fb/restore", 400, invalid, false},
-		{"not a uuid", "/api/categories/not-a-uuid/restore", 400, invalid, false},
-		{"a trailing slash", "/api/categories/" + catV7 + "/restore/", 404, "404 page not found", false},
-		// As for a Pocket's restore (#121): {id} matches the empty segment, so the
+		{"%2541 binds %41", "/api/categories/%2541/put-back", 400, invalid, false},
+		{"an encoded slash", "/api/categories/a%2fb/put-back", 400, invalid, false},
+		{"not a uuid", "/api/categories/not-a-uuid/put-back", 400, invalid, false},
+		{"a trailing slash", "/api/categories/" + catV7 + "/put-back/", 404, "404 page not found", false},
+		// As for a Pocket's put-back (#121): {id} matches the empty segment, so the
 		// binder refuses it like any other value that is not a uuid (BOOTSTRAP.md
 		// §5.2).
-		{"an empty parameter", "/api/categories//restore", 400, invalid, false},
-		{"upper case", "/api/categories/" + strings.ToUpper(catV7) + "/restore", 200, "", true},
-		{"urn:uuid: prefixed", "/api/categories/urn:uuid:" + catV7 + "/restore", 200, "", true},
+		{"an empty parameter", "/api/categories//put-back", 400, invalid, false},
+		{"upper case", "/api/categories/" + strings.ToUpper(catV7) + "/put-back", 200, "", true},
+		{"urn:uuid: prefixed", "/api/categories/urn:uuid:" + catV7 + "/put-back", 200, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newBudgetFixture(t)
@@ -374,10 +374,10 @@ func TestRestoreCategoryPathParameterShapes(t *testing.T) {
 			if tc.body != "" && body(rec) != tc.body {
 				t.Errorf("body = %s, want %s", body(rec), tc.body)
 			}
-			if got := !f.categoryDeleted(t, catV7); got != tc.restored {
-				t.Errorf("restored = %v, want %v", got, tc.restored)
+			if got := !f.categoryDeleted(t, catV7); got != tc.putBack {
+				t.Errorf("put back = %v, want %v", got, tc.putBack)
 			}
-			if !tc.restored {
+			if !tc.putBack {
 				if after := f.categoryRow(t, catV7); after != before {
 					t.Errorf("the row changed:\n%s\n%s", before, after)
 				}

@@ -103,7 +103,7 @@ describe("deleting a Category", () => {
     expect(options?.action).toMatchObject({ label: "Undo" });
   });
 
-  it("Undo restores the Category and its figures", async () => {
+  it("Undo puts back the Category and its figures", async () => {
     const state = setup();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -118,10 +118,10 @@ describe("deleting a Category", () => {
     await waitFor(() =>
       expect(figure(enGB.budget.commitmentsBudget)).toHaveTextContent("Rp3,000,000"),
     );
-    expect(state.categoryRestores).toEqual(["a"]);
+    expect(state.categoryPutBacks).toEqual(["a"]);
   });
 
-  it("Undo invalidates the dashboard, since the restored allocation moves the Daily Pool (#155 R5)", async () => {
+  it("Undo invalidates the dashboard, since the put back allocation moves the Daily Pool (#155 R5)", async () => {
     server.use(...defaultHandlers(setup()));
     const user = userEvent.setup();
     const { client } = renderApp("/budget");
@@ -211,7 +211,7 @@ describe("deleting a Category", () => {
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
     expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.NAME_TAKEN);
     expect(toastMock).toHaveBeenCalledTimes(1);
-    expect(state.categoryRestores).toBeUndefined();
+    expect(state.categoryPutBacks).toBeUndefined();
   });
 
   it("the refusal on an inactive Category shows Reactivate beside the alert", async () => {

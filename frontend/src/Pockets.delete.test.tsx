@@ -95,7 +95,7 @@ describe("deleting a Pocket", () => {
     await noLateToast();
   });
 
-  it("Undo calls restore and the row comes back", async () => {
+  it("Undo calls put back and the row comes back", async () => {
     const state = signedIn({ pockets: [pocket("a", "Cash")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -107,7 +107,7 @@ describe("deleting a Pocket", () => {
     action(0);
 
     expect(await screen.findByRole("button", { name: "Edit Cash" })).toBeInTheDocument();
-    expect(state.pocketRestores).toEqual(["a"]);
+    expect(state.pocketPutBacks).toEqual(["a"]);
   });
 
   it("an inactive Pocket offers Reactivate and Delete, and can be deleted", async () => {

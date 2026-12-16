@@ -13,7 +13,7 @@ import {
   createCategory,
   createExpense,
   deleteExpense,
-  restoreExpense,
+  putBackExpense,
   updateExpense,
   createPocket,
   deleteCategory,
@@ -343,7 +343,7 @@ export function useUpdatePocket() {
   });
 }
 
-// Deleting is a soft delete the server can reverse (restorePocket, the Undo).
+// Deleting is a soft delete the server can reverse (putBackPocket, the Undo).
 // A NOT_FOUND means the list is stale, so it is refetched.
 export function useDeletePocket() {
   const qc = useQueryClient();
@@ -520,7 +520,7 @@ export function useCreateExpense() {
   });
 }
 
-// Deleting and restoring an Expense move the live list, its uncategorised count,
+// Deleting and putting back an Expense move the live list, its uncategorised count,
 // the Recycle Bin and the default Pocket, so all are invalidated (expensesKey
 // covers the lists and the bin). A NOT_FOUND means the lists are stale.
 function useExpenseMove<V>(fn: (v: V) => Promise<unknown>) {
@@ -546,6 +546,6 @@ export function useDeleteExpense() {
   return useExpenseMove<string>(deleteExpense);
 }
 
-export function useRestoreExpense() {
-  return useExpenseMove<string>(restoreExpense);
+export function usePutBackExpense() {
+  return useExpenseMove<string>(putBackExpense);
 }

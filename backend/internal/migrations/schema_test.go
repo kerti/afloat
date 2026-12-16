@@ -565,7 +565,7 @@ func TestExpenseIndexes(t *testing.T) {
 	}
 }
 
-// A deleted Category releases its name, and restoring it into a name another
+// A deleted Category releases its name, and putting back it into a name another
 // live Category now holds is refused by the same index.
 func TestSoftDeletedCategoriesReleaseTheirName(t *testing.T) {
 	tdb := seeded(t)
@@ -575,11 +575,11 @@ func TestSoftDeletedCategoriesReleaseTheirName(t *testing.T) {
 	_, err := tdb.Pool.Exec(context.Background(), `UPDATE categories SET deleted_at = NULL WHERE id = '`+c1+`'`)
 	code, _ := sqlite.ExtendedCode(err)
 	if code != uniqueViolation || !strings.Contains(err.Error(), "categories_household_name_idx") {
-		t.Fatalf("restore into a taken name: got %v, want %d on categories_household_name_idx", err, uniqueViolation)
+		t.Fatalf("put back into a taken name: got %v, want %d on categories_household_name_idx", err, uniqueViolation)
 	}
 }
 
-// A deleted Pocket releases its name, and restoring it into a name another live
+// A deleted Pocket releases its name, and putting back it into a name another live
 // Pocket now holds is refused by the same index.
 func TestSoftDeletedPocketsReleaseTheirName(t *testing.T) {
 	tdb := seeded(t)
@@ -589,7 +589,7 @@ func TestSoftDeletedPocketsReleaseTheirName(t *testing.T) {
 	_, err := tdb.Pool.Exec(context.Background(), `UPDATE pockets SET deleted_at = NULL WHERE id = '`+p1+`'`)
 	code, _ := sqlite.ExtendedCode(err)
 	if code != uniqueViolation || !strings.Contains(err.Error(), "pockets_household_name_idx") {
-		t.Fatalf("restore into a taken name: got %v, want %d on pockets_household_name_idx", err, uniqueViolation)
+		t.Fatalf("put back into a taken name: got %v, want %d on pockets_household_name_idx", err, uniqueViolation)
 	}
 }
 

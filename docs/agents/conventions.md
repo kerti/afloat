@@ -43,7 +43,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   `args`, same bytes for every body, `{}` included); validation comes before the lookup. A path
   parameter is `format: uuid` with no `pattern` and no `maxLength` (#106). A `PATCH` boolean that a
   `false` must set is `sqlc.narg` and a `*bool`. Deactivating (`active`) is not a delete. Delete and
-  restore alone see a deleted row: for them only an unknown or foreign id is the `404`.
+  put back alone see a deleted row: for them only an unknown or foreign id is the `404`.
 - **A list of changes in a `PATCH`** (`PATCH /budget`'s `allocations`): an array of `{key, value}`, the
   value required and nullable (an absent key is a contract failure, never a clear). Checked in full
   before anything is written (repeat `unique`, then per item `invalid` for an unknown, foreign or deleted
@@ -72,10 +72,10 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
 - **Soft delete everywhere:** nullable `deleted_at`. No hard-delete endpoint. A table with no delete operation (the Budget tables: budgets, monthly budgets, allocations; an edit overwrites the Period's row) carries
   no `deleted_at`. Scoped to Household-scoped domain data — instance-local auth state (`sessions`, `credentials`,
   `invitations`) is exempt and hard-deletes, because session revocation *is* the row delete.
-  `DELETE /<entity>/{id}` is soft (`204`), `POST /<entity>/{id}/restore` is its Undo (`200` with the
+  `DELETE /<entity>/{id}` is soft (`204`), `POST /<entity>/{id}/put-back` is its Undo (`200` with the
   entity); both idempotent on the caller's own row in one `household_id`-scoped statement, a repeat
-  changes no column, and a delete keeps the first `deleted_at`. A restore into a held name is
-  `409 NAME_TAKEN` (a read of the name inside the restore's transaction decides it; the unique index is the backstop). An entity that history references
+  changes no column, and a delete keeps the first `deleted_at`. A put-back into a held name is
+  `409 NAME_TAKEN` (a read of the name inside the put-back's transaction decides it; the unique index is the backstop). An entity that history references
   cannot be deleted while referenced (`409 <ENTITY>_IN_USE`, `POCKET_IN_USE` and `CATEGORY_IN_USE`, any
   Expense live or deleted; and `reporting_currency` is locked by any Expense, `409 CURRENCY_LOCKED`): one write
   transaction of separate statements (read the row, then each guard as a read of its own, then the write), and
@@ -84,7 +84,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   BOOTSTRAP §4. **A Household always keeps an active Pocket** (`409 LAST_POCKET`): the same shape (read the
   Household, read the Pocket, read whether another active live Pocket exists, then write), taken by every
   writer that can shrink the active set (delete, and `PATCH` with `active: false`), `NOT_FOUND` decided first;
-  BOOTSTRAP §4. A restore is "as if it was never deleted": it redoes, in its own transaction, what a carry-forward skipped (a Category's allocation, through the carry-forward's own SQL, `ON CONFLICT DO NOTHING`; BOOTSTRAP §4). Deactivating is not deleting.
+  BOOTSTRAP §4. A put-back is "as if it was never deleted": it redoes, in its own transaction, what a carry-forward skipped (a Category's allocation, through the carry-forward's own SQL, `ON CONFLICT DO NOTHING`; BOOTSTRAP §4). Deactivating is not deleting.
 - **Constraints:** `CHECK (amount <> 0)` on expenses. Negative amounts are valid (refunds with no
   recorded original); zero is not.
 - **Error envelope:** one shape, identical to Balances ADR-0027:

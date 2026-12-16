@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { restorePocket, updatePocket, type ApiError, type Pocket } from "@/api/client";
+import { putBackPocket, updatePocket, type ApiError, type Pocket } from "@/api/client";
 import {
   dashboardKey,
   pocketsKey,
@@ -258,7 +258,7 @@ export function PocketsSection() {
       });
   }
 
-  // Delete is immediate, with no confirmation, and its Undo restores (R3, P6).
+  // Delete is immediate, with no confirmation, and its Undo puts back (R3, P6).
   // It can be refused (LAST_POCKET), so it waits for the answer with the dialog
   // open, as a Category's does.
   async function onDelete(p: Pocket) {
@@ -268,7 +268,7 @@ export function PocketsSection() {
     editParam.close();
     toastUndoable({
       message: t("toast.deleted", { name }),
-      undo: () => restorePocket(p.id).then(refetchDashboard),
+      undo: () => putBackPocket(p.id).then(refetchDashboard),
       qc,
       invalidate: pocketsKey,
     });

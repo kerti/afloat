@@ -43,7 +43,7 @@ import (
 // writeStatements are the writes the race tests hold their transactions at,
 // each after its own read.
 var writeStatements = []string{
-	createQuery, updateQuery, "RestoreExpense", "SoftDeletePocket", "SoftDeleteCategory", "UpdateHousehold",
+	createQuery, updateQuery, "PutBackExpense", "SoftDeletePocket", "SoftDeleteCategory", "UpdateHousehold",
 }
 
 // raceBeginner begins every handler's transactions. At a write statement each

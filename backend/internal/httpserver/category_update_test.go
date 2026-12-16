@@ -227,15 +227,15 @@ func TestUpdateCategoryCrossSiteIsBlockedAndChangesNothing(t *testing.T) {
 	}
 }
 
-// The {id} path serves PATCH and DELETE, and /restore serves POST. Nothing else,
+// The {id} path serves PATCH and DELETE, and /put-back serves POST. Nothing else,
 // and HEAD has no GET to answer it.
 func TestCategoryPathsServeOnlyTheirMethods(t *testing.T) {
 	f := newBudgetFixture(t)
 	f.createRent(t)
 	before := f.categoryRow(t, catV7)
 	for target, methods := range map[string][]string{
-		"/api/categories/" + catV7:              {http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut},
-		"/api/categories/" + catV7 + "/restore": {http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete},
+		"/api/categories/" + catV7:               {http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut},
+		"/api/categories/" + catV7 + "/put-back": {http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete},
 	} {
 		for _, method := range methods {
 			rec := f.doAt(method, target, `{"active":false}`)

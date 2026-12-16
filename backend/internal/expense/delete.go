@@ -59,16 +59,16 @@ func (h *Handlers) DeleteExpense(ctx context.Context, request api.DeleteExpenseR
 // which the guards (POCKET_IN_USE, CATEGORY_IN_USE) make impossible.
 var errBrokenReference = errors.New("a deleted expense references a deleted row")
 
-// RestoreExpense is the Undo of DeleteExpense (#140 X10, X11): it clears
+// PutBackExpense is the Undo of DeleteExpense (#140 X10, X11): it clears
 // deleted_at and answers the Expense, every other column as it was.
 // Idempotent: a live Expense is 200 as it stands, with nothing written. An id
 // that is unknown or another Household's is the one NOT_FOUND.
 //
 // There is no refusal on what the Expense references. A Pocket or Category
 // deactivated since is no reason (history keeps its label, and only a NEW
-// reference is judged inactive, #140 R10, R11 "no new restore refusal"), and one
+// reference is judged inactive, #140 R10, R11 "no new put back refusal"), and one
 // that was deleted cannot be, since a deleted Expense counts against the delete.
-// The restore still reads the two rows, so it cannot bring back a reference to
+// The put-back still reads the two rows, so it cannot bring back a reference to
 // a row deleted while the Expense was in the bin; were one found deleted, the
 // invariant that forbids it is broken and the answer is 500 with nothing
 // written, never a quiet resurrection. It is one write transaction of
@@ -79,12 +79,12 @@ var errBrokenReference = errors.New("a deleted expense references a deleted row"
 //     looked at.
 //  2. GetLivePocketActive, then GetLiveCategoryActive when it has one: the
 //     create's own statements, in the create's order (the Pocket before the
-//     Category). A restore reads no currency.
-//  3. RestoreExpense.
-func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpenseRequestObject) (api.RestoreExpenseResponseObject, error) {
+//     Category). A put-back reads no currency.
+//  3. PutBackExpense.
+func (h *Handlers) PutBackExpense(ctx context.Context, request api.PutBackExpenseRequestObject) (api.PutBackExpenseResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
-		return api.RestoreExpense401JSONResponse{
+		return api.PutBackExpense401JSONResponse{
 			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
 		}, nil
 	}
@@ -118,26 +118,26 @@ func (h *Handlers) RestoreExpense(ctx context.Context, request api.RestoreExpens
 			}
 		}
 
-		row, err = q.RestoreExpense(ctx, db.RestoreExpenseParams{ID: id, HouseholdID: user.HouseholdID, Now: now})
+		row, err = q.PutBackExpense(ctx, db.PutBackExpenseParams{ID: id, HouseholdID: user.HouseholdID, Now: now})
 		if err != nil {
 			// The row was read deleted a statement ago in this transaction, so no
 			// row is not a race: a statement that disagrees with its own read
 			// is a failure, and so is any other error.
-			return opaque("restore", err)
+			return opaque("put back", err)
 		}
 		return nil
 	})
 
 	switch {
 	case err == nil:
-		return api.RestoreExpense200JSONResponse(response(row)), nil
+		return api.PutBackExpense200JSONResponse(response(row)), nil
 	case errors.Is(err, errNotFound):
-		return api.RestoreExpense404JSONResponse{
+		return api.PutBackExpense404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
 	default:
-		logFailure("restore expense", err)
-		return api.RestoreExpense500JSONResponse{
+		logFailure("put back expense", err)
+		return api.PutBackExpense500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}

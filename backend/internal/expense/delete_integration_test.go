@@ -14,7 +14,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/testutil"
 )
 
-// DELETE /expenses/{id} and POST /expenses/{id}/restore (#140 X10, R11) against
+// DELETE /expenses/{id} and POST /expenses/{id}/put-back (#140 X10, R11) against
 // a real SQLite file, at the handler. The shape of the id is the binder's and is
 // proven through the router (internal/httpserver) and the conformance suite.
 
@@ -27,11 +27,11 @@ func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.Delete
 	return resp
 }
 
-func (f fixture) restore(ctx context.Context, t *testing.T, id uuid.UUID) api.RestoreExpenseResponseObject {
+func (f fixture) putBack(ctx context.Context, t *testing.T, id uuid.UUID) api.PutBackExpenseResponseObject {
 	t.Helper()
-	resp, err := f.handlers.RestoreExpense(ctx, api.RestoreExpenseRequestObject{Id: id})
+	resp, err := f.handlers.PutBackExpense(ctx, api.PutBackExpenseRequestObject{Id: id})
 	if err != nil {
-		t.Fatalf("RestoreExpense returned an error: %v", err)
+		t.Fatalf("PutBackExpense returned an error: %v", err)
 	}
 	return resp
 }
@@ -192,11 +192,11 @@ func TestDeleteOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 	}
 }
 
-// ---- restore ----------------------------------------------------------------------
+// ---- put back ----------------------------------------------------------------------
 
-// The Undo: restore brings back the Expense with every property as it was, to
+// The Undo: put back brings back the Expense with every property as it was, to
 // the place in the list it had, and empties the bin of it.
-func TestRestoreIsTheUndoOfDelete(t *testing.T) {
+func TestPutBackIsTheUndoOfDelete(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
@@ -205,11 +205,11 @@ func TestRestoreIsTheUndoOfDelete(t *testing.T) {
 	wantOrder := ids(f.list(ctx, t, nil, nil))
 
 	assertStatus(t, f.del(ctx, t, id), "204")
-	resp := f.restore(ctx, t, id)
+	resp := f.putBack(ctx, t, id)
 	assertStatus(t, resp, "200")
-	got := api.Expense(resp.(api.RestoreExpense200JSONResponse))
+	got := api.Expense(resp.(api.PutBackExpense200JSONResponse))
 	if wire(t, got) != wire(t, created) {
-		t.Errorf("restore answered %s, want the Expense as it was %s", wire(t, got), wire(t, created))
+		t.Errorf("put back answered %s, want the Expense as it was %s", wire(t, got), wire(t, created))
 	}
 	if strings.Contains(wire(t, got), "deleted_at") {
 		t.Errorf("a live Expense carries deleted_at: %s", wire(t, got))
@@ -218,7 +218,7 @@ func TestRestoreIsTheUndoOfDelete(t *testing.T) {
 		t.Error("deleted_at is still set")
 	}
 	if order := ids(f.list(ctx, t, nil, nil)); len(order) != len(wantOrder) || order[0] != wantOrder[0] || order[1] != wantOrder[1] {
-		t.Errorf("the restored Expense is at %v, want the order it had, %v", order, wantOrder)
+		t.Errorf("the put back Expense is at %v, want the order it had, %v", order, wantOrder)
 	}
 	if bin := f.bin(ctx, t, nil, nil); len(bin.Items) != 0 {
 		t.Errorf("the bin still holds %v", ids(bin))
@@ -226,51 +226,51 @@ func TestRestoreIsTheUndoOfDelete(t *testing.T) {
 	assertStatus(t, f.get(ctx, t, id), "200")
 }
 
-// Restoring one that is not deleted is 200 as it stands, and writes nothing.
-func TestRestoreOfALiveExpenseIs200AndChangesNothing(t *testing.T) {
+// Putting back one that is not deleted is 200 as it stands, and writes nothing.
+func TestPutBackOfALiveExpenseIs200AndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
 	id, created := f.stored(ctx, t, pocket, uuid.UUID{})
 	before := f.row(t, id)
 
 	for range 2 {
-		resp := f.restore(ctx, t, id)
+		resp := f.putBack(ctx, t, id)
 		assertStatus(t, resp, "200")
 		if got := wire(t, resp); got != wire(t, created) {
-			t.Errorf("restore of a live Expense answered %s, want %s", got, wire(t, created))
+			t.Errorf("put back of a live Expense answered %s, want %s", got, wire(t, created))
 		}
 	}
 	if got := f.row(t, id); got != before {
-		t.Errorf("restoring a live Expense changed the row:\n%s\n%s", before, got)
+		t.Errorf("putting back a live Expense changed the row:\n%s\n%s", before, got)
 	}
 }
 
-// Restoring twice is 200 twice, and the second changes no column (updated_at
-// moves only for the request that restored).
-func TestRestoringTwiceIs200TwiceAndOnlyTheFirstWrites(t *testing.T) {
+// Putting back twice is 200 twice, and the second changes no column (updated_at
+// moves only for the request that put back).
+func TestPuttingBackTwiceIs200TwiceAndOnlyTheFirstWrites(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
 	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	assertStatus(t, f.del(ctx, t, id), "204")
 
-	assertStatus(t, f.restore(ctx, t, id), "200")
+	assertStatus(t, f.putBack(ctx, t, id), "200")
 	first := f.row(t, id)
 	time.Sleep(50 * time.Millisecond)
-	assertStatus(t, f.restore(ctx, t, id), "200")
+	assertStatus(t, f.putBack(ctx, t, id), "200")
 	if got := f.row(t, id); got != first {
-		t.Errorf("the second restore changed the row:\n%s\n%s", first, got)
+		t.Errorf("the second put back changed the row:\n%s\n%s", first, got)
 	}
 }
 
-// A restored Expense can be edited and deleted again, and the second delete
+// A put back Expense can be edited and deleted again, and the second delete
 // takes a fresh instant: it is a new deletion.
-func TestARestoredExpenseIsAnOrdinaryOneAgain(t *testing.T) {
+func TestAPutBackExpenseIsAnOrdinaryOneAgain(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
 	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	assertStatus(t, f.del(ctx, t, id), "204")
 	firstAt := f.deletedAt(t, id)
-	assertStatus(t, f.restore(ctx, t, id), "200")
+	assertStatus(t, f.putBack(ctx, t, id), "200")
 	// The instant is the application's clock (ADR 0006 R2), fixed here, so a
 	// second delete takes a later one only when the clock has moved.
 	*f.now = f.now.Add(time.Minute)
@@ -283,13 +283,13 @@ func TestARestoredExpenseIsAnOrdinaryOneAgain(t *testing.T) {
 
 	assertStatus(t, f.del(ctx, t, id), "204")
 	if second := f.deletedAt(t, id); !second.Time.After(firstAt.Time) {
-		t.Errorf("a delete after a restore kept the old instant %v, want a later one than %v", second.Time, firstAt.Time)
+		t.Errorf("a delete after a put-back kept the old instant %v, want a later one than %v", second.Time, firstAt.Time)
 	}
 }
 
-// The R11 ruling, "no new restore refusal": an Expense whose Pocket or Category
-// was deactivated while it sat in the bin is restored, still labelled by it.
-func TestRestoreIntoADeactivatedPocketAndCategoryIsStill200(t *testing.T) {
+// The R11 ruling, "no new put back refusal": an Expense whose Pocket or Category
+// was deactivated while it sat in the bin is put back, still labelled by it.
+func TestPutBackIntoADeactivatedPocketAndCategoryIsStill200(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	category := f.tdb.CreateCategory(t, household, "Food", "daily")
@@ -298,20 +298,20 @@ func TestRestoreIntoADeactivatedPocketAndCategoryIsStill200(t *testing.T) {
 	f.exec(t, `UPDATE pockets SET active = false WHERE id = ?1`, pocket)
 	f.exec(t, `UPDATE categories SET active = false WHERE id = ?1`, category)
 
-	resp := f.restore(ctx, t, id)
+	resp := f.putBack(ctx, t, id)
 	assertStatus(t, resp, "200")
-	got := api.Expense(resp.(api.RestoreExpense200JSONResponse))
+	got := api.Expense(resp.(api.PutBackExpense200JSONResponse))
 	if got.PocketId != created.PocketId || got.CategoryId == nil || *got.CategoryId != *created.CategoryId {
-		t.Errorf("the restored Expense is on %v / %v, want %v / %v", got.PocketId, got.CategoryId, created.PocketId, created.CategoryId)
+		t.Errorf("the put back Expense is on %v / %v, want %v / %v", got.PocketId, got.CategoryId, created.PocketId, created.CategoryId)
 	}
 }
 
-// A restore finding a deleted Pocket or Category under the Expense (which
+// A put-back finding a deleted Pocket or Category under the Expense (which
 // POCKET_IN_USE and CATEGORY_IN_USE make impossible, deleted Expenses counting)
 // refuses to resurrect the reference: 500, nothing written, the Expense still in
 // the bin. The state is made here by soft-deleting the row with SQL, which is
 // the guard no longer being there.
-func TestRestoreNeverBringsBackAReferenceToADeletedRow(t *testing.T) {
+func TestPutBackNeverBringsBackAReferenceToADeletedRow(t *testing.T) {
 	for _, tc := range []struct{ name, sql string }{
 		{"pocket", `UPDATE pockets SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`},
 		{"category", `UPDATE categories SET deleted_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`},
@@ -329,9 +329,9 @@ func TestRestoreNeverBringsBackAReferenceToADeletedRow(t *testing.T) {
 			f.exec(t, tc.sql, target)
 			before := f.row(t, id)
 
-			assertStatus(t, f.restore(ctx, t, id), "500")
+			assertStatus(t, f.putBack(ctx, t, id), "500")
 			if got := f.row(t, id); got != before {
-				t.Errorf("a refused restore changed the row:\n%s\n%s", before, got)
+				t.Errorf("a refused put back changed the row:\n%s\n%s", before, got)
 			}
 			if bin := f.bin(ctx, t, nil, nil); len(bin.Items) != 1 {
 				t.Errorf("the bin holds %d, want the Expense to stay in it", len(bin.Items))
@@ -342,7 +342,7 @@ func TestRestoreNeverBringsBackAReferenceToADeletedRow(t *testing.T) {
 
 // Unknown and another Household's ids are the one 404, byte for byte, whether
 // the foreign Expense is live or deleted, and nothing of theirs changes.
-func TestRestoreOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
+func TestPutBackOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 	f := newFixture(t)
 	_, _, ctx := f.member(t, "Home", "a@example.com")
 	theirHousehold, theirPocket, _ := f.member(t, "Other", "b@example.com")
@@ -350,28 +350,28 @@ func TestRestoreOfAnUnknownOrForeignIdIsTheOne404(t *testing.T) {
 	gone := f.tdb.CreateExpense(t, theirHousehold, theirPocket, testutil.ExpenseOpts{Deleted: true})
 	before := f.rows(t)
 
-	unknown := wire(t, f.restore(ctx, t, testutil.NewUUID(t)))
+	unknown := wire(t, f.putBack(ctx, t, testutil.NewUUID(t)))
 	for name, id := range map[string]uuid.UUID{"live": live, "deleted": gone} {
-		resp := f.restore(ctx, t, id)
+		resp := f.putBack(ctx, t, id)
 		assertStatus(t, resp, "NOT_FOUND")
 		if got := wire(t, resp); got != unknown {
 			t.Errorf("another Household's %s id answered %s, an unknown one %s", name, got, unknown)
 		}
 	}
 	if after := f.rows(t); after != before {
-		t.Errorf("a refused restore changed a row:\n%s\n%s", before, after)
+		t.Errorf("a refused put back changed a row:\n%s\n%s", before, after)
 	}
 }
 
 // No User in the context is 401, never a statement with a zero household_id.
-func TestDeleteAndRestoreWithNoSessionAre401(t *testing.T) {
+func TestDeleteAndPutBackWithNoSessionAre401(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
 	id, _ := f.stored(ctx, t, pocket, uuid.UUID{})
 	before := f.rows(t)
 
 	assertStatus(t, f.del(context.Background(), t, id), "401")
-	assertStatus(t, f.restore(context.Background(), t, id), "401")
+	assertStatus(t, f.putBack(context.Background(), t, id), "401")
 	if after := f.rows(t); after != before {
 		t.Error("an unauthenticated request changed a row")
 	}
@@ -546,16 +546,16 @@ func TestTheBinHasNoFilter(t *testing.T) {
 	}
 }
 
-// A restored row leaves the bin, and a row deleted again takes the top of it.
-func TestARestoredRowLeavesTheBinAndADeletedOneTakesTheTop(t *testing.T) {
+// A put back row leaves the bin, and a row deleted again takes the top of it.
+func TestAPutBackRowLeavesTheBinAndADeletedOneTakesTheTop(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
 	a := f.insertDeleted(t, household, pocket, 1, "2026-11-20T10:00:00Z")
 	b := f.insertDeleted(t, household, pocket, 2, "2026-11-21T10:00:00Z")
 
-	assertStatus(t, f.restore(ctx, t, b), "200")
+	assertStatus(t, f.putBack(ctx, t, b), "200")
 	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 1 || got[0] != a {
-		t.Errorf("after restoring b the bin is %v, want only a", got)
+		t.Errorf("after putting back b the bin is %v, want only a", got)
 	}
 	assertStatus(t, f.del(ctx, t, b), "204")
 	if got := ids(f.bin(ctx, t, nil, nil)); len(got) != 2 || got[0] != b {

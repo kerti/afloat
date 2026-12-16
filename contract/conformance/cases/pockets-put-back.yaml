@@ -1,4 +1,4 @@
-# POST /pockets/{id}/restore (#121, PR 3 of 3): the Undo of a delete. Clears
+# POST /pockets/{id}/put-back (#121, PR 3 of 3): the Undo of a delete. Clears
 # deleted_at and answers the Pocket with `active` as it was. Idempotent: a Pocket
 # that is not deleted is 200, unchanged. A name another Pocket that is not
 # deleted now holds (active or inactive, in any case) is 409 NAME_TAKEN and the
@@ -25,7 +25,7 @@
 #                                           the last active Pocket, #140 R1; pockets-last.yaml covers that rule)
 # Only ASCII case folding is pinned: lower() follows the database's locale.
 
-- name: "pocket restore - a deleted Pocket comes back as it was"
+- name: "pocket put back - a deleted Pocket comes back as it was"
   issue: "121"
   given: &seeded
     - sql: |
@@ -50,7 +50,7 @@
       status: 204
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000003, pocket_display_name: Gopay, active: true}
@@ -70,12 +70,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - an inactive Pocket comes back still inactive"
+- name: "pocket put back - an inactive Pocket comes back still inactive"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000004/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000004/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000004, pocket_display_name: Venmo, active: false}
@@ -95,12 +95,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a Pocket that is not deleted is 200 and nothing changes"
+- name: "pocket put back - a Pocket that is not deleted is 200 and nothing changes"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
@@ -120,12 +120,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - an inactive Pocket that is not deleted is 200, still inactive, nothing changes"
+- name: "pocket put back - an inactive Pocket that is not deleted is 200, still inactive, nothing changes"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000002/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000002/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Dana, active: false}
@@ -145,7 +145,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - restoring twice is 200 twice"
+- name: "pocket put back - putting back twice is 200 twice"
   issue: "121"
   given:
     - sql: |
@@ -170,11 +170,11 @@
       status: 204
     - request:
         method: POST
-        path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+        path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
       status: 200
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000003, pocket_display_name: Gopay, active: true}
@@ -194,7 +194,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a delete and its restore round-trip the Pocket"
+- name: "pocket put back - a delete and its put-back round-trip the Pocket"
   issue: "121"
   given:
     - sql: |
@@ -223,7 +223,7 @@
       status: 204
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
@@ -243,7 +243,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a restored Pocket is back in the list in its place by name"
+- name: "pocket put back - a put back Pocket is back in the list in its place by name"
   issue: "121"
   given:
     - sql: |
@@ -268,7 +268,7 @@
       status: 204
     - request:
         method: POST
-        path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+        path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
       status: 200
   request:
     method: GET
@@ -297,7 +297,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a restored Pocket can be edited again"
+- name: "pocket put back - a put back Pocket can be edited again"
   issue: "121"
   given:
     - sql: |
@@ -322,7 +322,7 @@
       status: 204
     - request:
         method: POST
-        path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+        path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
       status: 200
   request:
     method: PATCH
@@ -349,12 +349,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a name held by a live Pocket is NAME_TAKEN, in any case, and the Pocket stays deleted"
+- name: "pocket put back - a name held by a live Pocket is NAME_TAKEN, in any case, and the Pocket stays deleted"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000005/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000005/put-back
   expect:
     status: 409
     body_json: {code: NAME_TAKEN}
@@ -374,12 +374,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a name held by an inactive Pocket is NAME_TAKEN"
+- name: "pocket put back - a name held by an inactive Pocket is NAME_TAKEN"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000006/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000006/put-back
   expect:
     status: 409
     body_json: {code: NAME_TAKEN}
@@ -399,7 +399,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a name taken by a new Pocket since the delete is NAME_TAKEN"
+- name: "pocket put back - a name taken by a new Pocket since the delete is NAME_TAKEN"
   issue: "121"
   given:
     - sql: |
@@ -435,7 +435,7 @@
       status: 201
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 409
     body_json: {code: NAME_TAKEN}
@@ -456,12 +456,12 @@
           - {id: 0192f0a0-0000-7000-8001-000000000011, household_id: 0192f0a0-0000-7000-8000-000000000001, name: ovo, active: 1, deleted: 0, stamp_kept: 0, untouched: 0}
 
 
-- name: "pocket restore - another Household's Pocket does not hold the name"
+- name: "pocket put back - another Household's Pocket does not hold the name"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000007/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000007/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000007, pocket_display_name: theirs, active: true}
@@ -481,18 +481,18 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - another Household's live id is NOT_FOUND exactly as an unknown id is, and their Pocket is untouched"
+- name: "pocket put back - another Household's live id is NOT_FOUND exactly as an unknown id is, and their Pocket is untouched"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000009/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000009/put-back
   expect:
     status: 404
     body_json: {code: NOT_FOUND}
     same_as:
       method: POST
-      path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/restore
+      path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/put-back
     cookies: {}
     rows:
       - sql: SELECT id, household_id, pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
@@ -509,18 +509,18 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - another Household's deleted id is NOT_FOUND exactly as an unknown id is, and their Pocket is untouched"
+- name: "pocket put back - another Household's deleted id is NOT_FOUND exactly as an unknown id is, and their Pocket is untouched"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000008/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000008/put-back
   expect:
     status: 404
     body_json: {code: NOT_FOUND}
     same_as:
       method: POST
-      path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/restore
+      path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/put-back
     cookies: {}
     rows:
       - sql: SELECT id, household_id, pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id
@@ -537,12 +537,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - an unknown id is NOT_FOUND with no args"
+- name: "pocket put back - an unknown id is NOT_FOUND with no args"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/restore
+    path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/put-back
   expect:
     status: 404
     body_json: {code: NOT_FOUND}
@@ -562,12 +562,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - NOT_FOUND is the same answer as DELETE gives for a foreign id"
+- name: "pocket put back - NOT_FOUND is the same answer as DELETE gives for a foreign id"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000009/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000009/put-back
   expect:
     status: 404
     body_json: {code: NOT_FOUND}
@@ -590,12 +590,12 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a malformed id is a 400 and changes nothing"
+- name: "pocket put back - a malformed id is a 400 and changes nothing"
   issue: "121"
   given: *seeded
   request:
     method: POST
-    path: /pockets/not-a-uuid/restore
+    path: /pockets/not-a-uuid/put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -615,7 +615,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - no session is 401 and restores nothing"
+- name: "pocket put back - no session is 401 and puts back nothing"
   issue: "121"
   given:
     - sql: |
@@ -633,7 +633,7 @@
           ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-10T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
   expect:
     status: 401
     body_json: {code: UNAUTHORIZED}
@@ -653,7 +653,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - no session is 401 first, even for a malformed id"
+- name: "pocket put back - no session is 401 first, even for a malformed id"
   issue: "114"
   given:
     - sql: |
@@ -671,7 +671,7 @@
           ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-10T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
   request:
     method: POST
-    path: /pockets/not-a-uuid/restore
+    path: /pockets/not-a-uuid/put-back
   expect:
     status: 401
     body_json: {code: UNAUTHORIZED}
@@ -691,7 +691,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - no session is 401 first, even for an unknown id"
+- name: "pocket put back - no session is 401 first, even for an unknown id"
   issue: "121"
   given:
     - sql: |
@@ -709,7 +709,7 @@
           ('0192f0a0-0000-7000-8001-00000000000a', '0192f0a0-0000-7000-8000-000000000001', 'Keeper', true, NULL, '2026-01-10T00:00:00.000Z', '2026-01-05T00:00:00.000Z')
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/restore
+    path: /pockets/0192f0a0-0000-7000-8001-0000000000ff/put-back
   expect:
     status: 401
     body_json: {code: UNAUTHORIZED}

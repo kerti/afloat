@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, restoreExpense, type Me } from "@/api/client";
+import { ApiError, putBackExpense, type Me } from "@/api/client";
 import {
   dashboardKey,
   expensesKey,
@@ -145,7 +145,7 @@ export function EditExpensePage({ me }: { me: Me }) {
   }
 
   // Delete is immediate, with no confirm: the Expense goes to the Recycle Bin
-  // and an 8 s Undo restores it (#140 R11). The toast outlives this screen.
+  // and an 8 s Undo puts back it (#140 R11). The toast outlives this screen.
   function onDelete() {
     if (remove.isPending) return;
     setDeleteErr(null);
@@ -157,7 +157,7 @@ export function EditExpensePage({ me }: { me: Me }) {
         toastUndoable({
           message: t("toast.deleted", { name: amount }),
           undo: () =>
-            restoreExpense(stored.id).then(() =>
+            putBackExpense(stored.id).then(() =>
               Promise.all([
                 qc.invalidateQueries({ queryKey: pocketsKey }),
                 qc.invalidateQueries({ queryKey: dashboardKey }),

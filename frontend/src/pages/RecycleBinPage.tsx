@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Expense, type Me } from "@/api/client";
-import { useCategories, useExpenses, usePockets, useRestoreExpense } from "@/api/queries";
+import { useCategories, useExpenses, usePockets, usePutBackExpense } from "@/api/queries";
 import { errorMessage } from "@/api/errors";
 import { BackLink } from "@/components/BackLink";
 import { DetailActions } from "@/components/DetailActions";
@@ -20,7 +20,7 @@ import { useDialogParam } from "@/lib/useDialogParam";
 const VIEW_PARAM = "expense";
 
 // The Recycle Bin: every deleted Expense, the last deleted first, a page at a
-// time (#140 R11). A row opens a read-only dialog whose one act is Restore.
+// time (#140 R11). A row opens a read-only dialog whose one act is Put back.
 // The bin has no day headings: its order is by when each was deleted, so days
 // would repeat.
 export function RecycleBinPage({ me }: { me: Me }) {
@@ -30,19 +30,19 @@ export function RecycleBinPage({ me }: { me: Me }) {
   const categories = useCategories();
   const heading = useDayHeading(me.today);
   const view = useDialogParam(VIEW_PARAM);
-  const restore = useRestoreExpense();
+  const putBack = usePutBackExpense();
   const [actionErr, setActionErr] = useState<ApiError | null>(null);
 
   const items = bin.data?.pages.flatMap((page) => page.items) ?? [];
   const open = view.value !== null ? items.find((e) => e.id === view.value) : undefined;
 
-  // A link to an Expense that is not in the bin (restored meanwhile, or never
+  // A link to an Expense that is not in the bin (put back meanwhile, or never
   // there) clears the parameter once the whole bin is known.
   const settled = bin.data !== undefined && !bin.hasNextPage && !bin.isFetching;
   const { clear } = view;
   useEffect(() => {
-    if (view.value !== null && settled && open === undefined && !restore.isPending) clear();
-  }, [view.value, settled, open, restore.isPending, clear]);
+    if (view.value !== null && settled && open === undefined && !putBack.isPending) clear();
+  }, [view.value, settled, open, putBack.isPending, clear]);
 
   const head = (
     <>
@@ -86,11 +86,11 @@ export function RecycleBinPage({ me }: { me: Me }) {
   const titleOf = (e: Expense) =>
     e.description ?? (e.category_id ? categoryName.get(e.category_id) : undefined);
 
-  async function onRestore(e: Expense) {
-    if (restore.isPending) return;
+  async function onPutBack(e: Expense) {
+    if (putBack.isPending) return;
     setActionErr(null);
     try {
-      await restore.mutateAsync(e.id);
+      await putBack.mutateAsync(e.id);
     } catch (err) {
       const apiErr = err instanceof ApiError ? err : new ApiError(0, "UNKNOWN");
       if (apiErr.code === "NOT_FOUND") {
@@ -103,7 +103,7 @@ export function RecycleBinPage({ me }: { me: Me }) {
       return;
     }
     view.close();
-    toastPlain(t("toast.restored", { name: amountOf(e) }));
+    toastPlain(t("toast.putBack", { name: amountOf(e) }));
   }
 
   return (
@@ -151,9 +151,9 @@ export function RecycleBinPage({ me }: { me: Me }) {
       )}
       <Dialog
         open={open !== undefined}
-        // Not dismissible while the Restore is in flight.
+        // Not dismissible while the Put back is in flight.
         onOpenChange={(next) => {
-          if (!next && !restore.isPending) view.close();
+          if (!next && !putBack.isPending) view.close();
         }}
       >
         {open && (
@@ -183,10 +183,10 @@ export function RecycleBinPage({ me }: { me: Me }) {
             <DetailActions
               actions={[
                 {
-                  key: "restore",
-                  label: t("expenses.restore"),
-                  disabled: restore.isPending,
-                  onClick: () => void onRestore(open),
+                  key: "putBack",
+                  label: t("expenses.putBack"),
+                  disabled: putBack.isPending,
+                  onClick: () => void onPutBack(open),
                 },
               ]}
             />

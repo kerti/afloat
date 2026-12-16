@@ -494,7 +494,7 @@
           - {name: OVO, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 1, untouched: 0}
           - {name: Keeper, household_id: 0192f0a0-0000-7000-8000-000000000001, active: 1, deleted: 0, untouched: 1}
 
-- name: "pocket last - restoring an active Pocket lets the other be deleted"
+- name: "pocket last - putting back an active Pocket lets the other be deleted"
   issue: "140"
   given:
     - sql: |
@@ -513,7 +513,7 @@
       status: 204
     - request:
         method: POST
-        path: /pockets/0192f0a0-0000-7000-8001-000000000003/restore
+        path: /pockets/0192f0a0-0000-7000-8001-000000000003/put-back
       status: 200
   request:
     method: DELETE

@@ -18,9 +18,9 @@
 # Every row asserts the Pocket row after the request: a refusal leaves it live
 # and untouched, an accepted spelling deletes it.
 #
-# The restore route has its own binder call; the last rows run the shapes that
+# The put-back route has its own binder call; the last rows run the shapes that
 # differ there. One is a SURPRISE against the issue's inference (P10): an empty
-# parameter, /pockets//restore, is not "a path that does not exist": {id} matches
+# parameter, /pockets//put-back, is not "a path that does not exist": {id} matches
 # the empty segment and the binder refuses it, 400 invalid.
 #
 # The Pocket every case starts with: 0192f0a0-0000-7000-8001-000000000001, OVO,
@@ -340,7 +340,7 @@
         rows: [{name: Keeper, active: 1, deleted: 0}, {name: OVO, active: 1, deleted: 1}]
 
 
-- name: "pocket paths restore - %2541 binds %41, which is not a uuid is a malformed id"
+- name: "pocket paths put back - %2541 binds %41, which is not a uuid is a malformed id"
   issue: "106"
   given: &seeded_deleted
     - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
@@ -353,7 +353,7 @@
       status: 204
   request:
     method: POST
-    path: /pockets/%2541/restore
+    path: /pockets/%2541/put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -363,12 +363,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - an encoded slash is a malformed id"
+- name: "pocket paths put back - an encoded slash is a malformed id"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets/a%2fb/restore
+    path: /pockets/a%2fb/put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -378,12 +378,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - a semicolon is a malformed id"
+- name: "pocket paths put back - a semicolon is a malformed id"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets/a;b/restore
+    path: /pockets/a;b/put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -393,12 +393,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - not a uuid at all is a malformed id"
+- name: "pocket paths put back - not a uuid at all is a malformed id"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets/not-a-uuid/restore
+    path: /pockets/not-a-uuid/put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -408,12 +408,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - an empty parameter is a malformed id, not a missing path"
+- name: "pocket paths put back - an empty parameter is a malformed id, not a missing path"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets//restore
+    path: /pockets//put-back
   expect:
     status: 400
     body_json: {code: VALIDATION, args: {field: id, rule: invalid}}
@@ -423,12 +423,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - a trailing slash is a path that does not exist"
+- name: "pocket paths put back - a trailing slash is a path that does not exist"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore/
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back/
   expect:
     status: 404
     same_as:
@@ -440,12 +440,12 @@
         rows: [{name: OVO, active: 1, deleted: 1, untouched: 1}]
 
 
-- name: "pocket paths restore - an upper-case id names the same Pocket"
+- name: "pocket paths put back - an upper-case id names the same Pocket"
   issue: "106"
   given: *seeded_deleted
   request:
     method: POST
-    path: /pockets/0192F0A0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192F0A0-0000-7000-8001-000000000001/put-back
   expect:
     status: 200
     body_json: {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}

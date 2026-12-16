@@ -1,4 +1,4 @@
-# POST /categories/{id}/restore (#130, PR 4 of 5): the Undo of DELETE. It clears
+# POST /categories/{id}/put-back (#130, PR 4 of 5): the Undo of DELETE. It clears
 # deleted_at and answers the Category, `active` as it was. Idempotent (a live
 # Category is 200, unchanged). A name that another Category of the Household that
 # is not deleted now holds, in either bucket and any case, active or inactive, is
@@ -6,14 +6,14 @@
 # does not hold it. An id that is unknown or another Household's is one 404
 # NOT_FOUND, byte for byte.
 #
-# Undo is "as if it was never deleted" (the maintainer's ruling on a restore).
+# Undo is "as if it was never deleted" (the maintainer's ruling on a put-back).
 # Within the Period the Category was deleted in its rows were never touched, so the
 # figures come back exactly and nothing is written (Rent). A Period first read while
-# it was deleted did not carry it forward, so the restore carries it: its non-null
+# it was deleted did not carry it forward, so the put-back carries it: its non-null
 # allocation from the nearest earlier Period that holds one for it, as it stands
 # (Housing, Cinema). A Daily Category whose allocation there was "none" (Books), or
 # that never had an allocation (Never), gets none. A Period
-# nobody has read yet is brought into being by the restore, as a first read does.
+# nobody has read yet is brought into being by the put-back, as a first read does.
 # A database that fails is not a case here: backend/internal/httpserver/outage_test.go
 # holds the route to its 500 with the cookie left alone (#27), for every route.
 #
@@ -38,7 +38,7 @@
 #   ...8003-000000000015  Never     daily       deleted   none ever
 # The allocations never change in any case: every row asserts all of them.
 
-- name: "category restore - a deleted Commitment comes back as it was, and its allocation is untouched"
+- name: "category put back - a deleted Commitment comes back as it was, and its allocation is untouched"
   issue: "130"
   given: &seeded
     - sql: |
@@ -79,7 +79,7 @@
       status: 204
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -114,12 +114,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - an inactive Category comes back still inactive"
+- name: "category put back - an inactive Category comes back still inactive"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000003/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000003/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000003", "category_display_name": "Gym", "bucket": "commitment", "active": false}
@@ -154,12 +154,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a Category that is not deleted is 200 and nothing changes"
+- name: "category put back - a Category that is not deleted is 200 and nothing changes"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000002/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000002/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Groceries", "bucket": "daily", "active": true}
@@ -194,12 +194,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a name held by a live Category in the other bucket, in any case, is NAME_TAKEN and the Category stays deleted"
+- name: "category put back - a name held by a live Category in the other bucket, in any case, is NAME_TAKEN and the Category stays deleted"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000005/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000005/put-back
   expect:
     status: 409
     body_json: {"code": "NAME_TAKEN"}
@@ -234,12 +234,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a name held by an inactive Category is NAME_TAKEN"
+- name: "category put back - a name held by an inactive Category is NAME_TAKEN"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000007/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000007/put-back
   expect:
     status: 409
     body_json: {"code": "NAME_TAKEN"}
@@ -274,12 +274,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - another Household's Category does not hold the name"
+- name: "category put back - another Household's Category does not hold the name"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000009/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000009/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000009", "category_display_name": "Zed", "bucket": "daily", "active": true}
@@ -314,12 +314,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a Commitment the Period moved past is carried forward from the Period that held its allocation"
+- name: "category put back - a Commitment the Period moved past is carried forward from the Period that held its allocation"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000004/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000004/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000004", "category_display_name": "Housing", "bucket": "commitment", "active": true}
@@ -357,12 +357,12 @@
         rows: [{"amount": "2900000.0000"}]
 
 
-- name: "category restore - a Daily Category whose allocation was an amount is carried the same way"
+- name: "category put back - a Daily Category whose allocation was an amount is carried the same way"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000013/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000013/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000013", "category_display_name": "Cinema", "bucket": "daily", "active": true}
@@ -400,12 +400,12 @@
         rows: [{"amount": "800.0000"}]
 
 
-- name: "category restore - a Daily Category whose allocation was none stays none, nothing written"
+- name: "category put back - a Daily Category whose allocation was none stays none, nothing written"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000014/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000014/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000014", "category_display_name": "Books", "bucket": "daily", "active": true}
@@ -440,12 +440,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a Daily Category that never had an allocation gets none, nothing written"
+- name: "category put back - a Daily Category that never had an allocation gets none, nothing written"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000015/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000015/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000015", "category_display_name": "Never", "bucket": "daily", "active": true}
@@ -480,7 +480,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - the figures come back exactly after a restore in the same Period"
+- name: "category put back - the figures come back exactly after a put-back in the same Period"
   issue: "130"
   given:
     - sql: |
@@ -521,7 +521,7 @@
       status: 204
     - request:
         method: POST
-        path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+        path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
       status: 200
   request:
     method: GET
@@ -560,7 +560,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - the carried Commitment is in the figures of the Period it was restored in"
+- name: "category put back - the carried Commitment is in the figures of the Period it was put back in"
   issue: "130"
   given:
     - sql: |
@@ -601,7 +601,7 @@
       status: 204
     - request:
         method: POST
-        path: /categories/0192f0a0-0000-7000-8003-000000000004/restore
+        path: /categories/0192f0a0-0000-7000-8003-000000000004/put-back
       status: 200
   request:
     method: GET
@@ -641,7 +641,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - restoring twice writes the allocation once"
+- name: "category put back - putting back twice writes the allocation once"
   issue: "130"
   given:
     - sql: |
@@ -682,11 +682,11 @@
       status: 204
     - request:
         method: POST
-        path: /categories/0192f0a0-0000-7000-8003-000000000004/restore
+        path: /categories/0192f0a0-0000-7000-8003-000000000004/put-back
       status: 200
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000004/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000004/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000004", "category_display_name": "Housing", "bucket": "commitment", "active": true}
@@ -724,7 +724,7 @@
         rows: [{"amount": "2900000.0000"}]
 
 
-- name: "category restore - restoring twice is 200 twice"
+- name: "category put back - putting back twice is 200 twice"
   issue: "130"
   given:
     - sql: |
@@ -765,11 +765,11 @@
       status: 204
     - request:
         method: POST
-        path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+        path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
       status: 200
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -804,18 +804,18 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - another Household's deleted id is NOT_FOUND exactly as an unknown id is, and their Category is untouched"
+- name: "category put back - another Household's deleted id is NOT_FOUND exactly as an unknown id is, and their Category is untouched"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000011/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000011/put-back
   expect:
     status: 404
     body_json: {"code": "NOT_FOUND"}
     same_as:
       method: POST
-      path: /categories/0192f0a0-0000-7000-8003-000000000099/restore
+      path: /categories/0192f0a0-0000-7000-8003-000000000099/put-back
     cookies: {}
     rows:
       - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM categories ORDER BY id
@@ -847,18 +847,18 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - another Household's live id is NOT_FOUND exactly as an unknown id is"
+- name: "category put back - another Household's live id is NOT_FOUND exactly as an unknown id is"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000012/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000012/put-back
   expect:
     status: 404
     body_json: {"code": "NOT_FOUND"}
     same_as:
       method: POST
-      path: /categories/0192f0a0-0000-7000-8003-000000000099/restore
+      path: /categories/0192f0a0-0000-7000-8003-000000000099/put-back
     cookies: {}
     rows:
       - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM categories ORDER BY id
@@ -890,12 +890,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - an unknown id is NOT_FOUND with no args"
+- name: "category put back - an unknown id is NOT_FOUND with no args"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000099/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000099/put-back
   expect:
     status: 404
     body_json: {"code": "NOT_FOUND"}
@@ -930,12 +930,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - NOT_FOUND is the same answer as DELETE gives for a foreign id"
+- name: "category put back - NOT_FOUND is the same answer as DELETE gives for a foreign id"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000011/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000011/put-back
   expect:
     status: 404
     body_json: {"code": "NOT_FOUND"}
@@ -973,12 +973,12 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - a malformed id is a 400 and changes nothing"
+- name: "category put back - a malformed id is a 400 and changes nothing"
   issue: "130"
   given: *seeded
   request:
     method: POST
-    path: /categories/not-a-uuid/restore
+    path: /categories/not-a-uuid/put-back
   expect:
     status: 400
     body_json: {"code": "VALIDATION", "args": {"field": "id", "rule": "invalid"}}
@@ -1013,7 +1013,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - in a Period nobody has read, the restore brings it into being and carries the Commitment once"
+- name: "category put back - in a Period nobody has read, the put-back brings it into being and carries the Commitment once"
   issue: "130"
   given:
     - sql: |
@@ -1032,7 +1032,7 @@
       status: 204
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 200
     body_json: {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}
@@ -1048,7 +1048,7 @@
           - {"name": "Rent", "current_period": 1, "amount": "3000000.0000"}
 
 
-- name: "category restore - no session is 401 and restores nothing"
+- name: "category put back - no session is 401 and puts back nothing"
   issue: "130"
   given:
     - sql: |
@@ -1082,7 +1082,7 @@
           ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month'), '0192f0a0-0000-7000-8003-000000000014', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 401
     body_json: {"code": "UNAUTHORIZED"}
@@ -1117,7 +1117,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - no session is 401 first, even for a malformed id"
+- name: "category put back - no session is 401 first, even for a malformed id"
   issue: "130"
   given:
     - sql: |
@@ -1151,7 +1151,7 @@
           ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month'), '0192f0a0-0000-7000-8003-000000000014', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
-    path: /categories/not-a-uuid/restore
+    path: /categories/not-a-uuid/put-back
   expect:
     status: 401
     body_json: {"code": "UNAUTHORIZED"}
@@ -1186,7 +1186,7 @@
           - {"category_id": "0192f0a0-0000-7000-8003-000000000014", "current_period": 0, "previous_period": 1, "next_period": 0, "amount": "none"}
 
 
-- name: "category restore - no session is 401 first, even for an unknown id"
+- name: "category put back - no session is 401 first, even for an unknown id"
   issue: "130"
   given:
     - sql: |
@@ -1220,7 +1220,7 @@
           ('0192f0a0-0000-7000-8000-000000000001', strftime('%Y-%m', 'now', '+3 hours', 'start of month', '-1 month'), '0192f0a0-0000-7000-8003-000000000014', NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
-    path: /categories/0192f0a0-0000-7000-8003-000000000099/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000099/put-back
   expect:
     status: 401
     body_json: {"code": "UNAUTHORIZED"}

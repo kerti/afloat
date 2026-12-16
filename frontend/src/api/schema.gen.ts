@@ -2488,14 +2488,14 @@ export interface components {
          *       fully committed: with no baseline there is no pace to read.
          *     - `trajectory_variance`: the target line's cumulative target through the
          *       days that have settled, less what has settled (CONTEXT.md §Trajectory
-         *       Variance; PRD D3). Positive means less is spent than the target ("ahead
-         *       of pace"), negative means more ("behind pace"). Rounded half-up at four
+         *       Variance; PRD D3). Positive means less is spent than the target (a
+         *       "surplus"), negative means more (a "deficit"). Rounded half-up at four
          *       decimals. Absent on the Period's first day, when nothing has settled,
          *       and while the Household is fully committed.
          *     - `buffer_days`: Buffer Days (CONTEXT.md §Buffer Days): `trajectory_variance`
          *       divided by `baseline_daily_budget`'s exact value, the baseline that
          *       `state` is decided against, so how many days' worth of
-         *       baseline the Household is ahead of (positive) or behind (negative).
+         *       baseline the Household has in surplus (positive) or in deficit (negative).
          *       **Days, not money**: it carries no `currency`, and is a string only so
          *       that it is exact. Four decimals, rounded half-up, from the exact
          *       variance and the exact baseline and not from the two rounded figures.

@@ -219,8 +219,8 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
       ),
     );
     await screen.findByText("Remaining Daily Pool");
-    expect(figureOf("Pace")).toHaveTextContent("Rp225,000 behind");
-    expect(figureOf("Pace in days")).toHaveTextContent("2.3 days behind");
+    expect(figureOf("Pace")).toHaveTextContent("Rp225,000 deficit");
+    expect(figureOf("Pace in days")).toHaveTextContent("2.3-day deficit");
     expect(screen.queryByText("Starts tomorrow")).not.toBeInTheDocument();
   });
 
@@ -243,7 +243,7 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
       "Remaining Daily Pool",
       "Pace",
     ]);
-    expect(figureOf("Pace")).toHaveTextContent("Rp420,000 behind");
+    expect(figureOf("Pace")).toHaveTextContent("Rp420,000 deficit");
   });
 
   it("has the pace in days under the pace, at one decimal, when the server sent it", async () => {
@@ -264,18 +264,18 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
       "Pace",
       "Pace in days",
     ]);
-    expect(figureOf("Pace in days")).toHaveTextContent("2.3 days behind");
+    expect(figureOf("Pace in days")).toHaveTextContent("2.3-day deficit");
   });
 
-  it("reads On pace in days when the days show as zero, whatever the money says", async () => {
+  it("reads Even in days when the days show as zero, whatever the money says", async () => {
     await home(
       signedIn(
         dashboardOf({ state: "afloat", trajectory_variance: "4000.0000", buffer_days: "0.0400" }),
       ),
     );
     await screen.findByText("Remaining Daily Pool");
-    expect(figureOf("Pace in days")).toHaveTextContent("On pace");
-    expect(figureOf("Pace")).toHaveTextContent("Rp4,000 ahead");
+    expect(figureOf("Pace in days")).toHaveTextContent("Even");
+    expect(figureOf("Pace")).toHaveTextContent("Rp4,000 surplus");
   });
 
   it("words the pace in days in Indonesian", async () => {
@@ -285,7 +285,7 @@ describe("the figures face: the Baseline, the Remaining Daily Pool and the pace"
     state.me = { ...state.me, locale: "id-ID" };
     await home(state);
     await screen.findByText(idID.dashboard.remainingDailyPool);
-    expect(figureOf(idID.dashboard.pace.daysLabel)).toHaveTextContent("9,3 hari di depan");
+    expect(figureOf(idID.dashboard.pace.daysLabel)).toHaveTextContent("Surplus 9,3 hari");
   });
 
   it("is the hero's second face, named Figures, after the dial", async () => {
@@ -570,13 +570,13 @@ describe("the State (D2): the name and nothing else", () => {
   it("reads plain Afloat while the warm-up pins it, beside the pace as it is", async () => {
     await home(signedIn(dashboardOf({ state: "afloat", trajectory_variance: "-200000.0000" })));
     expect(await screen.findByText("Afloat", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.getByText("Rp200,000 behind")).toBeInTheDocument();
+    expect(screen.getByText("Rp200,000 deficit")).toBeInTheDocument();
   });
 
   it("reads Afloat on day one with no pace sentence, because nothing has settled", async () => {
     await home(signedIn(dashboardOf({ state: "afloat" })));
     expect(await screen.findByText("Afloat", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.queryByText(/ahead|behind|on pace/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/surplus|deficit|\bEven\b/i)).not.toBeInTheDocument();
   });
 
   it("is the name in the sea, uncoloured by verdict, with no sentence and no live region", async () => {
@@ -608,46 +608,46 @@ describe("the pace (D3, R8), the figures face's last row", () => {
     await screen.findByText("Remaining Daily Pool");
   };
 
-  it("says ahead of pace for a variance above zero, which is less spent than the target", async () => {
+  it("says a surplus for a variance above zero, which is less spent than the target", async () => {
     await pace("420000.0000");
-    expect(screen.getByText("Rp420,000 ahead")).toBeInTheDocument();
+    expect(screen.getByText("Rp420,000 surplus")).toBeInTheDocument();
   });
 
-  it("says behind pace for a variance below zero, with no sign character", async () => {
+  it("says a deficit for a variance below zero, with no sign character", async () => {
     await pace("-420000.0000");
-    const sentence = screen.getByText("Rp420,000 behind");
+    const sentence = screen.getByText("Rp420,000 deficit");
     expect(sentence).toBeInTheDocument();
     expect(sentence.textContent).not.toMatch(/[-+\u2212]/);
   });
 
   it.each(["0.4999", "-0.4999", "0.0000", "-0.0000", "0"])(
-    "says On pace when %s shows as zero, never Rp0 ahead or behind",
+    "says Even when %s shows as zero, never a Rp0 surplus or deficit",
     async (variance) => {
       await pace(variance);
-      expect(screen.getByText("On pace")).toBeInTheDocument();
-      expect(screen.queryByText(/ahead|behind|Rp0/)).not.toBeInTheDocument();
+      expect(screen.getByText("Even")).toBeInTheDocument();
+      expect(screen.queryByText(/surplus|deficit|Rp0/)).not.toBeInTheDocument();
     },
   );
 
   it.each([
-    ["0.5000", "Rp1 ahead"],
-    ["-0.5000", "Rp1 behind"],
-    ["-0.5", "Rp1 behind"],
+    ["0.5000", "Rp1 surplus"],
+    ["-0.5000", "Rp1 deficit"],
+    ["-0.5", "Rp1 deficit"],
   ])("rounds %s half away from zero, then reads %s", async (variance, sentence) => {
     await pace(variance);
     expect(screen.getByText(sentence)).toBeInTheDocument();
-    expect(screen.queryByText("On pace")).not.toBeInTheDocument();
+    expect(screen.queryByText("Even")).not.toBeInTheDocument();
   });
 
   it("writes the whole amount, never abbreviated", async () => {
     await pace("-1234567.8900");
-    expect(screen.getByText("Rp1,234,568 behind")).toBeInTheDocument();
+    expect(screen.getByText("Rp1,234,568 deficit")).toBeInTheDocument();
     expect(screen.queryByText(/\d\s?(k|rb|jt|m)\b/i)).not.toBeInTheDocument();
   });
 
   it("is a figure in no colour", async () => {
     await pace("420000.0000");
-    const figure = screen.getByText("Rp420,000 ahead");
+    const figure = screen.getByText("Rp420,000 surplus");
     expect(figure.className).toMatch(/tabular-nums/);
     expect(figure.className).not.toMatch(/attention|destructive|red|green/);
   });
@@ -655,7 +655,7 @@ describe("the pace (D3, R8), the figures face's last row", () => {
   it("is absent with the State alone when the server sent no variance", async () => {
     await home(signedIn(dashboardOf({ state: "drifting" })));
     expect(await screen.findByText("Drifting", { selector: "main p" })).toBeInTheDocument();
-    expect(screen.queryByText(/ahead|behind|on pace/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/surplus|deficit|\bEven\b/i)).not.toBeInTheDocument();
   });
 
   it("is absent when the variance is not a plain decimal, not a guess", async () => {
@@ -671,7 +671,7 @@ describe("the pace (D3, R8), the figures face's last row", () => {
       trajectory: { ...trajectory, state: "afloat", trajectory_variance: "12.3450" },
     });
     await home(state);
-    expect(await screen.findByText(/^USD\s12\.35 ahead$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^USD\s12\.35 surplus$/)).toBeInTheDocument();
   });
 });
 
@@ -714,19 +714,19 @@ describe("the State and the pace in Indonesian (Q-10, ruled 27 Nov 2026)", () =>
     expect(screen.getByText(word, { selector: "main p" })).toBeInTheDocument();
   });
 
-  it("words ahead, behind and on pace, with dots grouping the amount", async () => {
+  it("words surplus, deficit and even, with dots grouping the amount", async () => {
     await inIndonesian({ state: "afloat", trajectory_variance: "1420000.0000" });
-    expect(screen.getByText("Rp1.420.000 di depan")).toBeInTheDocument();
+    expect(screen.getByText("Surplus Rp1.420.000")).toBeInTheDocument();
   });
 
-  it("words behind pace", async () => {
+  it("words a deficit", async () => {
     await inIndonesian({ state: "drifting", trajectory_variance: "-420000.0000" });
-    expect(screen.getByText("Rp420.000 di belakang")).toBeInTheDocument();
+    expect(screen.getByText("Defisit Rp420.000")).toBeInTheDocument();
   });
 
-  it("words on pace for an amount that shows as zero", async () => {
+  it("words even for an amount that shows as zero", async () => {
     await inIndonesian({ state: "afloat", trajectory_variance: "-0.4999" });
-    expect(screen.getByText(idID.dashboard.pace.on)).toBeInTheDocument();
+    expect(screen.getByText(idID.dashboard.pace.even)).toBeInTheDocument();
   });
 });
 
@@ -738,7 +738,7 @@ describe("what Home does not show yet", () => {
       /Afloat$/,
       /Drifting/,
       /Taking on water/,
-      /ahead|behind|on pace/i,
+      /surplus|deficit|\bEven\b/i,
       /overspent/i,
       /should/i,
     ]) {

@@ -200,11 +200,12 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     The drawing is hidden from assistive technology and the State's name is read instead. No sea and
     no boat when the server sends no State.
   - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
-    Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard` of `FigureRow`s for the
+    Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard bare` of `FigureRow`s for the
     **Allowance mode** first ("Adaptive" / "Fixed", the Settings field's own label and values, since the
     mode decides the rows under it; ruled 1 Dec 2026), the Baseline (adaptive mode only, and not while
-    fully committed), the Remaining Daily Pool and the **Pace** ("Rp420.000 behind", "On pace") and,
-    under it, **Pace in days** ("2.3 days behind", one decimal); then the chart card (D5). **The rows
+    fully committed), the Remaining Daily Pool and the **Pace** ("Rp420.000 deficit", "Even") and,
+    under it, **Pace in days** ("2.3-day deficit", one decimal; no direction words, ruled by the
+    maintainer 16 Dec 2026, #186); then the chart card (D5). **The rows
     hold their place from day to day** (ruled by the maintainer, 1 Dec 2026, so nothing shifts between
     a Period's first day and its second): on a Period's first day, when the server sends a Baseline but
     no variance, both pace rows show with the `muted` words "Starts tomorrow" where the amount stands,
@@ -301,7 +302,10 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 **Lists**
 
 - `ListCard`, `ListRow` (`components/List.tsx`): the bordered divided list, and its 44px tappable
-  row that opens an edit dialog (muted title when inactive, a trailing badge slot). A row may end in
+  row that opens an edit dialog. **`ListCard bare`** drops the border for rows on a surface that is
+  already a card, so cards never nest: hairlines between rows only, the rows' inset pulled back so
+  their text lines up with the card's (the hero's Figures face; Uruni `web/src/screens/Home.tsx`'s
+  figure lines on its hero; confirmed by the maintainer on the phone preview, 16 Dec 2026, #186). The row (muted title when inactive, a trailing badge slot). A row may end in
   an amount, `trailing`, as `FigureRow` shows one: `tabular-nums`, medium. `trailingMuted` sets the
   words that stand where an amount would ("No allocation") in the muted colour at regular weight. A
   Category with no allocation reads "No allocation" there and is never shown as zero; with a badge,

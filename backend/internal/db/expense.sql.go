@@ -438,6 +438,19 @@ WHERE e.household_id = ?1
   AND (CAST(?3 AS TEXT_NULLUUID) IS NULL OR e.pocket_id = CAST(?3 AS TEXT_NULLUUID))
   AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on >= CAST(?4 AS TEXT_NULLSTRING))
   AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on <= CAST(?5 AS TEXT_NULLSTRING))
+  AND (CAST(?6 AS TEXT_NULLSTRING) IS NULL
+       OR INSTR(LOWER(e.description), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0
+       OR EXISTS (SELECT 1 FROM categories c
+                  WHERE c.household_id = e.household_id AND c.id = e.category_id
+                    AND INSTR(LOWER(c.category_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0)
+       OR EXISTS (SELECT 1 FROM pockets p
+                  WHERE p.household_id = e.household_id AND p.id = e.pocket_id
+                    AND INSTR(LOWER(p.pocket_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0)
+       OR (e.ownership = 'sole_owner' AND EXISTS (SELECT 1 FROM users u
+                  WHERE u.household_id = e.household_id AND u.id = e.owner_user_id
+                    AND INSTR(LOWER(u.user_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0))
+       OR e.amount = CAST(?7 AS INTEGER_MONEY)
+       OR e.amount = CAST(?8 AS INTEGER_MONEY))
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
       WHERE d.household_id = ?1
@@ -446,10 +459,23 @@ WHERE e.household_id = ?1
         AND (CAST(?3 AS TEXT_NULLUUID) IS NULL OR d.pocket_id = CAST(?3 AS TEXT_NULLUUID))
         AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on >= CAST(?4 AS TEXT_NULLSTRING))
         AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on <= CAST(?5 AS TEXT_NULLSTRING))
-        AND d.occurred_on <= ?6
+        AND (CAST(?6 AS TEXT_NULLSTRING) IS NULL
+             OR INSTR(LOWER(d.description), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0
+             OR EXISTS (SELECT 1 FROM categories c
+                        WHERE c.household_id = d.household_id AND c.id = d.category_id
+                          AND INSTR(LOWER(c.category_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0)
+             OR EXISTS (SELECT 1 FROM pockets p
+                        WHERE p.household_id = d.household_id AND p.id = d.pocket_id
+                          AND INSTR(LOWER(p.pocket_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0)
+             OR (d.ownership = 'sole_owner' AND EXISTS (SELECT 1 FROM users u
+                        WHERE u.household_id = d.household_id AND u.id = d.owner_user_id
+                          AND INSTR(LOWER(u.user_display_name), LOWER(CAST(?6 AS TEXT_NULLSTRING))) > 0))
+             OR d.amount = CAST(?7 AS INTEGER_MONEY)
+             OR d.amount = CAST(?8 AS INTEGER_MONEY))
+        AND d.occurred_on <= ?9
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT ?7
+      LIMIT ?10
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
@@ -460,6 +486,9 @@ type ListExpensesParams struct {
 	PocketID    uuid.NullUUID
 	StartsOn    *string
 	EndsOn      *string
+	Q           *string
+	AmountPos   sqlite.Money
+	AmountNeg   sqlite.Money
 	OnOrBefore  string
 	DayLimit    int64
 }
@@ -493,6 +522,19 @@ type ListExpensesParams struct {
 // the same predicates as the row read, so a page's days are days that have a
 // matching Expense and limit counts those. household_id sits in both WHEREs and
 // is never optional: an id naming nothing in this Household is no row.
+//
+// The search (#309, PRD E12): q is the caller's trimmed text, NULL for none, and
+// a row matches when it is contained, case-insensitively, in the description or
+// in the Category's, the Pocket's or (sole_owner only) the owner's name, or when
+// amount_pos / amount_neg, the whole units q spells in either sign, are the
+// amount (the handler fills them for an all-digit q only). INSTR(LOWER(..),
+// LOWER(..)) and not LIKE: no wildcard to escape, and LOWER folds ASCII only,
+// which is the documented limit. The names are correlated EXISTS inside the q
+// predicate and not joins, so a read with q NULL is the filters' own plan plus a
+// NULL check, and an Expense with no Category or no owner is not dropped. Every
+// subquery carries household_id. An inactive or deleted Category or Pocket still
+// names its Expenses. A NULL column makes INSTR NULL, which is no match and never
+// an error.
 func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error) {
 	rows, err := q.db.QueryContext(ctx, listExpenses,
 		arg.HouseholdID,
@@ -500,6 +542,9 @@ func (q *Queries) ListExpenses(ctx context.Context, arg ListExpensesParams) ([]E
 		arg.PocketID,
 		arg.StartsOn,
 		arg.EndsOn,
+		arg.Q,
+		arg.AmountPos,
+		arg.AmountNeg,
 		arg.OnOrBefore,
 		arg.DayLimit,
 	)
@@ -548,6 +593,16 @@ WHERE e.household_id = ?1
   AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR e.pocket_id = CAST(?2 AS TEXT_NULLUUID))
   AND (CAST(?3 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on >= CAST(?3 AS TEXT_NULLSTRING))
   AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR e.occurred_on <= CAST(?4 AS TEXT_NULLSTRING))
+  AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL
+       OR INSTR(LOWER(e.description), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0
+       OR EXISTS (SELECT 1 FROM pockets p
+                  WHERE p.household_id = e.household_id AND p.id = e.pocket_id
+                    AND INSTR(LOWER(p.pocket_display_name), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0)
+       OR (e.ownership = 'sole_owner' AND EXISTS (SELECT 1 FROM users u
+                  WHERE u.household_id = e.household_id AND u.id = e.owner_user_id
+                    AND INSTR(LOWER(u.user_display_name), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0))
+       OR e.amount = CAST(?6 AS INTEGER_MONEY)
+       OR e.amount = CAST(?7 AS INTEGER_MONEY))
   AND e.occurred_on IN (
       SELECT d.occurred_on FROM expenses d
       WHERE d.household_id = ?1
@@ -556,10 +611,20 @@ WHERE e.household_id = ?1
         AND (CAST(?2 AS TEXT_NULLUUID) IS NULL OR d.pocket_id = CAST(?2 AS TEXT_NULLUUID))
         AND (CAST(?3 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on >= CAST(?3 AS TEXT_NULLSTRING))
         AND (CAST(?4 AS TEXT_NULLSTRING) IS NULL OR d.occurred_on <= CAST(?4 AS TEXT_NULLSTRING))
-        AND d.occurred_on <= ?5
+        AND (CAST(?5 AS TEXT_NULLSTRING) IS NULL
+             OR INSTR(LOWER(d.description), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0
+             OR EXISTS (SELECT 1 FROM pockets p
+                        WHERE p.household_id = d.household_id AND p.id = d.pocket_id
+                          AND INSTR(LOWER(p.pocket_display_name), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0)
+             OR (d.ownership = 'sole_owner' AND EXISTS (SELECT 1 FROM users u
+                        WHERE u.household_id = d.household_id AND u.id = d.owner_user_id
+                          AND INSTR(LOWER(u.user_display_name), LOWER(CAST(?5 AS TEXT_NULLSTRING))) > 0))
+             OR d.amount = CAST(?6 AS INTEGER_MONEY)
+             OR d.amount = CAST(?7 AS INTEGER_MONEY))
+        AND d.occurred_on <= ?8
       GROUP BY d.occurred_on
       ORDER BY d.occurred_on DESC
-      LIMIT ?6
+      LIMIT ?9
   )
 ORDER BY e.occurred_on DESC, e.captured_at DESC, e.id DESC
 `
@@ -569,6 +634,9 @@ type ListUncategorisedExpensesParams struct {
 	PocketID    uuid.NullUUID
 	StartsOn    *string
 	EndsOn      *string
+	Q           *string
+	AmountPos   sqlite.Money
+	AmountNeg   sqlite.Money
 	OnOrBefore  string
 	DayLimit    int64
 }
@@ -586,13 +654,17 @@ type ListUncategorisedExpensesParams struct {
 // (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
 // category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
 // statement's generic plan, with the flag as a parameter, cannot promise. Keep
-// the two bodies in step.
+// the two bodies in step; the search (#309) is the same minus the Category's name,
+// which this list has none of to match.
 func (q *Queries) ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error) {
 	rows, err := q.db.QueryContext(ctx, listUncategorisedExpenses,
 		arg.HouseholdID,
 		arg.PocketID,
 		arg.StartsOn,
 		arg.EndsOn,
+		arg.Q,
+		arg.AmountPos,
+		arg.AmountNeg,
 		arg.OnOrBefore,
 		arg.DayLimit,
 	)

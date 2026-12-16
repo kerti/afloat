@@ -383,6 +383,19 @@ type Querier interface {
 	// the same predicates as the row read, so a page's days are days that have a
 	// matching Expense and limit counts those. household_id sits in both WHEREs and
 	// is never optional: an id naming nothing in this Household is no row.
+	//
+	// The search (#309, PRD E12): q is the caller's trimmed text, NULL for none, and
+	// a row matches when it is contained, case-insensitively, in the description or
+	// in the Category's, the Pocket's or (sole_owner only) the owner's name, or when
+	// amount_pos / amount_neg, the whole units q spells in either sign, are the
+	// amount (the handler fills them for an all-digit q only). INSTR(LOWER(..),
+	// LOWER(..)) and not LIKE: no wildcard to escape, and LOWER folds ASCII only,
+	// which is the documented limit. The names are correlated EXISTS inside the q
+	// predicate and not joins, so a read with q NULL is the filters' own plan plus a
+	// NULL check, and an Expense with no Category or no owner is not dropped. Every
+	// subquery carries household_id. An inactive or deleted Category or Pocket still
+	// names its Expenses. A NULL column makes INSTR NULL, which is no match and never
+	// an error.
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error)
 	// What is pending: unjoined, unexpired, and for an address no live User holds
 	// now (a link whose address has since joined another way is not an offer any
@@ -410,7 +423,8 @@ type Querier interface {
 	// (household_id, occurred_on DESC, id DESC) WHERE deleted_at IS NULL AND
 	// category_id IS NULL (expenses_household_uncategorised_idx), which a prepared
 	// statement's generic plan, with the flag as a parameter, cannot promise. Keep
-	// the two bodies in step.
+	// the two bodies in step; the search (#309) is the same minus the Category's name,
+	// which this list has none of to match.
 	ListUncategorisedExpenses(ctx context.Context, arg ListUncategorisedExpensesParams) ([]Expense, error)
 	// The Household's live Users (GET /users), sent by display name: the caller
 	// sorts in Go (internal/namesort). The Household is the

@@ -10,11 +10,14 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -31,6 +34,14 @@ const (
 	// before anything reads it. A real cursor is about 100 bytes.
 	maxCursorBytes = 512
 
+	// maxSearchRunes bounds a trimmed search text, in code points (#309).
+	maxSearchRunes = 100
+
+	// maxAmountDigits is the most integer digits an amount can have (12, with
+	// four decimals: BOOTSTRAP.md section 4); an all-digit search of more is
+	// no amount.
+	maxAmountDigits = 12
+
 	microsPerDay = int64(24 * time.Hour / time.Microsecond)
 )
 
@@ -41,7 +52,8 @@ var (
 
 // ListExpenses answers one page of the caller's Household's live Expenses,
 // newest first (#140 R7), or of those with no Category with ?uncategorised=true
-// (R8), and the Household's count of them either way; or, with ?deleted=true,
+// (R8), narrowed by the filters (#192) and the search q (#309), and the
+// Household's count of them either way; or, with ?deleted=true,
 // one page of its Recycle Bin (R11) and no count. The Household is the
 // authenticated User's, taken from the context and never from the request, and
 // every SELECT filters on it in SQL.
@@ -78,8 +90,9 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 		return listValidation("limit", "max"), nil
 	}
 
+	search := searchOf(request.Params.Q)
 	if request.Params.Deleted != nil && *request.Params.Deleted {
-		return h.listBin(ctx, user, request.Params, limit)
+		return h.listBin(ctx, user, request.Params, limit, search.active())
 	}
 
 	uncategorised := request.Params.Uncategorised != nil && *request.Params.Uncategorised
@@ -103,7 +116,12 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 		return listValidation("period", "pattern"), nil
 	}
 
-	rows, err := h.listRows(ctx, user, after, limit, uncategorised, f)
+	// After the other parameters' checks: q sorts after them, uncategorised aside.
+	if search.tooLong {
+		return listValidation("q", "max"), nil
+	}
+
+	rows, err := h.listRows(ctx, user, after, limit, uncategorised, f, search)
 	if err != nil {
 		logFailure("list expenses", err)
 		return api.ListExpenses500JSONResponse{
@@ -146,10 +164,12 @@ func (h *Handlers) ListExpenses(ctx context.Context, request api.ListExpensesReq
 //
 // The bin has no filter, so ?uncategorised=true, category_id, pocket_id or
 // period beside it is refused as {that parameter, invalid} and never answered as
-// an unfiltered bin. A bad `after` is judged first: the failures that compete are
-// reported least (field, rule), and `after` sorts before the filters, which sort
-// category_id, period, pocket_id, uncategorised (BOOTSTRAP.md §5.2).
-func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpensesParams, limit int) (api.ListExpensesResponseObject, error) {
+// an unfiltered bin, and so is a search (#309): a `q` that is empty once
+// trimmed is no search and is let through, as `uncategorised=false` is. A bad
+// `after` is judged first: the failures that compete are reported least (field,
+// rule), and `after` sorts before the filters, which sort category_id, period,
+// pocket_id, q, uncategorised (BOOTSTRAP.md §5.2).
+func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpensesParams, limit int, searching bool) (api.ListExpensesResponseObject, error) {
 	params := db.ListDeletedExpensesParams{
 		HouseholdID: user.HouseholdID,
 		PageSize:    int64(limit + 1),
@@ -169,6 +189,8 @@ func (h *Handlers) listBin(ctx context.Context, user db.User, p api.ListExpenses
 		return listValidation("period", "invalid"), nil
 	case p.PocketId != nil:
 		return listValidation("pocket_id", "invalid"), nil
+	case searching:
+		return listValidation("q", "invalid"), nil
 	case p.Uncategorised != nil && *p.Uncategorised:
 		return listValidation("uncategorised", "invalid"), nil
 	}
@@ -230,6 +252,60 @@ func filtersOf(p api.ListExpensesParams) (f filters, ok bool) {
 	return f, true
 }
 
+// search is the list's `q` (#309, PRD E12) as the statements take it. The zero
+// value is no search.
+type search struct {
+	// text is the trimmed `q`, or nil for none.
+	text *string
+	// tooLong is a trimmed `q` of more than maxSearchRunes code points.
+	tooLong bool
+	// amountPos and amountNeg are the whole units an all-ASCII-digit `q` spells,
+	// in each sign, as amounts; not Valid for any other `q`, and for digits that
+	// can be no amount.
+	amountPos, amountNeg sqlite.Money
+}
+
+// active is whether there is a search to apply or to refuse beside the bin.
+// A `q` too long to search is still present: beside the bin it is refused as
+// any other is, and not answered as an unfiltered bin.
+func (s search) active() bool { return s.text != nil || s.tooLong }
+
+// searchOf reads `q`: trimmed of Unicode whitespace, empty meaning none. Only
+// ASCII digits make an amount (unicode.IsDigit would take other scripts'): the
+// leading zeros are no part of it, and more than maxAmountDigits left is no
+// amount, which is a search that finds no amount and not an error. An amount is
+// never zero, so "0" finds none either.
+func searchOf(q *string) search {
+	if q == nil {
+		return search{}
+	}
+	text := strings.TrimSpace(*q)
+	if text == "" {
+		return search{}
+	}
+	if utf8.RuneCountInString(text) > maxSearchRunes {
+		return search{tooLong: true}
+	}
+	s := search{text: &text}
+
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return s
+		}
+	}
+	digits := strings.TrimLeft(text, "0")
+	if digits == "" || len(digits) > maxAmountDigits {
+		return s
+	}
+	var units int64
+	for i := 0; i < len(digits); i++ {
+		units = units*10 + int64(digits[i]-'0')
+	}
+	s.amountPos = sqlite.NewMoney(decimal.New(units, 0))
+	s.amountNeg = sqlite.NewMoney(decimal.New(-units, 0))
+	return s
+}
+
 // lastDay is a date past every Expense a Household can hold (the contract's
 // dates stop at 9999-12-31), standing for "no cursor" so that no statement
 // needs a NULL or an infinity for the top of the order.
@@ -253,7 +329,7 @@ var lastDay = period.Date{Year: 9999, Month: time.December, Day: 31}
 // A day can hold more rows than the page: it is read whole, every time a page
 // starts in it, and Go cuts it at the limit; the cost of a page is the rows of
 // the days it reads, not the rows it shows.
-func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool, f filters) ([]listRow, error) {
+func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, limit int, uncategorised bool, f filters, q search) ([]listRow, error) {
 	settings, err := h.q.GetHouseholdListSettings(ctx, user.HouseholdID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -294,6 +370,9 @@ func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, li
 			PocketID:    f.pocketID,
 			StartsOn:    startsOn,
 			EndsOn:      endsOn,
+			Q:           q.text,
+			AmountPos:   q.amountPos,
+			AmountNeg:   q.amountNeg,
 			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})
@@ -304,6 +383,9 @@ func (h *Handlers) listRows(ctx context.Context, user db.User, after *cursor, li
 			PocketID:    f.pocketID,
 			StartsOn:    startsOn,
 			EndsOn:      endsOn,
+			Q:           q.text,
+			AmountPos:   q.amountPos,
+			AmountNeg:   q.amountNeg,
 			OnOrBefore:  onOrBefore.String(),
 			DayLimit:    dayLimit,
 		})

@@ -2001,6 +2001,17 @@ type ListExpensesParams struct {
 	// or one before the first Budget lists nothing.
 	Period *string `form:"period,omitempty" json:"period,omitempty"`
 
+	// Q Search text. Trimmed; empty after trimming is no search. At most 100
+	// code points once trimmed, else `VALIDATION {field: q, rule: max}`.
+	// A case-insensitive substring of the Expense's description, its
+	// Category's name, its Pocket's name or (`sole_owner` only) its
+	// owner's display name, with the fold ASCII only; and, when all ASCII
+	// digits, also the Expenses whose amount is that many whole units in
+	// either sign. One that is not empty once trimmed, of any length,
+	// beside `deleted=true` is `VALIDATION {field: q, rule: invalid}`.
+	// See the operation's description.
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
 	// Deleted `true` lists the Recycle Bin: only the Household's deleted Expenses,
 	// newest deletion first. `false` or absent lists the live ones. A value
 	// that cannot be read as a boolean at all is `VALIDATION {field:
@@ -2794,6 +2805,19 @@ func (siw *ServerInterfaceWrapper) ListExpenses(w http.ResponseWriter, r *http.R
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "period"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "period", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
 		}
 		return
 	}

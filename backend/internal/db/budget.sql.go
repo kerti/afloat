@@ -331,6 +331,46 @@ func (q *Queries) InsertBudget(ctx context.Context, arg InsertBudgetParams) (str
 	return year_month, err
 }
 
+const periodsAfter = `-- name: PeriodsAfter :many
+SELECT b.year_month
+FROM budgets b
+WHERE b.household_id = ?1 AND b.year_month > ?2
+ORDER BY b.year_month
+`
+
+type PeriodsAfterParams struct {
+	HouseholdID uuid.UUID
+	YearMonth   string
+}
+
+// The Periods that exist after a label, oldest first: those with a materialisation
+// marker, whether or not they hold a Monthly Budget or any allocation. What a
+// Category written into an earlier Period is carried into (#133): a Period that
+// exists has been read, so its own copy has already run and will not run again.
+// Labels sort as dates (YYYY-MM).
+func (q *Queries) PeriodsAfter(ctx context.Context, arg PeriodsAfterParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, periodsAfter, arg.HouseholdID, arg.YearMonth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var year_month string
+		if err := rows.Scan(&year_month); err != nil {
+			return nil, err
+		}
+		items = append(items, year_month)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertAllocation = `-- name: UpsertAllocation :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
 SELECT c.household_id, ?1, c.id, CAST(?2 AS INTEGER_MONEY), CAST(?3 AS TEXT_INSTANT)

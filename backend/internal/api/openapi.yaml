@@ -1566,9 +1566,9 @@ paths:
       description: |
         Every Expense of the caller's Household that is not deleted, **all
         Periods together by default, newest first**, a page at a time. The
-        filters are `uncategorised`, `category_id`, `pocket_id` and `period`
-        (below): nothing in the request names a Household. An empty Household
-        answers `{"items": [], "uncategorised_count": 0}`.
+        filters are `uncategorised`, `category_id`, `pocket_id`, `period` and
+        the search `q` (below): nothing in the request names a Household. An
+        empty Household answers `{"items": [], "uncategorised_count": 0}`.
 
         **`deleted=true` reads the Recycle Bin instead** (PRD E6): the same
         wrapper and the same paging, but **only** the Household's deleted
@@ -1580,7 +1580,9 @@ paths:
         absent parameter are the same, the live list; a value that is not a
         boolean is `VALIDATION {field: deleted, rule: invalid}`. The bin has no
         filter, so `deleted=true` with `uncategorised=true`, `category_id`,
-        `pocket_id` or `period` is `VALIDATION {field: <that parameter>, rule:
+        `pocket_id`, `period` or a search `q` (one that is not empty once
+        trimmed, however long: more than 100 code points is `{q, invalid}` here
+        and not `{q, max}`) is `VALIDATION {field: <that parameter>, rule:
         invalid}` (the first by name when several are sent), never a silently
         unfiltered bin. A `period` that is not shaped `YYYY-MM` is `{period,
         pattern}` whatever else is sent: the contract's check answers before the
@@ -1615,8 +1617,8 @@ paths:
         exactly as the dashboard cuts it. The server derives the window and the
         client works out no date. The filters are applied in the database with
         the Household, and they apply to the page's days as well as its rows, so
-        `limit` counts days that have a matching Expense and `next` is omitted
-        on the last matching page. A filter hides nothing from any figure:
+        `limit` counts matching Expenses, no page is padded with a day that has
+        none, and `next` is omitted on the last matching page. A filter hides nothing from any figure:
         `uncategorised_count` stays the Household's whole count, **whatever the
         filter**, and the dashboard is not read. A well-formed id that names no
         Category or Pocket of the caller's Household (another Household's, a
@@ -1633,6 +1635,34 @@ paths:
         `uncategorised=true` narrow it. A cursor is accepted whatever the
         filters: it names a position in the order, so one issued under other
         filters resumes after that position among the rows that match now.
+
+        **`q`** searches the live list (PRD E12), combinable with every filter
+        above, with `limit` and with `after`. It is trimmed of Unicode
+        whitespace first: a `q` empty after that (absent, `q=`, only spaces) is
+        no search and the list is unfiltered, and one of more than 100 code
+        points is `VALIDATION {field: q, rule: max}` (the rule `limit` and the
+        name fields use for a value too long or too large). An Expense matches
+        when `q` is **contained** in any one of: its `description`; the name of
+        its Category; the name of its Pocket; the display name of its owner (a
+        `sole_owner` Expense only; a `joint` one has none); or, **when `q` is
+        all ASCII digits**, when its `amount` is that many whole units in
+        **either sign**, so `50000` finds a 50000.0000 Expense and a refund of
+        -50000.0000, besides finding the text that holds "50000". More than 12
+        digits (leading zeros ignored) can be no amount and match no amount,
+        and are not an error; `0` is no Expense's amount. The match is a
+        case-insensitive substring match whose case folding is **ASCII only**:
+        `a` and `A` are one letter, but an accented lower-case letter and its
+        capital are two, because the server folds nothing
+        beyond ASCII. There are no wildcards: `%`, `_` and `*` are themselves.
+        A Category or Pocket that is inactive or deleted still names the
+        Expenses that carry it. The search is applied in the database with the
+        Household, to the page's days as well as its rows, exactly as the
+        filters are: `limit` counts matching Expenses and `next` is omitted on
+        the last matching page. It never changes
+        `uncategorised_count`, the Household's whole count. A cursor is
+        accepted whatever `q` was when it was issued, as it is whatever the
+        other filters were. The client filters nothing itself: a paged list is
+        searched here.
 
         **`uncategorised_count`** is on every read of the live list (and absent
         from the Recycle Bin's): the number
@@ -1741,6 +1771,22 @@ paths:
             type: string
             pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
             example: '2026-10'
+        - name: q
+          in: query
+          required: false
+          description: |
+            Search text. Trimmed; empty after trimming is no search. At most 100
+            code points once trimmed, else `VALIDATION {field: q, rule: max}`.
+            A case-insensitive substring of the Expense's description, its
+            Category's name, its Pocket's name or (`sole_owner` only) its
+            owner's display name, with the fold ASCII only; and, when all ASCII
+            digits, also the Expenses whose amount is that many whole units in
+            either sign. One that is not empty once trimmed, of any length,
+            beside `deleted=true` is `VALIDATION {field: q, rule: invalid}`.
+            See the operation's description.
+          schema:
+            type: string
+            example: groceries
         - name: deleted
           in: query
           required: false

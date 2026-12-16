@@ -387,6 +387,11 @@
     "descriptionLabel": "Deskripsi",
     "restore": "Pulihkan",
     "delete": "Hapus",
+    "search": {
+      "label": "Cari pengeluaran",
+      "placeholder": "Deskripsi, kategori, kantong",
+      "empty": "Tidak ada pengeluaran yang cocok dengan “{{q}}”."
+    },
     "filter": {
       "button": "Saring",
       "title": "Saring pengeluaran",

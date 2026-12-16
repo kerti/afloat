@@ -134,6 +134,12 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   holds a 24-hour grid (4 by 6), then the minutes in 5-minute steps (4 by 3), in both locales. Never
   pre-filled on create; the edit route shows the stored time. No Uruni or Balances precedent. (Ruled
   25 Nov 2026, #140 PR 3b; edit, #140 PR 4.)
+- `SearchField` (`components/SearchField.tsx`): a search box, the themed `Input` with
+  `type="search"`, `autoComplete="off"` and `appearance-none` (iOS Safari's native search style
+  otherwise ignores the left padding, and the text runs under the icon), a Phosphor `MagnifyingGlass`
+  inside on the left, and a label read by screen readers only. Controlled; the page decides when the
+  text becomes a search. (Uruni `web/src/screens/History/Transactions.tsx`; confirmed by the
+  maintainer on the phone, 16 Dec 2026, #309.)
 - `SearchSelect` (`components/ui/search-select.tsx`): a themed picker with a search box, for a list
   too long to scan: the currency and the time zone. A trigger like the Radix `Select`'s, and a popover
   of `h-11` rows; arrow keys, Enter and Esc work from the search field; it says when nothing matches.
@@ -327,9 +333,10 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   outline button that reads "Loading…" while it fetches. Never infinite scroll.
   **The filter** (#192, PRD E11; confirmed by the maintainer on the phone, 15 Dec 2026; Uruni
   `TransactionFilterDialog`): `?category=`, `?pocket=` and `?period=` (a `year_month` the server
-  listed) filter the list on the server. Unfiltered, a full-width outline "Filter" button with
-  Phosphor `FunnelSimple` (`regular`) sits under the title; the Recycle Bin link stays in the title
-  row. Filtered, `ExpenseFilterSummary` replaces it: a bordered card reading "Showing", then what the
+  listed) filter the list on the server. Unfiltered, an icon-only outline Filter button
+  (Phosphor `FunnelSimple`, `regular`, `aria-label` "Filter") sits beside the search field under the
+  title (the icon-only form confirmed on the phone, 16 Dec 2026, #309: a labelled one leaves the field
+  too narrow at 360 px); the Recycle Bin link stays in the title row. Filtered, `ExpenseFilterSummary` replaces it: a bordered card reading "Showing", then what the
   filter names joined " · " (a Period by its dates, as Home's selector names it), over two
   outline buttons, "Change" (reopens the dialog) and "Clear" (the whole list); the "Needs a
   category" `FilterRow` is hidden, and an empty result reads "No Expenses match this filter."
@@ -338,6 +345,17 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   Periods come newest first. "Show" applies by replacing the dialog's history entry, so back
   returns to the list as it was; "Clear" in the footer shows the whole list. (Uruni `web/src/
 screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2026, #140 PR 3b; the link and the chevron, confirmed by the maintainer, 25 Nov 2026, for #140 PR 4.)
+  **The search** (#309, PRD E12; confirmed by the maintainer on the phone, 16 Dec 2026; Uruni
+  `web/src/screens/History/Transactions.tsx`): a `SearchField` fills the row under the title, the
+  Filter button beside it, on the whole list and on the "Needs a category" view, never on the Recycle
+  Bin. It searches on the server (`?q=`), never the rows already loaded. The text is local while
+  typed and reaches the URL 300 ms after the last keystroke, replacing the history entry (one entry a
+  search, not one a keystroke); a change from elsewhere (back, a link) replaces the field's text, and
+  emptying the field drops `?q=`. A filter applied or cleared keeps the search; Home's links carry
+  none. While searching, the "Needs a category" `FilterRow` is hidden, and an empty result reads
+  "No Expenses match “{q}”." (id-ID "Tidak ada pengeluaran yang cocok dengan “{q}”."), with or
+  without a filter; a failed search is the `ErrorState`, never that line. The placeholder names
+  only what fits at 360 px ("Description, Category, Pocket"); no live region announces results.
 - `FigureRow` (`components/FigureRow.tsx`): a read-only `li` for a `ListCard`, label left, amount
   right in `tabular-nums` medium; with `to` (and a `linkLabel`), the whole row is one link with a
   hover tint, a focus ring and a trailing `RowChevron` (#192). A negative figure is neutral, never coloured. A figure that cannot

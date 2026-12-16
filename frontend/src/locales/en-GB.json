@@ -390,6 +390,11 @@
     "descriptionLabel": "Description",
     "restore": "Restore",
     "delete": "Delete",
+    "search": {
+      "label": "Search Expenses",
+      "placeholder": "Description, Category, Pocket",
+      "empty": "No Expenses match “{{q}}”."
+    },
     "filter": {
       "button": "Filter",
       "title": "Filter Expenses",

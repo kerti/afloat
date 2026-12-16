@@ -13,8 +13,9 @@ export type DialState = "afloat" | "drifting" | "taking_on_water";
  * and there is no marker (#172). */
 export type DialRing = {
   days: number;
-  /** The days left and their label, together; null for a past Period. */
-  today: { daysRemaining: number; label: string } | null;
+  /** The days left and their label, together, and how much of Today's slot has
+   * gone by (0 to 0.99, the server's); null for a past Period. */
+  today: { daysRemaining: number; label: string; elapsed: number } | null;
   /** spent ÷ pool, for drawing only; null when there is no pool to read against */
   spent: number | null;
   spentLabel: string | null;
@@ -257,17 +258,25 @@ function Arc({
   width,
   colour,
   cap = "round",
+  from = 0,
+  opacity,
+  testId,
 }: {
   r: number;
   share: number;
   width: number;
   colour: string;
   cap?: "round" | "butt";
+  /** where the arc starts, as a share of the ring from the top */
+  from?: number;
+  opacity?: number;
+  testId?: string;
 }) {
   if (share <= 0) return null;
   const length = 2 * Math.PI * r;
   return (
     <circle
+      data-testid={testId}
       cx={C}
       cy={C}
       r={r}
@@ -275,8 +284,9 @@ function Arc({
       stroke={colour}
       strokeWidth={width}
       strokeLinecap={cap}
+      strokeOpacity={opacity}
       strokeDasharray={`${length * Math.min(share, 1)} ${length}`}
-      transform={`rotate(-90 ${C} ${C})`}
+      transform={`rotate(${angleOf(from)} ${C} ${C})`}
     />
   );
 }
@@ -343,6 +353,18 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
   return (
     <>
       <Arc r={TIME_R} share={elapsed * span} width={2} colour="var(--muted-foreground)" />
+      {ring.today !== null && (
+        <Arc
+          r={TIME_R}
+          from={elapsed * span}
+          share={(ring.today.elapsed / SLOTS) * grown}
+          width={2}
+          colour="var(--muted-foreground)"
+          opacity={0.4}
+          cap="butt"
+          testId="dial-today-elapsed"
+        />
+      )}
       {spent !== null && (
         <>
           <Arc

@@ -259,6 +259,28 @@ is shown first: the pace is stated in money (Trajectory Variance), and Buffer Da
 (ruled 29 Nov 2026, overruling #155 R7, which had kept it off the wire).
 Undefined while fully committed.
 
+**Spent Share**: How much of the Daily Pool the Household has spent, as a whole percent rounded toward
+zero: `daily-bucket spend counted so far ÷ P × 100`, truncated (99.6% is 99, and 100 only once the pool
+is reached). "Counted so far" is what the chart's in-progress point holds as its `actual`, `S_settled +
+S_today` for the current Period, and `S` (the whole Period, every day settled) for a past one. It may
+exceed 100 (130: more is spent than the pool holds), is signed where the spend is (net refunds make a
+negative share, rounded toward zero as well, so -0.4% is 0 and never -0), and does not exist while the
+Daily Pool is zero or below, there being no share of nothing. Worked on the server from the exact
+scaled integers and sent as `spent_share` on `trajectory` and on `outcome`; it is what the dial's ring
+and its "<percent> spent" label are made of, and the arc is drawn from the whole percent, so the two
+never disagree. It is not the per-row share of an allocation (D6, D7), which stays a display-only ratio
+in the client. Not a score: no threshold is attached to it, and 100 is a number, not a limit.
+_Avoid_: Percent spent, Burn rate, Usage (each reads as a gauge or a verdict, PRD D9).
+
+**Today Elapsed**: How much of Today has gone by, as a whole percent rounded toward zero, 0 to 99 (100
+is the next Period Day's 0). Worked on the server at the request's one clock, in the Household's time
+zone, between Today's real first instant (the wall clock reaching `day_starts_at`) and the next Period Day's, so a day
+that holds a daylight-saving change is 23 or 25 hours long and the share is of that length. Sent as
+`today_elapsed_share` on `trajectory` (the current Period only, a past Period has no Today), present
+whenever there is a trajectory, fully committed included; it is the length of the arc the dial draws
+from the Today marker into Today's slot, and it moves when the dashboard is read again, never on a timer. _Avoid_: Time
+left, Day progress.
+
 **Fully committed**: The Household's Baseline Daily Budget is zero, which is exactly when its Daily Pool
 is at or below zero: the Commitments Budget meets or exceeds the Monthly Budget, so the target line is flat
 at zero. It is a statement about **the target line, not about money**: a Monthly Budget of 6.000.000 with
@@ -343,6 +365,8 @@ JSON. Blank means not yet in the UI.
 | Spent (a past Period's dial and its Figures row) | terpakai | approved 2 Dec 2026 (#172 B-view frontend); the word the ring already uses ("<percent> terpakai") |
 | Outcome (a past Period's dial face, read by its dot) | hasil | approved 2 Dec 2026 (#172 B-view frontend) |
 | *spent* (the dial's ring: "<percent> spent") | terpakai ("<percent> terpakai") | approved 28 Nov 2026 (the dial), provisional |
+| Spent Share (as the dial's "<percent> spent" label reads it) | persen terpakai | proposed 16 Dec 2026 (#187), awaiting the maintainer; the label itself stays "<percent> terpakai" (above) |
+| Today Elapsed (the share of Today gone by, drawn as an arc from the dial's Today marker into Today's slot; not shown as words) | hari ini berjalan | proposed 16 Dec 2026 (#295), awaiting the maintainer |
 | Uncategorised (a Home row) | tanpa kategori | in the UI since the Expenses list (#140); first on Home (#155 PR 7), provisional |
 | Commitments (the Home section) | komitmen | "komitmen" is the Commitment (bucket)'s word; approved 27 Nov 2026 (#155 PR 9), provisional |
 | *paid* ("<amount> paid of <allocation>") / Paid (nothing still due) | dibayar / lunas | approved 27 Nov 2026 (#155 PR 9), provisional; "lunas" is paid in full, used for the one word that stands where an amount would; off the screen since 28 Nov 2026 (the share figure "<spent> / <allocation> (<percent>)" replaced it) |

@@ -3,6 +3,7 @@ package period_test
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -42,6 +43,15 @@ type fixture struct {
 		Elapsed        int    `json:"elapsed"`
 		Remaining      int    `json:"remaining"`
 	} `json:"days"`
+	TodayElapsed []struct {
+		Name        string `json:"name"`
+		Now         string `json:"now"`
+		TimeZone    string `json:"time_zone"`
+		DayStartsAt string `json:"day_starts_at"`
+		Today       string `json:"today"`
+		DayHours    int    `json:"day_hours"`
+		Expected    string `json:"expected"`
+	} `json:"today_elapsed"`
 	InvalidLabels         []string `json:"invalid_labels"`
 	InvalidPeriodStartDay []int    `json:"invalid_period_start_days"`
 }
@@ -56,7 +66,7 @@ func load(t *testing.T) fixture {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		t.Fatalf("decode fixture: %v", err)
 	}
-	if len(f.Today) == 0 || len(f.Periods) == 0 || len(f.Windows) == 0 || len(f.Days) == 0 {
+	if len(f.Today) == 0 || len(f.Periods) == 0 || len(f.Windows) == 0 || len(f.Days) == 0 || len(f.TodayElapsed) == 0 {
 		t.Fatal("fixture has an empty section: this suite would check nothing")
 	}
 	return f
@@ -252,5 +262,36 @@ func TestDateFormatsAndParses(t *testing.T) {
 	}
 	if !d.Before(d.AddDays(1)) || d.Before(d) || d.AddDays(1).Before(d) {
 		t.Error("Before is not a strict order")
+	}
+}
+
+func TestTodayElapsedMatchesTheFixture(t *testing.T) {
+	for _, row := range load(t).TodayElapsed {
+		t.Run(row.Name, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, row.Now)
+			if err != nil {
+				t.Fatalf("now: %v", err)
+			}
+			loc, err := time.LoadLocation(row.TimeZone)
+			if err != nil {
+				t.Fatalf("zone %q: %v", row.TimeZone, err)
+			}
+			start, err := period.ParseDayStartsAt(row.DayStartsAt)
+			if err != nil {
+				t.Fatalf("day_starts_at: %v", err)
+			}
+			// The row's own Today must agree with Today's rule, so the share
+			// is read of the very day the rest of the arithmetic calls Today.
+			if got := period.Today(now, loc, start); got != date(t, row.Today) {
+				t.Fatalf("Today = %s, the row says %s", got, row.Today)
+			}
+			got := period.TodayElapsed(now, loc, start)
+			if strconv.Itoa(got) != row.Expected {
+				t.Errorf("TodayElapsed = %d, want %s (a %d-hour day)", got, row.Expected, row.DayHours)
+			}
+			if got < 0 || got > 99 {
+				t.Errorf("TodayElapsed = %d, want 0 to 99: 100 is never reached inside Today", got)
+			}
+		})
 	}
 }

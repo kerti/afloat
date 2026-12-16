@@ -38,6 +38,7 @@ const trajectory: Dashboard = {
     days_remaining: 17,
     remaining_daily_pool: "3000000.0000",
     baseline_daily_budget: "100000.0000",
+    today_elapsed_share: "25",
   },
 };
 

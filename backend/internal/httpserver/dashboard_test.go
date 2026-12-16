@@ -122,6 +122,42 @@ const dashboardAnswerPR3 = `{"currency":"IDR","trajectory":{"baseline_daily_budg
 // days, at four decimals. Every day count but days_remaining is still not on it.
 const dashboardAnswerPR6 = `{"currency":"IDR","trajectory":{"baseline_daily_budget":"100000.0000","buffer_days":"13.0000","days_remaining":17,"left_to_spend_today":"176470.5882","remaining_daily_pool":"3000000.0000","state":"afloat","todays_allowance":"176470.5882","trajectory_variance":"1300000.0000"}}`
 
+// The dial's two shares (#187, #295) join the trajectory after PR 9, the same
+// way: the Household has spent nothing, so the Spent Share is 0, and 10:00 of a
+// 04:00 day in Jakarta is six hours of twenty-four, so Today Elapsed is 25.
+const (
+	dashboardSpentShare        = `"0"`
+	dashboardTodayElapsedShare = `"25"`
+)
+
+// requireTrajectoryPlusTheShares holds PR 6's trajectory to a strict superset:
+// every one of its properties is there byte for byte, and the dial's two shares
+// are the only others.
+func requireTrajectoryPlusTheShares(t *testing.T, older, newer json.RawMessage) {
+	t.Helper()
+	var was, now map[string]json.RawMessage
+	if err := json.Unmarshal(older, &was); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(newer, &now); err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range was {
+		if string(now[key]) != string(value) {
+			t.Errorf("PR 6's trajectory.%s = %s, now %s: an earlier property was changed or removed", key, value, now[key])
+		}
+	}
+	if got := string(now["spent_share"]); got != dashboardSpentShare {
+		t.Errorf("trajectory.spent_share = %s, want %s", got, dashboardSpentShare)
+	}
+	if got := string(now["today_elapsed_share"]); got != dashboardTodayElapsedShare {
+		t.Errorf("trajectory.today_elapsed_share = %s, want %s", got, dashboardTodayElapsedShare)
+	}
+	if len(now) != len(was)+2 {
+		t.Errorf("the trajectory has %d properties, want PR 6's %d and the two shares", len(now), len(was))
+	}
+}
+
 // The answer at PR 8: PR 6's plus `chart`, one point for each of the Period's 30
 // days. A target of 100.000 a day, read at the end of the day, so the first
 // point is 100.000 and not zero; an actual of zero (nothing is spent) through
@@ -281,6 +317,10 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 		t.Fatal(err)
 	}
 	for key, value := range wholePR6 {
+		if key == "trajectory" {
+			requireTrajectoryPlusTheShares(t, value, newer[key])
+			continue
+		}
 		if string(newer[key]) != string(value) {
 			t.Errorf("PR 6's %q = %s, now %s: an earlier answer's property was changed or removed", key, value, newer[key])
 		}
@@ -341,8 +381,13 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 			if s, ok := value.(string); !ok || (s != "afloat" && s != "drifting" && s != "taking_on_water") {
 				t.Errorf("state = %#v, want one of the three States", value)
 			}
+		case "spent_share", "today_elapsed_share":
+			// A Share is a string of a whole percent, never a JSON number.
+			if s, ok := value.(string); !ok || !regexp.MustCompile(`^(0|-?[1-9][0-9]{0,23})$`).MatchString(s) {
+				t.Errorf("%s = %#v, want a string of a whole percent", key, value)
+			}
 		default:
-			t.Errorf("trajectory carries %q: not rendered by any merged PR of #155, so not on the wire", key)
+			t.Errorf("trajectory carries %q: not rendered by any merged PR of #155 or by #187 and #295, so not on the wire", key)
 		}
 		if value == nil {
 			t.Errorf("%s is null: an absent property is absent", key)
@@ -435,7 +480,9 @@ func TestAFullyCommittedHouseholdsTrajectoryHasNoBaselineProperty(t *testing.T) 
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("answer = %d %s (%v)", rec.Code, rec.Body.String(), err)
 	}
-	const want = `{"days_remaining":17,"left_to_spend_today":"-29411.7648","remaining_daily_pool":"-500000.0000","todays_allowance":"-29411.7648"}`
+	// No `spent_share`: a share of a pool at or below zero is nothing. Today
+	// Elapsed is there all the same: the dial's marker does not need a pool.
+	const want = `{"days_remaining":17,"left_to_spend_today":"-29411.7648","remaining_daily_pool":"-500000.0000","today_elapsed_share":"25","todays_allowance":"-29411.7648"}`
 	if got.Currency != "IDR" || string(got.Trajectory) != want {
 		t.Errorf("answer = %s %s\nwant IDR %s", got.Currency, got.Trajectory, want)
 	}
@@ -484,6 +531,10 @@ func TestTheAnswerWithABreakdownIsPR6sAnswerPlusItsOwnProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, value := range older {
+		if key == "trajectory" {
+			requireTrajectoryPlusTheShares(t, value, newer[key])
+			continue
+		}
 		if string(newer[key]) != string(value) {
 			t.Errorf("PR 6's %q = %s, PR 7's = %s: an earlier property was changed or removed", key, value, newer[key])
 		}

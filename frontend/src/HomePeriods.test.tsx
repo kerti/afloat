@@ -51,6 +51,7 @@ const current: Dashboard = {
     days_remaining: 17,
     remaining_daily_pool: "3458620.7586",
     baseline_daily_budget: "100000.0000",
+    today_elapsed_share: "25",
     state: "afloat",
   },
 };
@@ -72,6 +73,7 @@ const october: Dashboard = {
     daily_pool: "6000000.0000",
     settled_spend: "4500000.0000",
     baseline_daily_budget: "193548.3870",
+    spent_share: "75",
     trajectory_variance: "1500000.0000",
     buffer_days: "7.7500",
     state: "afloat",

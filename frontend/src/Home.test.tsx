@@ -20,6 +20,7 @@ const trajectory: Trajectory = {
   days_remaining: 17,
   remaining_daily_pool: "3458620.7586",
   baseline_daily_budget: "100000.0000",
+  today_elapsed_share: "25",
 };
 
 const dashboardOf = (over: Partial<Trajectory> = {}): Dashboard => ({
@@ -334,13 +335,17 @@ describe('the hero\'s "of" line', () => {
 });
 
 describe("the dial's ring", () => {
-  const withChart = (chart: ReturnType<typeof chartOf>, days_remaining: number): Dashboard => ({
-    ...dashboardOf({ days_remaining }),
+  const withChart = (
+    chart: ReturnType<typeof chartOf>,
+    days_remaining: number,
+    spent_share?: string,
+  ): Dashboard => ({
+    ...dashboardOf({ days_remaining, spent_share }),
     chart,
   });
 
   it("says the days left and the share of the Daily Pool spent, toward zero", async () => {
-    await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17)));
+    await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17, "49")));
     const region = await hero();
     expect(region.getAllByText("17 days left").length).toBeGreaterThan(0);
     expect(region.getAllByText("49% spent").length).toBeGreaterThan(0);
@@ -360,7 +365,7 @@ describe("the dial's ring", () => {
         query.includes("reduced-motion") ? { ...media(query), matches: false } : media(query),
       );
     try {
-      await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17)));
+      await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17, "49")));
       const region = await hero();
       const arrow = () =>
         region.getByRole("group", { name: enGB.dashboard.faces.dial }).querySelector("polygon")!;
@@ -376,15 +381,36 @@ describe("the dial's ring", () => {
   });
 
   it("says one day in the singular, and a share past the whole as it is", async () => {
-    await home(signedIn(withChart(chartOf(30, 29, "4320000.0000", "4000000.0000"), 1)));
+    await home(signedIn(withChart(chartOf(30, 29, "4320000.0000", "4000000.0000"), 1, "108")));
     expect((await hero()).getByText("1 day left, 108% spent")).toBeInTheDocument();
   });
 
-  it("has no share when there is no pool to read against", async () => {
+  it("has no share when the server sends none, whatever the chart says", async () => {
     await home(signedIn(withChart(chartOf(30, 13, "0.0000", "0.0000"), 17)));
     const region = await hero();
     expect(region.getAllByText("17 days left").length).toBeGreaterThan(0);
     expect(region.queryByText(/spent/)).not.toBeInTheDocument();
+  });
+
+  it("says the server's share as it is, signed, when refunds make it negative", async () => {
+    await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17, "-11")));
+    expect((await hero()).getByText("17 days left, -11% spent")).toBeInTheDocument();
+  });
+
+  it("draws Today's elapsed share on a current Period's ring, settled under reduced motion", async () => {
+    const media = window.matchMedia.bind(window);
+    const motion = vi
+      .spyOn(window, "matchMedia")
+      .mockImplementation((query) =>
+        query.includes("reduced-motion") ? { ...media(query), matches: true } : media(query),
+      );
+    try {
+      await home(signedIn(withChart(chartOf(30, 13, "1999999.9999", "4000000.0000"), 17, "49")));
+      const dial = (await hero()).getByRole("group", { name: enGB.dashboard.faces.dial });
+      expect(dial.querySelector("[data-testid='dial-today-elapsed']")).not.toBeNull();
+    } finally {
+      motion.mockRestore();
+    }
   });
 
   it("has no ring labels without a chart", async () => {

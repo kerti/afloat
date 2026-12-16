@@ -125,6 +125,39 @@ func Today(now time.Time, loc *time.Location, dayStartsAt time.Duration) Date {
 	return day
 }
 
+// TodayElapsed is how much of Today has gone by at now, in whole percent
+// rounded toward zero: 0 on Today's first instant, 99 on its last millisecond,
+// never 100 (the next instant is the next Period Day). It is measured between
+// Today's real first instant and the next Period Day's, both the wall clock of
+// loc reaching dayStartsAt, so a day that holds a daylight-saving change is 23
+// or 25 hours long and the share is of that length, and the arithmetic is on
+// whole nanoseconds, never a float.
+//
+// A dayStartsAt that falls inside the hour a clock skips is resolved by
+// time.Date, which may put the start up to an hour away from where Today's rule
+// flips the day; the result is clamped to 0 to 99 so such a day still reads as a
+// share. No Household that starts its day at midnight or 04:00 is near one.
+func TodayElapsed(now time.Time, loc *time.Location, dayStartsAt time.Duration) int {
+	today := Today(now, loc, dayStartsAt)
+	start := wallClock(today, dayStartsAt, loc)
+	end := wallClock(today.AddDays(1), dayStartsAt, loc)
+	length := end.Sub(start)
+	if length <= 0 {
+		return 0
+	}
+	// 25 hours in nanoseconds is under 10^14, so the product stays in an int64.
+	share := int64(now.Sub(start)) * 100 / int64(length)
+	return int(min(max(share, 0), 99))
+}
+
+// wallClock is the instant the wall clock of loc reads timeOfDay on day.
+func wallClock(day Date, timeOfDay time.Duration, loc *time.Location) time.Time {
+	h := int(timeOfDay / time.Hour)
+	m := int(timeOfDay % time.Hour / time.Minute)
+	s := int(timeOfDay % time.Minute / time.Second)
+	return time.Date(day.Year, day.Month, day.Day, h, m, s, 0, loc)
+}
+
 // Period is one Budget Period: its label and its window, both ends inclusive.
 type Period struct {
 	// YearMonth is the YYYY-MM of the calendar month in which the Period

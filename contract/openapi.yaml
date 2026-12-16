@@ -1436,10 +1436,10 @@ paths:
         check and the write is answered the same way, with nothing written.
         Everything the request carries is one transaction: the Monthly Budget,
         every allocation and the materialising of the Period land together or
-        not at all. The answer is the Budget read afterwards from one snapshot,
-        as `GET /budget` reads it, so it is never half of a concurrent change.
-        If that read fails the answer is `500` although the change is saved;
-        repeating the request is safe.
+        not at all. The answer is the Budget as `GET /budget` reads it, read in
+        that same transaction before it commits, so it is this request's change
+        and never half of a concurrent one. If that read fails the answer is
+        `500` and nothing is saved.
       parameters:
         - name: period
           in: query

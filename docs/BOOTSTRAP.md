@@ -500,11 +500,11 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   its statements. A writer in the same process waits for the connection until the read ends; it takes no
   write lock, so it never makes a second process wait. `GET /budget` therefore
   materialises its Period first, if it must, in a write transaction of its own that commits
-  (`budget.EnsurePeriod`), and then reads the answer in `readSnapshot`. **`PATCH /budget` reads its answer the
-  same way** (maintainer's ruling, #130): the write transaction commits, and the answer is then read in its own
-  snapshot, by the same code as `GET`. Its recorded reason (a serialisation failure at the commit) was
-  PostgreSQL's and no longer applies; the behaviour stands until #264 revisits it. The cost, accepted: a failure of that read answers `500` although the
-  change is saved. A `PATCH` of absolute values is idempotent, so repeating it is the recovery.
+  (`budget.EnsurePeriod`), and then reads the answer in `readSnapshot`. **`PATCH /budget` reads its answer inside
+  its write transaction, before the commit** (maintainer's ruling, #264, replacing #130's read after the commit),
+  by the same code as `GET`. That transaction is the one writer (*One connection*, above), so the answer is the
+  request's own change and nothing else; and a failure of the read rolls the change back with the rest, so a
+  `500` always means nothing was saved.
 - **A read of derived figures ensures the Period, then reads one snapshot** (#155, PR 1; `GET /dashboard`).
   The figures are made of the Budget and the Expenses, so the read is the first of every Period and may
   write once: `budget.EnsurePeriod` (the look-up, then `Materialise` in a transaction of its own that
@@ -529,7 +529,7 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   committed, so a `period_start_day` change between the early check and the write is refused or re-windowed,
   never written past; `Materialise` of a gap, which copies whenever the Period holds no `monthly_budgets` row,
   a marker-only Period included and never over a row it holds; then the upserts of its Monthly Budget and allocations, which overwrite that
-  Period's rows and no other's), answered by the snapshot read of the Period written. A past Period is read by the same assembly with a
+  Period's rows and no other's), answered by the read of the Period written, inside that transaction (#264). A past Period is read by the same assembly with a
   Position whose Today is the day after its last, so every day has settled; its windows, and the list of
   selectable Periods, come from the one `period.Window` for the Household's current `period_start_day`
   and the `monthly_budgets` rows (one statement, `household_id` in SQL). Nothing here is derived by the

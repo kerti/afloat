@@ -562,8 +562,8 @@ func TestTwoRequestsListingTheSameCategoriesInOppositeOrdersDoNotDeadlock(t *tes
 }
 
 // A write that fails part-way rolls everything back, and the log carries no
-// amount and no Category. (A failure of the read that answers, after the commit,
-// is the next test's.)
+// amount and no Category. (A failure of the read that answers, inside the same
+// transaction, is TestAFailedAnsweringReadIs500AndRollsTheChangeBack's.)
 func TestAFailedAllocationWriteChangesNothingAndLeaksNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -748,9 +748,10 @@ func TestAnUnserialisedGetBudgetIsTornByAConcurrentEdit(t *testing.T) {
 	}
 }
 
-// The answer is read after the write commits (the maintainer's ruling): a read
-// that fails is a 500, the change stands, and repeating the request is safe.
-func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.T) {
+// The answer is read inside the write transaction (#264): a read that fails is a
+// 500 with nothing changed, not even the Period's marker, and repeating the
+// request once the read works saves the change.
+func TestAFailedAnsweringReadIs500AndRollsTheChangeBack(t *testing.T) {
 	for _, failOn := range []string{marker("CurrentMonthlyBudget"), marker("CurrentAllocations")} {
 		t.Run(failOn, func(t *testing.T) {
 			brk := breakingBeginner{failOn: failOn}
@@ -764,11 +765,14 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 			if got, ok := resp.(api.UpdateBudget500JSONResponse); !ok || got.Code != api.INTERNAL {
 				t.Fatalf("UpdateBudget = %#v, want 500 INTERNAL", resp)
 			}
-			if v := f.shape(t, householdID); v != "2026-11 9000000.0000" {
-				t.Errorf("monthly_budgets = %q, want the change saved", v)
+			if v := f.markerLabels(t, householdID); v != "" {
+				t.Errorf("budgets = %q, want none: the marker committed without its answer", v)
 			}
-			if v := f.allocationShape(t, householdID); v != "2026-11 Groceries 123456.0000" {
-				t.Errorf("allocations = %q, want the change saved", v)
+			if v := f.shape(t, householdID); v != "" {
+				t.Errorf("monthly_budgets = %q, want the change rolled back", v)
+			}
+			if v := f.allocationShape(t, householdID); v != "" {
+				t.Errorf("allocations = %q, want the change rolled back", v)
 			}
 			for _, secret := range []string{"123456", "9000000", "Groceries", "Home", "a@example.com"} {
 				if strings.Contains(logs.String(), secret) {
@@ -776,9 +780,7 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 				}
 			}
 
-			// Repeating it, once the read works, answers the same Budget and
-			// leaves the rows as they were.
-			rows := f.allocationShape(t, householdID) + "|" + f.shape(t, householdID)
+			// Repeating it, once the read works, saves the change and answers it.
 			healthy := budget.New(budget.Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Now: f.clock.now})
 			resp2, err := healthy.UpdateBudget(ctx, api.UpdateBudgetRequestObject{Body: &api.UpdateBudgetJSONRequestBody{
 				MonthlyBudget: ptrTo("9000000"),
@@ -792,8 +794,8 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 			if deref(got.MonthlyBudget) != "9000000.0000" || listed(got) != food.String()+"=123456.0000" {
 				t.Errorf("the repeat answered %q monthly %s", listed(got), deref(got.MonthlyBudget))
 			}
-			if now := f.allocationShape(t, householdID) + "|" + f.shape(t, householdID); now != rows {
-				t.Errorf("a repeat changed the rows:\n%s\n%s", rows, now)
+			if now, want := f.allocationShape(t, householdID)+"|"+f.shape(t, householdID), "2026-11 Groceries 123456.0000|2026-11 9000000.0000"; now != want {
+				t.Errorf("after the repeat the rows are %q, want %q", now, want)
 			}
 		})
 	}
@@ -801,7 +803,9 @@ func TestAFailedAnsweringReadIs500ButTheChangeStandsAndARepeatIsSafe(t *testing.
 
 // The answer to a PATCH can no more be torn than a GET's: an edit that starts
 // between the answer's two statements (here, one that changes the Monthly Budget
-// and an allocation together) is in the answer whole or not at all.
+// and an allocation together) is not in the answer at all: the answer is read
+// inside the PATCH's own write transaction (#264), and that holds the one
+// connection, so the edit begins only after the PATCH commits.
 func TestAConcurrentEditCannotTearAPatchBudgetAnswer(t *testing.T) {
 	hook := &tearHook{}
 	f := newFixtureWith(t,
@@ -819,8 +823,8 @@ func TestAConcurrentEditCannotTearAPatchBudgetAnswer(t *testing.T) {
 	wait()
 
 	have := [3]string{deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool)}
-	if have != beforeTheEdit && have != afterTheEdit {
-		t.Errorf("torn: monthly %s, commitments %s, pool %s; want %v (before the edit) or %v (after)", have[0], have[1], have[2], beforeTheEdit, afterTheEdit)
+	if have != beforeTheEdit {
+		t.Errorf("monthly %s, commitments %s, pool %s; want the answer from before the edit %v: the edit could not begin inside the PATCH", have[0], have[1], have[2], beforeTheEdit)
 	}
 }
 

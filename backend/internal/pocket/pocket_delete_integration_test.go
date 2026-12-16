@@ -14,9 +14,9 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// DeletePocket and RestorePocket against a real SQLite file, no t.Parallel
+// DeletePocket and PutBackPocket against a real SQLite file, no t.Parallel
 // (ADR-0004). Delete is soft, idempotent and keeps the first deletion instant;
-// restore is its Undo; both are one statement tenant-scoped in SQL.
+// put back is its Undo; both are one statement tenant-scoped in SQL.
 
 func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.DeletePocketResponseObject {
 	t.Helper()
@@ -27,11 +27,11 @@ func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.Delete
 	return resp
 }
 
-func (f fixture) restore(ctx context.Context, t *testing.T, id uuid.UUID) api.RestorePocketResponseObject {
+func (f fixture) putBack(ctx context.Context, t *testing.T, id uuid.UUID) api.PutBackPocketResponseObject {
 	t.Helper()
-	resp, err := f.handlers.RestorePocket(ctx, api.RestorePocketRequestObject{Id: id})
+	resp, err := f.handlers.PutBackPocket(ctx, api.PutBackPocketRequestObject{Id: id})
 	if err != nil {
-		t.Fatalf("RestorePocket returned an error: %v", err)
+		t.Fatalf("PutBackPocket returned an error: %v", err)
 	}
 	return resp
 }
@@ -54,19 +54,19 @@ func deleteStatus(resp api.DeletePocketResponseObject) string {
 	return fmt.Sprintf("%T", resp)
 }
 
-func restoreStatus(resp api.RestorePocketResponseObject) string {
+func putBackStatus(resp api.PutBackPocketResponseObject) string {
 	switch r := resp.(type) {
-	case api.RestorePocket200JSONResponse:
+	case api.PutBackPocket200JSONResponse:
 		return "200"
-	case api.RestorePocket400JSONResponse:
+	case api.PutBackPocket400JSONResponse:
 		return "400"
-	case api.RestorePocket401JSONResponse:
+	case api.PutBackPocket401JSONResponse:
 		return "401"
-	case api.RestorePocket404JSONResponse:
+	case api.PutBackPocket404JSONResponse:
 		return "404 " + string(r.Code)
-	case api.RestorePocket409JSONResponse:
+	case api.PutBackPocket409JSONResponse:
 		return "409 " + string(r.Code)
-	case api.RestorePocket500JSONResponse:
+	case api.PutBackPocket500JSONResponse:
 		return "500"
 	}
 	return fmt.Sprintf("%T", resp)
@@ -79,11 +79,11 @@ func assertDeleted(t *testing.T, resp api.DeletePocketResponseObject) {
 	}
 }
 
-func assertRestored(t *testing.T, resp api.RestorePocketResponseObject) api.Pocket {
+func assertPutBack(t *testing.T, resp api.PutBackPocketResponseObject) api.Pocket {
 	t.Helper()
-	got, is := resp.(api.RestorePocket200JSONResponse)
+	got, is := resp.(api.PutBackPocket200JSONResponse)
 	if !is {
-		t.Fatalf("RestorePocket = %s, want 200", restoreStatus(resp))
+		t.Fatalf("PutBackPocket = %s, want 200", putBackStatus(resp))
 	}
 	return api.Pocket(got)
 }
@@ -97,17 +97,17 @@ func wireOfDelete(t *testing.T, resp api.DeletePocketResponseObject) (int, strin
 	return rec.Code, rec.Body.String()
 }
 
-func wireOfRestore(t *testing.T, resp api.RestorePocketResponseObject) (int, string) {
+func wireOfPutBack(t *testing.T, resp api.PutBackPocketResponseObject) (int, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	if err := resp.VisitRestorePocketResponse(rec); err != nil {
+	if err := resp.VisitPutBackPocketResponse(rec); err != nil {
 		t.Fatalf("visit: %v", err)
 	}
 	return rec.Code, rec.Body.String()
 }
 
 // rowWithout is the row as JSON with the named columns removed, to compare the
-// columns a restore must not touch.
+// columns a put-back must not touch.
 func (f fixture) rowWithout(t *testing.T, id uuid.UUID, columns ...string) string {
 	t.Helper()
 	expr := "p.j"
@@ -238,11 +238,11 @@ func TestConcurrentDeletesOfOnePocketAreAll204(t *testing.T) {
 	}
 }
 
-// ---- restore ---------------------------------------------------------------
+// ---- put back ---------------------------------------------------------------
 
-// Restore brings the Pocket back with every other column as it was, and an
+// Put back brings the Pocket back with every other column as it was, and an
 // inactive Pocket comes back inactive.
-func TestRestoreBringsBackTheSamePocketAndKeepsActive(t *testing.T) {
+func TestPutBackBringsBackTheSamePocketAndKeepsActive(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	active, inactive := newID(t), newID(t)
@@ -258,20 +258,20 @@ func TestRestoreBringsBackTheSamePocketAndKeepsActive(t *testing.T) {
 		t.Fatalf("list = %+v, want only the Keeper", got)
 	}
 
-	if got := assertRestored(t, f.restore(ctx, t, active)); got != (api.Pocket{Id: active, PocketDisplayName: "OVO", Active: true}) {
-		t.Errorf("restored = %+v", got)
+	if got := assertPutBack(t, f.putBack(ctx, t, active)); got != (api.Pocket{Id: active, PocketDisplayName: "OVO", Active: true}) {
+		t.Errorf("put back = %+v", got)
 	}
-	if got := assertRestored(t, f.restore(ctx, t, inactive)); got != (api.Pocket{Id: inactive, PocketDisplayName: "Dana", Active: false}) {
-		t.Errorf("restored inactive = %+v, want it back still inactive", got)
+	if got := assertPutBack(t, f.putBack(ctx, t, inactive)); got != (api.Pocket{Id: inactive, PocketDisplayName: "Dana", Active: false}) {
+		t.Errorf("put back inactive = %+v, want it back still inactive", got)
 	}
 	if f.isDeleted(t, active) || f.isDeleted(t, inactive) {
 		t.Error("deleted_at is still set")
 	}
 	if got := f.rowWithout(t, active, "deleted_at", "updated_at"); got != beforeActive {
-		t.Errorf("restore changed a column other than deleted_at and updated_at:\n%s\n%s", beforeActive, got)
+		t.Errorf("put back changed a column other than deleted_at and updated_at:\n%s\n%s", beforeActive, got)
 	}
 	if got := f.rowWithout(t, inactive, "deleted_at", "updated_at"); got != beforeInactive {
-		t.Errorf("restore changed a column other than deleted_at and updated_at:\n%s\n%s", beforeInactive, got)
+		t.Errorf("put back changed a column other than deleted_at and updated_at:\n%s\n%s", beforeInactive, got)
 	}
 	// Back in the list, in its place by name, and editable.
 	if got := f.list(ctx, t); len(got) != 3 || got[0].Id != inactive || got[2].Id != active {
@@ -280,9 +280,9 @@ func TestRestoreBringsBackTheSamePocketAndKeepsActive(t *testing.T) {
 	assertUpdated(t, f.update(ctx, t, active, ptr("Cash"), nil))
 }
 
-// Restoring a Pocket that is not deleted is 200 and changes nothing, updated_at
+// Putting back a Pocket that is not deleted is 200 and changes nothing, updated_at
 // included.
-func TestRestoringALivePocketIs200AndChangesNothing(t *testing.T) {
+func TestPuttingBackALivePocketIs200AndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	id := newID(t)
@@ -290,31 +290,31 @@ func TestRestoringALivePocketIs200AndChangesNothing(t *testing.T) {
 	assertUpdated(t, f.update(ctx, t, id, nil, ptr(false)))
 	before := f.row(t, id)
 
-	got := assertRestored(t, f.restore(ctx, t, id))
+	got := assertPutBack(t, f.putBack(ctx, t, id))
 	if got != (api.Pocket{Id: id, PocketDisplayName: "OVO", Active: false}) {
-		t.Errorf("restore of a live Pocket = %+v", got)
+		t.Errorf("put back of a live Pocket = %+v", got)
 	}
 	if after := f.row(t, id); after != before {
-		t.Errorf("restore of a live Pocket changed the row:\n%s\n%s", before, after)
+		t.Errorf("put back of a live Pocket changed the row:\n%s\n%s", before, after)
 	}
 
-	// And a second restore after a real one is as idempotent.
+	// And a second put back after a real one is as idempotent.
 	assertDeleted(t, f.del(ctx, t, id))
-	assertRestored(t, f.restore(ctx, t, id))
-	restored := f.row(t, id)
-	assertRestored(t, f.restore(ctx, t, id))
-	if after := f.row(t, id); after != restored {
-		t.Errorf("a second restore changed the row:\n%s\n%s", restored, after)
+	assertPutBack(t, f.putBack(ctx, t, id))
+	rowAfterPutBack := f.row(t, id)
+	assertPutBack(t, f.putBack(ctx, t, id))
+	if after := f.row(t, id); after != rowAfterPutBack {
+		t.Errorf("a second put back changed the row:\n%s\n%s", rowAfterPutBack, after)
 	}
 }
 
 // ---- the name index --------------------------------------------------------
 
-// A restore whose name is held is 409 NAME_TAKEN and the Pocket stays deleted,
+// A put-back whose name is held is 409 NAME_TAKEN and the Pocket stays deleted,
 // byte for byte. Held means held by a Pocket that is not deleted, active or
 // inactive, in any case; another Household's name and a deleted Pocket's do not
 // hold it.
-func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
+func TestPutBackIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	_, foreign := f.member(t, "Other", "b@example.com")
@@ -340,21 +340,21 @@ func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 			}
 			before, holderBefore := f.row(t, gone), f.row(t, holder)
 
-			resp := f.restore(ctx, t, gone)
-			got, is := resp.(api.RestorePocket409JSONResponse)
+			resp := f.putBack(ctx, t, gone)
+			got, is := resp.(api.PutBackPocket409JSONResponse)
 			if !is || got.Code != api.NAMETAKEN || got.Args != nil {
-				t.Fatalf("restore = %s, want 409 NAME_TAKEN with no args", restoreStatus(resp))
+				t.Fatalf("put back = %s, want 409 NAME_TAKEN with no args", putBackStatus(resp))
 			}
 			if !f.isDeleted(t, gone) {
-				t.Error("the Pocket was restored despite the 409")
+				t.Error("the Pocket was put back despite the 409")
 			}
 			if f.row(t, gone) != before || f.row(t, holder) != holderBefore {
-				t.Error("a refused restore changed a row")
+				t.Error("a refused put back changed a row")
 			}
 
-			// Deleting the holder frees the name: the restore now works.
+			// Deleting the holder frees the name: the put-back now works.
 			assertDeleted(t, f.del(ctx, t, holder))
-			assertRestored(t, f.restore(ctx, t, gone))
+			assertPutBack(t, f.putBack(ctx, t, gone))
 		})
 	}
 
@@ -363,7 +363,7 @@ func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 		assertCreated(t, f.create(ctx, t, gone, "Shared Name"))
 		assertDeleted(t, f.del(ctx, t, gone))
 		assertCreated(t, f.create(foreign, t, newID(t), "Shared Name"))
-		assertRestored(t, f.restore(ctx, t, gone))
+		assertPutBack(t, f.putBack(ctx, t, gone))
 	})
 	t.Run("another deleted Pocket of the same name does not hold it", func(t *testing.T) {
 		first, second := newID(t), newID(t)
@@ -371,17 +371,17 @@ func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 		assertDeleted(t, f.del(ctx, t, first))
 		assertCreated(t, f.create(ctx, t, second, "Twice"))
 		assertDeleted(t, f.del(ctx, t, second))
-		assertRestored(t, f.restore(ctx, t, first))
-		if got := restoreStatus(f.restore(ctx, t, second)); got != "409 NAME_TAKEN" {
-			t.Errorf("the second restore = %s, want 409 NAME_TAKEN (the first now holds it)", got)
+		assertPutBack(t, f.putBack(ctx, t, first))
+		if got := putBackStatus(f.putBack(ctx, t, second)); got != "409 NAME_TAKEN" {
+			t.Errorf("the second put back = %s, want 409 NAME_TAKEN (the first now holds it)", got)
 		}
 	})
 }
 
-// Two restores into one name: one 200 and one 409, never a 500, and exactly one
+// Two put-backs into one name: one 200 and one 409, never a 500, and exactly one
 // row ends up live. The partial unique index decides it, so a lookup-then-update
 // would let both win; proven red against that (see the PR).
-func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
+func TestConcurrentPutBacksIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 
@@ -393,7 +393,7 @@ func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 			assertCreated(t, f.create(ctx, t, id, name))
 			assertDeleted(t, f.del(ctx, t, id))
 		}
-		results := race(len(ids), func(i int) string { return restoreStatus(f.restore(ctx, t, ids[i])) })
+		results := race(len(ids), func(i int) string { return putBackStatus(f.putBack(ctx, t, ids[i])) })
 		counts := map[string]int{}
 		for _, r := range results {
 			counts[r]++
@@ -412,16 +412,16 @@ func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 	}
 }
 
-// Restores of one id, concurrently, are all 200: it is the same Pocket, and it
+// Puts back of one id, concurrently, are all 200: it is the same Pocket, and it
 // never raises the name index against itself.
-func TestConcurrentRestoresOfOnePocketAreAll200(t *testing.T) {
+func TestConcurrentPutBacksOfOnePocketAreAll200(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	for round := range 8 {
 		id := newID(t)
 		assertCreated(t, f.create(ctx, t, id, fmt.Sprintf("OVO %d", round)))
 		assertDeleted(t, f.del(ctx, t, id))
-		for i, r := range race(4, func(int) string { return restoreStatus(f.restore(ctx, t, id)) }) {
+		for i, r := range race(4, func(int) string { return putBackStatus(f.putBack(ctx, t, id)) }) {
 			if r != "200" {
 				t.Fatalf("round %d, caller %d: %s, want 200", round, i, r)
 			}
@@ -429,9 +429,9 @@ func TestConcurrentRestoresOfOnePocketAreAll200(t *testing.T) {
 	}
 }
 
-// A delete and a restore of one Pocket raced end in one of the two states, with
+// A delete and a put-back of one Pocket raced end in one of the two states, with
 // no error and no half-state.
-func TestConcurrentDeleteAndRestoreOfOnePocketNeverFail(t *testing.T) {
+func TestConcurrentDeleteAndPutBackOfOnePocketNeverFail(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	for round := range 8 {
@@ -442,7 +442,7 @@ func TestConcurrentDeleteAndRestoreOfOnePocketNeverFail(t *testing.T) {
 			if i == 0 {
 				return deleteStatus(f.del(ctx, t, id))
 			}
-			return restoreStatus(f.restore(ctx, t, id))
+			return putBackStatus(f.putBack(ctx, t, id))
 		})
 		if results[0] != "204" || results[1] != "200" {
 			t.Fatalf("round %d: %v, want 204 and 200", round, results)
@@ -456,7 +456,7 @@ func TestConcurrentDeleteAndRestoreOfOnePocketNeverFail(t *testing.T) {
 // bytes, for both operations, and writes nothing: the other Household's rows,
 // deleted ones included, are byte-identical afterwards. Proven red against a
 // statement whose WHERE lost household_id (see the PR).
-func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
+func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndPutBack(t *testing.T) {
 	f := newFixture(t)
 	_, alice := f.member(t, "Alice", "a@example.com")
 	_, bob := f.member(t, "Bob", "b@example.com")
@@ -493,15 +493,15 @@ func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
 			}
 		}
 	})
-	t.Run("restore", func(t *testing.T) {
+	t.Run("put back", func(t *testing.T) {
 		var wantStatus int
 		var wantBody string
 		for kind, id := range ids {
-			resp := f.restore(alice, t, id)
-			if got := restoreStatus(resp); got != "404 NOT_FOUND" {
+			resp := f.putBack(alice, t, id)
+			if got := putBackStatus(resp); got != "404 NOT_FOUND" {
 				t.Fatalf("%s = %s, want 404 NOT_FOUND", kind, got)
 			}
-			status, body := wireOfRestore(t, resp)
+			status, body := wireOfPutBack(t, resp)
 			if wantBody == "" {
 				wantStatus, wantBody = status, body
 			}
@@ -510,12 +510,12 @@ func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
 			}
 		}
 	})
-	t.Run("delete and restore answer the same 404 as PATCH does", func(t *testing.T) {
+	t.Run("delete and put-back answer the same 404 as PATCH does", func(t *testing.T) {
 		pStatus, pBody := wireOfUpdate(t, f.update(alice, t, live, nil, nil))
 		dStatus, dBody := wireOfDelete(t, f.del(alice, t, live))
-		rStatus, rBody := wireOfRestore(t, f.restore(alice, t, live))
+		rStatus, rBody := wireOfPutBack(t, f.putBack(alice, t, live))
 		if dStatus != pStatus || rStatus != pStatus || strings.TrimSpace(dBody) != strings.TrimSpace(pBody) || strings.TrimSpace(rBody) != strings.TrimSpace(pBody) {
-			t.Errorf("PATCH %d %s, DELETE %d %s, restore %d %s: one 404 expected", pStatus, pBody, dStatus, dBody, rStatus, rBody)
+			t.Errorf("PATCH %d %s, DELETE %d %s, put back %d %s: one 404 expected", pStatus, pBody, dStatus, dBody, rStatus, rBody)
 		}
 	})
 
@@ -530,9 +530,9 @@ func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
 	}
 }
 
-// Alice's own operations never reach Bob's name index either: restoring
+// Alice's own operations never reach Bob's name index either: putting back
 // Alice's deleted "OVO" is not a clash with Bob's live "OVO".
-func TestDeleteAndRestoreAreScopedToTheCallersHousehold(t *testing.T) {
+func TestDeleteAndPutBackAreScopedToTheCallersHousehold(t *testing.T) {
 	f := newFixture(t)
 	alice := f.memberWithKeeper(t, "Alice", "a@example.com")
 	_, bob := f.member(t, "Bob", "b@example.com")
@@ -541,14 +541,14 @@ func TestDeleteAndRestoreAreScopedToTheCallersHousehold(t *testing.T) {
 	assertCreated(t, f.create(bob, t, theirs, "OVO"))
 
 	assertDeleted(t, f.del(alice, t, mine))
-	assertRestored(t, f.restore(alice, t, mine))
+	assertPutBack(t, f.putBack(alice, t, mine))
 	if f.isDeleted(t, theirs) {
 		t.Error("Alice's delete reached Bob's Pocket")
 	}
 }
 
-// PRD S2: any member may delete and restore any of the Household's Pockets.
-func TestTwoUsersInOneHouseholdDeleteAndRestoreTheSamePocket(t *testing.T) {
+// PRD S2: any member may delete and put-back any of the Household's Pockets.
+func TestTwoUsersInOneHouseholdDeleteAndPutBackTheSamePocket(t *testing.T) {
 	f := newFixture(t)
 	householdID, first := f.member(t, "Home", "a@example.com")
 	f.tdb.CreatePocket(t, householdID, "Keeper")
@@ -560,13 +560,13 @@ func TestTwoUsersInOneHouseholdDeleteAndRestoreTheSamePocket(t *testing.T) {
 	if got := f.list(first, t); len(got) != 1 || got[0].PocketDisplayName != "Keeper" {
 		t.Errorf("first User sees %+v, want the second's delete", got)
 	}
-	assertRestored(t, f.restore(first, t, id))
+	assertPutBack(t, f.putBack(first, t, id))
 	if got := f.list(second, t); len(got) != 2 {
-		t.Errorf("second User sees %+v, want the first's restore", got)
+		t.Errorf("second User sees %+v, want the first's put back", got)
 	}
 }
 
-func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
+func TestDeleteAndPutBackWithoutAUserAre401AndWriteNothing(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 	id := newID(t)
@@ -578,8 +578,8 @@ func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
 	}
 	assertDeleted(t, f.del(ctx, t, id))
 	deleted := f.row(t, id)
-	if got := restoreStatus(f.restore(context.Background(), t, id)); got != "401" {
-		t.Errorf("RestorePocket = %s, want 401", got)
+	if got := putBackStatus(f.putBack(context.Background(), t, id)); got != "401" {
+		t.Errorf("PutBackPocket = %s, want 401", got)
 	}
 	if f.row(t, id) != deleted || before == deleted {
 		t.Error("an unauthenticated call changed the row")
@@ -588,17 +588,17 @@ func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
 
 // ---- failure ---------------------------------------------------------------
 
-// A restore that fails for any reason but the Pocket not being there or its name
+// A put-back that fails for any reason but the Pocket not being there or its name
 // being held is a 500: an outage, or a unique violation the pre-check did not
 // see (the constraint is the backstop, and logs only its code).
-func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
+func TestAPutBackErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		tx   hookTx
 		want string
 	}{
-		{"an outage", hookTx{FailOn: testutil.Marker("RestorePocket")}, "500"},
-		{"a unique violation on the name index", hookTx{Before: conflictBefore("RestorePocket")}, "500"},
+		{"an outage", hookTx{FailOn: testutil.Marker("PutBackPocket")}, "500"},
+		{"a unique violation on the name index", hookTx{Before: conflictBefore("PutBackPocket")}, "500"},
 		{"no such Pocket", hookTx{}, "404 NOT_FOUND"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -608,27 +608,27 @@ func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 			if tc.want != "404 NOT_FOUND" {
 				f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, 'OVO', ?3, ?3, ?3)`, id, householdID, testutil.Stamp)
 			}
-			if got := restoreStatus(f.restore(ctx, t, id)); got != tc.want {
-				t.Errorf("RestorePocket = %s, want %s", got, tc.want)
+			if got := putBackStatus(f.putBack(ctx, t, id)); got != tc.want {
+				t.Errorf("PutBackPocket = %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-// What reaches the restore statement is the session's Household and the path's
+// What reaches the put-back statement is the session's Household and the path's
 // id, and nothing else. The delete's statements run in a transaction and are
 // checked in pocket_last_integration_test.go.
-func TestTheRestoreStatementCarriesTheSessionsHouseholdAndThePathsId(t *testing.T) {
+func TestThePutBackStatementCarriesTheSessionsHouseholdAndThePathsId(t *testing.T) {
 	var got []any
 	f := newFixtureHooked(t, nil, hookTx{Before: func(_ txguard.Tx, query string, args []any) {
-		if strings.Contains(query, testutil.Marker("RestorePocket")) {
+		if strings.Contains(query, testutil.Marker("PutBackPocket")) {
 			got = args
 		}
 	}})
 	householdID, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	f.exec(t, `INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at, deleted_at) VALUES (?1, ?2, 'OVO', ?3, ?3, ?3)`, id, householdID, testutil.Stamp)
-	f.restore(ctx, t, id)
+	f.putBack(ctx, t, id)
 
 	var hasHousehold, hasID bool
 	for _, a := range got {
@@ -636,16 +636,16 @@ func TestTheRestoreStatementCarriesTheSessionsHouseholdAndThePathsId(t *testing.
 		hasID = hasID || a == id
 	}
 	if !hasHousehold || !hasID {
-		t.Errorf("restore args = %v, want the caller's household %v and %v", got, householdID, id)
+		t.Errorf("put back args = %v, want the caller's household %v and %v", got, householdID, id)
 	}
 }
 
 // ---- more races ------------------------------------------------------------
 
-// A restore and a create of one name, raced: the partial unique index lets
+// A put-back and a create of one name, raced: the partial unique index lets
 // exactly one in. The loser is 409 NAME_TAKEN, never a 500, and one live Pocket
 // holds the name afterwards.
-func TestConcurrentRestoreAndCreateOfOneNameAnswerOneWinnerAndNameTaken(t *testing.T) {
+func TestConcurrentPutBackAndCreateOfOneNameAnswerOneWinnerAndNameTaken(t *testing.T) {
 	f := newFixture(t)
 	ctx := f.memberWithKeeper(t, "Home", "a@example.com")
 
@@ -657,7 +657,7 @@ func TestConcurrentRestoreAndCreateOfOneNameAnswerOneWinnerAndNameTaken(t *testi
 
 		results := race(2, func(i int) string {
 			if i == 0 {
-				return restoreStatus(f.restore(ctx, t, gone))
+				return putBackStatus(f.putBack(ctx, t, gone))
 			}
 			switch r := f.create(ctx, t, fresh, strings.ToUpper(name)).(type) {
 			case api.CreatePocket201JSONResponse:
@@ -667,10 +667,10 @@ func TestConcurrentRestoreAndCreateOfOneNameAnswerOneWinnerAndNameTaken(t *testi
 			}
 			return "other"
 		})
-		restoreWon := results[0] == "200" && results[1] == "409 NAME_TAKEN"
+		putBackWon := results[0] == "200" && results[1] == "409 NAME_TAKEN"
 		createWon := results[0] == "409 NAME_TAKEN" && results[1] == "201"
-		if !restoreWon && !createWon {
-			t.Fatalf("round %d: restore=%s create=%s, want one winner and one 409 NAME_TAKEN", round, results[0], results[1])
+		if !putBackWon && !createWon {
+			t.Fatalf("round %d: put back=%s create=%s, want one winner and one 409 NAME_TAKEN", round, results[0], results[1])
 		}
 		var live int
 		if err := f.tdb.Pool.QueryRow(context.Background(),

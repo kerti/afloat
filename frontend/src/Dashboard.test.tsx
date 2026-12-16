@@ -14,7 +14,7 @@ import {
   useDeleteCategory,
   useDeleteExpense,
   useDeletePocket,
-  useRestoreExpense,
+  usePutBackExpense,
   useUpdateBudget,
   useUpdateCategory,
   useUpdateExpense,
@@ -255,8 +255,8 @@ describe("writes that move a figure invalidate the dashboard", () => {
     },
     { name: "a deleted Expense", use: useDeleteExpense as never, vars: id },
     {
-      name: "a restored Expense",
-      use: useRestoreExpense as never,
+      name: "a put back Expense",
+      use: usePutBackExpense as never,
       vars: "0192f0a0-0000-7000-8000-0000000000e2",
     },
     {

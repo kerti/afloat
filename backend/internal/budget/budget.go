@@ -506,16 +506,16 @@ func Materialise(ctx context.Context, q *db.Queries, householdID uuid.UUID, p pe
 
 // CarryCategoryForward gives one Category the allocation a Period's carry-forward
 // would have given it had it never been deleted (#130 C8, the maintainer's
-// ruling on a restore): the allocation of the nearest earlier Period that holds
+// ruling on a put-back): the allocation of the nearest earlier Period that holds
 // one for it, as it stands, when that is an amount. Nothing when the Category already has any row in the Period (deleted
-// and restored within it, or the copy took it), when no other Period holds one
+// and put back within it, or the copy took it), when no other Period holds one
 // for it (a Daily Category that never had an allocation) or when its allocation
 // there is "none".
 //
 // It is Materialise's own rule, not a second one: the same two statements,
 // CopySource and CopyAllocationsForward, with the Category named. The caller
 // has materialised the Period in the same transaction (the allocations' foreign
-// key needs the marker) and is inside the write transaction that restores the
+// key needs the marker) and is inside the write transaction that puts back the
 // Category.
 func CarryCategoryForward(ctx context.Context, q *db.Queries, householdID uuid.UUID, p period.Period, categoryID uuid.UUID, now time.Time) error {
 	source, err := q.CopySource(ctx, db.CopySourceParams{HouseholdID: householdID, YearMonth: p.YearMonth, CategoryID: uuid.NullUUID{UUID: categoryID, Valid: true}})

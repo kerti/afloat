@@ -12,9 +12,9 @@ import (
 
 // #133: each User's Today comes from their own time zone, so in a Household
 // spread across zones one member can materialise Period N+1 while another, still
-// in N, creates or restores a Category. The write lands in N, and the later
+// in N, creates or puts back a Category. The write lands in N, and the later
 // Periods that exist already ran their copy and never will again, so the create
-// and the restore carry the Category into each of them (budget.CarryCategoryIntoLaterPeriods).
+// and the put-back carry the Category into each of them (budget.CarryCategoryIntoLaterPeriods).
 
 const (
 	// 18:00 UTC on 30 Nov is 08:00 on 1 Dec at UTC+14 (Period 2026-12) and 07:00
@@ -113,9 +113,9 @@ func TestACreateWithoutAnAllocationWritesNothingInALaterPeriod(t *testing.T) {
 	}
 }
 
-// A restore from the earlier zone after the later Period was read: the Category
+// A put-back from the earlier zone after the later Period was read: the Category
 // was deleted in N, so N+1's copy skipped it.
-func TestARestoreInAnEarlierZoneCarriesTheAllocationIntoTheLaterPeriod(t *testing.T) {
+func TestAPutBackInAnEarlierZoneCarriesTheAllocationIntoTheLaterPeriod(t *testing.T) {
 	f := newFixture(t)
 	_, a, b := f.twoZones(t)
 	f.setClock(t, earlyNovember)
@@ -129,7 +129,7 @@ func TestARestoreInAnEarlierZoneCarriesTheAllocationIntoTheLaterPeriod(t *testin
 		t.Fatalf("setup: allocations = %q, want December to have skipped the deleted Rent", got)
 	}
 
-	assertRestored(t, f.restore(a, t, rent))
+	assertPutBack(t, f.putBack(a, t, rent))
 
 	want := "2026-11 Rent 3000000.0000; 2026-12 Rent 3000000.0000"
 	if got := f.allocations(t); got != want {
@@ -141,7 +141,7 @@ func TestARestoreInAnEarlierZoneCarriesTheAllocationIntoTheLaterPeriod(t *testin
 // or "none". Only a hand-built state has one for a Category that is deleted (a
 // delete is refused while another Period holds an amount), so the rows are
 // inserted.
-func TestARestoreNeverOverwritesALaterPeriodsRow(t *testing.T) {
+func TestAPutBackNeverOverwritesALaterPeriodsRow(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		row  any
@@ -161,7 +161,7 @@ func TestARestoreNeverOverwritesALaterPeriodsRow(t *testing.T) {
 			f.getBudget(b, t)
 			f.exec(t, `INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at) VALUES (?1, '2026-12', ?2, money(?3), '2026-11-23T00:00:00.000Z')`, householdID, rent, tc.row)
 
-			assertRestored(t, f.restore(a, t, rent))
+			assertPutBack(t, f.putBack(a, t, rent))
 
 			if got := f.allocations(t); got != tc.want {
 				t.Errorf("allocations = %q, want %q", got, tc.want)

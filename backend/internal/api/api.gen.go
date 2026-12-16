@@ -954,7 +954,7 @@ type Error struct {
 	// shares it. `NOT_FOUND` is an `{id}` that names no live row of the
 	// caller's own Household: unknown, another Household's and deleted all
 	// answer it, with no `args`, so one cannot be told from another (delete
-	// and restore, which may act on a deleted row, answer it for unknown and
+	// and put-back, which may act on a deleted row, answer it for unknown and
 	// foreign ids only). `CATEGORY_IN_USE` is a delete of a Category that is
 	// part of the Household's records: it holds an allocation, a non-null
 	// amount, in a Budget Period other than the current one, or any Expense,
@@ -1003,7 +1003,7 @@ type Error struct {
 // shares it. `NOT_FOUND` is an `{id}` that names no live row of the
 // caller's own Household: unknown, another Household's and deleted all
 // answer it, with no `args`, so one cannot be told from another (delete
-// and restore, which may act on a deleted row, answer it for unknown and
+// and put-back, which may act on a deleted row, answer it for unknown and
 // foreign ids only). `CATEGORY_IN_USE` is a delete of a Category that is
 // part of the Household's records: it holds an allocation, a non-null
 // amount, in a Budget Period other than the current one, or any Expense,
@@ -2144,9 +2144,9 @@ type ServerInterface interface {
 	// UpdateCategory Rename, deactivate, reactivate or switch the Kind of a Category.
 	// (PATCH /categories/{id})
 	UpdateCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
-	// RestoreCategory Restore a deleted Category.
-	// (POST /categories/{id}/restore)
-	RestoreCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
+	// PutBackCategory Put back a deleted Category.
+	// (POST /categories/{id}/put-back)
+	PutBackCategory(w http.ResponseWriter, r *http.Request, id CategoryId)
 	// GetDashboard The Household's dashboard for one Budget Period, the current one unless another is named.
 	// (GET /dashboard)
 	GetDashboard(w http.ResponseWriter, r *http.Request, params GetDashboardParams)
@@ -2165,9 +2165,9 @@ type ServerInterface interface {
 	// UpdateExpense Correct an Expense.
 	// (PATCH /expenses/{id})
 	UpdateExpense(w http.ResponseWriter, r *http.Request, id ExpenseId)
-	// RestoreExpense Restore a deleted Expense.
-	// (POST /expenses/{id}/restore)
-	RestoreExpense(w http.ResponseWriter, r *http.Request, id ExpenseId)
+	// PutBackExpense Put back a deleted Expense.
+	// (POST /expenses/{id}/put-back)
+	PutBackExpense(w http.ResponseWriter, r *http.Request, id ExpenseId)
 	// GetHealth Liveness and readiness of this instance.
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -2210,9 +2210,9 @@ type ServerInterface interface {
 	// UpdatePocket Rename, deactivate or reactivate a Pocket.
 	// (PATCH /pockets/{id})
 	UpdatePocket(w http.ResponseWriter, r *http.Request, id PocketId)
-	// RestorePocket Restore a deleted Pocket.
-	// (POST /pockets/{id}/restore)
-	RestorePocket(w http.ResponseWriter, r *http.Request, id PocketId)
+	// PutBackPocket Put back a deleted Pocket.
+	// (POST /pockets/{id}/put-back)
+	PutBackPocket(w http.ResponseWriter, r *http.Request, id PocketId)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -2299,9 +2299,9 @@ func (_ Unimplemented) UpdateCategory(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// RestoreCategory Restore a deleted Category.
-// (POST /categories/{id}/restore)
-func (_ Unimplemented) RestoreCategory(w http.ResponseWriter, r *http.Request, id CategoryId) {
+// PutBackCategory Put back a deleted Category.
+// (POST /categories/{id}/put-back)
+func (_ Unimplemented) PutBackCategory(w http.ResponseWriter, r *http.Request, id CategoryId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2341,9 +2341,9 @@ func (_ Unimplemented) UpdateExpense(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// RestoreExpense Restore a deleted Expense.
-// (POST /expenses/{id}/restore)
-func (_ Unimplemented) RestoreExpense(w http.ResponseWriter, r *http.Request, id ExpenseId) {
+// PutBackExpense Put back a deleted Expense.
+// (POST /expenses/{id}/put-back)
+func (_ Unimplemented) PutBackExpense(w http.ResponseWriter, r *http.Request, id ExpenseId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2431,9 +2431,9 @@ func (_ Unimplemented) UpdatePocket(w http.ResponseWriter, r *http.Request, id P
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// RestorePocket Restore a deleted Pocket.
-// (POST /pockets/{id}/restore)
-func (_ Unimplemented) RestorePocket(w http.ResponseWriter, r *http.Request, id PocketId) {
+// PutBackPocket Put back a deleted Pocket.
+// (POST /pockets/{id}/put-back)
+func (_ Unimplemented) PutBackPocket(w http.ResponseWriter, r *http.Request, id PocketId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2696,8 +2696,8 @@ func (siw *ServerInterfaceWrapper) UpdateCategory(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
-// RestoreCategory operation middleware
-func (siw *ServerInterfaceWrapper) RestoreCategory(w http.ResponseWriter, r *http.Request) {
+// PutBackCategory operation middleware
+func (siw *ServerInterfaceWrapper) PutBackCategory(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -2712,7 +2712,7 @@ func (siw *ServerInterfaceWrapper) RestoreCategory(w http.ResponseWriter, r *htt
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestoreCategory(w, r, id)
+		siw.Handler.PutBackCategory(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2971,8 +2971,8 @@ func (siw *ServerInterfaceWrapper) UpdateExpense(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
-// RestoreExpense operation middleware
-func (siw *ServerInterfaceWrapper) RestoreExpense(w http.ResponseWriter, r *http.Request) {
+// PutBackExpense operation middleware
+func (siw *ServerInterfaceWrapper) PutBackExpense(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -2987,7 +2987,7 @@ func (siw *ServerInterfaceWrapper) RestoreExpense(w http.ResponseWriter, r *http
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestoreExpense(w, r, id)
+		siw.Handler.PutBackExpense(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3229,8 +3229,8 @@ func (siw *ServerInterfaceWrapper) UpdatePocket(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
-// RestorePocket operation middleware
-func (siw *ServerInterfaceWrapper) RestorePocket(w http.ResponseWriter, r *http.Request) {
+// PutBackPocket operation middleware
+func (siw *ServerInterfaceWrapper) PutBackPocket(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	_ = err
@@ -3245,7 +3245,7 @@ func (siw *ServerInterfaceWrapper) RestorePocket(w http.ResponseWriter, r *http.
 	}
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RestorePocket(w, r, id)
+		siw.Handler.PutBackPocket(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3444,7 +3444,7 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/pockets/{id}", wrapper.UpdatePocket)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/pockets/{id}/restore", wrapper.RestorePocket)
+		r.Post(options.BaseURL+"/pockets/{id}/put-back", wrapper.PutBackPocket)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/categories", wrapper.ListCategories)
@@ -3459,7 +3459,7 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/categories/{id}", wrapper.UpdateCategory)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/categories/{id}/restore", wrapper.RestoreCategory)
+		r.Post(options.BaseURL+"/categories/{id}/put-back", wrapper.PutBackCategory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/budget", wrapper.GetBudget)
@@ -3486,7 +3486,7 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Patch(options.BaseURL+"/expenses/{id}", wrapper.UpdateExpense)
 	})
 	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/expenses/{id}/restore", wrapper.RestoreExpense)
+		r.Post(options.BaseURL+"/expenses/{id}/put-back", wrapper.PutBackExpense)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/onboarding/options", wrapper.GetOnboardingOptions)
@@ -4564,17 +4564,17 @@ func (response UpdateCategory500JSONResponse) VisitUpdateCategoryResponse(w http
 	return err
 }
 
-type RestoreCategoryRequestObject struct {
+type PutBackCategoryRequestObject struct {
 	Id CategoryId `json:"id"`
 }
 
-type RestoreCategoryResponseObject interface {
-	VisitRestoreCategoryResponse(w http.ResponseWriter) error
+type PutBackCategoryResponseObject interface {
+	VisitPutBackCategoryResponse(w http.ResponseWriter) error
 }
 
-type RestoreCategory200JSONResponse Category
+type PutBackCategory200JSONResponse Category
 
-func (response RestoreCategory200JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory200JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -4586,9 +4586,9 @@ func (response RestoreCategory200JSONResponse) VisitRestoreCategoryResponse(w ht
 	return err
 }
 
-type RestoreCategory400JSONResponse struct{ BadRequestJSONResponse }
+type PutBackCategory400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response RestoreCategory400JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory400JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -4600,9 +4600,9 @@ func (response RestoreCategory400JSONResponse) VisitRestoreCategoryResponse(w ht
 	return err
 }
 
-type RestoreCategory401JSONResponse struct{ UnauthorizedJSONResponse }
+type PutBackCategory401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RestoreCategory401JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory401JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -4614,9 +4614,9 @@ func (response RestoreCategory401JSONResponse) VisitRestoreCategoryResponse(w ht
 	return err
 }
 
-type RestoreCategory404JSONResponse struct{ NotFoundJSONResponse }
+type PutBackCategory404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RestoreCategory404JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory404JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -4628,9 +4628,9 @@ func (response RestoreCategory404JSONResponse) VisitRestoreCategoryResponse(w ht
 	return err
 }
 
-type RestoreCategory409JSONResponse struct{ ConflictJSONResponse }
+type PutBackCategory409JSONResponse struct{ ConflictJSONResponse }
 
-func (response RestoreCategory409JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory409JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
@@ -4642,9 +4642,9 @@ func (response RestoreCategory409JSONResponse) VisitRestoreCategoryResponse(w ht
 	return err
 }
 
-type RestoreCategory500JSONResponse struct{ InternalErrorJSONResponse }
+type PutBackCategory500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response RestoreCategory500JSONResponse) VisitRestoreCategoryResponse(w http.ResponseWriter) error {
+func (response PutBackCategory500JSONResponse) VisitPutBackCategoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -5105,17 +5105,17 @@ func (response UpdateExpense500JSONResponse) VisitUpdateExpenseResponse(w http.R
 	return err
 }
 
-type RestoreExpenseRequestObject struct {
+type PutBackExpenseRequestObject struct {
 	Id ExpenseId `json:"id"`
 }
 
-type RestoreExpenseResponseObject interface {
-	VisitRestoreExpenseResponse(w http.ResponseWriter) error
+type PutBackExpenseResponseObject interface {
+	VisitPutBackExpenseResponse(w http.ResponseWriter) error
 }
 
-type RestoreExpense200JSONResponse Expense
+type PutBackExpense200JSONResponse Expense
 
-func (response RestoreExpense200JSONResponse) VisitRestoreExpenseResponse(w http.ResponseWriter) error {
+func (response PutBackExpense200JSONResponse) VisitPutBackExpenseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -5127,9 +5127,9 @@ func (response RestoreExpense200JSONResponse) VisitRestoreExpenseResponse(w http
 	return err
 }
 
-type RestoreExpense400JSONResponse struct{ BadRequestJSONResponse }
+type PutBackExpense400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response RestoreExpense400JSONResponse) VisitRestoreExpenseResponse(w http.ResponseWriter) error {
+func (response PutBackExpense400JSONResponse) VisitPutBackExpenseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -5141,9 +5141,9 @@ func (response RestoreExpense400JSONResponse) VisitRestoreExpenseResponse(w http
 	return err
 }
 
-type RestoreExpense401JSONResponse struct{ UnauthorizedJSONResponse }
+type PutBackExpense401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RestoreExpense401JSONResponse) VisitRestoreExpenseResponse(w http.ResponseWriter) error {
+func (response PutBackExpense401JSONResponse) VisitPutBackExpenseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -5155,9 +5155,9 @@ func (response RestoreExpense401JSONResponse) VisitRestoreExpenseResponse(w http
 	return err
 }
 
-type RestoreExpense404JSONResponse struct{ NotFoundJSONResponse }
+type PutBackExpense404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RestoreExpense404JSONResponse) VisitRestoreExpenseResponse(w http.ResponseWriter) error {
+func (response PutBackExpense404JSONResponse) VisitPutBackExpenseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -5169,9 +5169,9 @@ func (response RestoreExpense404JSONResponse) VisitRestoreExpenseResponse(w http
 	return err
 }
 
-type RestoreExpense500JSONResponse struct{ InternalErrorJSONResponse }
+type PutBackExpense500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response RestoreExpense500JSONResponse) VisitRestoreExpenseResponse(w http.ResponseWriter) error {
+func (response PutBackExpense500JSONResponse) VisitPutBackExpenseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -6163,17 +6163,17 @@ func (response UpdatePocket500JSONResponse) VisitUpdatePocketResponse(w http.Res
 	return err
 }
 
-type RestorePocketRequestObject struct {
+type PutBackPocketRequestObject struct {
 	Id PocketId `json:"id"`
 }
 
-type RestorePocketResponseObject interface {
-	VisitRestorePocketResponse(w http.ResponseWriter) error
+type PutBackPocketResponseObject interface {
+	VisitPutBackPocketResponse(w http.ResponseWriter) error
 }
 
-type RestorePocket200JSONResponse Pocket
+type PutBackPocket200JSONResponse Pocket
 
-func (response RestorePocket200JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket200JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
@@ -6185,9 +6185,9 @@ func (response RestorePocket200JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
-type RestorePocket400JSONResponse struct{ BadRequestJSONResponse }
+type PutBackPocket400JSONResponse struct{ BadRequestJSONResponse }
 
-func (response RestorePocket400JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket400JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
@@ -6199,9 +6199,9 @@ func (response RestorePocket400JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
-type RestorePocket401JSONResponse struct{ UnauthorizedJSONResponse }
+type PutBackPocket401JSONResponse struct{ UnauthorizedJSONResponse }
 
-func (response RestorePocket401JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket401JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
@@ -6213,9 +6213,9 @@ func (response RestorePocket401JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
-type RestorePocket404JSONResponse struct{ NotFoundJSONResponse }
+type PutBackPocket404JSONResponse struct{ NotFoundJSONResponse }
 
-func (response RestorePocket404JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket404JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -6227,9 +6227,9 @@ func (response RestorePocket404JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
-type RestorePocket409JSONResponse struct{ ConflictJSONResponse }
+type PutBackPocket409JSONResponse struct{ ConflictJSONResponse }
 
-func (response RestorePocket409JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket409JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
@@ -6241,9 +6241,9 @@ func (response RestorePocket409JSONResponse) VisitRestorePocketResponse(w http.R
 	return err
 }
 
-type RestorePocket500JSONResponse struct{ InternalErrorJSONResponse }
+type PutBackPocket500JSONResponse struct{ InternalErrorJSONResponse }
 
-func (response RestorePocket500JSONResponse) VisitRestorePocketResponse(w http.ResponseWriter) error {
+func (response PutBackPocket500JSONResponse) VisitPutBackPocketResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -6345,9 +6345,9 @@ type StrictServerInterface interface {
 	// UpdateCategory Rename, deactivate, reactivate or switch the Kind of a Category.
 	// (PATCH /categories/{id})
 	UpdateCategory(ctx context.Context, request UpdateCategoryRequestObject) (UpdateCategoryResponseObject, error)
-	// RestoreCategory Restore a deleted Category.
-	// (POST /categories/{id}/restore)
-	RestoreCategory(ctx context.Context, request RestoreCategoryRequestObject) (RestoreCategoryResponseObject, error)
+	// PutBackCategory Put back a deleted Category.
+	// (POST /categories/{id}/put-back)
+	PutBackCategory(ctx context.Context, request PutBackCategoryRequestObject) (PutBackCategoryResponseObject, error)
 	// GetDashboard The Household's dashboard for one Budget Period, the current one unless another is named.
 	// (GET /dashboard)
 	GetDashboard(ctx context.Context, request GetDashboardRequestObject) (GetDashboardResponseObject, error)
@@ -6366,9 +6366,9 @@ type StrictServerInterface interface {
 	// UpdateExpense Correct an Expense.
 	// (PATCH /expenses/{id})
 	UpdateExpense(ctx context.Context, request UpdateExpenseRequestObject) (UpdateExpenseResponseObject, error)
-	// RestoreExpense Restore a deleted Expense.
-	// (POST /expenses/{id}/restore)
-	RestoreExpense(ctx context.Context, request RestoreExpenseRequestObject) (RestoreExpenseResponseObject, error)
+	// PutBackExpense Put back a deleted Expense.
+	// (POST /expenses/{id}/put-back)
+	PutBackExpense(ctx context.Context, request PutBackExpenseRequestObject) (PutBackExpenseResponseObject, error)
 	// GetHealth Liveness and readiness of this instance.
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -6411,9 +6411,9 @@ type StrictServerInterface interface {
 	// UpdatePocket Rename, deactivate or reactivate a Pocket.
 	// (PATCH /pockets/{id})
 	UpdatePocket(ctx context.Context, request UpdatePocketRequestObject) (UpdatePocketResponseObject, error)
-	// RestorePocket Restore a deleted Pocket.
-	// (POST /pockets/{id}/restore)
-	RestorePocket(ctx context.Context, request RestorePocketRequestObject) (RestorePocketResponseObject, error)
+	// PutBackPocket Put back a deleted Pocket.
+	// (POST /pockets/{id}/put-back)
+	PutBackPocket(ctx context.Context, request PutBackPocketRequestObject) (PutBackPocketResponseObject, error)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -6837,25 +6837,25 @@ func (sh *strictHandler) UpdateCategory(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
-// RestoreCategory operation middleware
-func (sh *strictHandler) RestoreCategory(w http.ResponseWriter, r *http.Request, id CategoryId) {
-	var request RestoreCategoryRequestObject
+// PutBackCategory operation middleware
+func (sh *strictHandler) PutBackCategory(w http.ResponseWriter, r *http.Request, id CategoryId) {
+	var request PutBackCategoryRequestObject
 
 	request.Id = id
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RestoreCategory(ctx, request.(RestoreCategoryRequestObject))
+		return sh.ssi.PutBackCategory(ctx, request.(PutBackCategoryRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestoreCategory")
+		handler = middleware(handler, "PutBackCategory")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestoreCategoryResponseObject); ok {
-		if err := validResponse.VisitRestoreCategoryResponse(w); err != nil {
+	} else if validResponse, ok := response.(PutBackCategoryResponseObject); ok {
+		if err := validResponse.VisitPutBackCategoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7031,25 +7031,25 @@ func (sh *strictHandler) UpdateExpense(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
-// RestoreExpense operation middleware
-func (sh *strictHandler) RestoreExpense(w http.ResponseWriter, r *http.Request, id ExpenseId) {
-	var request RestoreExpenseRequestObject
+// PutBackExpense operation middleware
+func (sh *strictHandler) PutBackExpense(w http.ResponseWriter, r *http.Request, id ExpenseId) {
+	var request PutBackExpenseRequestObject
 
 	request.Id = id
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RestoreExpense(ctx, request.(RestoreExpenseRequestObject))
+		return sh.ssi.PutBackExpense(ctx, request.(PutBackExpenseRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestoreExpense")
+		handler = middleware(handler, "PutBackExpense")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestoreExpenseResponseObject); ok {
-		if err := validResponse.VisitRestoreExpenseResponse(w); err != nil {
+	} else if validResponse, ok := response.(PutBackExpenseResponseObject); ok {
+		if err := validResponse.VisitPutBackExpenseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7448,25 +7448,25 @@ func (sh *strictHandler) UpdatePocket(w http.ResponseWriter, r *http.Request, id
 	}
 }
 
-// RestorePocket operation middleware
-func (sh *strictHandler) RestorePocket(w http.ResponseWriter, r *http.Request, id PocketId) {
-	var request RestorePocketRequestObject
+// PutBackPocket operation middleware
+func (sh *strictHandler) PutBackPocket(w http.ResponseWriter, r *http.Request, id PocketId) {
+	var request PutBackPocketRequestObject
 
 	request.Id = id
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.RestorePocket(ctx, request.(RestorePocketRequestObject))
+		return sh.ssi.PutBackPocket(ctx, request.(PutBackPocketRequestObject))
 	}
 	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "RestorePocket")
+		handler = middleware(handler, "PutBackPocket")
 	}
 
 	response, err := handler(r.Context(), w, r, request)
 
 	if err != nil {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(RestorePocketResponseObject); ok {
-		if err := validResponse.VisitRestorePocketResponse(w); err != nil {
+	} else if validResponse, ok := response.(PutBackPocketResponseObject); ok {
+		if err := validResponse.VisitPutBackPocketResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

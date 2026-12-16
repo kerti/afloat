@@ -126,16 +126,16 @@ read. A Commitment's allocation is part of the Commitments Budget and so moves t
 Category's moves only Unallocated. A Category's Kind decides which of the two it is, in every Period.
 
 **Deleting a Category** is soft and is the Undo-able act: it takes the Category out of every figure of the
-current Period at once, touches no allocation row, and a restore returns the figures exactly. It is
+current Period at once, touches no allocation row, and a put-back returns the figures exactly. It is
 refused (`CATEGORY_IN_USE`) while any **other** Period holds an allocation for the Category, because that
 Period's Budget is a record; the current Period's own allocation never blocks. A Category that cannot be
-deleted is **deactivated**, which changes no figure. **Restoring** is "as if it was never deleted": within the Period it was
+deleted is **deactivated**, which changes no figure. **Putting back** is "as if it was never deleted": within the Period it was
 deleted in the figures come back exactly; after a following Period was first read (its carry-forward
-skipped the Category) the restore gives the Category what that carry-forward would have, its allocation
+skipped the Category) the put-back gives the Category what that carry-forward would have, its allocation
 as it stands in the nearest earlier Period that holds one for it. A Daily Category whose allocation there
 is "none", or that never had one, comes back with none. **Each User's Today comes from their own time zone**, so a
 Household's members can sit in different Periods, and one may have first read Period N+1 while another still in N
-creates a Category with an allocation or restores one (#133): the create and the restore then carry the Category
+creates a Category with an allocation or puts one back (#133): the create and the put-back then carry the Category
 into every later Period that already exists, oldest first, by the same rule (an absent row is filled, a row already
 there is never overwritten, so an edit is not cascaded), and each of them ends as it would have had the write landed first.
 A Category so carried holds an amount in a later Period, so deleting it is refused as in use (`CATEGORY_IN_USE`), as it is
@@ -199,7 +199,7 @@ in the list, keeps its name, keeps labelling its Expenses and keeps its place in
 only not offered for new capture: no new Expense names it, and no edit moves an Expense into it. An
 Expense already in it stays, and deactivating is reversible. It is not a delete: a deleted Pocket is a
 soft-deleted row, gone from the UI, that gives up its name and is refused while any Expense
-references it; it can be restored (the Undo of a delete) unless another Pocket has taken the name. Neither act edits, moves or removes an Expense, or changes a figure. _Avoid_: Archive,
+references it; it can be put back (the Undo of a delete) unless another Pocket has taken the name. Neither act edits, moves or removes an Expense, or changes a figure. _Avoid_: Archive,
 Close, Disable (each leaves it unclear whether history survives).
 
 **Delete**: In Afloat, always a soft delete: the row is marked deleted, leaves every list and figure,
@@ -208,12 +208,12 @@ and can be brought back (Undo, or the Recycle Bin for an Expense). Nothing has a
 _Avoid_: Remove, Erase.
 
 **Recycle Bin**: Where a deleted Expense goes. Deleting an Expense is a soft delete: it leaves every
-list and figure, and can be restored from the Recycle Bin at any time. The Recycle Bin never empties;
+list and figure, and can be put back from the Recycle Bin at any time. The Recycle Bin never empties;
 nothing in it is ever erased. It holds Expenses only. A deleted Expense still counts as using its
-Pocket and Category, so neither can be deleted (only deactivated) once it has labelled one. Restoring
+Pocket and Category, so neither can be deleted (only deactivated) once it has labelled one. Putting back
 an Expense never changes what it was: it comes back in the Pocket and Category it had, even one
-deactivated since. _Avoid_:
-Trash, Archive.
+deactivated since. The act is **Put back** (id-ID: Kembalikan); **Restore** is reserved for Backups (#243). _Avoid_:
+Trash, Archive, Restore (for this act).
 
 > **A Pocket is not a Balances Asset.** The same real-world OVO account may be a bank-account Asset in
 > Balances and a Pocket in Afloat. They are unrelated records with unrelated purposes and must never
@@ -356,7 +356,7 @@ JSON. Blank means not yet in the UI.
 | Unallocated | belum dialokasikan | Budget (#130 PR 1), provisional (R16) |
 | `expected_monthly_income` (as a user reads it: **Expected monthly income**) | penghasilan bulanan yang diharapkan | Budget (#130 PR 5), provisional (R16) |
 | Recycle Bin | tempat sampah | Recycle Bin (#140 PR 5), provisional |
-| Restore | pulihkan | Recycle Bin (#140 PR 5), provisional |
+| Put back | kembalikan | Recycle Bin (renamed from Restore / pulihkan, 17 Dec 2026, #243 Q11) |
 | `allowance_mode` (as a user reads it: **Allowance mode**) | mode jatah | approved 1 Dec 2026 (replaces "Allowance" / "jatah harian", 26 Nov, #155 PR 4): the label now also names a row on Home's figures face, beside the amounts, where "jatah harian" read as the allowance itself |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |
 | Baseline Daily Budget (as a user reads it: **Baseline**) | jatah dasar | approved 26 Nov 2026 (#155 PR 4, in the Allowance hint); first a figure label on Home (#155 PR 5) |
@@ -556,7 +556,7 @@ Period is not planned.
   the Household had held the new Budget all Period.
 - The consequences are not softened. A Household that cuts its Budget sees the line and the State it now
   has; Afloat informs the Household of that position and never blocks the cut or the spending (VISION §3).
-- Deleting or restoring a Category carries its allocation from the Period's first day ("as if it was never
+- Deleting or putting back a Category carries its allocation from the Period's first day ("as if it was never
   deleted"), which under the Period's one Budget is the same as any other write of its allocation: the Category
   rulings' choice, unchanged here.
 

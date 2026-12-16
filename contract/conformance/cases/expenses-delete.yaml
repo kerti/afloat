@@ -517,7 +517,7 @@
           - {"n": "05a", "deleted": "-", "untouched": 1}
           - {"n": "05b", "deleted": "01-09", "untouched": 1}
 
-- name: "expense delete - NOT_FOUND is the same answer as restore gives for a foreign id"
+- name: "expense delete - NOT_FOUND is the same answer as put back gives for a foreign id"
   issue: "140"
   given:
     - sql: |
@@ -548,7 +548,7 @@
   expect:
     status: 404
     body_json: {"code": "NOT_FOUND"}
-    same_as: {"method": "POST", "path": "/expenses/0192f0a0-0000-7000-8004-00000000005a/restore"}
+    same_as: {"method": "POST", "path": "/expenses/0192f0a0-0000-7000-8004-00000000005a/put-back"}
     cookies: {}
     rows:
       - sql: "SELECT substr(id, -3) AS n, CASE WHEN deleted_at IS NULL THEN '-' WHEN deleted_at >= '2026-02-01' THEN 'now' ELSE substr(deleted_at, 6, 5) END AS deleted, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM expenses ORDER BY id"

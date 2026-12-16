@@ -132,14 +132,14 @@ type GetExpenseParams struct {
 	HouseholdID uuid.UUID
 }
 
-// A restore is one write transaction of statements in this order (#140 X10,
+// A put-back is one write transaction of statements in this order (#140 X10,
 // X11): GetExpense, then, only when the Expense is deleted, GetLivePocketActive
 // and GetLiveCategoryActive (the create's own statements, the Pocket first), then
-// RestoreExpense. There is no Household read: a restore reads no currency (the
+// PutBackExpense. There is no Household read: a put-back reads no currency (the
 // Expense already carries its own) and changes no Pocket or Category.
 // The Expense in ANY state, scoped by household_id. This is the one read of a
-// deleted Expense besides the bin, on purpose: restoring a live one is the
-// idempotent success and a deleted one is what is being restored. No row is
+// deleted Expense besides the bin, on purpose: putting back a live one is the
+// idempotent success and a deleted one is what is being put back. No row is
 // unknown or another Household's.
 func (q *Queries) GetExpense(ctx context.Context, arg GetExpenseParams) (Expense, error) {
 	row := q.db.QueryRowContext(ctx, getExpense, arg.ID, arg.HouseholdID)
@@ -733,7 +733,7 @@ func (q *Queries) PocketHasExpenses(ctx context.Context, arg PocketHasExpensesPa
 	return in_use, err
 }
 
-const restoreExpense = `-- name: RestoreExpense :one
+const putBackExpense = `-- name: PutBackExpense :one
 UPDATE expenses SET
     deleted_at = NULL,
     updated_at = ?1
@@ -741,7 +741,7 @@ WHERE id = ?2 AND household_id = ?3 AND deleted_at IS NOT NULL
 RETURNING id, household_id, occurred_on, occurred_time, captured_at, amount, currency, pocket_id, category_id, description, ownership, owner_user_id, created_at, updated_at, deleted_at
 `
 
-type RestoreExpenseParams struct {
+type PutBackExpenseParams struct {
 	Now         sqlite.Instant
 	ID          uuid.UUID
 	HouseholdID uuid.UUID
@@ -752,8 +752,8 @@ type RestoreExpenseParams struct {
 // its references checked, so no row here would be a statement that disagrees with
 // its own read. updated_at is the caller's clock and moves
 // because this statement did the work.
-func (q *Queries) RestoreExpense(ctx context.Context, arg RestoreExpenseParams) (Expense, error) {
-	row := q.db.QueryRowContext(ctx, restoreExpense, arg.Now, arg.ID, arg.HouseholdID)
+func (q *Queries) PutBackExpense(ctx context.Context, arg PutBackExpenseParams) (Expense, error) {
+	row := q.db.QueryRowContext(ctx, putBackExpense, arg.Now, arg.ID, arg.HouseholdID)
 	var i Expense
 	err := row.Scan(
 		&i.ID,
@@ -789,7 +789,7 @@ type SoftDeleteExpenseParams struct {
 	HouseholdID uuid.UUID
 }
 
-// ---- delete, the Recycle Bin and restore ----------------------------------
+// ---- delete, the Recycle Bin and put-back ----------------------------------
 //
 // A soft delete: the row stays and the bin never empties (#140 R11). No
 // statement in this file hard-deletes, on purpose.

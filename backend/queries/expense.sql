@@ -293,7 +293,7 @@ WHERE household_id = sqlc.arg(household_id)
   AND deleted_at IS NULL
   AND category_id IS NULL;
 
--- ---- delete, the Recycle Bin and restore ----------------------------------
+-- ---- delete, the Recycle Bin and put-back ----------------------------------
 --
 -- A soft delete: the row stays and the bin never empties (#140 R11). No
 -- statement in this file hard-deletes, on purpose.
@@ -340,15 +340,15 @@ WHERE household_id = sqlc.arg(household_id)
 ORDER BY deleted_at DESC, id DESC
 LIMIT sqlc.arg(page_size);
 
--- A restore is one write transaction of statements in this order (#140 X10,
+-- A put-back is one write transaction of statements in this order (#140 X10,
 -- X11): GetExpense, then, only when the Expense is deleted, GetLivePocketActive
 -- and GetLiveCategoryActive (the create's own statements, the Pocket first), then
--- RestoreExpense. There is no Household read: a restore reads no currency (the
+-- PutBackExpense. There is no Household read: a put-back reads no currency (the
 -- Expense already carries its own) and changes no Pocket or Category.
 
 -- The Expense in ANY state, scoped by household_id. This is the one read of a
--- deleted Expense besides the bin, on purpose: restoring a live one is the
--- idempotent success and a deleted one is what is being restored. No row is
+-- deleted Expense besides the bin, on purpose: putting back a live one is the
+-- idempotent success and a deleted one is what is being put back. No row is
 -- unknown or another Household's.
 -- name: GetExpense :one
 SELECT * FROM expenses
@@ -359,7 +359,7 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 -- its references checked, so no row here would be a statement that disagrees with
 -- its own read. updated_at is the caller's clock and moves
 -- because this statement did the work.
--- name: RestoreExpense :one
+-- name: PutBackExpense :one
 UPDATE expenses SET
     deleted_at = NULL,
     updated_at = sqlc.arg(now)

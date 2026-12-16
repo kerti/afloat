@@ -294,9 +294,9 @@ export async function deletePocket(id: string): Promise<void> {
 
 // The Undo of a delete: 200 with the Pocket, 409 NAME_TAKEN when another Pocket
 // has taken its name meanwhile, 404 NOT_FOUND when it is not deleted.
-export async function restorePocket(id: string): Promise<Pocket> {
+export async function putBackPocket(id: string): Promise<Pocket> {
   return (
-    await request(`/pockets/${encodeURIComponent(id)}/restore`, { method: "POST" })
+    await request(`/pockets/${encodeURIComponent(id)}/put-back`, { method: "POST" })
   ).json() as Promise<Pocket>;
 }
 
@@ -373,9 +373,9 @@ export async function deleteCategory(id: string): Promise<void> {
 
 // The Undo of a delete: 200 with the Category (a Commitment comes back with its
 // allocation), 409 NAME_TAKEN when another Category has taken its name meanwhile.
-export async function restoreCategory(id: string): Promise<Category> {
+export async function putBackCategory(id: string): Promise<Category> {
   return (
-    await request(`/categories/${encodeURIComponent(id)}/restore`, { method: "POST" })
+    await request(`/categories/${encodeURIComponent(id)}/put-back`, { method: "POST" })
   ).json() as Promise<Category>;
 }
 
@@ -417,9 +417,9 @@ export async function deleteExpense(id: string): Promise<void> {
 
 // Takes an Expense out of the Recycle Bin: 200 with the Expense as it was. 404
 // NOT_FOUND when it is unknown or another Household's.
-export async function restoreExpense(id: string): Promise<Expense> {
+export async function putBackExpense(id: string): Promise<Expense> {
   return (
-    await request(`/expenses/${encodeURIComponent(id)}/restore`, { method: "POST" })
+    await request(`/expenses/${encodeURIComponent(id)}/put-back`, { method: "POST" })
   ).json() as Promise<Expense>;
 }
 

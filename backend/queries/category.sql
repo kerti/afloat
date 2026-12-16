@@ -88,14 +88,14 @@ SELECT CAST(EXISTS (
 -- deleted_at is kept, and updated_at moves only for the statement that did the
 -- work. Called only after GetCategoryState and a clear guard. It touches no
 -- allocation: a delete drops the Category out of every figure because reads join
--- live Categories, and a restore brings the figures back exactly.
+-- live Categories, and a put-back brings the figures back exactly.
 -- name: SoftDeleteCategory :execrows
 UPDATE categories SET
     deleted_at = coalesce(deleted_at, CAST(sqlc.arg(now) AS TEXT_INSTANT)),
     updated_at = CASE WHEN deleted_at IS NULL THEN CAST(sqlc.arg(now) AS TEXT_INSTANT) ELSE updated_at END
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 
--- The Undo of SoftDeleteCategory, as RestorePocket: clears deleted_at and
+-- The Undo of SoftDeleteCategory, as PutBackPocket: clears deleted_at and
 -- returns the row, active as it was. Idempotent (a live Category is a row and
 -- comes back unchanged). Another Household's or an unknown id is no row.
 -- A held name is what re-entering the partial unique name index would trip: the
@@ -103,7 +103,7 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 -- NAME_TAKEN with the row still deleted (the index is the backstop). This
 -- statement writes no allocation: the handler carries the Category forward after it, in the same
 -- transaction (budget.CarryCategoryForward).
--- name: RestoreCategory :one
+-- name: PutBackCategory :one
 UPDATE categories SET
     deleted_at = NULL,
     updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(sqlc.arg(now) AS TEXT_INSTANT) ELSE updated_at END
@@ -129,7 +129,7 @@ SELECT CAST(EXISTS (
 -- name: CategoryIDHeld :one
 SELECT CAST(EXISTS (SELECT 1 FROM categories WHERE id = sqlc.arg(id)) AS BOOLEAN) AS held;
 
--- The name a deleted Category will be restored under: the one it holds.
+-- The name a deleted Category will be put back under: the one it holds.
 -- name: GetCategoryName :one
 SELECT category_display_name FROM categories
 WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);

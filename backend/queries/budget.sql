@@ -35,7 +35,7 @@ RETURNING year_month;
 -- is "none"). The target is never its own source: the comparisons
 -- are strict and the WHERE excludes it, whether or not this request created its marker.
 --
--- With a category_id the question is the same for ONE Category (a restore carrying
+-- With a category_id the question is the same for ONE Category (a put-back carrying
 -- a Category the Period's copy skipped while it was deleted, #130 C8): the nearest
 -- earlier Period that holds an allocation row FOR IT, a Monthly Budget or another
 -- Category's row not counting. The Period's copy may have come from a Period that
@@ -82,12 +82,12 @@ ON CONFLICT (household_id, year_month) DO NOTHING;
 -- (#130 C8). A delete of a Category and this copy cannot interleave: both run in
 -- a write transaction, and the one writer serialises them.
 --
--- With a category_id it carries that Category alone, which is what a restore does
+-- With a category_id it carries that Category alone, which is what a put-back does
 -- (the source then comes from CopySource with the same category_id): the same
 -- rule, so there is one place that decides what a Period starts with. A Category
 -- that already has a row in the Period is left alone (nothing to carry: it was
--- deleted and restored within the Period, or the copy already took it), and ON
--- CONFLICT DO NOTHING on the natural key covers a copy and a restore that meet on
+-- deleted and put back within the Period, or the copy already took it), and ON
+-- CONFLICT DO NOTHING on the natural key covers a copy and a put-back that meet on
 -- the same row, so the second writes nothing and fails nothing.
 -- name: CopyAllocationsForward :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)

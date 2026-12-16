@@ -290,7 +290,7 @@
     "deleted": "{{name}} dihapus.",
     "undo": "Urungkan",
     "edit": "Ubah",
-    "restored": "{{name}} dipulihkan.",
+    "putBack": "{{name}} dikembalikan.",
     "kindToCommitment": "Tersimpan. {{name}} kini menjadi komitmen di setiap periode anggaran, termasuk yang lalu.",
     "kindToDaily": "Tersimpan. {{name}} kini menjadi harian di setiap periode anggaran, termasuk yang lalu."
   },
@@ -387,7 +387,7 @@
     "binDialogTitle": "Pengeluaran yang dihapus",
     "categoryLabel": "Kategori",
     "descriptionLabel": "Deskripsi",
-    "restore": "Pulihkan",
+    "putBack": "Kembalikan",
     "delete": "Hapus",
     "search": {
       "label": "Cari pengeluaran",

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// DELETE /expenses/{id}, POST /expenses/{id}/restore and GET /expenses?deleted=
+// DELETE /expenses/{id}, POST /expenses/{id}/put-back and GET /expenses?deleted=
 // through the whole stack (the session check, the cross-site guard, the binder,
 // the spec validator, the handler) over a real database (#140 X10, R11, PR 5).
 
@@ -15,7 +15,7 @@ func (f expenseFixture) del(id string, mutate ...func(*http.Request)) *httptest.
 	return f.do(http.MethodDelete, "/api/expenses/"+id, "", mutate...)
 }
 
-func TestDeleteAndRestoreThroughTheRouter(t *testing.T) {
+func TestDeleteAndPutBackThroughTheRouter(t *testing.T) {
 	f := newExpenseFixture(t)
 	created := f.post(expenseBody(expenseV7, "-25000"))
 	if created.Code != http.StatusCreated {
@@ -43,15 +43,15 @@ func TestDeleteAndRestoreThroughTheRouter(t *testing.T) {
 		t.Errorf("the bin = %d %s, want the refund, with deleted_at and no uncategorised_count", bin.Code, got)
 	}
 
-	rec = f.do(http.MethodPost, "/api/expenses/"+expenseV7+"/restore", "")
+	rec = f.do(http.MethodPost, "/api/expenses/"+expenseV7+"/put-back", "")
 	if rec.Code != http.StatusOK || body(rec) != body(created) {
-		t.Errorf("restore = %d %s, want 200 and the Expense as created, %s", rec.Code, body(rec), body(created))
+		t.Errorf("put back = %d %s, want 200 and the Expense as created, %s", rec.Code, body(rec), body(created))
 	}
 	if got := body(f.do(http.MethodGet, "/api/expenses?deleted=true", "")); got != `{"items":[]}` {
-		t.Errorf("the bin after the restore = %s, want it empty", got)
+		t.Errorf("the bin after the put-back = %s, want it empty", got)
 	}
 	if rec := f.do(http.MethodGet, "/api/expenses/"+expenseV7, ""); rec.Code != http.StatusOK {
-		t.Errorf("GET after the restore = %d, want 200", rec.Code)
+		t.Errorf("GET after the put-back = %d, want 200", rec.Code)
 	}
 }
 
@@ -93,9 +93,9 @@ func TestTheDeletedParameterThroughTheRouter(t *testing.T) {
 	}
 }
 
-// A repeat delete is 204; an unknown id is NOT_FOUND; a restore of a live
+// A repeat delete is 204; an unknown id is NOT_FOUND; a put-back of a live
 // Expense is 200. A value that is not a UUID is the binder's 400.
-func TestDeleteAndRestoreAnswerTheContractsErrorsThroughTheRouter(t *testing.T) {
+func TestDeleteAndPutBackAnswerTheContractsErrorsThroughTheRouter(t *testing.T) {
 	f := newExpenseFixture(t)
 	if rec := f.post(expenseBody(expenseV7, "25000")); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d", rec.Code)
@@ -107,7 +107,7 @@ func TestDeleteAndRestoreAnswerTheContractsErrorsThroughTheRouter(t *testing.T) 
 	}
 	for _, rec := range []*httptest.ResponseRecorder{
 		f.del(expenseV7b),
-		f.do(http.MethodPost, "/api/expenses/"+expenseV7b+"/restore", ""),
+		f.do(http.MethodPost, "/api/expenses/"+expenseV7b+"/put-back", ""),
 	} {
 		if rec.Code != http.StatusNotFound || body(rec) != `{"code":"NOT_FOUND"}` {
 			t.Errorf("an unknown id = %d %s, want 404 NOT_FOUND", rec.Code, body(rec))
@@ -116,7 +116,7 @@ func TestDeleteAndRestoreAnswerTheContractsErrorsThroughTheRouter(t *testing.T) 
 	bad := `{"code":"VALIDATION","args":{"field":"id","rule":"invalid"}}`
 	for name, rec := range map[string]string{
 		"delete":  body(f.do(http.MethodDelete, "/api/expenses/not-a-uuid", "")),
-		"restore": body(f.do(http.MethodPost, "/api/expenses/not-a-uuid/restore", "")),
+		"putBack": body(f.do(http.MethodPost, "/api/expenses/not-a-uuid/put-back", "")),
 	} {
 		if rec != bad {
 			t.Errorf("%s of a bad id = %s, want %s", name, rec, bad)
@@ -124,9 +124,9 @@ func TestDeleteAndRestoreAnswerTheContractsErrorsThroughTheRouter(t *testing.T) 
 	}
 }
 
-// A cross-site DELETE or restore changes nothing (the guard of §5 covers every
+// A cross-site DELETE or put-back changes nothing (the guard of §5 covers every
 // non-safe method).
-func TestACrossSiteDeleteOrRestoreChangesNothing(t *testing.T) {
+func TestACrossSiteDeleteOrPutBackChangesNothing(t *testing.T) {
 	f := newExpenseFixture(t)
 	if rec := f.post(expenseBody(expenseV7, "25000")); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d", rec.Code)
@@ -143,16 +143,16 @@ func TestACrossSiteDeleteOrRestoreChangesNothing(t *testing.T) {
 
 	f.del(expenseV7)
 	before = f.rows(t)
-	if rec := f.do(http.MethodPost, "/api/expenses/"+expenseV7+"/restore", "", cross); rec.Code != http.StatusForbidden {
-		t.Errorf("a cross-site restore = %d, want 403", rec.Code)
+	if rec := f.do(http.MethodPost, "/api/expenses/"+expenseV7+"/put-back", "", cross); rec.Code != http.StatusForbidden {
+		t.Errorf("a cross-site put back = %d, want 403", rec.Code)
 	}
 	if after := f.rows(t); after != before {
-		t.Errorf("a refused restore changed a row:\n%s\n%s", before, after)
+		t.Errorf("a refused put back changed a row:\n%s\n%s", before, after)
 	}
 }
 
 // Every other verb on the new paths is a 405 that writes nothing.
-func TestOtherVerbsOnTheRestorePathAreNotAllowed(t *testing.T) {
+func TestOtherVerbsOnThePutBackPathAreNotAllowed(t *testing.T) {
 	f := newExpenseFixture(t)
 	if rec := f.post(expenseBody(expenseV7, "25000")); rec.Code != http.StatusCreated {
 		t.Fatalf("create = %d", rec.Code)
@@ -160,8 +160,8 @@ func TestOtherVerbsOnTheRestorePathAreNotAllowed(t *testing.T) {
 	f.del(expenseV7)
 	before := f.rows(t)
 	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		if rec := f.do(method, "/api/expenses/"+expenseV7+"/restore", ""); rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("%s /expenses/{id}/restore = %d, want 405", method, rec.Code)
+		if rec := f.do(method, "/api/expenses/"+expenseV7+"/put-back", ""); rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /expenses/{id}/put-back = %d, want 405", method, rec.Code)
 		}
 	}
 	if after := f.rows(t); after != before {

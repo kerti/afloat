@@ -293,7 +293,7 @@
     "deleted": "Deleted {{name}}.",
     "undo": "Undo",
     "edit": "Edit",
-    "restored": "Restored {{name}}.",
+    "putBack": "Put back {{name}}.",
     "kindToCommitment": "Saved. {{name}} is now a Commitment in every Budget Period, past ones included.",
     "kindToDaily": "Saved. {{name}} is now Daily in every Budget Period, past ones included."
   },
@@ -390,7 +390,7 @@
     "binDialogTitle": "Deleted Expense",
     "categoryLabel": "Category",
     "descriptionLabel": "Description",
-    "restore": "Restore",
+    "putBack": "Put back",
     "delete": "Delete",
     "search": {
       "label": "Search Expenses",

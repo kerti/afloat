@@ -1,6 +1,6 @@
 // Package pocket owns the Household's Pockets (PRD S10): listing them,
 // creating one, renaming, deactivating or reactivating one, and deleting and
-// restoring one. Handlers live with their domain (docs/adr/go/0001).
+// putting back one. Handlers live with their domain (docs/adr/go/0001).
 //
 // The dependency runs one way: this package imports auth, for the User in the
 // request context and for the shared name rule, and auth never imports this
@@ -34,7 +34,7 @@ type Handlers struct {
 }
 
 // Deps. Beginner is for every write that decides before it writes (a create, a
-// rename, a restore, and the two that can take a Pocket out of the active set,
+// rename, a put-back, and the two that can take a Pocket out of the active set,
 // DeletePocket and UpdatePocket with active = false): each runs in one write
 // transaction, and a refusal writes nothing. Now is the clock every instant a
 // write sets comes from (ADR 0006 R2); nil means time.Now, and a test pins one.
@@ -473,7 +473,7 @@ func checkRename(ctx context.Context, q *db.Queries, user db.User, params db.Upd
 // 3: taking it out of the active set changes nothing about the count. Nothing is
 // written before step 4, so a refusal leaves no trace.
 //
-// Restore and create only add Pockets to the set, so they need no guard.
+// Put back and create only add Pockets to the set, so they need no guard.
 func (h *Handlers) removeFromActive(ctx context.Context, user db.User, id uuid.UUID, write func(ctx context.Context, q *db.Queries) error, idempotentWhenDeleted bool) error {
 	return h.inTx(ctx, func(ctx context.Context, q *db.Queries) error {
 		if _, err := q.GetLiveHouseholdID(ctx, user.HouseholdID); err != nil {
@@ -547,17 +547,17 @@ func (h *Handlers) inTx(ctx context.Context, fn func(ctx context.Context, q *db.
 	return nil
 }
 
-// RestorePocket is the Undo of DeletePocket: it clears deleted_at and answers
+// PutBackPocket is the Undo of DeletePocket: it clears deleted_at and answers
 // the Pocket, active as it was. One write transaction, idempotent (a live Pocket
 // is 200, unchanged). An id that is unknown or another Household's is the one
 // NOT_FOUND. A name that another live Pocket of the Household now holds is
 // NAME_TAKEN with the Pocket still deleted: it is read before the write, and two
-// concurrent restores into one name are serialised, so one answers 200 and the
+// concurrent put-backs into one name are serialised, so one answers 200 and the
 // other 409, never a 500.
-func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketRequestObject) (api.RestorePocketResponseObject, error) {
+func (h *Handlers) PutBackPocket(ctx context.Context, request api.PutBackPocketRequestObject) (api.PutBackPocketResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
-		return api.RestorePocket401JSONResponse{
+		return api.PutBackPocket401JSONResponse{
 			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
 		}, nil
 	}
@@ -586,26 +586,26 @@ func (h *Handlers) RestorePocket(ctx context.Context, request api.RestorePocketR
 				return errNameTaken
 			}
 		}
-		row, err = q.RestorePocket(ctx, db.RestorePocketParams{ID: request.Id, HouseholdID: user.HouseholdID, Now: now})
+		row, err = q.PutBackPocket(ctx, db.PutBackPocketParams{ID: request.Id, HouseholdID: user.HouseholdID, Now: now})
 		if err != nil {
-			return opaque("restore", err)
+			return opaque("put back", err)
 		}
 		return nil
 	})
 	switch {
 	case err == nil:
-		return api.RestorePocket200JSONResponse(response(row)), nil
+		return api.PutBackPocket200JSONResponse(response(row)), nil
 	case errors.Is(err, errNotFound):
-		return api.RestorePocket404JSONResponse{
+		return api.PutBackPocket404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
 	case errors.Is(err, errNameTaken):
-		return api.RestorePocket409JSONResponse{
+		return api.PutBackPocket409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.NAMETAKEN},
 		}, nil
 	default:
-		slog.Error("restore pocket", sqlite.ErrAttr(err))
-		return api.RestorePocket500JSONResponse{
+		slog.Error("put back pocket", sqlite.ErrAttr(err))
+		return api.PutBackPocket500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}

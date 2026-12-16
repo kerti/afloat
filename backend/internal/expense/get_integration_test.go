@@ -104,7 +104,7 @@ func TestGetOfAnIdThatIsNotTheCallersLiveExpenseIsOne404(t *testing.T) {
 	assertStatus(t, f.get(theirCtx, t, theirs), "200")
 }
 
-// A deleted Expense is gone to GET and back once it is restored.
+// A deleted Expense is gone to GET and back once it is put back.
 func TestGetSeesAnEditAndNotASoftDelete(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")
@@ -118,7 +118,7 @@ func TestGetSeesAnEditAndNotASoftDelete(t *testing.T) {
 
 	assertStatus(t, f.del(ctx, t, id), "204")
 	assertStatus(t, f.get(ctx, t, id), "NOT_FOUND")
-	assertStatus(t, f.restore(ctx, t, id), "200")
+	assertStatus(t, f.putBack(ctx, t, id), "200")
 	assertStatus(t, f.get(ctx, t, id), "200")
 }
 

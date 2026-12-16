@@ -19,7 +19,7 @@ import (
 // one. Before runtime v1.9.0 (#89) the binder decoded unconditionally, a second
 // time. routeOnDecodedPath is mounted as in New, but the invariant does not
 // depend on it. The contract's {id} routes, PATCH and DELETE /pockets/{id} and
-// POST /pockets/{id}/restore, run the same shapes through the real router and
+// POST /pockets/{id}/put-back, run the same shapes through the real router and
 // binder (pocket_update_test.go and pocket_delete_test.go, and
 // cases/pocket-paths.yaml and cases/pocket-paths-delete.yaml for the
 // black-box side, #106).

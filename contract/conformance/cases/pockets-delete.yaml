@@ -459,7 +459,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket delete - NOT_FOUND is the same answer as PATCH and restore give for a foreign id"
+- name: "pocket delete - NOT_FOUND is the same answer as PATCH and put-back give for a foreign id"
   issue: "121"
   given: *seeded
   request:
@@ -470,7 +470,7 @@
     body_json: {code: NOT_FOUND}
     same_as:
       method: POST
-      path: /pockets/0192f0a0-0000-7000-8001-000000000009/restore
+      path: /pockets/0192f0a0-0000-7000-8001-000000000009/put-back
     cookies: {}
     rows:
       - sql: SELECT id, household_id, pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id

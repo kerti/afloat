@@ -25,11 +25,11 @@ import (
 	"github.com/kerti/afloat/backend/internal/db"
 )
 
-// DeleteCategory and RestoreCategory against a real SQLite file, no t.Parallel
+// DeleteCategory and PutBackCategory against a real SQLite file, no t.Parallel
 // (ADR-0004). Delete is soft, idempotent and keeps the first deletion instant;
 // it is refused (CATEGORY_IN_USE) while another Budget Period holds an
 // allocation, and that refusal is race-free: see the race tests at the end.
-// Restore is its Undo: within the Period it was deleted in it writes no
+// Put back is its Undo: within the Period it was deleted in it writes no
 // allocation; after a rollover it carries the allocation forward.
 
 func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.DeleteCategoryResponseObject {
@@ -41,11 +41,11 @@ func (f fixture) del(ctx context.Context, t *testing.T, id uuid.UUID) api.Delete
 	return resp
 }
 
-func (f fixture) restore(ctx context.Context, t *testing.T, id uuid.UUID) api.RestoreCategoryResponseObject {
+func (f fixture) putBack(ctx context.Context, t *testing.T, id uuid.UUID) api.PutBackCategoryResponseObject {
 	t.Helper()
-	resp, err := f.handlers.RestoreCategory(ctx, api.RestoreCategoryRequestObject{Id: id})
+	resp, err := f.handlers.PutBackCategory(ctx, api.PutBackCategoryRequestObject{Id: id})
 	if err != nil {
-		t.Fatalf("RestoreCategory returned an error: %v", err)
+		t.Fatalf("PutBackCategory returned an error: %v", err)
 	}
 	return resp
 }
@@ -68,19 +68,19 @@ func deleteStatus(resp api.DeleteCategoryResponseObject) string {
 	return fmt.Sprintf("%T", resp)
 }
 
-func restoreStatus(resp api.RestoreCategoryResponseObject) string {
+func putBackStatus(resp api.PutBackCategoryResponseObject) string {
 	switch r := resp.(type) {
-	case api.RestoreCategory200JSONResponse:
+	case api.PutBackCategory200JSONResponse:
 		return "200"
-	case api.RestoreCategory400JSONResponse:
+	case api.PutBackCategory400JSONResponse:
 		return "400"
-	case api.RestoreCategory401JSONResponse:
+	case api.PutBackCategory401JSONResponse:
 		return "401"
-	case api.RestoreCategory404JSONResponse:
+	case api.PutBackCategory404JSONResponse:
 		return "404 " + string(r.Code)
-	case api.RestoreCategory409JSONResponse:
+	case api.PutBackCategory409JSONResponse:
 		return "409 " + string(r.Code)
-	case api.RestoreCategory500JSONResponse:
+	case api.PutBackCategory500JSONResponse:
 		return "500"
 	}
 	return fmt.Sprintf("%T", resp)
@@ -93,11 +93,11 @@ func assertDeleted(t *testing.T, resp api.DeleteCategoryResponseObject) {
 	}
 }
 
-func assertRestored(t *testing.T, resp api.RestoreCategoryResponseObject) api.Category {
+func assertPutBack(t *testing.T, resp api.PutBackCategoryResponseObject) api.Category {
 	t.Helper()
-	got, is := resp.(api.RestoreCategory200JSONResponse)
+	got, is := resp.(api.PutBackCategory200JSONResponse)
 	if !is {
-		t.Fatalf("RestoreCategory = %s, want 200", restoreStatus(resp))
+		t.Fatalf("PutBackCategory = %s, want 200", putBackStatus(resp))
 	}
 	return api.Category(got)
 }
@@ -111,10 +111,10 @@ func wireOfDelete(t *testing.T, resp api.DeleteCategoryResponseObject) (int, str
 	return rec.Code, strings.TrimSpace(rec.Body.String())
 }
 
-func wireOfRestore(t *testing.T, resp api.RestoreCategoryResponseObject) (int, string) {
+func wireOfPutBack(t *testing.T, resp api.PutBackCategoryResponseObject) (int, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	if err := resp.VisitRestoreCategoryResponse(rec); err != nil {
+	if err := resp.VisitPutBackCategoryResponse(rec); err != nil {
 		t.Fatalf("visit: %v", err)
 	}
 	return rec.Code, strings.TrimSpace(rec.Body.String())
@@ -165,7 +165,7 @@ func TestDeleteIsSoftAndHidesTheCategoryFromListAndUpdateAndReleasesTheName(t *t
 	assertCreated(t, f.create(ctx, t, newID(t), "rent", api.Daily, nil))
 }
 
-func TestDeleteOfAnInactiveCategoryWorksAndRestoreKeepsItInactive(t *testing.T) {
+func TestDeleteOfAnInactiveCategoryWorksAndPutBackKeepsItInactive(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
@@ -173,9 +173,9 @@ func TestDeleteOfAnInactiveCategoryWorksAndRestoreKeepsItInactive(t *testing.T) 
 	assertUpdated(t, f.update(ctx, t, id, nil, ptr(false)))
 
 	assertDeleted(t, f.del(ctx, t, id))
-	got := assertRestored(t, f.restore(ctx, t, id))
+	got := assertPutBack(t, f.putBack(ctx, t, id))
 	if got.Active || got.CategoryDisplayName != "Food" || got.Bucket != api.Daily || got.Id != id {
-		t.Errorf("restore = %+v, want Food as it was, inactive", got)
+		t.Errorf("put back = %+v, want Food as it was, inactive", got)
 	}
 }
 
@@ -196,18 +196,18 @@ func TestDeletingADeletedCategoryIs204AndKeepsTheFirstInstant(t *testing.T) {
 	}
 }
 
-// The first instant is the first delete's, even when the Category is restored
+// The first instant is the first delete's, even when the Category is put back
 // and deleted again: the second delete is a new first.
-func TestDeleteRestoreDeleteSetsANewInstant(t *testing.T) {
+func TestDeletePutBackDeleteSetsANewInstant(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Food", api.Daily, nil))
 	assertDeleted(t, f.del(ctx, t, id))
 	first := f.scalar(t, `SELECT deleted_at FROM categories WHERE id = ?1`, id)
-	assertRestored(t, f.restore(ctx, t, id))
+	assertPutBack(t, f.putBack(ctx, t, id))
 	if f.isDeleted(t, id) {
-		t.Fatal("still deleted after a restore")
+		t.Fatal("still deleted after a put-back")
 	}
 	// The instant is the application's clock (ADR 0006 R2), fixed in this
 	// fixture: time passes only once the clock moves.
@@ -221,9 +221,9 @@ func TestDeleteRestoreDeleteSetsANewInstant(t *testing.T) {
 // ---- what a delete does to the figures --------------------------------------
 
 // A delete drops the Category out of every figure of the current Period at once,
-// and a restore brings them back exactly; the allocation rows are never touched
+// and a put-back brings them back exactly; the allocation rows are never touched
 // (#130 C8).
-func TestDeleteDropsTheCategoryOutOfTheFiguresAndRestoreBringsThemBackExactly(t *testing.T) {
+func TestDeleteDropsTheCategoryOutOfTheFiguresAndPutBackBringsThemBackExactly(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	rent, food := newID(t), newID(t)
@@ -254,13 +254,13 @@ func TestDeleteDropsTheCategoryOutOfTheFiguresAndRestoreBringsThemBackExactly(t 
 		t.Errorf("after both: unallocated %s allocations %d", *got.Unallocated, len(got.Allocations))
 	}
 
-	assertRestored(t, f.restore(ctx, t, rent))
-	assertRestored(t, f.restore(ctx, t, food))
+	assertPutBack(t, f.putBack(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, food))
 	if after := f.getBudget(ctx, t); !reflect.DeepEqual(after, before) {
-		t.Errorf("after the restore:\n%+v\nwant\n%+v", after, before)
+		t.Errorf("after the put-back:\n%+v\nwant\n%+v", after, before)
 	}
 	if f.allocationRows(t) != rows {
-		t.Error("a restore changed an allocation row")
+		t.Error("a put-back changed an allocation row")
 	}
 }
 
@@ -401,32 +401,32 @@ func TestARepeatDeleteIsNeverRefused(t *testing.T) {
 	}
 }
 
-// ---- restore ----------------------------------------------------------------
+// ---- put back ----------------------------------------------------------------
 
-func TestRestoringALiveCategoryIs200AndChangesNothing(t *testing.T) {
+func TestPuttingBackALiveCategoryIs200AndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
 	assertCreated(t, f.create(ctx, t, id, "Food", api.Daily, nil))
 	before := f.row(t, id)
 
-	got := assertRestored(t, f.restore(ctx, t, id))
+	got := assertPutBack(t, f.putBack(ctx, t, id))
 	if got.Id != id || got.CategoryDisplayName != "Food" || !got.Active {
-		t.Errorf("restore = %+v", got)
+		t.Errorf("put back = %+v", got)
 	}
 	if f.row(t, id) != before {
-		t.Error("restoring a live Category changed it")
+		t.Error("putting back a live Category changed it")
 	}
-	code, body := wireOfRestore(t, f.restore(ctx, t, id))
+	code, body := wireOfPutBack(t, f.putBack(ctx, t, id))
 	if code != 200 || body != `{"active":true,"bucket":"daily","category_display_name":"Food","id":"`+id.String()+`"}` {
 		t.Errorf("wire = %d %s", code, body)
 	}
 }
 
-// A restore into a name that another live Category holds, in either bucket and
+// A put-back into a name that another live Category holds, in either bucket and
 // in any case, is 409 NAME_TAKEN with the Category still deleted; the unique
-// index decides it, and it stays restorable once the name is free.
-func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
+// index decides it, and it stays put-back-able once the name is free.
+func TestPutBackIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	gone, other := newID(t), newID(t)
@@ -435,27 +435,27 @@ func TestRestoreIntoAHeldNameIsNameTakenAndChangesNothing(t *testing.T) {
 	assertCreated(t, f.create(ctx, t, other, "RENT", api.Daily, nil))
 	before := f.row(t, gone)
 
-	resp := f.restore(ctx, t, gone)
-	if got := restoreStatus(resp); got != "409 NAME_TAKEN" {
-		t.Fatalf("restore = %s, want 409 NAME_TAKEN", got)
+	resp := f.putBack(ctx, t, gone)
+	if got := putBackStatus(resp); got != "409 NAME_TAKEN" {
+		t.Fatalf("put back = %s, want 409 NAME_TAKEN", got)
 	}
-	if code, body := wireOfRestore(t, resp); code != 409 || body != `{"code":"NAME_TAKEN"}` {
+	if code, body := wireOfPutBack(t, resp); code != 409 || body != `{"code":"NAME_TAKEN"}` {
 		t.Errorf("wire = %d %s", code, body)
 	}
 	if f.row(t, gone) != before || !f.isDeleted(t, gone) {
-		t.Error("a refused restore changed the row")
+		t.Error("a refused put back changed the row")
 	}
 
 	assertUpdated(t, f.update(ctx, t, other, ptr("Housing"), nil))
-	assertRestored(t, f.restore(ctx, t, gone))
+	assertPutBack(t, f.putBack(ctx, t, gone))
 }
 
-// The maintainer's ruling on a restore: Undo is "as if it was never deleted". A
-// Commitment deleted in November and restored after December has been read was
-// skipped by December's copy, so the restore gives it what the copy would have:
+// The maintainer's ruling on a put-back: Undo is "as if it was never deleted". A
+// Commitment deleted in November and put back after December has been read was
+// skipped by December's copy, so the put-back gives it what the copy would have:
 // its latest November amount, dated December's first day. R10 holds, a
 // Commitment never has none.
-func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing.T) {
+func TestAPutBackAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	rent, food := newID(t), newID(t)
@@ -474,9 +474,9 @@ func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing
 		t.Fatalf("setup: December carried the deleted Rent: %q", v)
 	}
 
-	got := assertRestored(t, f.restore(ctx, t, rent))
+	got := assertPutBack(t, f.putBack(ctx, t, rent))
 	if got.Bucket != api.Commitment || !got.Active || got.CategoryDisplayName != "Rent" {
-		t.Errorf("restore = %+v", got)
+		t.Errorf("put back = %+v", got)
 	}
 	want := "2026-11 Food 1000.0000; 2026-11 Rent 3100000.0000; " +
 		"2026-12 Food 1000.0000; 2026-12 Rent 3100000.0000"
@@ -488,11 +488,11 @@ func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing
 		t.Errorf("December: allocations %+v commitments %s pool %s", b.Allocations, b.CommitmentsBudget, *b.DailyPool)
 	}
 	// The same state a Category that was never deleted would have: nothing more
-	// happens on a repeat, on a later first read, or on a later restore.
+	// happens on a repeat, on a later first read, or on a later put back.
 	rows := f.allocationRows(t)
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 	if f.allocationRows(t) != rows {
-		t.Error("a repeat restore wrote an allocation")
+		t.Error("a repeat put back wrote an allocation")
 	}
 	// A Category an earlier Period held an amount for can be deactivated, never deleted.
 	if got := deleteStatus(f.del(ctx, t, rent)); got != "409 CATEGORY_IN_USE" {
@@ -500,9 +500,9 @@ func TestARestoreAfterTheNextPeriodWasReadCarriesTheAllocationForward(t *testing
 	}
 }
 
-// The Period has not been read at all: the restore brings it into being as a first
+// The Period has not been read at all: the put-back brings it into being as a first
 // read does, in the same transaction, and the Category is carried exactly once.
-func TestARestoreInAPeriodNobodyHasReadMaterialisesItAndCarriesOnce(t *testing.T) {
+func TestAPutBackInAPeriodNobodyHasReadMaterialisesItAndCarriesOnce(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	rent, food := newID(t), newID(t)
@@ -514,7 +514,7 @@ func TestARestoreInAPeriodNobodyHasReadMaterialisesItAndCarriesOnce(t *testing.T
 	if strings.Contains(f.markers(t), "2026-12") {
 		t.Fatal("setup: December exists")
 	}
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 
 	if got := f.markers(t); got != "2026-11,2026-12" {
 		t.Errorf("budgets = %q, want December brought into being", got)
@@ -531,10 +531,10 @@ func TestARestoreInAPeriodNobodyHasReadMaterialisesItAndCarriesOnce(t *testing.T
 	}
 }
 
-// The Period that the restore lands in was materialised from a Period that never
+// The Period that the put-back lands in was materialised from a Period that never
 // held the Category (it was deleted there): the source is the nearest earlier
 // Period that held an allocation for THIS Category, not for anyone.
-func TestARestoreTwoPeriodsLaterTakesTheNearestPeriodThatHeldItsAllocation(t *testing.T) {
+func TestAPutBackTwoPeriodsLaterTakesTheNearestPeriodThatHeldItsAllocation(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
@@ -545,16 +545,16 @@ func TestARestoreTwoPeriodsLaterTakesTheNearestPeriodThatHeldItsAllocation(t *te
 	f.setClock(t, "2026-11-10T10:00:00+07:00")
 	f.getBudget(ctx, t) // November: Food only
 	f.setClock(t, "2026-12-10T10:00:00+07:00")
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 
 	if v := f.allocations(t); !strings.HasSuffix(v, "2026-12 Food 1000.0000; 2026-12 Rent 3000000.0000") {
 		t.Errorf("allocations = %q: December must carry Rent from October, as if it had never been deleted", v)
 	}
 }
 
-// Deleted and restored within one Period: it already holds the Category's
+// Deleted and put back within one Period: it already holds the Category's
 // allocation, whatever day the version is dated, and nothing is written.
-func TestARestoreWithinThePeriodItWasDeletedInWritesNothing(t *testing.T) {
+func TestAPutBackWithinThePeriodItWasDeletedInWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-11-10T10:00:00+07:00")
@@ -565,15 +565,15 @@ func TestARestoreWithinThePeriodItWasDeletedInWritesNothing(t *testing.T) {
 	assertDeleted(t, f.del(ctx, t, rent))
 	rows := f.allocationRows(t)
 
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 	if f.allocationRows(t) != rows {
-		t.Errorf("a restore within the Period wrote an allocation:\n%s\nwas\n%s", f.allocationRows(t), rows)
+		t.Errorf("a put-back within the Period wrote an allocation:\n%s\nwas\n%s", f.allocationRows(t), rows)
 	}
 }
 
 // A Daily Category is carried only if its allocation was an amount: "none"
 // is a value and stays none, and one that never had an allocation gets none.
-func TestARestoredDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testing.T) {
+func TestAPutBackDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-10-10T10:00:00+07:00")
@@ -590,7 +590,7 @@ func TestARestoredDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testin
 
 	f.setClock(t, "2026-11-10T10:00:00+07:00")
 	for _, id := range []uuid.UUID{amount, cleared, never} {
-		assertRestored(t, f.restore(ctx, t, id))
+		assertPutBack(t, f.putBack(ctx, t, id))
 	}
 	want := "2026-11 Amount 500.0000; 2026-11 Anchor 1.0000"
 	if v := f.allocations(t); !strings.HasSuffix(v, want) {
@@ -601,9 +601,9 @@ func TestARestoredDailyCategoryIsCarriedOnlyIfItsAllocationWasAnAmount(t *testin
 	}
 }
 
-// Restoring a Category that is not deleted writes nothing, and brings no Period
+// Putting back a Category that is not deleted writes nothing, and brings no Period
 // into being.
-func TestRestoringALiveCategoryWritesNoAllocationAndMaterialisesNothing(t *testing.T) {
+func TestPuttingBackALiveCategoryWritesNoAllocationAndMaterialisesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	rent := newID(t)
@@ -611,15 +611,15 @@ func TestRestoringALiveCategoryWritesNoAllocationAndMaterialisesNothing(t *testi
 	f.setClock(t, "2026-12-02T10:00:00+07:00")
 	rows, markers := f.allocationRows(t), f.markers(t)
 
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 	if f.allocationRows(t) != rows || f.markers(t) != markers {
-		t.Error("restoring a live Category wrote something")
+		t.Error("putting back a live Category wrote something")
 	}
 }
 
-// A restore into a held name is refused with nothing written at all: not the
+// A put-back into a held name is refused with nothing written at all: not the
 // Category, not an allocation, not the Period.
-func TestARefusedRestoreWritesNoAllocationAndMaterialisesNothing(t *testing.T) {
+func TestARefusedPutBackWritesNoAllocationAndMaterialisesNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	rent := newID(t)
@@ -629,18 +629,18 @@ func TestARefusedRestoreWritesNoAllocationAndMaterialisesNothing(t *testing.T) {
 	f.setClock(t, "2026-12-02T10:00:00+07:00")
 	rows, markers := f.allocationRows(t), f.markers(t)
 
-	if got := restoreStatus(f.restore(ctx, t, rent)); got != "409 NAME_TAKEN" {
-		t.Fatalf("restore = %s", got)
+	if got := putBackStatus(f.putBack(ctx, t, rent)); got != "409 NAME_TAKEN" {
+		t.Fatalf("put back = %s", got)
 	}
 	if f.allocationRows(t) != rows || f.markers(t) != markers || !f.isDeleted(t, rent) {
-		t.Error("a refused restore wrote something")
+		t.Error("a refused put back wrote something")
 	}
 }
 
-// A Commitment restored into a Period that no other Period held an allocation for
+// A Commitment put back into a Period that no other Period held an allocation for
 // is impossible (a Commitment is created with one), but a Category whose only
 // allocation is in a LATER Period (a period_start_day change) is carried from it.
-func TestARestoreCarriesFromALaterPeriodWhenNoEarlierOneHoldsAnAllocation(t *testing.T) {
+func TestAPutBackCarriesFromALaterPeriodWhenNoEarlierOneHoldsAnAllocation(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	f.setClock(t, "2026-12-03T10:00:00+07:00")
@@ -648,16 +648,16 @@ func TestARestoreCarriesFromALaterPeriodWhenNoEarlierOneHoldsAnAllocation(t *tes
 	assertCreated(t, f.create(ctx, t, rent, "Rent", api.Commitment, ptr("3000000")))
 	assertDeleted(t, f.del(ctx, t, rent))
 	f.setClock(t, day14)
-	assertRestored(t, f.restore(ctx, t, rent))
+	assertPutBack(t, f.putBack(ctx, t, rent))
 	if v := f.allocations(t); v != "2026-11 Rent 3000000.0000; 2026-12 Rent 3000000.0000" {
 		t.Errorf("allocations = %q", v)
 	}
 }
 
-// A restore and the Period's first read, raced: one allocation row for the
+// A put-back and the Period's first read, raced: one allocation row for the
 // Category, no 500, whichever commits first. (The copy's ON CONFLICT DO NOTHING and
-// NOT EXISTS, and the restore's own, are what make this hold.)
-func TestARestoreRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *testing.T) {
+// NOT EXISTS, and the put-back's own, are what make this hold.)
+func TestAPutBackRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *testing.T) {
 	f := newFixture(t)
 	const rounds = 25
 	for round := range rounds {
@@ -674,7 +674,7 @@ func TestARestoreRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *te
 		f.setClock(t, next.Format(time.RFC3339))
 		results := race(2, func(i int) string {
 			if i == 0 {
-				return restoreStatus(f.restore(ctx, t, rent))
+				return putBackStatus(f.putBack(ctx, t, rent))
 			}
 			resp, err := f.budget.GetBudget(ctx, api.GetBudgetRequestObject{})
 			if err != nil {
@@ -690,7 +690,7 @@ func TestARestoreRacingThePeriodsFirstReadLeavesOneAllocationRowAndNoError(t *te
 		}
 		ym := next.Format("2006-01")
 		if got := f.scalar(t, `SELECT count(*) FROM allocations WHERE category_id = ?1 AND year_month = ?2`, rent, ym); got != "1" {
-			t.Fatalf("round %d: allocation rows for the restored Category in %s = %s, want exactly 1", round, ym, got)
+			t.Fatalf("round %d: allocation rows for the put back Category in %s = %s, want exactly 1", round, ym, got)
 		}
 	}
 }
@@ -773,7 +773,7 @@ func TestTheCopyWritesNothingForACategoryThatAlreadyHasARowInThePeriod(t *testin
 
 // ---- tenancy, auth ----------------------------------------------------------
 
-func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
+func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndPutBack(t *testing.T) {
 	f := newFixture(t)
 	_, mine := f.member(t, "Mine", "a@example.com")
 	_, theirs := f.member(t, "Theirs", "b@example.com")
@@ -785,16 +785,16 @@ func TestUnknownAndForeignIdsAreOneNotFoundForDeleteAndRestore(t *testing.T) {
 
 	unknown := newID(t)
 	dCode, dBody := wireOfDelete(t, f.del(mine, t, unknown))
-	rCode, rBody := wireOfRestore(t, f.restore(mine, t, unknown))
+	rCode, rBody := wireOfPutBack(t, f.putBack(mine, t, unknown))
 	if dCode != 404 || dBody != `{"code":"NOT_FOUND"}` || rCode != 404 || rBody != `{"code":"NOT_FOUND"}` {
-		t.Fatalf("unknown id: delete %d %s, restore %d %s", dCode, dBody, rCode, rBody)
+		t.Fatalf("unknown id: delete %d %s, put back %d %s", dCode, dBody, rCode, rBody)
 	}
 	for _, id := range []uuid.UUID{theirRent, theirFood} {
 		if c, b := wireOfDelete(t, f.del(mine, t, id)); c != dCode || b != dBody {
 			t.Errorf("DELETE of a foreign %v = %d %s, want the unknown id's", id, c, b)
 		}
-		if c, b := wireOfRestore(t, f.restore(mine, t, id)); c != rCode || b != rBody {
-			t.Errorf("restore of a foreign %v = %d %s, want the unknown id's", id, c, b)
+		if c, b := wireOfPutBack(t, f.putBack(mine, t, id)); c != rCode || b != rBody {
+			t.Errorf("put back of a foreign %v = %d %s, want the unknown id's", id, c, b)
 		}
 	}
 	if after := f.snapshotOf(t, "Theirs"); after != before {
@@ -843,7 +843,7 @@ func TestTheDeleteStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T)
 	}
 }
 
-func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
+func TestDeleteAndPutBackWithoutAUserAre401AndWriteNothing(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
@@ -855,8 +855,8 @@ func TestDeleteAndRestoreWithoutAUserAre401AndWriteNothing(t *testing.T) {
 	}
 	assertDeleted(t, f.del(ctx, t, id))
 	deleted := f.row(t, id)
-	if got := restoreStatus(f.restore(context.Background(), t, id)); got != "401" {
-		t.Errorf("RestoreCategory = %s, want 401", got)
+	if got := putBackStatus(f.putBack(context.Background(), t, id)); got != "401" {
+		t.Errorf("PutBackCategory = %s, want 401", got)
 	}
 	if f.row(t, id) != deleted || before == deleted {
 		t.Error("an unauthenticated call changed the row")
@@ -947,10 +947,10 @@ func TestAnUnknownTimeZoneIsA500ForADeleteOfALiveCategoryOnly(t *testing.T) {
 	assertDeleted(t, f.del(ctx, t, gone))
 }
 
-// A restore that fails for any reason but the Category not being there or its
+// A put-back that fails for any reason but the Category not being there or its
 // name being held is a 500: an outage at any step, or a unique violation the
 // pre-check did not see (the constraint is the backstop and logs only its code).
-func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
+func TestAPutBackErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		tx      testutil.HookTx
@@ -958,11 +958,11 @@ func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 		holder  bool // a live Category already holds the deleted one's name
 		want    string
 	}{
-		{"an outage at the update", testutil.HookTx{FailOn: marker("RestoreCategory")}, false, false, "500"},
+		{"an outage at the update", testutil.HookTx{FailOn: marker("PutBackCategory")}, false, false, "500"},
 		{"an outage at the state read", testutil.HookTx{FailOn: marker("GetCategoryState")}, false, false, "500"},
 		{"an outage at the name read", testutil.HookTx{FailOn: marker("GetCategoryName")}, false, false, "500"},
 		{"an outage at the name check", testutil.HookTx{FailOn: marker("CategoryNameHeld")}, false, false, "500"},
-		{"a unique violation on the name index", testutil.HookTx{Before: conflictBefore("RestoreCategory", "Gone")}, false, false, "500"},
+		{"a unique violation on the name index", testutil.HookTx{Before: conflictBefore("PutBackCategory", "Gone")}, false, false, "500"},
 		{"another live Category holds the name", testutil.HookTx{}, false, true, "409 NAME_TAKEN"},
 		{"no such Category", testutil.HookTx{}, true, false, "404 NOT_FOUND"},
 	} {
@@ -970,7 +970,7 @@ func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 			f := newFixtureHooked(t, nil, tc.tx)
 			_, ctx := f.member(t, "Home", "a@example.com")
 			slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
-			// A Category to find, deleted, so every statement of the restore is reached.
+			// A Category to find, deleted, so every statement of the put-back is reached.
 			id := newID(t)
 			if !tc.unknown {
 				f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES (?1, (SELECT id FROM households LIMIT 1), 'Gone', 'daily', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, id)
@@ -978,16 +978,16 @@ func TestARestoreErrorThatIsNotNoRowsOrTheNameIsA500(t *testing.T) {
 			if tc.holder {
 				f.exec(t, seedCategory, newID(t), "Gone", testutil.Stamp)
 			}
-			if got := restoreStatus(f.restore(ctx, t, id)); got != tc.want {
-				t.Errorf("RestoreCategory = %s, want %s", got, tc.want)
+			if got := putBackStatus(f.putBack(ctx, t, id)); got != tc.want {
+				t.Errorf("PutBackCategory = %s, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-// A failure at any step of the restore's transaction is a 500 and leaves the
+// A failure at any step of the put-back's transaction is a 500 and leaves the
 // Category deleted and nothing written: not the clear, not the Period, not the copy.
-func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *testing.T) {
+func TestAFailureAnywhereInThePutBackTransactionIsA500AndLeavesNothingBehind(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		brk          breakingBeginner
@@ -996,7 +996,7 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 		{"begin", breakingBeginner{failBegin: true}, false},
 		{"the state read", breakingBeginner{failOn: marker("GetCategoryState")}, false},
 		{"the name check", breakingBeginner{failOn: marker("CategoryNameHeld")}, false},
-		{"the update", breakingBeginner{failOn: marker("RestoreCategory")}, false},
+		{"the update", breakingBeginner{failOn: marker("PutBackCategory")}, false},
 		{"the Household lookup", breakingBeginner{failOn: marker("GetHouseholdByID")}, false},
 		{"the marker", breakingBeginner{failOn: marker("InsertBudget")}, false},
 		{"the Period's source choice", breakingBeginner{failOn: marker("CopySource")}, false},
@@ -1023,11 +1023,11 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 
-			if got := restoreStatus(f.restore(ctx, t, rent)); got != "500" {
-				t.Errorf("RestoreCategory = %s, want 500", got)
+			if got := putBackStatus(f.putBack(ctx, t, rent)); got != "500" {
+				t.Errorf("PutBackCategory = %s, want 500", got)
 			}
 			if f.row(t, rent) != row || f.allocationRows(t) != rows || f.markers(t) != markers {
-				t.Error("a failed restore left something behind")
+				t.Error("a failed put back left something behind")
 			}
 			for _, secret := range []string{"Secret Rent Name", "424242"} {
 				if strings.Contains(buf.String(), secret) {
@@ -1038,7 +1038,7 @@ func TestAFailureAnywhereInTheRestoreTransactionIsA500AndLeavesNothingBehind(t *
 	}
 }
 
-func TestAnUnknownTimeZoneIsA500ForARestoreOfADeletedCategoryOnly(t *testing.T) {
+func TestAnUnknownTimeZoneIsA500ForAPutBackOfADeletedCategoryOnly(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	gone, live := newID(t), newID(t)
@@ -1049,19 +1049,19 @@ func TestAnUnknownTimeZoneIsA500ForARestoreOfADeletedCategoryOnly(t *testing.T) 
 	ctx = f.refresh(ctx, t)
 	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 
-	if got := restoreStatus(f.restore(ctx, t, gone)); got != "500" {
-		t.Errorf("RestoreCategory = %s, want 500", got)
+	if got := putBackStatus(f.putBack(ctx, t, gone)); got != "500" {
+		t.Errorf("PutBackCategory = %s, want 500", got)
 	}
 	if !f.isDeleted(t, gone) {
-		t.Error("the failed restore restored")
+		t.Error("the failed put back put back")
 	}
 	// A live Category needs no Period, so it needs no zone.
-	assertRestored(t, f.restore(ctx, t, live))
+	assertPutBack(t, f.putBack(ctx, t, live))
 }
 
-// What reaches the restore's statements is the session's Household and the path's
+// What reaches the put-back's statements is the session's Household and the path's
 // id, and nothing else.
-func TestTheRestoreStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T) {
+func TestThePutBackStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T) {
 	var seen []recorded
 	f := newFixtureWith(t, nil, func(b budget.Beginner) budget.Beginner { return recordingBeginner{Beginner: b, seen: &seen} })
 	householdID, ctx := f.member(t, "Home", "a@example.com")
@@ -1072,9 +1072,9 @@ func TestTheRestoreStatementsCarryTheSessionsHouseholdAndThePathsId(t *testing.T
 	f.setClock(t, "2026-11-10T10:00:00+07:00")
 	seen = nil
 
-	assertRestored(t, f.restore(ctx, t, id))
+	assertPutBack(t, f.putBack(ctx, t, id))
 
-	want := map[string]bool{marker("GetCategoryState"): false, marker("RestoreCategory"): false, marker("CopyAllocationsForward"): false}
+	want := map[string]bool{marker("GetCategoryState"): false, marker("PutBackCategory"): false, marker("CopyAllocationsForward"): false}
 	for _, r := range seen {
 		for mk := range want {
 			if !strings.Contains(r.sql, mk) {
@@ -1119,7 +1119,7 @@ func TestConcurrentDeletesOfOneCategoryAreAll204(t *testing.T) {
 	}
 }
 
-func TestConcurrentDeleteAndRestoreOfOneCategoryNeverFail(t *testing.T) {
+func TestConcurrentDeleteAndPutBackOfOneCategoryNeverFail(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	id := newID(t)
@@ -1130,7 +1130,7 @@ func TestConcurrentDeleteAndRestoreOfOneCategoryNeverFail(t *testing.T) {
 			if i == 0 {
 				return deleteStatus(f.del(ctx, t, id))
 			}
-			return restoreStatus(f.restore(ctx, t, id))
+			return putBackStatus(f.putBack(ctx, t, id))
 		})
 		for _, r := range results {
 			if r != "204" && r != "200" {
@@ -1140,7 +1140,7 @@ func TestConcurrentDeleteAndRestoreOfOneCategoryNeverFail(t *testing.T) {
 	}
 }
 
-func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
+func TestConcurrentPutBacksIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	for round := range 10 {
@@ -1153,9 +1153,9 @@ func TestConcurrentRestoresIntoOneNameAnswerOne200AndOne409(t *testing.T) {
 
 		results := race(2, func(i int) string {
 			if i == 0 {
-				return restoreStatus(f.restore(ctx, t, a))
+				return putBackStatus(f.putBack(ctx, t, a))
 			}
-			return restoreStatus(f.restore(ctx, t, b))
+			return putBackStatus(f.putBack(ctx, t, b))
 		})
 		if counts := tally(results); counts["200"] != 1 || counts["409 NAME_TAKEN"] != 1 {
 			t.Fatalf("round %d: statuses = %v, want one 200 and one 409 NAME_TAKEN", round, results)

@@ -107,7 +107,7 @@ type GetPocketNameParams struct {
 	HouseholdID uuid.UUID
 }
 
-// The name a deleted Pocket will be restored under: the one it holds. Any state,
+// The name a deleted Pocket will be put back under: the one it holds. Any state,
 // scoped to the Household, like GetPocketState.
 func (q *Queries) GetPocketName(ctx context.Context, arg GetPocketNameParams) (string, error) {
 	row := q.db.QueryRowContext(ctx, getPocketName, arg.ID, arg.HouseholdID)
@@ -257,7 +257,7 @@ func (q *Queries) PocketNameHeld(ctx context.Context, arg PocketNameHeldParams) 
 	return held, err
 }
 
-const restorePocket = `-- name: RestorePocket :one
+const putBackPocket = `-- name: PutBackPocket :one
 UPDATE pockets SET
     deleted_at = NULL,
     updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(?1 AS TEXT_INSTANT) ELSE updated_at END
@@ -265,7 +265,7 @@ WHERE id = ?2 AND household_id = ?3
 RETURNING id, household_id, pocket_display_name, active, created_at, updated_at, deleted_at
 `
 
-type RestorePocketParams struct {
+type PutBackPocketParams struct {
 	Now         sqlite.Instant
 	ID          uuid.UUID
 	HouseholdID uuid.UUID
@@ -273,14 +273,14 @@ type RestorePocketParams struct {
 
 // The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
 // as it was. Idempotent: a Pocket that is not deleted is a row and comes back
-// unchanged (updated_at moves only when this statement restored). A row that is
+// unchanged (updated_at moves only when this statement put back). A row that is
 // another Household's or unknown is no row. A held name is what re-entering the
 // partial unique index would trip: the handler looks the name up first, inside
 // the transaction, and answers NAME_TAKEN with the row still deleted (two
-// restores into one name are serialised by the one writer, so the second finds
+// put-backs into one name are serialised by the one writer, so the second finds
 // the first's row, and the index is only the backstop).
-func (q *Queries) RestorePocket(ctx context.Context, arg RestorePocketParams) (Pocket, error) {
-	row := q.db.QueryRowContext(ctx, restorePocket, arg.Now, arg.ID, arg.HouseholdID)
+func (q *Queries) PutBackPocket(ctx context.Context, arg PutBackPocketParams) (Pocket, error) {
+	row := q.db.QueryRowContext(ctx, putBackPocket, arg.Now, arg.ID, arg.HouseholdID)
 	var i Pocket
 	err := row.Scan(
 		&i.ID,

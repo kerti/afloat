@@ -595,7 +595,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
     it; it is absent on the uncategorised view. The bin is a flat list in served order with no day
     headings; a row's detail line opens with its date in day-heading words. **A bin row** is a
     button (no chevron) that opens a **read-only dialog** ("Deleted Expense", `FigureRow`s, URL
-    `?expense=<id>`) with one act, Restore, in `DetailActions`; an outside tap closes it. Restore
+    `?expense=<id>`) with one act, Put back, in `DetailActions`; an outside tap closes it. Put back
     ends in one plain toast, no Undo; a refusal follows the refusable-act rule. (Ruled by the
     maintainer, 26 Nov 2026, #140 R11, PR 5.)
   - A screen that becomes a tab loses its "← Home"; a sub-screen keeps its back link.
@@ -657,7 +657,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   footer). The back link reads "← Needs a category" and leads there when the row was opened from that
   view (router state, `fromUncategorised` in `lib/routes.ts`), else "← Expenses". It is immediate, with no confirm:
   it replaces the route with `/expenses` and raises "Deleted Rp25.000." with an 8 s Undo that
-  restores it. A record already gone at Delete follows the gone-record rule below. (Ruled by the
+  puts it back. A record already gone at Delete follows the gone-record rule below. (Ruled by the
   maintainer, 26 Nov 2026, #140 R11, PR 5.) A record gone at Save, or already gone when the route opens (NOT_FOUND
   on its read), follows the gone-record rule below and lands on `/expenses`; any other failed read
   keeps `ErrorState` with "Try again". (#140 R17; the "(inactive)" wording and gone on opening confirmed by the

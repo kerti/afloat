@@ -230,7 +230,7 @@ func TestAnEditMovesAnExpenseInAndOutOfTheFilterAndTheCount(t *testing.T) {
 }
 
 // A soft-deleted uncategorised Expense is not counted and not listed, and counts
-// again when it is restored.
+// again when it is put back.
 func TestADeletedExpenseIsNeitherListedNorCounted(t *testing.T) {
 	f := newFixture(t)
 	household, pocket, ctx := f.member(t, "Home", "a@example.com")
@@ -242,9 +242,9 @@ func TestADeletedExpenseIsNeitherListedNorCounted(t *testing.T) {
 	if got := ids(page); !slices.Equal(got, []uuid.UUID{sid(1)}) || uncount(page) != 1 {
 		t.Errorf("with one deleted: %s", wire(t, page))
 	}
-	assertStatus(t, f.restore(ctx, t, sid(2)), "200")
+	assertStatus(t, f.putBack(ctx, t, sid(2)), "200")
 	if page := f.listFiltered(ctx, t, nil, nil, ptr(true)); len(page.Items) != 2 || uncount(page) != 2 {
-		t.Errorf("restored: %s", wire(t, page))
+		t.Errorf("putBack: %s", wire(t, page))
 	}
 }
 

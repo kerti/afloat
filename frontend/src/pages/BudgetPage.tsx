@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  restoreCategory,
+  putBackCategory,
   updateCategory,
   ApiError,
   type Category,
@@ -161,7 +161,7 @@ export function BudgetPage({ me }: { me: Me }) {
         toastError(errorMessage(t, e));
       });
   }
-  // Delete is immediate, with no confirmation, and its Undo restores. Unlike
+  // Delete is immediate, with no confirmation, and its Undo puts back. Unlike
   // Deactivate it waits for the answer with the dialog open, because it can be
   // refused (CATEGORY_IN_USE): the dialog shows that, so errors rethrow to it.
   // mutateAsync, so the toast outlives the dialog.
@@ -172,7 +172,7 @@ export function BudgetPage({ me }: { me: Me }) {
     toastUndoable({
       message: t("toast.deleted", { name }),
       undo: () =>
-        restoreCategory(c.id).then((r) =>
+        putBackCategory(c.id).then((r) =>
           Promise.all([
             qc.invalidateQueries({ queryKey: budgetKey }),
             qc.invalidateQueries({ queryKey: dashboardKey }),

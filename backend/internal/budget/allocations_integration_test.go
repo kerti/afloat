@@ -469,7 +469,7 @@ func TestARelabelledPeriodCopiesAllocationsFromTheNearestEarlierElseTheLaterPeri
 
 // Deleting a Category drops it out of the figures at once, whatever Period it
 // was allocated in, because reads join live Categories.
-func TestADeletedCategoryLeavesTheFiguresAndRestoringItBringsTheAllocationBack(t *testing.T) {
+func TestADeletedCategoryLeavesTheFiguresAndPuttingBackItBringsTheAllocationBack(t *testing.T) {
 	f := newFixture(t)
 	householdID, _, ctx := f.member(t, "Home", "a@example.com")
 	rent := f.category(t, householdID, "Rent", "commitment")
@@ -485,7 +485,7 @@ func TestADeletedCategoryLeavesTheFiguresAndRestoringItBringsTheAllocationBack(t
 	f.exec(t, `UPDATE categories SET deleted_at = NULL WHERE id = ?1`, rent)
 	got = f.get(ctx, t)
 	if deref(got.DailyPool) != "6000000.0000" || f.allocationsRows(t, householdID) != before {
-		t.Errorf("restored: pool %s, rows changed %v, want exactly as before", deref(got.DailyPool), f.allocationsRows(t, householdID) != before)
+		t.Errorf("putBack: pool %s, rows changed %v, want exactly as before", deref(got.DailyPool), f.allocationsRows(t, householdID) != before)
 	}
 }
 

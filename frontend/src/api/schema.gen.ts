@@ -615,12 +615,12 @@ export interface paths {
          *     stays, with `deleted_at` set; nothing is ever removed from the database
          *     by this API. A deleted Pocket is gone from `GET /pockets`, gives up its
          *     name (a new Pocket may take it at once) and answers `404` to `PATCH`.
-         *     Only this operation and `POST /pockets/{id}/restore` can still see it.
+         *     Only this operation and `POST /pockets/{id}/put-back` can still see it.
          *
          *     Idempotent on the caller's own Pocket: deleting one that is already
          *     deleted is `204` again and keeps the **first** deletion instant. An
          *     inactive Pocket can be deleted too. No body, no confirmation: the act is
-         *     immediate and `POST /pockets/{id}/restore` is its Undo.
+         *     immediate and `POST /pockets/{id}/put-back` is its Undo.
          *
          *     An id that is unknown or that belongs to another Household is `404
          *     NOT_FOUND`, the same answer in both cases, so no request confirms
@@ -697,7 +697,7 @@ export interface paths {
         patch: operations["updatePocket"];
         trace?: never;
     };
-    "/pockets/{id}/restore": {
+    "/pockets/{id}/put-back": {
         parameters: {
             query?: never;
             header?: never;
@@ -707,10 +707,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Restore a deleted Pocket.
+         * Put back a deleted Pocket.
          * @description Undoes `DELETE /pockets/{id}`: clears `deleted_at` and answers `200`
          *     with the Pocket, `active` as it was before the delete (a Pocket that was
-         *     inactive comes back inactive). No body. Idempotent: restoring a Pocket
+         *     inactive comes back inactive). No body. Idempotent: putting back a Pocket
          *     that is not deleted is `200` with the Pocket as it stands, and changes
          *     nothing.
          *
@@ -724,7 +724,7 @@ export interface paths {
          *     caller's own, from the session, never from the request. The id's shape
          *     is checked before the lookup.
          */
-        post: operations["restorePocket"];
+        post: operations["putBackPocket"];
         delete?: never;
         options?: never;
         head?: never;
@@ -805,21 +805,21 @@ export interface paths {
          *     stays, with `deleted_at` set; nothing is ever removed from the database
          *     by this API. A deleted Category is gone from `GET /categories`, gives up
          *     its name (a new Category may take it at once) and answers `404` to
-         *     `PATCH`. Only this operation and `POST /categories/{id}/restore` can
+         *     `PATCH`. Only this operation and `POST /categories/{id}/put-back` can
          *     still see it.
          *
          *     A delete takes the Category out of **every figure of the current Budget
          *     Period at once**, the days before today included: `GET /budget` no longer
          *     lists its allocation, and the Commitments Budget, the Daily Pool and
          *     Unallocated are worked out without it. Nothing is erased: its allocation
-         *     rows stay, and a restore brings the figures back exactly. A later Budget
+         *     rows stay, and a put-back brings the figures back exactly. A later Budget
          *     Period does not carry a deleted Category forward. A Household that means
          *     "from now on" sets the allocation to `0` and deactivates instead.
          *
          *     Idempotent on the caller's own Category: deleting one that is already
          *     deleted is `204` again and keeps the **first** deletion instant (and is
          *     never refused). An inactive Category can be deleted too. No body, no
-         *     confirmation: the act is immediate and `POST /categories/{id}/restore`
+         *     confirmation: the act is immediate and `POST /categories/{id}/put-back`
          *     is its Undo.
          *
          *     `409 CATEGORY_IN_USE`: the Category is part of the Household's records,
@@ -915,7 +915,7 @@ export interface paths {
         patch: operations["updateCategory"];
         trace?: never;
     };
-    "/categories/{id}/restore": {
+    "/categories/{id}/put-back": {
         parameters: {
             query?: never;
             header?: never;
@@ -925,27 +925,27 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Restore a deleted Category.
+         * Put back a deleted Category.
          * @description Undoes `DELETE /categories/{id}`: clears `deleted_at` and answers `200`
          *     with the Category, `active` as it was before the delete (a Category that
-         *     was inactive comes back inactive). No body. Idempotent: restoring a
+         *     was inactive comes back inactive). No body. Idempotent: putting back a
          *     Category that is not deleted is `200` with the Category as it stands, and
          *     changes nothing.
          *
          *     Undo means "as if it was never deleted". Within the Budget Period the
          *     Category was deleted in, its allocation rows were never touched, so the
          *     figures come back exactly. A Period that was first read while the Category
-         *     was deleted did not carry it forward, so the restore does what that copy
+         *     was deleted did not carry it forward, so the put-back does what that copy
          *     skipped: it gives the Category the allocation the carry-forward would have
          *     given it, the allocation of the nearest earlier Period that holds one for
          *     it, as it stands (bringing the
          *     current Period into being first, as a first read does, if no request
          *     has). A Category whose allocation there was `none`, or that never had
          *     one (a Commitment included), comes back with none. A Category that already has an allocation in the current
-         *     Period (deleted and restored within it) gets nothing written. A restore
+         *     Period (deleted and put back within it) gets nothing written. A put-back
          *     racing the Period's first read leaves exactly one allocation row, never an
-         *     error. A restore of a Category that is not deleted writes nothing. (After a
-         *     rollover, a Category restored with an allocation carried forward holds an
+         *     error. A put-back of a Category that is not deleted writes nothing. (After a
+         *     rollover, a Category put back with an allocation carried forward holds an
          *     allocation in an earlier Period too, so it can be deactivated but not
          *     deleted again: `CATEGORY_IN_USE`.)
          *
@@ -960,7 +960,7 @@ export interface paths {
          *     caller's own, from the session, never from the request. The id's shape
          *     is checked before the lookup.
          */
-        post: operations["restoreCategory"];
+        post: operations["putBackCategory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1181,7 +1181,7 @@ export interface paths {
          *     Expenses, ordered **`deleted_at` descending, then `id` descending**
          *     (what was deleted last is what a person wants back), each carrying its
          *     `deleted_at`. The bin never empties, so this is every Expense ever
-         *     deleted and not restored. **`uncategorised_count` is omitted** from the
+         *     deleted and not put back. **`uncategorised_count` is omitted** from the
          *     bin: it counts live rows and the bin lists none. `deleted=false` and an
          *     absent parameter are the same, the live list; a value that is not a
          *     boolean is `VALIDATION {field: deleted, rule: invalid}`. The bin has no
@@ -1197,7 +1197,7 @@ export interface paths {
          *     round (each names a position in its own order): one used on the other
          *     is `VALIDATION {field: after, rule: invalid}`. No snapshot is held, as
          *     for the live list: a deletion that lands after the first page sits above
-         *     the cursor and is seen by a fresh read from the top, and a row restored
+         *     the cursor and is seen by a fresh read from the top, and a row put back
          *     between two page reads is simply no longer there. Everything below
          *     about the live list's order and `uncategorised` applies to the live list
          *     only.
@@ -1404,14 +1404,14 @@ export interface paths {
          *     (`GET /expenses?deleted=true`), which never empties; nothing is ever
          *     removed from the database by this API. A deleted Expense is gone from
          *     the live list and from `GET /expenses/{id}`, and answers `404` to
-         *     `PATCH`. Only this operation, `POST /expenses/{id}/restore` and the
+         *     `PATCH`. Only this operation, `POST /expenses/{id}/put-back` and the
          *     bin can still see it. It still counts as using its Pocket and its
          *     Category, so neither can be deleted while it exists.
          *
          *     Idempotent on the caller's own Expense: deleting one that is already
          *     deleted is `204` again and keeps the **first** deletion instant, and a
          *     repeat changes no column. No body and no confirmation: the act is
-         *     immediate and `POST /expenses/{id}/restore` is its Undo.
+         *     immediate and `POST /expenses/{id}/put-back` is its Undo.
          *
          *     An id that is unknown or that belongs to another Household is `404
          *     NOT_FOUND`, the same answer in both cases, so no request confirms
@@ -1486,7 +1486,7 @@ export interface paths {
         patch: operations["updateExpense"];
         trace?: never;
     };
-    "/expenses/{id}/restore": {
+    "/expenses/{id}/put-back": {
         parameters: {
             query?: never;
             header?: never;
@@ -1496,20 +1496,20 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Restore a deleted Expense.
+         * Put back a deleted Expense.
          * @description Undoes `DELETE /expenses/{id}`: clears `deleted_at` and answers `200`
          *     with the Expense, every other property exactly as it was. No body.
-         *     Idempotent: restoring an Expense that is not deleted is `200` with the
+         *     Idempotent: putting back an Expense that is not deleted is `200` with the
          *     Expense as it stands, and changes nothing (`updated_at` moves only for
-         *     the request that restored).
+         *     the request that puts it back).
          *
          *     **There is no refusal on the Expense's references.** An Expense whose
          *     Pocket or Category has been deactivated since it was deleted is
-         *     restored all the same, still labelled by it: history keeps its label,
+         *     put back all the same, still labelled by it: history keeps its label,
          *     and only a *new* reference is judged for being inactive. A Pocket or
          *     Category that an Expense references cannot be deleted, deleted
          *     Expenses included, so the row it points at is always still there; the
-         *     restore nonetheless share-locks both rows before it writes, so it can
+         *     put back nonetheless share-locks both rows before it writes, so it can
          *     never bring back a reference to one that is deleted (were one found
          *     deleted, which the guards make impossible, the answer would be `500`
          *     and nothing would change). There is no `NAME_TAKEN`: an Expense has no
@@ -1520,7 +1520,7 @@ export interface paths {
          *     caller's own, from the session, never from the request. The id's shape
          *     is checked before the lookup.
          */
-        post: operations["restoreExpense"];
+        post: operations["putBackExpense"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2741,7 +2741,7 @@ export interface components {
          *     shares it. `NOT_FOUND` is an `{id}` that names no live row of the
          *     caller's own Household: unknown, another Household's and deleted all
          *     answer it, with no `args`, so one cannot be told from another (delete
-         *     and restore, which may act on a deleted row, answer it for unknown and
+         *     and put-back, which may act on a deleted row, answer it for unknown and
          *     foreign ids only). `CATEGORY_IN_USE` is a delete of a Category that is
          *     part of the Household's records: it holds an allocation, a non-null
          *     amount, in a Budget Period other than the current one, or any Expense,
@@ -2819,7 +2819,7 @@ export interface components {
          * @description `NOT_FOUND`: the `{id}` names no live row of the caller's own
          *     Household. An unknown id, another Household's and a deleted one answer
          *     the same bytes. The two operations that can see a deleted row (delete
-         *     and restore) answer it for an unknown or another Household's id only.
+         *     and put-back) answer it for an unknown or another Household's id only.
          *     Revoking an Invitation answers it for an unknown, another Household's
          *     and an already-joined id alike.
          *     A path that matches no route is a bare `404` with no body, not this.
@@ -2841,7 +2841,7 @@ export interface components {
          *     a create's client-supplied id is held by another Household's row, or by
          *     the caller's own deleted one. `NAME_TAKEN`: another row of the
          *     Household that is not deleted already holds the name,
-         *     case-insensitively, at a create, a rename or a restore. `CATEGORY_IN_USE`: a delete of a Category that holds an
+         *     case-insensitively, at a create, a rename or a put-back. `CATEGORY_IN_USE`: a delete of a Category that holds an
          *     allocation in a Budget Period other than the current one, or that any
          *     Expense references. `POCKET_IN_USE`: a delete of a Pocket that any
          *     Expense references. `CURRENCY_LOCKED`: a change of
@@ -3472,7 +3472,7 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    restorePocket: {
+    putBackPocket: {
         parameters: {
             query?: never;
             header?: never;
@@ -3631,7 +3631,7 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    restoreCategory: {
+    putBackCategory: {
         parameters: {
             query?: never;
             header?: never;
@@ -3998,7 +3998,7 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
-    restoreExpense: {
+    putBackExpense: {
         parameters: {
             query?: never;
             header?: never;

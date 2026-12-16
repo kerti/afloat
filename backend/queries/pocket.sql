@@ -76,13 +76,13 @@ WHERE id = sqlc.arg(id) AND household_id = sqlc.arg(household_id);
 
 -- The Undo of SoftDeletePocket: clears deleted_at and returns the row, active
 -- as it was. Idempotent: a Pocket that is not deleted is a row and comes back
--- unchanged (updated_at moves only when this statement restored). A row that is
+-- unchanged (updated_at moves only when this statement put back). A row that is
 -- another Household's or unknown is no row. A held name is what re-entering the
 -- partial unique index would trip: the handler looks the name up first, inside
 -- the transaction, and answers NAME_TAKEN with the row still deleted (two
--- restores into one name are serialised by the one writer, so the second finds
+-- put-backs into one name are serialised by the one writer, so the second finds
 -- the first's row, and the index is only the backstop).
--- name: RestorePocket :one
+-- name: PutBackPocket :one
 UPDATE pockets SET
     deleted_at = NULL,
     updated_at = CASE WHEN deleted_at IS NOT NULL THEN CAST(sqlc.arg(now) AS TEXT_INSTANT) ELSE updated_at END
@@ -143,7 +143,7 @@ SELECT CAST(EXISTS (
 -- name: PocketIDHeld :one
 SELECT CAST(EXISTS (SELECT 1 FROM pockets WHERE id = sqlc.arg(id)) AS BOOLEAN) AS held;
 
--- The name a deleted Pocket will be restored under: the one it holds. Any state,
+-- The name a deleted Pocket will be put back under: the one it holds. Any state,
 -- scoped to the Household, like GetPocketState.
 -- name: GetPocketName :one
 SELECT pocket_display_name FROM pockets

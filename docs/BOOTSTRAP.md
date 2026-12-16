@@ -78,7 +78,7 @@ afloat/
 │       ├── period/                 # Period Day and Budget Period arithmetic, pure — §6 (#130)
 │       ├── budget/                 # the Budget of the current Period, its materialisation and its changes (#130)
 │       ├── category/               # Categories: list, create (with the allocation one starts with), rename, deactivate or reactivate (#130)
-│       ├── expense/                # Expenses: create, get, edit, delete, restore and the live and Recycle Bin keyset-paged lists (#140)
+│       ├── expense/                # Expenses: create, get, edit, delete, put back and the live and Recycle Bin keyset-paged lists (#140)
 │       ├── dashboard/              # the dashboard read: the figures the Budget and the Expenses add up to, one snapshot (#155)
 │       ├── invitation/             # Invitations: create, list, revoke (the inviter's side); the accept and the lookup live in auth/ beside registration — §5.1.2 (#199)
 │       ├── clientip/               # which address keys the rate limiter: the peer, or a trusted proxy's forwarded client — §5.1, §12 (#110)
@@ -336,34 +336,34 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   keeps labelling what it labels. Only a delete gives up the name and disappears.
   - *The wire* (#121, the first one; every later entity copies it): `DELETE /<entities>/{id}` sets
     `deleted_at` and answers `204`; the row stays, and the contract's description says so in plain
-    words, because the verb is `DELETE` and the effect is not. `POST /<entities>/{id}/restore` clears
+    words, because the verb is `DELETE` and the effect is not. `POST /<entities>/{id}/put-back` clears
     it and answers `200` with the entity, `active` as it was. **Both are idempotent on the caller's
     own row** and scoped by `household_id` in SQL: a delete keeps the **first** `deleted_at`
     (`coalesce(deleted_at, <now>)`, `<now>` the application's instant), and a repeat of either changes no
-    column at all (`updated_at` moves only for the statement that did the work). No confirmation: restore is the
+    column at all (`updated_at` moves only for the statement that did the work). No confirmation: put back is the
     Undo. A deleted row is invisible to the list and to `PATCH` (`404`); only these two see it.
     Unknown or another Household's is `404 NOT_FOUND` for both, so a foreign id is never confirmed.
-  - **A restore into a held name is `409 NAME_TAKEN`** and the row stays deleted. A held name is decided by a
-    read of the name inside the restore's transaction, before the write, and never by the unique index (the
-    index is the backstop, and a backstop that fires is a `500`): two concurrent restores into one name are
+  - **A put-back into a held name is `409 NAME_TAKEN`** and the row stays deleted. A held name is decided by a
+    read of the name inside the put-back's transaction, before the write, and never by the unique index (the
+    index is the backstop, and a backstop that fires is a `500`): two concurrent put-backs into one name are
     serialised, so one answers `200` and the other `409`, never a `500`.
-  - **An Expense is deleted and restored by the same wire, with no guard** (#140, X10, R11, PR 5):
+  - **An Expense is deleted and put back by the same wire, with no guard** (#140, X10, R11, PR 5):
     nothing references an Expense, so `DELETE /expenses/{id}` is the one `UPDATE` above, one statement with no
     transaction (`coalesce(deleted_at, <now>)`, `204`, a repeat changes no column), `409` is not among its
-    answers, and the bin never empties (no purge job, no "Empty bin"). The restore is a transaction because it
+    answers, and the bin never empties (no purge job, no "Empty bin"). The put-back is a transaction because it
     brings back a row that **references** a Pocket and a Category: (1) read the Expense in any state (no row is
     the one `404`; a live one is answered as it stands, `200`, with nothing written); (2) read the Pocket, then
     the Category, each with its liveness predicate, the create's own statements and order; (3) the `UPDATE`.
-    **There is no restore refusal on what it references** (R11: no live-only count and no new restore refusal):
-    a Pocket or Category deactivated since is restored into, still labelling, because only a *new* reference is
+    **There is no put-back refusal on what it references** (R11: no live-only count and no new put-back refusal):
+    an Expense on a Pocket or Category deactivated since is put back, still labelled by it, because only a *new* reference is
     judged `inactive`; and one that was **deleted** cannot be, since the guards count deleted Expenses. The two
     reads are a belt for the day a guard counts live rows only, and the unreachable branch (a referenced row
-    found deleted) answers `500` with nothing written, never a quiet resurrection. A restore reads no
+    found deleted) answers `500` with nothing written, never a quiet resurrection. A put-back reads no
     currency, and changes neither the active-Pocket count nor the Household's currency lock. A deleted Expense
     is `404` to `GET` and `PATCH` like any deleted row. Proven in
-    `internal/expense/restore_race_integration_test.go`: against the shipped guards the transaction changes
+    `internal/expense/put_back_race_integration_test.go`: against the shipped guards the transaction changes
     what waits and never what is stored, so the two orders are shown to leave nothing wrong; the red proofs
-    race a delete written as the live-only guard against the real restore, with the transactions taken off,
+    race a delete written as the live-only guard against the real put-back, with the transactions taken off,
     which leaves a live Expense on a deleted Pocket or Category.
   - **An entity that history references cannot be deleted while it is referenced (#121, R1):**
     `409 POCKET_IN_USE` for a Pocket, soft-deleted Expenses included (#140), and `409 CATEGORY_IN_USE`
@@ -395,13 +395,13 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     (`POCKET_IN_USE`, ordered after `LAST_POCKET`); (5) the write. `NOT_FOUND` is decided before `LAST_POCKET`,
     so the refusal is only ever said about a Pocket of the caller's own Household. A refusal writes nothing, a
     rename sent beside `active: false` included. **Every writer that can shrink the active set is this
-    transaction**: those two, and no others. Create, restore and a reactivation only add to the set, so they
+    transaction**: those two, and no others. Create, put back and a reactivation only add to the set, so they
     need no guard. A `PATCH` that leaves a Pocket active and renames nothing stays the one statement; a rename
     is a transaction of its own (`NOT_FOUND`, then `NAME_TAKEN` as a read, then the write). Two removals of the
     last two Pockets run one after the other (the one connection in the process, `BEGIN IMMEDIATE` against a
     second), so the second's count starts after the first has committed, and the test shows the run lose with the transactions off
     (`pocket_last_integration_test.go`).
-  - **A restore is "as if it was never deleted"** (#130, the maintainer's ruling). It clears
+  - **A put-back is "as if it was never deleted"** (#130, the maintainer's ruling). It clears
     `deleted_at` and, **in the same transaction**, redoes what a carry-forward skipped while the row
     was deleted: it reads the row, clears `deleted_at`, brings the
     current Budget Period into being (`budget.Materialise`, idempotent) and carries the Category's
@@ -412,8 +412,8 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     allocation row **for it** (the Period's own copy may have come from one that never did); its allocation
     is carried as it stands when it is an amount. Nothing is written when the
     Category already has a row in the Period, when its allocation there is "none", or when no other
-    Period holds one. Writes to `allocations` that can meet (the first-read copy and a restore) are
-    `ON CONFLICT (natural key) DO NOTHING` and the copy has a `NOT EXISTS`, so two rows cannot result. A restore of a
+    Period holds one. Writes to `allocations` that can meet (the first-read copy and a put-back) are
+    `ON CONFLICT (natural key) DO NOTHING` and the copy has a `NOT EXISTS`, so two rows cannot result. A put-back of a
     row that is not deleted writes nothing and materialises nothing.
   - The cross-site guard (§5) covers `DELETE` like every non-safe method; it was first exercised by
     `DELETE /pockets/{id}`, and a refused request deletes nothing.
@@ -543,7 +543,7 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
 - **Tenancy on a path id** (#121, the first `{id}` route): an id that is **unknown, another
   Household's, or soft-deleted** answers one `404 NOT_FOUND`, a code with no `args`, the same bytes in
   every case and for every body, `{}` included (a no-op must not confirm another Household's id).
-  The two operations that are *for* a deleted row, delete and restore, answer it for an unknown or
+  The two operations that are *for* a deleted row, delete and put-back, answer it for an unknown or
   another Household's id only: the caller's own deleted row is a row to them, and the idempotent
   success. Not
   `403`, which says "exists, not yours". The order in which a request can fail, each step reached only
@@ -1157,13 +1157,13 @@ The error envelope is Balances ADR-0027 exactly: `{"code": "SCREAMING_SNAKE", "a
 the first failing field only. The vocabulary is the contract's `ErrorCode` enum, closed and extended as
 endpoints land. `ID_TAKEN` (#121) is a create whose client-supplied id is held by something other than a
 live row of the caller's own Household, and `NAME_TAKEN` a name another live row already holds, at a create,
-a rename or a restore; both are
+a rename or a put-back; both are
 `409`, carry no `args`, and name no entity. `LAST_POCKET` (#140) is the delete or deactivation of the
 Household's last active Pocket (`409`, no `args`; the guard is in §4). `NOT_FOUND` (#121) is an `{id}` that names no live row of
 the caller's own Household (`404`, no `args`; see *Tenancy on a path id*, §4). `POCKET_IN_USE`,
 `CATEGORY_IN_USE` and `CURRENCY_LOCKED` (#140) are `409`s with no `args`, each a delete or a change
 refused because an Expense references the row or exists (§4, *Soft delete*, *Currency*). An **empty** `{id}`
-segment on a route that still matches, such as `/pockets//restore`, is a malformed id like any other:
+segment on a route that still matches, such as `/pockets//put-back`, is a malformed id like any other:
 `400 VALIDATION {field: id, rule: invalid}`, after the session check, as the binder refuses it
 (ratified by the maintainer, 22 Nov, #121 PR 3). Only a path no route matches is the bare `404`: the
 collection's `/pockets/` with a trailing slash, for one.

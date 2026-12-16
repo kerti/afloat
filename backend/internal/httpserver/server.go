@@ -151,8 +151,8 @@ func (s *Server) DeletePocket(ctx context.Context, r api.DeletePocketRequestObje
 	return s.pocket.DeletePocket(ctx, r)
 }
 
-func (s *Server) RestorePocket(ctx context.Context, r api.RestorePocketRequestObject) (api.RestorePocketResponseObject, error) {
-	return s.pocket.RestorePocket(ctx, r)
+func (s *Server) PutBackPocket(ctx context.Context, r api.PutBackPocketRequestObject) (api.PutBackPocketResponseObject, error) {
+	return s.pocket.PutBackPocket(ctx, r)
 }
 
 func (s *Server) ListCategories(ctx context.Context, r api.ListCategoriesRequestObject) (api.ListCategoriesResponseObject, error) {
@@ -171,8 +171,8 @@ func (s *Server) DeleteCategory(ctx context.Context, r api.DeleteCategoryRequest
 	return s.category.DeleteCategory(ctx, r)
 }
 
-func (s *Server) RestoreCategory(ctx context.Context, r api.RestoreCategoryRequestObject) (api.RestoreCategoryResponseObject, error) {
-	return s.category.RestoreCategory(ctx, r)
+func (s *Server) PutBackCategory(ctx context.Context, r api.PutBackCategoryRequestObject) (api.PutBackCategoryResponseObject, error) {
+	return s.category.PutBackCategory(ctx, r)
 }
 
 func (s *Server) GetBudget(ctx context.Context, r api.GetBudgetRequestObject) (api.GetBudgetResponseObject, error) {
@@ -207,8 +207,8 @@ func (s *Server) DeleteExpense(ctx context.Context, r api.DeleteExpenseRequestOb
 	return s.expense.DeleteExpense(ctx, r)
 }
 
-func (s *Server) RestoreExpense(ctx context.Context, r api.RestoreExpenseRequestObject) (api.RestoreExpenseResponseObject, error) {
-	return s.expense.RestoreExpense(ctx, r)
+func (s *Server) PutBackExpense(ctx context.Context, r api.PutBackExpenseRequestObject) (api.PutBackExpenseResponseObject, error) {
+	return s.expense.PutBackExpense(ctx, r)
 }
 
 // New builds the router: the API under the contract's base path (basePath,

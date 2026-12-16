@@ -102,22 +102,22 @@ var outageCases = []outageCase{
 	internal500("pocket update, malformed id", http.MethodPatch, "/pockets/not-a-uuid", `{"active":false}`, true),
 	internal500("pocket delete", http.MethodDelete, "/pockets/{pocket}", "", true),
 	internal500("pocket delete, malformed id", http.MethodDelete, "/pockets/not-a-uuid", "", true),
-	internal500("pocket restore", http.MethodPost, "/pockets/{deleted_pocket}/restore", "", true),
-	internal500("pocket restore, malformed id", http.MethodPost, "/pockets/not-a-uuid/restore", "", true),
+	internal500("pocket put back", http.MethodPost, "/pockets/{deleted_pocket}/put-back", "", true),
+	internal500("pocket put back, malformed id", http.MethodPost, "/pockets/not-a-uuid/put-back", "", true),
 
 	internal500("categories list", http.MethodGet, "/categories", "", true),
 	internal500("categories create", http.MethodPost, "/categories", `{"id":"0192f0a0-0000-7000-8003-000000000009","category_display_name":"Rent","bucket":"commitment","allocation":"1"}`, true),
 	internal500("category update", http.MethodPatch, "/categories/{category}", `{"category_display_name":"Hijacked","active":false}`, true),
 	internal500("category delete", http.MethodDelete, "/categories/{category}", "", true),
 	internal500("category delete, malformed id", http.MethodDelete, "/categories/not-a-uuid", "", true),
-	internal500("category restore", http.MethodPost, "/categories/{deleted_category}/restore", "", true),
-	internal500("category restore, malformed id", http.MethodPost, "/categories/not-a-uuid/restore", "", true),
+	internal500("category put back", http.MethodPost, "/categories/{deleted_category}/put-back", "", true),
+	internal500("category put back, malformed id", http.MethodPost, "/categories/not-a-uuid/put-back", "", true),
 
 	internal500("expenses list", http.MethodGet, "/expenses", "", true),
 	internal500("expenses create", http.MethodPost, "/expenses", `{"id":"0192f0a0-0000-7000-8004-000000000009","amount":"1","pocket_id":"{pocket}"}`, true),
 	internal500("expense update", http.MethodPatch, "/expenses/{expense}", `{"amount":"1"}`, true),
 	internal500("expense delete", http.MethodDelete, "/expenses/{expense}", "", true),
-	internal500("expense restore", http.MethodPost, "/expenses/{deleted_expense}/restore", "", true),
+	internal500("expense put back", http.MethodPost, "/expenses/{deleted_expense}/put-back", "", true),
 }
 
 func TestADatabaseFailureIsA500AndNeverAStatementAboutTheCaller(t *testing.T) {

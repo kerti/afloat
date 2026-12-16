@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// DELETE /pockets/{id} and POST /pockets/{id}/restore through the whole stack:
+// DELETE /pockets/{id} and POST /pockets/{id}/put-back through the whole stack:
 // the cross-site guard, the session check, the binder and the handler, over a
 // real database (#121, PR 3).
 
@@ -16,8 +16,8 @@ func (f pocketFixture) del(id string, mutate ...func(*http.Request)) *httptest.R
 	return f.doAt(http.MethodDelete, "/api/pockets/"+id, "", mutate...)
 }
 
-func (f pocketFixture) restore(id string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
-	return f.doAt(http.MethodPost, "/api/pockets/"+id+"/restore", "", mutate...)
+func (f pocketFixture) putBack(id string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
+	return f.doAt(http.MethodPost, "/api/pockets/"+id+"/put-back", "", mutate...)
 }
 
 func (f pocketFixture) deletedAt(t *testing.T, id string) (set bool) {
@@ -29,7 +29,7 @@ func (f pocketFixture) deletedAt(t *testing.T, id string) (set bool) {
 	return set
 }
 
-func TestDeleteAndRestoreAPocketThroughTheRouter(t *testing.T) {
+func TestDeleteAndPutBackAPocketThroughTheRouter(t *testing.T) {
 	f := newPocketFixture(t)
 	f.seed(t, pocketV7, "OVO")
 	f.seed(t, pocketV7b, "Zeta")
@@ -63,10 +63,10 @@ func TestDeleteAndRestoreAPocketThroughTheRouter(t *testing.T) {
 		t.Errorf("a repeat DELETE changed the row:\n%s\n%s", first, after)
 	}
 
-	// Restore: the Pocket as it was, still inactive; idempotent.
+	// Put back: the Pocket as it was, still inactive; idempotent.
 	want := `{"active":false,"id":"` + pocketV7 + `","pocket_display_name":"OVO"}`
-	for _, label := range []string{"restore", "a repeat restore"} {
-		rec := f.restore(pocketV7)
+	for _, label := range []string{"put back", "a repeat put back"} {
+		rec := f.putBack(pocketV7)
 		if rec.Code != http.StatusOK || body(rec) != want {
 			t.Errorf("%s = %d %s, want 200 %s", label, rec.Code, body(rec), want)
 		}
@@ -79,9 +79,9 @@ func TestDeleteAndRestoreAPocketThroughTheRouter(t *testing.T) {
 	}
 }
 
-// The name was released by the delete; a restore into a name that was taken
+// The name was released by the delete; a put-back into a name that was taken
 // since is 409 NAME_TAKEN, and the Pocket stays deleted.
-func TestRestoreIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
+func TestPutBackIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
 	f := newPocketFixture(t)
 	f.seed(t, pocketV7, "OVO")
 	f.seed(t, pocketV7c, "Keeper") // the Household's other active Pocket, so the delete is not its last
@@ -91,18 +91,18 @@ func TestRestoreIntoATakenNameIs409ThroughTheRouter(t *testing.T) {
 	f.seed(t, pocketV7b, "ovo")
 	before := f.row(t, pocketV7)
 
-	rec := f.restore(pocketV7)
+	rec := f.putBack(pocketV7)
 	if rec.Code != http.StatusConflict || body(rec) != `{"code":"NAME_TAKEN"}` {
-		t.Errorf("restore = %d %s, want 409 NAME_TAKEN", rec.Code, body(rec))
+		t.Errorf("put back = %d %s, want 409 NAME_TAKEN", rec.Code, body(rec))
 	}
 	if after := f.row(t, pocketV7); after != before {
-		t.Errorf("a refused restore changed the row:\n%s\n%s", before, after)
+		t.Errorf("a refused put back changed the row:\n%s\n%s", before, after)
 	}
 }
 
 // Unknown and foreign ids are one answer, for both operations, byte for byte
 // (and the same bytes PATCH gives); another Household's rows do not change.
-func TestDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
+func TestDeleteAndPutBackNotFoundIsOneAnswer(t *testing.T) {
 	f := newPocketFixture(t)
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Theirs")
@@ -116,7 +116,7 @@ func TestDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 	unknown := "0192f0a0-0000-7000-8000-0000000000ff"
 	for name, call := range map[string]func(string) *httptest.ResponseRecorder{
 		"DELETE":  func(id string) *httptest.ResponseRecorder { return f.del(id) },
-		"restore": func(id string) *httptest.ResponseRecorder { return f.restore(id) },
+		"putBack": func(id string) *httptest.ResponseRecorder { return f.putBack(id) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			ref := call(unknown)
@@ -142,21 +142,21 @@ func TestDeleteAndRestoreNotFoundIsOneAnswer(t *testing.T) {
 }
 
 // Both are protected before anything else about the request is read.
-func TestDeleteAndRestoreWithoutASessionAre401(t *testing.T) {
+func TestDeleteAndPutBackWithoutASessionAre401(t *testing.T) {
 	f := newPocketFixture(t)
 	f.seed(t, pocketV7, "OVO")
 	before := f.row(t, pocketV7)
 	noCookie := func(r *http.Request) { r.Header.Del("Cookie") }
 
 	for name, rec := range map[string]*httptest.ResponseRecorder{
-		"DELETE":                    f.del(pocketV7, noCookie),
-		"DELETE, a bad id":          f.del("not-a-uuid", noCookie),
-		"DELETE, an unknown id":     f.del("0192f0a0-0000-7000-8000-0000000000ff", noCookie),
-		"restore":                   f.restore(pocketV7, noCookie),
-		"restore, a bad id":         f.restore("not-a-uuid", noCookie),
-		"restore, an unknown id":    f.restore("0192f0a0-0000-7000-8000-0000000000ff", noCookie),
-		"restore, a malformed path": f.restore("%2541", noCookie),
-		"restore, an empty id":      f.restore("", noCookie),
+		"DELETE":                     f.del(pocketV7, noCookie),
+		"DELETE, a bad id":           f.del("not-a-uuid", noCookie),
+		"DELETE, an unknown id":      f.del("0192f0a0-0000-7000-8000-0000000000ff", noCookie),
+		"putBack":                    f.putBack(pocketV7, noCookie),
+		"put back, a bad id":         f.putBack("not-a-uuid", noCookie),
+		"put back, an unknown id":    f.putBack("0192f0a0-0000-7000-8000-0000000000ff", noCookie),
+		"put back, a malformed path": f.putBack("%2541", noCookie),
+		"put back, an empty id":      f.putBack("", noCookie),
 	} {
 		if rec.Code != http.StatusUnauthorized || body(rec) != `{"code":"UNAUTHORIZED"}` {
 			t.Errorf("%s = %d %s, want 401 UNAUTHORIZED", name, rec.Code, body(rec))
@@ -170,7 +170,7 @@ func TestDeleteAndRestoreWithoutASessionAre401(t *testing.T) {
 // The repo's first DELETE: the cross-site guard covers every non-safe method,
 // and answers before the session, the binder and the handler, so a refused
 // request deletes nothing and an id that would not bind is refused first.
-func TestCrossSiteDeleteAndRestoreAreBlockedAndChangeNothing(t *testing.T) {
+func TestCrossSiteDeleteAndPutBackAreBlockedAndChangeNothing(t *testing.T) {
 	f := newPocketFixture(t)
 	f.seed(t, pocketV7, "OVO")
 	f.seed(t, pocketV7b, "Gone")
@@ -186,16 +186,16 @@ func TestCrossSiteDeleteAndRestoreAreBlockedAndChangeNothing(t *testing.T) {
 		r.Header.Set("Origin", "http://evil.example")
 	}
 	for name, rec := range map[string]*httptest.ResponseRecorder{
-		"DELETE, cross-site":                 f.del(pocketV7, cross),
-		"DELETE, a foreign Origin":           f.del(pocketV7, foreignOrigin),
-		"DELETE, cross-site, a bad id":       f.del("not-a-uuid", cross),
-		"restore, cross-site":                f.restore(pocketV7b, cross),
-		"restore, a foreign Origin":          f.restore(pocketV7b, foreignOrigin),
-		"restore, cross-site, a bad id":      f.restore("not-a-uuid", cross),
-		"DELETE, cross-site, no session":     f.del(pocketV7, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
-		"restore, cross-site, no session":    f.restore(pocketV7b, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
-		"DELETE, cross-site, unknown id":     f.del("0192f0a0-0000-7000-8000-0000000000ff", cross),
-		"restore, cross-site, an unknown id": f.restore("0192f0a0-0000-7000-8000-0000000000ff", cross),
+		"DELETE, cross-site":                  f.del(pocketV7, cross),
+		"DELETE, a foreign Origin":            f.del(pocketV7, foreignOrigin),
+		"DELETE, cross-site, a bad id":        f.del("not-a-uuid", cross),
+		"put back, cross-site":                f.putBack(pocketV7b, cross),
+		"put back, a foreign Origin":          f.putBack(pocketV7b, foreignOrigin),
+		"put back, cross-site, a bad id":      f.putBack("not-a-uuid", cross),
+		"DELETE, cross-site, no session":      f.del(pocketV7, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
+		"put back, cross-site, no session":    f.putBack(pocketV7b, cross, func(r *http.Request) { r.Header.Del("Cookie") }),
+		"DELETE, cross-site, unknown id":      f.del("0192f0a0-0000-7000-8000-0000000000ff", cross),
+		"put back, cross-site, an unknown id": f.putBack("0192f0a0-0000-7000-8000-0000000000ff", cross),
 	} {
 		if rec.Code != http.StatusForbidden || body(rec) != `{"code":"CROSS_SITE_REQUEST_BLOCKED"}` {
 			t.Errorf("%s = %d %s, want 403 CROSS_SITE_REQUEST_BLOCKED", name, rec.Code, body(rec))
@@ -270,29 +270,29 @@ func TestDeletePocketPathParameterShapes(t *testing.T) {
 	}
 }
 
-// The restore route has the same binder: a malformed id is the same 400 (an
+// The put-back route has the same binder: a malformed id is the same 400 (an
 // empty one included), a spelling uuid.Parse accepts is the same Pocket, and a
 // trailing slash matches no route.
-func TestRestorePocketPathParameterShapes(t *testing.T) {
+func TestPutBackPocketPathParameterShapes(t *testing.T) {
 	const invalid = `{"code":"VALIDATION","args":{"field":"id","rule":"invalid"}}`
 
 	for _, tc := range []struct {
 		name, target string
 		status       int
 		body         string
-		restored     bool
+		putBack      bool
 	}{
-		{"%2541 binds %41", "/api/pockets/%2541/restore", 400, invalid, false},
-		{"an encoded slash", "/api/pockets/a%2fb/restore", 400, invalid, false},
-		{"not a uuid", "/api/pockets/not-a-uuid/restore", 400, invalid, false},
-		{"a trailing slash", "/api/pockets/" + pocketV7 + "/restore/", 404, "404 page not found", false},
+		{"%2541 binds %41", "/api/pockets/%2541/put-back", 400, invalid, false},
+		{"an encoded slash", "/api/pockets/a%2fb/put-back", 400, invalid, false},
+		{"not a uuid", "/api/pockets/not-a-uuid/put-back", 400, invalid, false},
+		{"a trailing slash", "/api/pockets/" + pocketV7 + "/put-back/", 404, "404 page not found", false},
 		// Observed, and a surprise: the issue (#121, P10) inferred a bare 404, as
 		// for /pockets/ on DELETE, but here {id} matches the empty segment, so
 		// the binder refuses it ("parameter 'id' is empty") like any other
 		// value that is not a uuid. Pinned as observed; reported for a ruling.
-		{"an empty parameter", "/api/pockets//restore", 400, invalid, false},
-		{"upper case", "/api/pockets/" + strings.ToUpper(pocketV7) + "/restore", 200, "", true},
-		{"urn:uuid: prefixed", "/api/pockets/urn:uuid:" + pocketV7 + "/restore", 200, "", true},
+		{"an empty parameter", "/api/pockets//put-back", 400, invalid, false},
+		{"upper case", "/api/pockets/" + strings.ToUpper(pocketV7) + "/put-back", 200, "", true},
+		{"urn:uuid: prefixed", "/api/pockets/urn:uuid:" + pocketV7 + "/put-back", 200, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPocketFixture(t)
@@ -310,10 +310,10 @@ func TestRestorePocketPathParameterShapes(t *testing.T) {
 			if tc.body != "" && body(rec) != tc.body {
 				t.Errorf("body = %s, want %s", body(rec), tc.body)
 			}
-			if got := !f.deletedAt(t, pocketV7); got != tc.restored {
-				t.Errorf("restored = %v, want %v", got, tc.restored)
+			if got := !f.deletedAt(t, pocketV7); got != tc.putBack {
+				t.Errorf("put back = %v, want %v", got, tc.putBack)
 			}
-			if !tc.restored {
+			if !tc.putBack {
 				if after := f.row(t, pocketV7); after != before {
 					t.Errorf("the row changed:\n%s\n%s", before, after)
 				}

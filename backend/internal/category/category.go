@@ -1,6 +1,6 @@
 // Package category owns the Household's Categories (PRD S8): listing them,
 // creating one with the allocation it starts with, and renaming, deactivating or
-// reactivating one, or deleting one and restoring it. What a Category is planned
+// reactivating one, or deleting one and putting it back. What a Category is planned
 // at afterwards is the Budget's (budget.UpdateBudget). Handlers live with their
 // domain (docs/adr/go/0001).
 //
@@ -425,8 +425,8 @@ func (h *Handlers) writeAllocation(ctx context.Context, q *db.Queries, user db.U
 //
 // Nothing here touches an allocation: a delete drops the Category out of every
 // figure of the current Period because reads join live Categories, and a
-// restore within the same Period brings them back exactly (after a rollover
-// the restore carries the allocation forward instead).
+// put back within the same Period brings them back exactly (after a rollover
+// the put-back carries the allocation forward instead).
 func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategoryRequestObject) (api.DeleteCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -514,21 +514,21 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 	}
 }
 
-// RestoreCategory is the Undo of DeleteCategory: it clears deleted_at and
+// PutBackCategory is the Undo of DeleteCategory: it clears deleted_at and
 // answers the Category, active as it was, and Undo means "as if it was never
-// deleted" (#130 C8, the maintainer's ruling on a restore). A Category that is not
+// deleted" (#130 C8, the maintainer's ruling on a put-back). A Category that is not
 // deleted is 200, unchanged, and nothing else happens. An id that is unknown or
 // another Household's is the one NOT_FOUND. A name that another live Category of
 // the Household now holds is NAME_TAKEN with the Category still deleted and
-// nothing written: it is read before the write, and two concurrent restores into
+// nothing written: it is read before the write, and two concurrent put-backs into
 // one name are serialised, so one answers 200 and the other 409, never a 500.
 //
-// One write transaction, so a restore and a delete of one Category are ordered.
+// One write transaction, so a put-back and a delete of one Category are ordered.
 // It reads the row, clears deleted_at, and then does what
 // the Period's carry-forward skipped while the Category was deleted: it brings the
 // current Period into being if no request has yet (then the ordinary copy takes the
 // Category, now live), and carries it forward with budget.CarryCategoryForward, the
-// copy's own rule for one Category. A Period it was deleted and restored within
+// copy's own rule for one Category. A Period it was deleted and put back within
 // already holds its allocation and gets none written. It never invents an amount:
 // a Daily Category whose allocation there is "none", or that never had one, gets none,
 // and so does one that no other Period holds an allocation for. The same carry
@@ -538,10 +538,10 @@ func (h *Handlers) DeleteCategory(ctx context.Context, request api.DeleteCategor
 // Whichever of this and a request materialising the Period runs first, the
 // Category ends with exactly one row for the Period: ON CONFLICT DO NOTHING on
 // the natural key and the copy's NOT EXISTS see to it.
-func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCategoryRequestObject) (api.RestoreCategoryResponseObject, error) {
+func (h *Handlers) PutBackCategory(ctx context.Context, request api.PutBackCategoryRequestObject) (api.PutBackCategoryResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
-		return api.RestoreCategory401JSONResponse{
+		return api.PutBackCategory401JSONResponse{
 			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
 		}, nil
 	}
@@ -571,12 +571,12 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 				return errNameTaken
 			}
 		}
-		row, err = q.RestoreCategory(ctx, db.RestoreCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: sqlite.NewInstant(now)})
+		row, err = q.PutBackCategory(ctx, db.PutBackCategoryParams{ID: id, HouseholdID: user.HouseholdID, Now: sqlite.NewInstant(now)})
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return errNotFound
 		case err != nil:
-			return opaque("restore", err)
+			return opaque("put back", err)
 		}
 		if !deletedAt.Valid {
 			return nil
@@ -598,19 +598,19 @@ func (h *Handlers) RestoreCategory(ctx context.Context, request api.RestoreCateg
 	})
 	switch {
 	case err == nil:
-		return api.RestoreCategory200JSONResponse(response(row)), nil
+		return api.PutBackCategory200JSONResponse(response(row)), nil
 	case errors.Is(err, errNotFound):
-		return api.RestoreCategory404JSONResponse{
+		return api.PutBackCategory404JSONResponse{
 			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
 		}, nil
 	case errors.Is(err, errNameTaken):
-		return api.RestoreCategory409JSONResponse{
+		return api.PutBackCategory409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.NAMETAKEN},
 		}, nil
 	default:
 		// Never the Category's name: it is user content.
-		slog.Error("restore category", sqlite.ErrAttr(err))
-		return api.RestoreCategory500JSONResponse{
+		slog.Error("put back category", sqlite.ErrAttr(err))
+		return api.PutBackCategory500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}

@@ -72,13 +72,13 @@ export type State = {
   pocketPosts?: CreatePocketBody[];
   // Every PATCH /pockets/{id} body, in order.
   pocketPatches?: UpdatePocketBody[];
-  // Pockets the fake server has soft-deleted, and the ids of every DELETE and restore, in order.
+  // Pockets the fake server has soft-deleted, and the ids of every DELETE and put-back, in order.
   deletedPockets?: Pocket[];
   pocketDeletes?: string[];
-  pocketRestores?: string[];
+  pocketPutBacks?: string[];
   // The Pocket capture offers first (GET /pockets `default_pocket_id`).
   defaultPocketId?: string;
-  // How many GET /pockets the app made: a delete or restore moves the default
+  // How many GET /pockets the app made: a delete or put-back moves the default
   // Pocket, so it must refetch the list.
   pocketReads?: number;
   // The fake server's Expenses, newest first, every POST /expenses body it was
@@ -92,10 +92,10 @@ export type State = {
   expenseListQueries?: string[];
   expenseGets?: string[];
   // The Recycle Bin, last deleted first (GET /expenses?deleted=true), and the
-  // ids of every DELETE and restore of an Expense, in order.
+  // ids of every DELETE and put-back of an Expense, in order.
   deletedExpenses?: Expense[];
   expenseDeletes?: string[];
-  expenseRestores?: string[];
+  expensePutBacks?: string[];
   // Ids of Pockets an Expense references: DELETE answers 409 POCKET_IN_USE.
   pocketsInUse?: string[];
   // The fake server's Categories in the order given (the real one sorts by name), and every POST /categories
@@ -104,15 +104,15 @@ export type State = {
   categoryPosts?: CreateCategoryBody[];
   // Every PATCH /categories/{id}, in order, with the id it named.
   categoryPatches?: { id: string; body: UpdateCategoryBody }[];
-  // Categories the fake server has soft-deleted, and the ids of every DELETE and restore, in order.
+  // Categories the fake server has soft-deleted, and the ids of every DELETE and put-back, in order.
   deletedCategories?: Category[];
   categoryDeletes?: string[];
-  categoryRestores?: string[];
+  categoryPutBacks?: string[];
   // Ids of Categories that hold an allocation in an earlier Period: DELETE answers 409 CATEGORY_IN_USE.
   categoriesInUse?: string[];
-  // Allocations set aside while their Category is deleted, so restore returns them exactly.
+  // Allocations set aside while their Category is deleted, so put back returns them exactly.
   deletedAllocations?: Budget["allocations"];
-  // Where each deleted Category sat in the list, so restore returns it to its place (the list is by created_at).
+  // Where each deleted Category sat in the list, so put back returns it to its place (the list is by created_at).
   deletedCategoryIndex?: Record<string, number>;
   // A code the next PATCH /budget answers with instead of applying (then cleared).
   budgetPatchFails?: ErrorBody["code"];
@@ -575,11 +575,11 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       (state.deletedExpenses ??= []).unshift({ ...held, deleted_at: "2026-11-25T05:00:00Z" });
       return new HttpResponse(null, { status: 204 });
     }),
-    http.post("/api/expenses/:id/restore", ({ params }) => {
+    http.post("/api/expenses/:id/put-back", ({ params }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const gone = state.deletedExpenses?.find((e) => e.id === params.id);
       if (!gone) return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
-      (state.expenseRestores ??= []).push(gone.id);
+      (state.expensePutBacks ??= []).push(gone.id);
       state.deletedExpenses = state.deletedExpenses!.filter((e) => e !== gone);
       const live: Expense = { ...gone };
       delete live.deleted_at;
@@ -635,7 +635,7 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       if (body.active !== undefined) held.active = body.active;
       return HttpResponse.json(held);
     }),
-    // Soft delete: the Pocket leaves the list but is kept, so restore can bring it back.
+    // Soft delete: the Pocket leaves the list but is kept, so put back can bring it back.
     http.delete("/api/pockets/:id", ({ params }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const list = (state.pockets ??= []);
@@ -649,11 +649,11 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       state.pockets = list.filter((p) => p !== held);
       return new HttpResponse(null, { status: 204 });
     }),
-    http.post("/api/pockets/:id/restore", ({ params }) => {
+    http.post("/api/pockets/:id/put-back", ({ params }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const gone = state.deletedPockets?.find((p) => p.id === params.id);
       if (!gone) return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
-      state.pocketRestores = [...(state.pocketRestores ?? []), gone.id];
+      state.pocketPutBacks = [...(state.pocketPutBacks ?? []), gone.id];
       const list = (state.pockets ??= []);
       const taken = list.some(
         (p) => p.pocket_display_name.toLowerCase() === gone.pocket_display_name.toLowerCase(),
@@ -765,7 +765,7 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
     }),
     // Soft delete, as the handler: unknown is 404, one held by an earlier Period
     // is 409, a repeat is 204. The Category leaves the list and the figures; its
-    // allocations are kept so restore brings them back exactly.
+    // allocations are kept so put back brings them back exactly.
     http.delete("/api/categories/:id", ({ params }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const list = (state.categories ??= []);
@@ -794,7 +794,7 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       );
       return new HttpResponse(null, { status: 204 });
     }),
-    http.post("/api/categories/:id/restore", ({ params }) => {
+    http.post("/api/categories/:id/put-back", ({ params }) => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       const list = (state.categories ??= []);
       // As the handler: a live Category is answered as it stands, nothing written.
@@ -806,14 +806,14 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
         (c) => c.category_display_name.toLowerCase() === gone.category_display_name.toLowerCase(),
       );
       if (taken) return HttpResponse.json(envelope("NAME_TAKEN"), { status: 409 });
-      state.categoryRestores = [...(state.categoryRestores ?? []), gone.id];
+      state.categoryPutBacks = [...(state.categoryPutBacks ?? []), gone.id];
       state.deletedCategories = state.deletedCategories!.filter((c) => c !== gone);
       list.splice(
         Math.min(state.deletedCategoryIndex?.[gone.id] ?? list.length, list.length),
         0,
         gone,
       );
-      // The real handler restores within the Period as it was, and after a
+      // The real handler puts back within the Period as it was, and after a
       // rollover carries the allocation forward into the current Period.
       // This fake has one Period, so both are the stashed allocation put back.
       const cur = state.budget ?? emptyBudget;

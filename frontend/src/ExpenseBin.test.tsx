@@ -104,7 +104,7 @@ describe("Delete on the edit route", () => {
     await waitFor(() => expect(state.pocketReads).toBeGreaterThan(before));
   });
 
-  it("Undo invalidates the dashboard, since the restored Expense moves its figures (#155 R5)", async () => {
+  it("Undo invalidates the dashboard, since the put back Expense moves its figures (#155 R5)", async () => {
     server.use(...defaultHandlers(signedIn({ expenses: [expense("e1")] })));
     const user = userEvent.setup();
     const { client } = renderApp("/expenses/e1");
@@ -118,7 +118,7 @@ describe("Delete on the edit route", () => {
     await waitFor(() => expect(client.getQueryState(dashboardKey)?.isInvalidated).toBe(true));
   });
 
-  it("Undo restores it and the list gets it back", async () => {
+  it("Undo puts it back and the list gets it back", async () => {
     const state = signedIn({ expenses: [expense("e1", { description: "Lunch" })] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
@@ -129,7 +129,7 @@ describe("Delete on the edit route", () => {
     action(0);
 
     expect(await screen.findByRole("link", { name: "Edit Lunch, Rp25,000" })).toBeInTheDocument();
-    expect(state.expenseRestores).toEqual(["e1"]);
+    expect(state.expensePutBacks).toEqual(["e1"]);
   });
 
   it("is gone already: an error toast and the list, not a stuck screen", async () => {
@@ -255,7 +255,7 @@ describe("the Recycle Bin", () => {
     expect(main().queryByRole("button", { name: e.loadMore })).not.toBeInTheDocument();
   });
 
-  it("opens a read-only dialog whose one act is Restore", async () => {
+  it("opens a read-only dialog whose one act is Put back", async () => {
     const state = bin(
       expense("b1", {
         description: "Lunch",
@@ -281,7 +281,7 @@ describe("the Recycle Bin", () => {
       within(dialog)
         .getAllByRole("button")
         .map((b) => b.getAttribute("aria-label") ?? b.textContent),
-    ).toEqual([e.restore, enGB.dialog.close]);
+    ).toEqual([e.putBack, enGB.dialog.close]);
   });
 
   it("closes on an outside tap", async () => {
@@ -298,7 +298,7 @@ describe("the Recycle Bin", () => {
     expect(main().getByRole("button", { name: "View Lunch, Rp25,000" })).toBeInTheDocument();
   });
 
-  it("Restore closes the dialog, drops the row, raises a plain toast with no Undo and refreshes the list", async () => {
+  it("Put back closes the dialog, drops the row, raises a plain toast with no Undo and refreshes the list", async () => {
     const state = bin(
       expense("b1", { description: "Lunch" }),
       expense("b2", { description: "Tea" }),
@@ -310,8 +310,8 @@ describe("the Recycle Bin", () => {
 
     await user.click(await main().findByRole("button", { name: "View Lunch, Rp25,000" }));
     const dialog = await screen.findByRole("dialog");
-    const pocketReadsBeforeRestore = state.pocketReads ?? 0;
-    await user.click(within(dialog).getByRole("button", { name: e.restore }));
+    const pocketReadsBeforePutBack = state.pocketReads ?? 0;
+    await user.click(within(dialog).getByRole("button", { name: e.putBack }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await waitFor(() =>
@@ -321,19 +321,19 @@ describe("the Recycle Bin", () => {
     // The list refetch (inside the mutation) closes the dialog a tick before the
     // handler clears the parameter, so the URL is waited for, not read at once.
     await waitFor(() => expect(view.param("expense")).toBeNull());
-    expect(state.expenseRestores).toEqual(["b1"]);
+    expect(state.expensePutBacks).toEqual(["b1"]);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(toastMock).toHaveBeenCalledTimes(1);
     const [message, options] = toastMock.mock.calls[0]!;
-    expect(message).toBe("Restored Rp25,000.");
+    expect(message).toBe("Put back Rp25,000.");
     expect(options?.duration).toBe(PLAIN_TOAST_MS);
     expect(options?.action).toBeUndefined();
 
-    // The bin stayed mounted, so only the restore's invalidation reads the
+    // The bin stayed mounted, so only the put-back's invalidation reads the
     // Pockets again (the default Pocket may move back to this one).
-    expect(state.pocketReads).toBeGreaterThan(pocketReadsBeforeRestore);
+    expect(state.pocketReads).toBeGreaterThan(pocketReadsBeforePutBack);
 
     // The live list has it again.
     await user.click(main().getByRole("link", { name: e.title }));
@@ -343,7 +343,7 @@ describe("the Recycle Bin", () => {
   it("a row gone meanwhile is an error toast, a closed dialog and a refetched bin", async () => {
     const state = bin(expense("b1", { description: "Lunch" }));
     server.use(
-      http.post("/api/expenses/:id/restore", () => {
+      http.post("/api/expenses/:id/put-back", () => {
         state.deletedExpenses = [];
         return HttpResponse.json(envelope("NOT_FOUND"), { status: 404 });
       }),
@@ -355,7 +355,7 @@ describe("the Recycle Bin", () => {
 
     await user.click(await main().findByRole("button", { name: "View Lunch, Rp25,000" }));
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: e.restore }));
+    await user.click(within(dialog).getByRole("button", { name: e.putBack }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(toastMock.error).toHaveBeenCalledWith(enGB.errors.NOT_FOUND, expect.anything());
@@ -364,7 +364,7 @@ describe("the Recycle Bin", () => {
 
   it("another failure keeps the dialog open and says so inside it", async () => {
     server.use(
-      http.post("/api/expenses/:id/restore", () =>
+      http.post("/api/expenses/:id/put-back", () =>
         HttpResponse.json(envelope("INTERNAL"), { status: 500 }),
       ),
       ...defaultHandlers(bin(expense("b1", { description: "Lunch" }))),
@@ -375,7 +375,7 @@ describe("the Recycle Bin", () => {
 
     await user.click(await main().findByRole("button", { name: "View Lunch, Rp25,000" }));
     const dialog = await screen.findByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: e.restore }));
+    await user.click(within(dialog).getByRole("button", { name: e.putBack }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors.INTERNAL);
     expect(toastMock).not.toHaveBeenCalled();
@@ -402,6 +402,6 @@ describe("the Recycle Bin", () => {
     ).toBeInTheDocument();
     await user.click(await main().findByRole("button", { name: "Lihat Makan, Rp25.000" }));
     const dialog = await screen.findByRole("dialog", { name: idID.expenses.binDialogTitle });
-    expect(within(dialog).getByRole("button", { name: idID.expenses.restore })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: idID.expenses.putBack })).toBeInTheDocument();
   });
 });

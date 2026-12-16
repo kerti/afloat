@@ -457,7 +457,7 @@
         rows: [{sessions: 0, attempts: 0}]
 
 # PATCH and DELETE are the verbs /pockets/{id} serves (#121, PRs 2 and 3), and
-# POST is the only one /pockets/{id}/restore serves. The other verbs answer
+# POST is the only one /pockets/{id}/put-back serves. The other verbs answer
 # chi's own 405, as an unregistered route does to a method it does not serve,
 # and write nothing. There is no GET /pockets/{id} and no hard delete, so
 # nothing here may remove a row.
@@ -495,16 +495,16 @@
         rows: [{name: OVO, active: 1}]
 
 
-- name: http methods - GET on restore is method not allowed
+- name: http methods - GET on put-back is method not allowed
   issue: "121"
   request:
     method: GET
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 405
     body_empty: true
 
-- name: http methods - PUT on restore is method not allowed and writes nothing
+- name: http methods - PUT on put-back is method not allowed and writes nothing
   issue: "121"
   given:
     - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -517,7 +517,7 @@
       status: 204
   request:
     method: PUT
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 405
     body_empty: true
@@ -525,7 +525,7 @@
       - sql: SELECT pocket_display_name AS name, (deleted_at IS NOT NULL) AS deleted FROM pockets
         rows: [{name: OVO, deleted: 1}]
 
-- name: http methods - PATCH on restore is method not allowed and writes nothing
+- name: http methods - PATCH on put-back is method not allowed and writes nothing
   issue: "121"
   given:
     - sql: INSERT INTO pockets (id, household_id, pocket_display_name, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -538,7 +538,7 @@
       status: 204
   request:
     method: PATCH
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
     headers:
       Content-Type: application/json
     body: '{"active":false}'
@@ -549,9 +549,9 @@
       - sql: SELECT pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM pockets
         rows: [{name: OVO, active: 1, deleted: 1}]
 
-# A DELETE on restore must not delete anything, and in particular must not be
+# A DELETE on put-back must not delete anything, and in particular must not be
 # read as a DELETE of the Pocket: the row is live and stays live.
-- name: http methods - DELETE on restore is method not allowed and deletes nothing
+- name: http methods - DELETE on put-back is method not allowed and deletes nothing
   issue: "121"
   given:
     - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'OVO', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -564,7 +564,7 @@
       status: 204
   request:
     method: DELETE
-    path: /pockets/0192f0a0-0000-7000-8001-000000000001/restore
+    path: /pockets/0192f0a0-0000-7000-8001-000000000001/put-back
   expect:
     status: 405
     body_empty: true
@@ -573,7 +573,7 @@
         rows: [{name: OVO, deleted: 0}]
 
 # POST on the Pocket itself is not create (that is POST /pockets) and not
-# restore: 405, and the row is as it was.
+# putBack: 405, and the row is as it was.
 - name: http methods - POST on a Pocket is method not allowed and writes nothing
   issue: "121"
   given:
@@ -743,7 +743,7 @@
         rows: [{categories: 0, budgets: 0, allocations: 0}]
 
 # /categories/{id} serves PATCH (#130, PR 3) and DELETE (PR 4), and
-# /categories/{id}/restore serves POST. Every other method on either is 405 with
+# /categories/{id}/put-back serves POST. Every other method on either is 405 with
 # no body, and writes nothing. HEAD has no GET to answer it.
 - name: http methods - PUT on a Category is method not allowed and changes nothing
   issue: "130"
@@ -811,7 +811,7 @@
       - sql: SELECT category_display_name AS name, active FROM categories
         rows: [{name: Rent, active: 1}]
 
-- name: http methods - GET on a Category's restore path is method not allowed and changes nothing
+- name: http methods - GET on a Category's put back path is method not allowed and changes nothing
   issue: "130"
   given: &category-deleted
     - sql: INSERT INTO categories (id, household_id, category_display_name, bucket, deleted_at, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Rent', 'commitment', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -824,7 +824,7 @@
       status: 204
   request:
     method: GET
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 405
     body_empty: true
@@ -832,12 +832,12 @@
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
         rows: [{name: Rent, active: 1, deleted: 1}]
 
-- name: http methods - PUT on a Category's restore path is method not allowed and changes nothing
+- name: http methods - PUT on a Category's put back path is method not allowed and changes nothing
   issue: "130"
   given: *category-deleted
   request:
     method: PUT
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
     headers:
       Content-Type: application/json
     body: '{}'
@@ -848,12 +848,12 @@
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
         rows: [{name: Rent, active: 1, deleted: 1}]
 
-- name: http methods - PATCH on a Category's restore path is method not allowed and changes nothing
+- name: http methods - PATCH on a Category's put back path is method not allowed and changes nothing
   issue: "130"
   given: *category-deleted
   request:
     method: PATCH
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
     headers:
       Content-Type: application/json
     body: '{"active":false}'
@@ -864,12 +864,12 @@
       - sql: SELECT category_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted FROM categories
         rows: [{name: Rent, active: 1, deleted: 1}]
 
-- name: http methods - DELETE on a Category's restore path is method not allowed and changes nothing
+- name: http methods - DELETE on a Category's put back path is method not allowed and changes nothing
   issue: "130"
   given: *category-deleted
   request:
     method: DELETE
-    path: /categories/0192f0a0-0000-7000-8003-000000000001/restore
+    path: /categories/0192f0a0-0000-7000-8003-000000000001/put-back
   expect:
     status: 405
     body_empty: true
@@ -963,10 +963,10 @@
       - sql: "SELECT moneystr(amount) AS amount, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
         rows: [{"amount": "25000.0000", "untouched": 1}]
 
-# /expenses/{id}/restore serves POST alone (#140, PR 5; expenses-restore.yaml): the
+# /expenses/{id}/put-back serves POST alone (#140, PR 5; expenses-put-back.yaml): the
 # Undo of a delete is an act, never a read, a replacement, an edit or another delete.
 
-- name: "http methods - GET on the restore path is method not allowed and writes nothing"
+- name: "http methods - GET on the put-back path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
@@ -974,7 +974,7 @@
         INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "GET", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
+  request: {"method": "GET", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/put-back", "headers": {"Content-Type": "application/json"}, "body": "{}"}
   expect:
     status: 405
     body_empty: true
@@ -983,7 +983,7 @@
       - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
         rows: [{"deleted": 1, "untouched": 1}]
 
-- name: "http methods - PUT on the restore path is method not allowed and writes nothing"
+- name: "http methods - PUT on the put-back path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
@@ -991,7 +991,7 @@
         INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "PUT", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
+  request: {"method": "PUT", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/put-back", "headers": {"Content-Type": "application/json"}, "body": "{}"}
   expect:
     status: 405
     body_empty: true
@@ -1000,7 +1000,7 @@
       - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
         rows: [{"deleted": 1, "untouched": 1}]
 
-- name: "http methods - PATCH on the restore path is method not allowed and writes nothing"
+- name: "http methods - PATCH on the put-back path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
@@ -1008,7 +1008,7 @@
         INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "PATCH", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
+  request: {"method": "PATCH", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/put-back", "headers": {"Content-Type": "application/json"}, "body": "{}"}
   expect:
     status: 405
     body_empty: true
@@ -1017,7 +1017,7 @@
       - sql: "SELECT (deleted_at IS NOT NULL) AS deleted, (updated_at = '2026-01-01T00:00:00.000Z') AS untouched FROM expenses"
         rows: [{"deleted": 1, "untouched": 1}]
 
-- name: "http methods - DELETE on the restore path is method not allowed and writes nothing"
+- name: "http methods - DELETE on the put-back path is method not allowed and writes nothing"
   issue: "140"
   given:
     - sql: |
@@ -1025,7 +1025,7 @@
         INSERT INTO expenses (id, household_id, occurred_on, amount, currency, pocket_id, deleted_at, updated_at, captured_at, created_at) VALUES ('0192f0a0-0000-7000-8004-000000000001', '0192f0a0-0000-7000-8000-000000000001', '2026-11-20', money(25000), 'IDR', '0192f0a0-0000-7000-8001-000000000001', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request: {"method": "POST", "path": "/auth/local/login", "headers": {"Content-Type": "application/json"}, "body": "{\"email\":\"alice@example.com\",\"password\":\"conformance-correct-horse\"}"}
       status: 204
-  request: {"method": "DELETE", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/restore", "headers": {"Content-Type": "application/json"}, "body": "{}"}
+  request: {"method": "DELETE", "path": "/expenses/0192f0a0-0000-7000-8004-000000000001/put-back", "headers": {"Content-Type": "application/json"}, "body": "{}"}
   expect:
     status: 405
     body_empty: true

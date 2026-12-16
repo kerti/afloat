@@ -823,3 +823,52 @@ func TestAConcurrentEditCannotTearAPatchBudgetAnswer(t *testing.T) {
 		t.Errorf("torn: monthly %s, commitments %s, pool %s; want %v (before the edit) or %v (after)", have[0], have[1], have[2], beforeTheEdit, afterTheEdit)
 	}
 }
+
+// stamps is the updated_at of the Household's Monthly Budget and of each
+// allocation row, in a fixed order, so "nothing moved" is a string comparison.
+func (f fixture) stamps(t *testing.T, householdID uuid.UUID) string {
+	t.Helper()
+	var s string
+	if err := f.tdb.Pool.QueryRow(context.Background(),
+		`SELECT coalesce((SELECT group_concat(year_month || '=' || updated_at, ';' ORDER BY year_month)
+		                    FROM monthly_budgets WHERE household_id = ?1), '') || '|' ||
+		        coalesce((SELECT group_concat(year_month || '/' || category_id || '=' || updated_at, ';' ORDER BY year_month, category_id)
+		                    FROM allocations WHERE household_id = ?1), '')`, householdID).Scan(&s); err != nil {
+		t.Fatalf("read updated_at: %v", err)
+	}
+	return s
+}
+
+// Resending what is stored is a no-op (#194, as #137 for the other PATCHes): the
+// Monthly Budget, an amount, a zero and a none each keep their updated_at, and a
+// real change still moves it.
+func TestAPatchThatChangesNothingKeepsUpdatedAt(t *testing.T) {
+	f := newFixture(t)
+	householdID, _, ctx := f.member(t, "Home", "a@example.com")
+	rent := f.category(t, householdID, "Rent", "commitment")
+	food := f.category(t, householdID, "Food", "daily")
+	gym := f.category(t, householdID, "Gym", "daily")
+	f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000"), alloc(food, "0"), alloc(gym, ""))
+	before := f.stamps(t, householdID)
+
+	f.clock.set(t, "2026-11-15T10:00:00+07:00")
+	got := f.mustPatchAllocs(ctx, t, "9000000", alloc(rent, "3000000.0000"), alloc(food, "0"), alloc(gym, ""))
+	if after := f.stamps(t, householdID); after != before {
+		t.Errorf("a resend moved updated_at:\nbefore %s\nafter  %s", before, after)
+	}
+	if got.CommitmentsBudget != "3000000.0000" {
+		t.Errorf("commitments = %s, want the stored amount still in force", got.CommitmentsBudget)
+	}
+
+	f.mustPatchAllocs(ctx, t, "9500000", alloc(rent, "3100000"))
+	after := f.stamps(t, householdID)
+	if after == before {
+		t.Fatalf("a real change kept every updated_at: %s", after)
+	}
+	if !strings.Contains(after, "2026-11-15T03:00:00.000Z") {
+		t.Errorf("updated_at = %s, want the changed rows stamped with the clock", after)
+	}
+	if strings.Count(after, "2026-11-15T03:00:00.000Z") != 2 {
+		t.Errorf("updated_at = %s, want only the Monthly Budget and Rent moved", after)
+	}
+}

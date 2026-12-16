@@ -680,10 +680,16 @@ type Querier interface {
 	// different Categories both land and a second change overwrites the first. The
 	// Category must be the Household's own and live, checked in the
 	// same statement: zero rows means it is not.
+	//
+	// updated_at moves only when the allocation does (#194, as #137 for the other
+	// PATCHes), so resending the stored amount, or none over none, is a no-op. The
+	// guard is a CASE, not a WHERE on the DO UPDATE: a WHERE would make a no-op
+	// report zero rows, which the caller reads as "not live".
 	UpsertAllocation(ctx context.Context, arg UpsertAllocationParams) (int64, error)
 	UpsertCredential(ctx context.Context, arg UpsertCredentialParams) error
 	// One statement per field, keyed by the Period, so two writers of different
 	// fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
+	// updated_at moves only when the amount does (#194), so resending it is a no-op.
 	UpsertMonthlyBudget(ctx context.Context, arg UpsertMonthlyBudgetParams) error
 }
 

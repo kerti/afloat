@@ -337,7 +337,9 @@ SELECT c.household_id, ?1, c.id, CAST(?2 AS INTEGER_MONEY), CAST(?3 AS TEXT_INST
 FROM categories c
 WHERE c.id = ?4 AND c.household_id = ?5 AND c.deleted_at IS NULL
 ON CONFLICT (household_id, year_month, category_id)
-DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at
+DO UPDATE SET allocation = EXCLUDED.allocation,
+              updated_at = CASE WHEN allocations.allocation IS NOT EXCLUDED.allocation
+                                THEN EXCLUDED.updated_at ELSE allocations.updated_at END
 `
 
 type UpsertAllocationParams struct {
@@ -352,6 +354,11 @@ type UpsertAllocationParams struct {
 // different Categories both land and a second change overwrites the first. The
 // Category must be the Household's own and live, checked in the
 // same statement: zero rows means it is not.
+//
+// updated_at moves only when the allocation does (#194, as #137 for the other
+// PATCHes), so resending the stored amount, or none over none, is a no-op. The
+// guard is a CASE, not a WHERE on the DO UPDATE: a WHERE would make a no-op
+// report zero rows, which the caller reads as "not live".
 func (q *Queries) UpsertAllocation(ctx context.Context, arg UpsertAllocationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, upsertAllocation,
 		arg.YearMonth,
@@ -370,7 +377,9 @@ const upsertMonthlyBudget = `-- name: UpsertMonthlyBudget :exec
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
 VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT (household_id, year_month)
-DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = EXCLUDED.updated_at
+DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget,
+              updated_at = CASE WHEN monthly_budgets.monthly_budget IS NOT EXCLUDED.monthly_budget
+                                THEN EXCLUDED.updated_at ELSE monthly_budgets.updated_at END
 `
 
 type UpsertMonthlyBudgetParams struct {
@@ -382,6 +391,7 @@ type UpsertMonthlyBudgetParams struct {
 
 // One statement per field, keyed by the Period, so two writers of different
 // fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
+// updated_at moves only when the amount does (#194), so resending it is a no-op.
 func (q *Queries) UpsertMonthlyBudget(ctx context.Context, arg UpsertMonthlyBudgetParams) error {
 	_, err := q.db.ExecContext(ctx, upsertMonthlyBudget,
 		arg.HouseholdID,

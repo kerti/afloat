@@ -118,13 +118,20 @@ ORDER BY c.id;
 -- different Categories both land and a second change overwrites the first. The
 -- Category must be the Household's own and live, checked in the
 -- same statement: zero rows means it is not.
+--
+-- updated_at moves only when the allocation does (#194, as #137 for the other
+-- PATCHes), so resending the stored amount, or none over none, is a no-op. The
+-- guard is a CASE, not a WHERE on the DO UPDATE: a WHERE would make a no-op
+-- report zero rows, which the caller reads as "not live".
 -- name: UpsertAllocation :execrows
 INSERT INTO allocations (household_id, year_month, category_id, allocation, updated_at)
 SELECT c.household_id, sqlc.arg(year_month), c.id, CAST(sqlc.narg(allocation) AS INTEGER_MONEY), CAST(sqlc.arg(now) AS TEXT_INSTANT)
 FROM categories c
 WHERE c.id = sqlc.arg(category_id) AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 ON CONFLICT (household_id, year_month, category_id)
-DO UPDATE SET allocation = EXCLUDED.allocation, updated_at = EXCLUDED.updated_at;
+DO UPDATE SET allocation = EXCLUDED.allocation,
+              updated_at = CASE WHEN allocations.allocation IS NOT EXCLUDED.allocation
+                                THEN EXCLUDED.updated_at ELSE allocations.updated_at END;
 
 -- The Period's Monthly Budget. No row means the Period has no Monthly Budget yet.
 -- name: CurrentMonthlyBudget :one
@@ -142,11 +149,14 @@ SELECT CAST(EXISTS (
 
 -- One statement per field, keyed by the Period, so two writers of different
 -- fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
+-- updated_at moves only when the amount does (#194), so resending it is a no-op.
 -- name: UpsertMonthlyBudget :exec
 INSERT INTO monthly_budgets (household_id, year_month, monthly_budget, updated_at)
 VALUES (sqlc.arg(household_id), sqlc.arg(year_month), sqlc.arg(monthly_budget), sqlc.arg(now))
 ON CONFLICT (household_id, year_month)
-DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget, updated_at = EXCLUDED.updated_at;
+DO UPDATE SET monthly_budget = EXCLUDED.monthly_budget,
+              updated_at = CASE WHEN monthly_budgets.monthly_budget IS NOT EXCLUDED.monthly_budget
+                                THEN EXCLUDED.updated_at ELSE monthly_budgets.updated_at END;
 
 -- The Periods that hold a Monthly Budget, oldest first (#172): what makes a
 -- Period selectable, on Home and in the Budget (the first of them is the

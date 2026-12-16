@@ -242,8 +242,15 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
 - **Collections** are listed as an object, `{"items": [...]}`, never a bare array (so it can grow a
   `next` without breaking a client), empty as `{"items": []}` and never `null`. A small, bounded
   collection is not paginated, and the Household's Pockets are one. Order is declared, never left to
-  the database: `ORDER BY created_at, id`, so a rename does not reshuffle a picker and the order does
-  not depend on a collation. The list holds every row that is not soft-deleted; whether an inactive
+  the database. A named list (Categories, Pockets, Users by display name, pending Invitations by
+  invited email, and Home's Commitments, which follow the Category order) is sorted **on the server,
+  in Go, after the query**, by name with `golang.org/x/text/collate` at the root locale
+  (`language.Und`), ties broken by `id`; the SQL keeps a deterministic `ORDER BY id`. It is not
+  `ORDER BY lower(name)` because SQLite folds ASCII only, and for Latin-script names en-GB and
+  id-ID agree, so one order serves both. The client does not re-sort. **"A rename does not reshuffle a
+  picker" is retired on purpose** (#188): renames are rare, and a name-sorted list is easier to scan
+  than one in creation order. Home's breakdowns keep descending spend (R15), where the order is the
+  information, and Expenses keep their date order. The list holds every row that is not soft-deleted; whether an inactive
   one appears is the entity's call, and the client filters what it already holds.
   **The exception is an unbounded one: Expenses (#140, R7), the first paginated list.** It is
   **keyset-paged, never offset**: `limit` (1 to 100, default 25) and an opaque `after`, the previous

@@ -119,7 +119,7 @@ func TestAPastPeriodReadsItsOwnRowsAndWritesNothing(t *testing.T) {
 	if deref(got.MonthlyBudget) != "6000000.0000" || got.CommitmentsBudget != "2000000.0000" || deref(got.DailyPool) != "4000000.0000" || deref(got.Unallocated) != "3500000.0000" {
 		t.Errorf("monthly %s, commitments %s, pool %s, unallocated %s", deref(got.MonthlyBudget), got.CommitmentsBudget, deref(got.DailyPool), deref(got.Unallocated))
 	}
-	if listed(got) != h.rent.String()+"=2000000.0000,"+h.food.String()+"=500000.0000" {
+	if listed(got) != h.food.String()+"=500000.0000,"+h.rent.String()+"=2000000.0000" {
 		t.Errorf("allocations = %q", listed(got))
 	}
 	// The first Period is nameable, and holds its own Budget, not October's.
@@ -329,7 +329,7 @@ func TestAPastEditOfAGapMaterialisesItFromTheNearestEarlierPeriodAndChangesOnlyI
 	}
 	// Rent's 1.000.000 came from August (the nearest earlier), Food was the
 	// change's: not October's 2.000.000 or 500.000.
-	if listed(got) != h.rent.String()+"=1000000.0000,"+h.food.String()+"=300000.0000" {
+	if listed(got) != h.food.String()+"=300000.0000,"+h.rent.String()+"=1000000.0000" {
 		t.Errorf("allocations = %q", listed(got))
 	}
 	if deref(got.MonthlyBudget) != "5000000.0000" || got.CommitmentsBudget != "1000000.0000" || deref(got.DailyPool) != "4000000.0000" {

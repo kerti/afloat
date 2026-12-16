@@ -137,38 +137,42 @@ func TestListUsersLeavesOutASoftDeletedUser(t *testing.T) {
 	}
 }
 
-// Oldest first by created_at, ties broken by id, and a rename moves no one.
-func TestListUsersOrderIsOldestFirstThenIDAndStable(t *testing.T) {
+// By display name under the root collation (case and accents fold), ties
+// broken by id, and a rename moves the User (#188).
+func TestListUsersOrderIsByDisplayNameThenID(t *testing.T) {
 	f := newHouseholdFixture(t)
-	// The caller is created now. Two older Users share an instant: id decides.
-	first := f.addUser(t, f.householdID, "p@example.com", "Pat", "2020-01-01T00:00:00.000Z")
-	second := f.addUser(t, f.householdID, "q@example.com", "Quinn", "2020-01-01T00:00:00.000Z")
-	wantFirst, wantSecond := first, second
-	if uuidText(second) < uuidText(first) {
-		wantFirst, wantSecond = second, first
+	// The caller is "A". Two Users share a name: id decides.
+	_, alone := f.users(t)
+	callerID := alone[0].ID
+	const created = "2020-01-01T00:00:00.000Z"
+	zoe := f.addUser(t, f.householdID, "z@example.com", "zoe", created)
+	eva := f.addUser(t, f.householdID, "e@example.com", "\u00c9va", created)
+	sam1 := f.addUser(t, f.householdID, "s1@example.com", "Sam", created)
+	sam2 := f.addUser(t, f.householdID, "s2@example.com", "Sam", created)
+	lowSam, highSam := sam1, sam2
+	if uuidText(sam2) < uuidText(sam1) {
+		lowSam, highSam = sam2, sam1
 	}
 
 	order := func() []string {
 		_, items := f.users(t)
-		ids := make([]string, len(items))
+		names := make([]string, len(items))
 		for i, it := range items {
-			ids[i] = it.ID
+			names[i] = it.UserDisplayName + ":" + it.ID
 		}
-		return ids
+		return names
 	}
+	want := []string{"A:" + callerID, "\u00c9va:" + uuidText(eva), "Sam:" + uuidText(lowSam), "Sam:" + uuidText(highSam), "zoe:" + uuidText(zoe)}
 	got := order()
-	if len(got) != 3 || got[0] != uuidText(wantFirst) || got[1] != uuidText(wantSecond) {
-		t.Fatalf("order = %v, want %s, %s, then the caller", got, uuidText(wantFirst), uuidText(wantSecond))
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", got, want)
 	}
 	if _, err := f.tdb.Pool.Exec(context.Background(),
-		`UPDATE users SET user_display_name = 'Zzz', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, wantFirst); err != nil {
+		`UPDATE users SET user_display_name = 'Zzz', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, eva); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	again := order()
-	for i := range got {
-		if got[i] != again[i] {
-			t.Fatalf("a rename reordered the list: %v then %v", got, again)
-		}
+	if again := order(); again[len(again)-1] != "Zzz:"+uuidText(eva) {
+		t.Fatalf("a rename did not move the User: %v", again)
 	}
 }
 

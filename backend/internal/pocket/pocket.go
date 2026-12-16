@@ -22,6 +22,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/namesort"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
@@ -52,7 +53,7 @@ func New(d Deps) *Handlers {
 }
 
 // ListPockets answers every Pocket of the caller's Household that is not
-// deleted, inactive ones included, in creation order. The Household is the
+// deleted, inactive ones included, by name (namesort). The Household is the
 // authenticated User's, taken from the context and never from the request, and
 // the SELECT filters on it in SQL.
 //
@@ -91,6 +92,7 @@ func (h *Handlers) ListPockets(ctx context.Context, _ api.ListPocketsRequestObje
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+	namesort.Sort(rows, func(p db.Pocket) string { return p.PocketDisplayName }, func(p db.Pocket) uuid.UUID { return p.ID })
 	items := make([]api.Pocket, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, response(row))

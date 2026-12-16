@@ -729,7 +729,7 @@
   request: {"method": "GET", "path": "/pockets"}
   expect:
     status: 200
-    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}, {"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}]}
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}, {"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}]}
     cookies: {}
 
 - name: "pockets default - the last used by captured_at, skipping an inactive Pocket, a deleted Expense and another Household's"
@@ -759,7 +759,7 @@
   request: {"method": "GET", "path": "/pockets"}
   expect:
     status: 200
-    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}, {"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}, {"id": "0192f0a0-0000-7000-8001-000000000004", "pocket_display_name": "Wallet", "active": true}], "default_pocket_id": "0192f0a0-0000-7000-8001-000000000001"}
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}, {"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}, {"id": "0192f0a0-0000-7000-8001-000000000004", "pocket_display_name": "Wallet", "active": true}], "default_pocket_id": "0192f0a0-0000-7000-8001-000000000001"}
     cookies: {}
 
 - name: "pockets default - with no Expense but a deleted one there is none"
@@ -784,5 +784,5 @@
   request: {"method": "GET", "path": "/pockets"}
   expect:
     status: 200
-    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}, {"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}]}
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8001-000000000002", "pocket_display_name": "Dana", "active": false}, {"id": "0192f0a0-0000-7000-8001-000000000001", "pocket_display_name": "OVO", "active": true}]}
     cookies: {}

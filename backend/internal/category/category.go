@@ -27,6 +27,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/namesort"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
@@ -59,7 +60,7 @@ func New(d Deps) *Handlers {
 }
 
 // ListCategories answers every Category of the caller's Household that is not
-// deleted, inactive ones included, the two buckets together, in creation order.
+// deleted, inactive ones included, the two buckets together, by name (namesort).
 // The Household is the authenticated User's, taken from the context and never
 // from the request, and the SELECT filters on it in SQL.
 func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesRequestObject) (api.ListCategoriesResponseObject, error) {
@@ -81,6 +82,7 @@ func (h *Handlers) ListCategories(ctx context.Context, _ api.ListCategoriesReque
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+	namesort.Sort(rows, func(c db.Category) string { return c.CategoryDisplayName }, func(c db.Category) uuid.UUID { return c.ID })
 	items := make([]api.Category, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, response(row))

@@ -39,17 +39,17 @@ UPDATE users SET
 WHERE id = sqlc.arg(user_id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL
 RETURNING *;
 
--- The Household's live Users, oldest first (GET /users). The Household is the
+-- The Household's live Users (GET /users), sent by display name: the caller
+-- sorts in Go (internal/namesort). The Household is the
 -- authenticated User's, never the request's; users_household_id_idx serves the
--- filter. created_at then id: independent of the database's collation, and a
--- rename never reorders the list. Never selects email: the list's wire shape
+-- filter. id keeps the statement deterministic. Never selects email: the list's wire shape
 -- has none (D14 of #199), and the row type would otherwise carry one to the
 -- handler for nothing.
 -- name: ListUsersByHousehold :many
 SELECT id, user_display_name
 FROM users
 WHERE household_id = sqlc.arg(household_id) AND deleted_at IS NULL
-ORDER BY created_at, id;
+ORDER BY id;
 
 -- Is the address held by a live User other than this one? The change of address
 -- asks it inside its write transaction, before UpdateUserEmail: the caller's own

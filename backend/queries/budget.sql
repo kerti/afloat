@@ -103,15 +103,16 @@ ON CONFLICT (household_id, year_month, category_id) DO NOTHING;
 
 -- The Period's allocations, for the Categories that are live, active or
 -- inactive, non-null only (a Category with none is absent). bucket rides along
--- because the figures sum by it. The order follows the Category list's, so the
--- wire is stable.
+-- because the figures sum by it, and the name rides along so the caller can put
+-- the rows in the Category list's order (by name, in Go: internal/namesort).
+-- c.id keeps the SQL order deterministic.
 -- name: CurrentAllocations :many
-SELECT c.id AS category_id, c.bucket, a.allocation
+SELECT c.id AS category_id, c.category_display_name, c.bucket, a.allocation
 FROM allocations a
 JOIN categories c ON c.id = a.category_id AND c.household_id = sqlc.arg(household_id) AND c.deleted_at IS NULL
 WHERE a.household_id = sqlc.arg(household_id) AND a.year_month = sqlc.arg(year_month)
   AND a.allocation IS NOT NULL
-ORDER BY c.created_at, c.id;
+ORDER BY c.id;
 
 -- One statement per field, keyed by Period and Category, so two writers of
 -- different Categories both land and a second change overwrites the first. The

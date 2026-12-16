@@ -243,7 +243,7 @@
           - {id: 0192f0a0-0000-7000-8001-00000000000a, household_id: 0192f0a0-0000-7000-8000-000000000001, name: Keeper, active: 1, deleted: 0, stamp_kept: 0, untouched: 1}
 
 
-- name: "pocket restore - a restored Pocket is back in the list in its creation-order place"
+- name: "pocket restore - a restored Pocket is back in the list in its place by name"
   issue: "121"
   given:
     - sql: |
@@ -277,10 +277,10 @@
     status: 200
     body_json:
       items:
-        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
         - {id: 0192f0a0-0000-7000-8001-000000000002, pocket_display_name: Dana, active: false}
         - {id: 0192f0a0-0000-7000-8001-000000000003, pocket_display_name: Gopay, active: true}
         - {id: 0192f0a0-0000-7000-8001-00000000000a, pocket_display_name: Keeper, active: true}
+        - {id: 0192f0a0-0000-7000-8001-000000000001, pocket_display_name: OVO, active: true}
     cookies: {}
     rows:
       - sql: SELECT id, household_id, pocket_display_name AS name, active, (deleted_at IS NOT NULL) AS deleted, coalesce(deleted_at = '2026-01-05T00:00:00.000Z', false) AS stamp_kept, (updated_at = '2026-01-05T00:00:00.000Z') AS untouched FROM pockets ORDER BY id

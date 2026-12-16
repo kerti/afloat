@@ -289,7 +289,7 @@ func TestPatchBudgetSetsAllocationsAndAnswersTheWholeBudgetThroughTheRouter(t *t
 	}
 
 	rec := f.do(http.MethodPatch, `{"monthly_budget":"9000000","allocations":[{"category_id":"`+catV7+`","allocation":"3500000"},{"category_id":"`+catV7b+`","allocation":"2000000.5"}]}`)
-	want := `{"allocations":[{"allocation":"3500000.0000","category_id":"` + catV7 + `"},{"allocation":"2000000.5000","category_id":"` + catV7b + `"}],` +
+	want := `{"allocations":[{"allocation":"2000000.5000","category_id":"` + catV7b + `"},{"allocation":"3500000.0000","category_id":"` + catV7 + `"}],` +
 		`"commitments_budget":"3500000.0000","daily_pool":"5500000.0000","monthly_budget":"9000000.0000",` +
 		`"period":{"ends_on":"2026-11-30","starts_on":"2026-11-01","year_month":"2026-11"},"unallocated":"3499999.5000"}`
 	if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/namesort"
 )
 
 // Current is the Budget in force for a Budget Period: the Monthly Budget and
@@ -21,7 +22,7 @@ type Current struct {
 	HasMonthlyBudget bool
 	MonthlyBudget    decimal.Decimal
 	// Allocations are the live Categories' non-null allocations, in the
-	// Category list's order.
+	// Category list's order (by name).
 	Allocations []db.CurrentAllocationsRow
 }
 
@@ -50,6 +51,7 @@ func ReadCurrent(ctx context.Context, q db.Querier, householdID uuid.UUID, yearM
 	if err != nil {
 		return Current{}, fmt.Errorf("list allocations: %w", err)
 	}
+	namesort.Sort(c.Allocations, func(r db.CurrentAllocationsRow) string { return r.CategoryDisplayName }, func(r db.CurrentAllocationsRow) uuid.UUID { return r.CategoryID })
 	return c, nil
 }
 

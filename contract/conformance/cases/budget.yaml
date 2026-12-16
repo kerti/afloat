@@ -626,7 +626,7 @@
 # current Period, the figures they move (Commitments Budget, Daily Pool,
 # Unallocated: computed on read, four decimals, negative where they are), and
 # what a new Period carries forward. The Categories are inserted in `given:` in
-# creation order; a case builds its dates from the database's clock as above.
+# creation order and listed by name; a case builds its dates from the database's clock as above.
 
 - name: "budget - the figures: allocations of live Categories, inactive ones counted, deleted ones and Categories with none not"
   issue: "130"
@@ -669,10 +669,10 @@
       unallocated: "2500000.0000"
       commitments_budget: "3500000.0000"
       allocations:
-        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000002, allocation: "2000000.0000"}
-        - {category_id: 0192f0a0-0000-7000-8003-000000000003, allocation: "1000000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000004, allocation: "500000.0000"}
+        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
+        - {category_id: 0192f0a0-0000-7000-8003-000000000003, allocation: "1000000.0000"}
     cookies: {}
 
 - name: "budget - a Daily allocation moves only Unallocated, and a Commitment's moves the Daily Pool"
@@ -709,8 +709,8 @@
       unallocated: "4000000.0000"
       commitments_budget: "3000000.0000"
       allocations:
-        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000002, allocation: "2000000.0000"}
+        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
     cookies: {}
 
 - name: "budget - a Daily Pool and an Unallocated below zero are sent as negatives, not refused"
@@ -747,8 +747,8 @@
       unallocated: "-1500000.0000"
       commitments_budget: "3000000.0000"
       allocations:
-        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000002, allocation: "500000.0000"}
+        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3000000.0000"}
     cookies: {}
 
 - name: "budget - an allocation typed before any Monthly Budget is listed and counted, with no Daily Pool or Unallocated"
@@ -857,9 +857,9 @@
       unallocated: "4300000.0000"
       commitments_budget: "3700000.0000"
       allocations:
-        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3200000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000002, allocation: "1000000.0000"}
         - {category_id: 0192f0a0-0000-7000-8003-000000000003, allocation: "500000.0000"}
+        - {category_id: 0192f0a0-0000-7000-8003-000000000001, allocation: "3200000.0000"}
     cookies: {}
     rows:
       - sql: SELECT category_id, moneystr(allocation) AS allocation FROM allocations WHERE year_month = strftime('%Y-%m', 'now', '+3 hours') ORDER BY category_id

@@ -60,7 +60,7 @@ whole scaffold sheet. If the two ever disagree, `BOOTSTRAP.md` wins and this fil
   figures disagree about one Expense; `captured_at` is never read. A property joins the wire in the PR that
   renders it: only optional properties are added, omitted when empty and never `null`, so each answer is a
   superset of the last. Money in it is stated in `Dashboard.currency`.
-- **Collections:** `{"items": [...]}`, empty is `{"items": []}` never `null`, ordered by `created_at, id`.
+- **Collections:** `{"items": [...]}`, empty is `{"items": []}` never `null`, in name order (root collation, ties by `id`, sorted in Go: `internal/namesort`) for the named lists (Categories, Pockets, Users, pending Invitations).
   The exception is the unbounded Expense list: keyset-paged (`limit` 1 to 100, opaque `after` and
   `next`, `next` omitted on the last page), an order ending in `id`, any computed sort key in the
   cursor. Every query on a growing table ships its plan (`EXPLAIN QUERY PLAN`) in the PR.

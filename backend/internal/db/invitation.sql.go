@@ -177,7 +177,7 @@ WHERE i.household_id = ?1
       SELECT 1 FROM users u
       WHERE lower(u.email) = lower(i.invited_email) AND u.deleted_at IS NULL
   )
-ORDER BY i.created_at, i.id
+ORDER BY i.id
 `
 
 type ListPendingInvitationsParams struct {
@@ -194,7 +194,8 @@ type ListPendingInvitationsRow struct {
 
 // What is pending: unjoined, unexpired, and for an address no live User holds
 // now (a link whose address has since joined another way is not an offer any
-// more). created_at then id: independent of the database's collation. Selects
+// more). Sent by invited email: the caller sorts in Go (internal/namesort); id
+// here keeps the statement deterministic. Selects
 // neither token_hash nor created_by, so neither can reach the wire.
 func (q *Queries) ListPendingInvitations(ctx context.Context, arg ListPendingInvitationsParams) ([]ListPendingInvitationsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listPendingInvitations, arg.HouseholdID, arg.Now)

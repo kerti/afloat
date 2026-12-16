@@ -173,7 +173,7 @@ func TestAnInactivePocketCanBeRenamedAndStaysInTheList(t *testing.T) {
 		{Id: second, PocketDisplayName: "Alpha", Active: true},
 	}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Errorf("list = %+v, want %+v (inactive kept, creation order unmoved)", got, want)
+		t.Errorf("list = %+v, want %+v (inactive kept, in name order)", got, want)
 	}
 }
 
@@ -311,7 +311,7 @@ func TestUnknownForeignAndDeletedIdsAreOneNotFound(t *testing.T) {
 		}
 	}
 	// Bob still sees exactly his own, untouched.
-	if got := f.list(bob, t); len(got) != 2 || got[0].PocketDisplayName != "OVO" || !got[0].Active || got[1].Active {
+	if got := f.list(bob, t); len(got) != 2 || got[0].PocketDisplayName != "Dana" || got[0].Active || got[1].PocketDisplayName != "OVO" || !got[1].Active {
 		t.Errorf("Bob's list = %+v, want his two Pockets as they were", got)
 	}
 }
@@ -340,7 +340,7 @@ func TestTwoUsersInOneHouseholdEditTheSamePocket(t *testing.T) {
 	assertCreated(t, f.create(first, t, id, "OVO"))
 
 	assertUpdated(t, f.update(second, t, id, ptr("Dana"), ptr(false)))
-	if got := f.list(first, t); len(got) != 2 || got[1].PocketDisplayName != "Dana" || got[1].Active {
+	if got := f.list(first, t); len(got) != 2 || got[0].PocketDisplayName != "Dana" || got[0].Active {
 		t.Errorf("first User sees %+v, want the second's edit", got)
 	}
 }

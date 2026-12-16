@@ -655,7 +655,7 @@ func TestAnEmptyHouseholdListsAnEmptyNonNilSlice(t *testing.T) {
 	}
 }
 
-func TestTheListIsInCreationOrderBothBucketsTogetherAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
+func TestTheListIsInNameOrderBothBucketsTogetherAndOnlyTheHouseholdsLiveOnes(t *testing.T) {
 	f := newFixture(t)
 	_, ctx := f.member(t, "Home", "a@example.com")
 	_, other := f.member(t, "Other", "b@example.com")
@@ -669,28 +669,34 @@ func TestTheListIsInCreationOrderBothBucketsTogetherAndOnlyTheHouseholdsLiveOnes
 
 	got := f.list(ctx, t)
 	want := []api.Category{
-		{Id: zeta, CategoryDisplayName: "Zeta", Bucket: api.Commitment, Active: false},
 		{Id: alpha, CategoryDisplayName: "Alpha", Bucket: api.Daily, Active: true},
+		{Id: zeta, CategoryDisplayName: "Zeta", Bucket: api.Commitment, Active: false},
 	}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("list = %+v, want %+v", got, want)
 	}
 
-	// A rename never moves a Category in the order.
+	// A rename moves a Category in the order (#188).
 	f.exec(t, `UPDATE categories SET category_display_name = 'Aardvark', updated_at = '2026-11-23T00:00:00.000Z' WHERE id = ?1`, zeta)
 	if got := f.list(ctx, t); got[0].Id != zeta {
-		t.Errorf("a rename moved the Category: %+v", got)
+		t.Errorf("a rename did not move the Category: %+v", got)
 	}
 }
 
-func TestEqualCreationInstantsOrderByID(t *testing.T) {
+// The root collation: case and accents fold, so the order is the one a reader
+// expects and SQLite's byte order is not.
+func TestTheListIsInRootCollationOrder(t *testing.T) {
 	f := newFixture(t)
-	householdID, ctx := f.member(t, "Home", "a@example.com")
-	low := uuid.MustParse("019212e0-0000-7000-8000-000000000001")
-	high := uuid.MustParse("019212e0-0000-7000-8000-000000000002")
-	f.exec(t, `INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES (?1, ?3, 'B', 'daily', '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z'), (?2, ?3, 'A', 'daily', '2026-01-01T00:00:00.000Z', '2026-11-23T00:00:00.000Z')`, high, low, householdID)
-	if got := f.list(ctx, t); got[0].Id != low || got[1].Id != high {
-		t.Errorf("list = %+v, want the tie broken by id", got)
+	_, ctx := f.member(t, "Home", "a@example.com")
+	for _, name := range []string{"zebra", "\u00c9clair", "apple", "Banana"} {
+		assertCreated(t, f.create(ctx, t, newID(t), name, api.Daily, nil))
+	}
+	var names []string
+	for _, c := range f.list(ctx, t) {
+		names = append(names, c.CategoryDisplayName)
+	}
+	if want := "apple,Banana,\u00c9clair,zebra"; strings.Join(names, ",") != want {
+		t.Errorf("order = %v, want %s", names, want)
 	}
 }
 

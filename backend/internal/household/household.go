@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/shopspring/decimal"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/httperr"
+	"github.com/kerti/afloat/backend/internal/namesort"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
@@ -51,7 +53,7 @@ func New(d Deps) *Handlers {
 	return &Handlers{q: d.Querier, tx: d.Beginner, now: now}
 }
 
-// ListUsers answers the caller's Household's live Users, oldest first (PRD S2).
+// ListUsers answers the caller's Household's live Users, by display name (PRD S2, #188).
 // The Household is the authenticated User's, taken from the context and never
 // from the request, and the SELECT filters on it in SQL. A User is an id and a
 // name: the query does not read the address, so none can reach the wire.
@@ -73,6 +75,7 @@ func (h *Handlers) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) 
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
+	namesort.Sort(rows, func(u db.ListUsersByHouseholdRow) string { return u.UserDisplayName }, func(u db.ListUsersByHouseholdRow) uuid.UUID { return u.ID })
 	items := make([]api.User, 0, len(rows))
 	for _, row := range rows {
 		items = append(items, api.User{

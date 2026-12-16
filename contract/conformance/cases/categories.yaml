@@ -51,7 +51,7 @@
       - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
         rows: []
 
-- name: "categories - the list is in creation order, both buckets together, inactive ones included, deleted and foreign ones not"
+- name: "categories - the list is by name, both buckets together, inactive ones included, deleted and foreign ones not"
   issue: "130"
   given:
     - sql: |
@@ -73,7 +73,7 @@
     path: /categories
   expect:
     status: 200
-    body_json: {"items": [{"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}, {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Gym", "bucket": "commitment", "active": false}]}
+    body_json: {"items": [{"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Gym", "bucket": "commitment", "active": false}, {"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Rent", "bucket": "commitment", "active": true}]}
     cookies: {}
     rows:
       - sql: SELECT id, household_id, category_display_name AS name, bucket, active, (deleted_at IS NOT NULL) AS deleted FROM categories ORDER BY id
@@ -83,14 +83,15 @@
           - {id: "0192f0a0-0000-7000-8003-000000000003", household_id: "0192f0a0-0000-7000-8000-000000000001", name: "Gone", bucket: "daily", active: 1, deleted: 1}
           - {id: "0192f0a0-0000-7000-8003-000000000009", household_id: "0192f0a0-0000-7000-8000-000000000002", name: "Theirs", bucket: "daily", active: 1, deleted: 0}
 
-- name: "categories - creation order is not alphabetical order, and a rename does not move a Category"
-  issue: "130"
+- name: "categories - the list is by name under the root collation, so case and accents fold, and a rename moves a Category"
+  issue: "188"
   given:
     - sql: |
         INSERT INTO categories (id, household_id, category_display_name, bucket, created_at, updated_at) VALUES
-          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'Zeta', 'daily', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Alpha', 'commitment', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
-        UPDATE categories SET category_display_name = 'Zeta', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = '0192f0a0-0000-7000-8003-000000000001'
+          ('0192f0a0-0000-7000-8003-000000000001', '0192f0a0-0000-7000-8000-000000000001', 'zebra', 'daily', '2026-01-01T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000002', '0192f0a0-0000-7000-8000-000000000001', 'Éclair', 'commitment', '2026-01-02T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000003', '0192f0a0-0000-7000-8000-000000000001', 'apple', 'daily', '2026-01-03T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          ('0192f0a0-0000-7000-8003-000000000004', '0192f0a0-0000-7000-8000-000000000001', 'Banana', 'daily', '2026-01-04T00:00:00.000Z', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     - request:
         method: POST
         path: /auth/local/login
@@ -103,7 +104,12 @@
     path: /categories
   expect:
     status: 200
-    body_json: {"items": [{"id": "0192f0a0-0000-7000-8003-000000000001", "category_display_name": "Zeta", "bucket": "daily", "active": true}, {"id": "0192f0a0-0000-7000-8003-000000000002", "category_display_name": "Alpha", "bucket": "commitment", "active": true}]}
+    body_json:
+      items:
+        - {id: 0192f0a0-0000-7000-8003-000000000003, category_display_name: apple, bucket: daily, active: true}
+        - {id: 0192f0a0-0000-7000-8003-000000000004, category_display_name: Banana, bucket: daily, active: true}
+        - {id: 0192f0a0-0000-7000-8003-000000000002, category_display_name: Éclair, bucket: commitment, active: true}
+        - {id: 0192f0a0-0000-7000-8003-000000000001, category_display_name: zebra, bucket: daily, active: true}
     cookies: {}
 
 - name: "categories - create answers 201 with the Daily Category and writes no Budget"

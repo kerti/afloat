@@ -298,7 +298,7 @@ type Bucket string
 // never an error (PRD S9).
 type Budget struct {
 	// Allocations The allocations in force whose Category is
-	// live (active or inactive), in the Categories' creation order. A Category with
+	// live (active or inactive), in the Categories' order (by name). A Category with
 	// none is absent: the client reads that as "no allocation". Empty
 	// while no Category has one.
 	Allocations []Allocation `json:"allocations"`
@@ -434,7 +434,7 @@ type CategoryFigure struct {
 	Spent Money `json:"spent"`
 }
 
-// CategoryList The Household's Categories in creation order. An object rather than a
+// CategoryList The Household's Categories by name. An object rather than a
 // bare array so it can grow without breaking a client.
 type CategoryList struct {
 	Items []Category `json:"items"`
@@ -596,7 +596,7 @@ type Commitments struct {
 	CommitmentsBudget Money `json:"commitments_budget"`
 
 	// Items One row for each live Commitment Category, active or inactive, in
-	// the Category list's order (oldest first, then by `category_id`). A
+	// the Category list's order (by name, then `category_id`). A
 	// Commitment always has an allocation, so every row has one, zero
 	// included. Never empty.
 	Items []CommitmentFigure `json:"items"`
@@ -1171,8 +1171,8 @@ type InvitationCreated struct {
 	Token string `json:"token"`
 }
 
-// InvitationList The Household's pending Invitations, oldest first. An object rather than
-// a bare array so it can grow without breaking a client.
+// InvitationList The Household's pending Invitations by invited email. An object rather
+// than a bare array so it can grow without breaking a client.
 type InvitationList struct {
 	Items []Invitation `json:"items"`
 }
@@ -1495,7 +1495,7 @@ type PocketFigure struct {
 	Spent Money `json:"spent"`
 }
 
-// PocketList The Household's Pockets in creation order. An object rather than a bare
+// PocketList The Household's Pockets by name. An object rather than a bare
 // array so it can grow without breaking a client.
 type PocketList struct {
 	// DefaultPocketId The Pocket capture offers first (PRD E3): that of the Household's most
@@ -1839,7 +1839,7 @@ type User struct {
 	UserDisplayName string             `json:"user_display_name"`
 }
 
-// UserList The Household's live Users, oldest first. An object rather than a bare
+// UserList The Household's live Users by display name. An object rather than a bare
 // array so it can grow without breaking a client.
 type UserList struct {
 	Items []User `json:"items"`

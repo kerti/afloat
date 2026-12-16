@@ -1,6 +1,6 @@
 // Package category owns the Household's Categories (PRD S8): listing them,
 // creating one with the allocation it starts with, and renaming, deactivating or
-// reactivating one, or deleting one and putting back it. What a Category is planned
+// reactivating one, or deleting one and putting it back. What a Category is planned
 // at afterwards is the Budget's (budget.UpdateBudget). Handlers live with their
 // domain (docs/adr/go/0001).
 //

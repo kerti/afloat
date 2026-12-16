@@ -1,5 +1,5 @@
 // Package expense owns the Household's Expenses (PRD E1 to E10): recording one,
-// listing them, reading one, correcting one, deleting one and putting back it from
+// listing them, reading one, correcting one, deleting one and putting one back from
 // the Recycle Bin. Handlers live with their domain (docs/adr/go/0001).
 //
 // The dependency runs one way: this package imports auth, for the User in the

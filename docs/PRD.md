@@ -85,7 +85,7 @@ Each would push the product toward the enforcement posture §3 of `VISION.md` re
   so the person who invited can see the link was used.
 - Budget Period with configurable `period_start_day`.
 - Monthly Budget; Categories with `daily` / `commitment` buckets and optional allocations; Pockets.
-- Expense capture, edit, soft-delete, restore.
+- Expense capture, edit, soft-delete, put back.
 - Dashboard: hero figure, State, target-vs-actual cumulative chart, Category and Pocket breakdowns,
   Commitments panel.
 - Adaptive and fixed allowance modes.
@@ -238,11 +238,11 @@ number from thin air produces confident nonsense downstream. Onboarding must the
   is changed through the Budget, in **the Budget Period written only**, the current one unless a **past
   Period** is named (`PATCH /budget?period=`, #172 ruling 11): every other Period keeps what it held
   (nothing cascades), and the Periods that follow carry it forward as it stands when first read (S12). A Category can be
-  **deleted** and **restored** (the Undo of a delete), a soft delete as a Pocket's (S10). A delete takes
+  **deleted** and **put back** (the Undo of a delete), a soft delete as a Pocket's (S10). A delete takes
   the Category out of every figure of the **current** Period at once and writes no allocation. **Undo
-  means "as if it was never deleted"**: a restore within the Period it was deleted in brings the figures
+  means "as if it was never deleted"**: a put-back within the Period it was deleted in brings the figures
   back exactly, and a Period that was first read while the Category was deleted did not carry it
-  forward, so the restore gives the Category the allocation that carry-forward would have given it (its
+  forward, so the put-back gives the Category the allocation that carry-forward would have given it (its
   allocation as it stands in the nearest earlier Period that holds one for it, S12). A Category whose
   allocation there was "none", or that never had one, comes back with none. A Category that **any other Budget Period holds an
   allocation for**, or that **any Expense, live or in the Recycle Bin, references**, cannot be deleted
@@ -305,7 +305,7 @@ The ten-second target (G2) is the constraint every decision here answers to.
 - **E5.** Every field is editable after the fact, with no exception path and no confirmation friction.
 - **E6.** Deletion is soft, mirroring Balances (ADR-0007). A Recycle Bin makes deletion recoverable;
   hard delete is not a UI feature. The Recycle Bin is Expenses only and never empties (Q-23, R11):
-  `DELETE /expenses/{id}` is immediate and `POST /expenses/{id}/restore` its Undo, offered with no
+  `DELETE /expenses/{id}` is immediate and `POST /expenses/{id}/put-back` its Undo, offered with no
   refusal on what the Expense references, and the bin is `GET /expenses?deleted=true`.
 - **E7.** Amounts may be negative, representing a refund with no recorded original. Zero is invalid:
   `CHECK (amount <> 0)`. **Q-07 resolved (2026-09-13).**

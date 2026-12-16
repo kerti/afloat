@@ -1501,7 +1501,7 @@ export interface paths {
          *     with the Expense, every other property exactly as it was. No body.
          *     Idempotent: putting back an Expense that is not deleted is `200` with the
          *     Expense as it stands, and changes nothing (`updated_at` moves only for
-         *     the request that put back).
+         *     the request that puts it back).
          *
          *     **There is no refusal on the Expense's references.** An Expense whose
          *     Pocket or Category has been deactivated since it was deleted is

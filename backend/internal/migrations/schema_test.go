@@ -565,7 +565,7 @@ func TestExpenseIndexes(t *testing.T) {
 	}
 }
 
-// A deleted Category releases its name, and putting back it into a name another
+// A deleted Category releases its name, and putting it back into a name another
 // live Category now holds is refused by the same index.
 func TestSoftDeletedCategoriesReleaseTheirName(t *testing.T) {
 	tdb := seeded(t)
@@ -579,7 +579,7 @@ func TestSoftDeletedCategoriesReleaseTheirName(t *testing.T) {
 	}
 }
 
-// A deleted Pocket releases its name, and putting back it into a name another live
+// A deleted Pocket releases its name, and putting it back into a name another live
 // Pocket now holds is refused by the same index.
 func TestSoftDeletedPocketsReleaseTheirName(t *testing.T) {
 	tdb := seeded(t)

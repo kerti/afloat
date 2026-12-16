@@ -354,8 +354,8 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     brings back a row that **references** a Pocket and a Category: (1) read the Expense in any state (no row is
     the one `404`; a live one is answered as it stands, `200`, with nothing written); (2) read the Pocket, then
     the Category, each with its liveness predicate, the create's own statements and order; (3) the `UPDATE`.
-    **There is no put-back refusal on what it references** (R11: no live-only count and no new put back refusal):
-    a Pocket or Category deactivated since is put back into, still labelling, because only a *new* reference is
+    **There is no put-back refusal on what it references** (R11: no live-only count and no new put-back refusal):
+    an Expense on a Pocket or Category deactivated since is put back, still labelled by it, because only a *new* reference is
     judged `inactive`; and one that was **deleted** cannot be, since the guards count deleted Expenses. The two
     reads are a belt for the day a guard counts live rows only, and the unreachable branch (a referenced row
     found deleted) answers `500` with nothing written, never a quiet resurrection. A put-back reads no

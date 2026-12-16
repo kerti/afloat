@@ -145,7 +145,7 @@ export function EditExpensePage({ me }: { me: Me }) {
   }
 
   // Delete is immediate, with no confirm: the Expense goes to the Recycle Bin
-  // and an 8 s Undo puts back it (#140 R11). The toast outlives this screen.
+  // and an 8 s Undo puts it back (#140 R11). The toast outlives this screen.
   function onDelete() {
     if (remove.isPending) return;
     setDeleteErr(null);

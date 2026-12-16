@@ -246,7 +246,7 @@ func TestPutBackOfALiveExpenseIs200AndChangesNothing(t *testing.T) {
 }
 
 // Putting back twice is 200 twice, and the second changes no column (updated_at
-// moves only for the request that put back).
+// moves only for the request that puts it back).
 func TestPuttingBackTwiceIs200TwiceAndOnlyTheFirstWrites(t *testing.T) {
 	f := newFixture(t)
 	_, pocket, ctx := f.member(t, "Home", "a@example.com")

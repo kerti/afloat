@@ -118,7 +118,7 @@ describe("Delete on the edit route", () => {
     await waitFor(() => expect(client.getQueryState(dashboardKey)?.isInvalidated).toBe(true));
   });
 
-  it("Undo puts back it and the list gets it back", async () => {
+  it("Undo puts it back and the list gets it back", async () => {
     const state = signedIn({ expenses: [expense("e1", { description: "Lunch" })] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();

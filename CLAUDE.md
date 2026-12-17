@@ -62,8 +62,12 @@ Full detail in `BOOTSTRAP.md` §4; the ones most likely to be violated by a plau
 3. **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, never
    only in middleware.
 4. **Soft delete everywhere** for Household data. No hard-delete endpoint, ever — except
-   instance-local auth state (`sessions`, `credentials`, `invitations`), which hard-deletes
-   (`BOOTSTRAP.md` §4).
+   instance-local auth state (`sessions`, `credentials`, `invitations`), which hard-deletes, and
+   **one function, Restore**, which replaces the restoring Household's own rows in six tables
+   (`pockets`, `categories`, `budgets`, `monthly_budgets`, `allocations`, `expenses`) so the
+   Household holds exactly the state its Backup holds, Recycle Bin included. It never hard-deletes
+   `users` or `households`, and nothing else may hard-delete Household data (`BOOTSTRAP.md` §4,
+   ADR 0007).
 5. **`occurred_on` is a date; `captured_at` is an instant** (fixed-form UTC text, to the millisecond).
    Period Day math is server-side only — if the frontend also derives it, the two disagree at 03:59.
    **The application's clock is passed into every query**: no query and no column default calls `now()`

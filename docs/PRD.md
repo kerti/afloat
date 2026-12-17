@@ -102,13 +102,22 @@ Each would push the product toward the enforcement posture §3 of `VISION.md` re
   releases (`v0.1.0-alpha.N`, then `v0.1.0`) and a `SELF-HOSTING.md` (`BOOTSTRAP.md` §14). Below v1.0 an
   upgrade across a baseline edit means starting the database again, and the binary refuses to start
   rather than run on a schema it did not create (`BOOTSTRAP.md` §7.1).
+- **Backup and Restore** (**the maintainer's ruling, 17 Dec 2026**, issue #243, `docs/adr/go/0007`; milestone
+  v0.1.0). A **Backup** is one gzipped JSON file for one Household, kept on the server in a `backups` volume
+  and, when the Household sets it, uploaded encrypted to S3-compatible off-site storage. It is written by the
+  backend's one scheduler (S13), taken by hand, and taken before every Restore. Any Member may take,
+  download, upload and **Restore** one (from an upload, plain or encrypted, from the list, or from off-site
+  storage), asked for their password on a Restore and a download; a Restore
+  replaces the Household's own state and nothing else, and the Members stay signed in. An operator
+  command, `afloat restore`, loads a Backup into a new instance. It informs and never nags: Settings shows
+  one line, the time of the last Backup. **Erasure is not in scope** (Q-14).
 
 ### Out
 
 Income tracking as events. Transfers and top-ups. Pocket balances. Reconciliation. Bank or e-wallet
 sync. Bank-statement import. Multi-currency **[OPEN Q-16]** (schema carries `currency`; the UI is pinned to the
 reporting currency, mirroring Balances' `multi_currency_enabled` default-off). Forecasting beyond the
-State model. Historical budget suggestions. Seasonality. Backup / restore / erasure. Offline write
+State model. Historical budget suggestions. Seasonality. Erasure **[OPEN Q-14]**. Offline write
 queue (see §8.3). Notifications. Email. Telemetry.
 
 ### 4.1 Planned and committed
@@ -134,7 +143,9 @@ must not be foreclosed.
   (ruled in `docs/adr/go/0006` P6). **The accepted cost:** the product carries a demo
   setting and a seed that no self-hoster uses, and the refusal is all that stands between that setting
   and a real Household's data. It adds no telemetry (Q-01), no second tenancy model and nothing that
-  gates spending (§10), and visitors share one demo. What a visitor signs in as, and what the seed
+  gates spending (§10), and visitors share one demo. **It refuses off-site settings, Restore, and Backup
+  upload and download** (**the maintainer's ruling, 17 Dec 2026**, #243, `docs/adr/go/0007`; as Uruni's
+  demo does), because visitors share a published login. What a visitor signs in as, and what the seed
   holds, are **not decided**; the held issue lists them.
 
 ## 5. Setup requirements
@@ -276,7 +287,10 @@ number from thin air produces confident nonsense downstream. Onboarding must the
 - **S13.** Rollover is silent, and **lazily materialised on first read of a Period** — never a
   scheduled job. That keeps a scheduler out of the backend, avoids leader election if more than one
   instance ever runs, and keeps the conformance suite purely HTTP instead of growing a hand-maintained
-  background-jobs section. **Q-09 resolved (2026-09-13).** **The only read that writes is the current
+  background-jobs section. **Q-09 resolved (2026-09-13).** **Narrowed on 17 Dec 2026 (#243, G5):** the
+  backend gets **one scheduler, for Backups only** (`docs/adr/go/0007`), so the first reason above is now
+  about rollover alone; rollover stays lazy, and no job ever writes a Budget, a Period or a figure.
+  **The only read that writes is the current
   Period's first read** (#172 ruling 9, clarified 1 Dec 2026): a read that names a **past Period** (`GET
   /dashboard?period=` and `GET /budget?period=`), a gap included, never brings it into being, `HEAD` too,
   so a Period nobody set a Budget for stays a gap and reads as having none. **A write does:** `PATCH
@@ -306,7 +320,9 @@ The ten-second target (G2) is the constraint every decision here answers to.
 - **E6.** Deletion is soft, mirroring Balances (ADR-0007). A Recycle Bin makes deletion recoverable;
   hard delete is not a UI feature. The Recycle Bin is Expenses only and never empties (Q-23, R11):
   `DELETE /expenses/{id}` is immediate and `POST /expenses/{id}/put-back` its Undo, offered with no
-  refusal on what the Expense references, and the bin is `GET /expenses?deleted=true`.
+  refusal on what the Expense references, and the bin is `GET /expenses?deleted=true`. **One exception:**
+  a Restore (#243, G7) replaces the Household's rows with the Backup's, so afterwards the bin holds what the
+  Backup's bin held.
 - **E7.** Amounts may be negative, representing a refund with no recorded original. Zero is invalid:
   `CHECK (amount <> 0)`. **Q-07 resolved (2026-09-13).**
 - **E8.** `occurred_on` may be in the future. See `CONTEXT.md` for the effect on figures.
@@ -492,9 +508,13 @@ The first screen answers the core question with no navigation.
   **derived figure** is no stored row and has no `currency` of its own either: the answer that carries
   it states one for all of them, `Dashboard.currency`, the Household's `reporting_currency` as read in the
   same snapshot as the figures (#155).
-- **N4.** Soft-delete everywhere. Hard delete is not exposed.
+- **N4.** Soft-delete everywhere. Hard delete is not exposed. **One exception:** a Restore (E6, #243 G7;
+  `docs/adr/go/0007`) replaces the restoring Household's rows in six tables with the Backup's, and never
+  deletes a User or the Household.
 - **N5.** No stored aggregates or derived snapshots in MVP. Every figure recomputes on read.
-  **[ASSUMED]** — acceptable at single-Household data volumes; revisit if it stops being true.
+  **[ASSUMED]** — acceptable at single-Household data volumes; revisit if it stops being true. A Backup's
+  totals block (#243, D6) is not an exception: it is a proof inside the file, checked during a Restore, never
+  stored in the database and never shown as a figure (the maintainer confirmed, 17 Dec 2026).
 - **N5a.** **Trajectory is computed server-side.** The client formats for display but derives
   nothing. (It rounds the allowance figures toward minus infinity and every other figure half-up,
   at the currency's minor unit, on the digits of the server's string; that is formatting, not
@@ -603,12 +623,12 @@ Restated here because each was raised and rejected on purpose, and each will be 
 
 Struck as resolved on 2026-09-13, each recorded in place above and in `BOOTSTRAP.md`: **Q-01** no
 telemetry · **Q-02** local auth, credentials in their own table · **Q-03** start fresh, Import planned
-· **Q-07** negatives allowed, `CHECK (amount <> 0)` · **Q-09** lazy rollover, no scheduler · **Q-11**
+· **Q-07** negatives allowed, `CHECK (amount <> 0)` · **Q-09** lazy rollover, no scheduler (narrowed 17 Dec 2026: Backups have one, S13) · **Q-11**
 capture is the launch surface (reversed 2026-11-24: the dashboard is) · **Q-12** name kept.
 
 Raised and answered in the Expenses grilling on 2026-11-24 (issue #140), so never open here: **Q-21**
 the default Pocket is the last used, by `captured_at` (R3) · **Q-22** every Expense has a Pocket, and a
-Household always keeps an active one (R1) · **Q-23** the Recycle Bin never empties (R11) · **Q-24**
+Household always keeps an active one (R1) · **Q-23** the Recycle Bin never empties (R11; a Restore replaces it with the Backup's, #243 G7) · **Q-24**
 Ownership is stored and on the wire (R6); its control ships with invitations, shown once the Household
 has a second User (superseded 2 Dec 2026) · **Q-25** every spend figure is bounded by
 the current Budget Period (R13).
@@ -638,7 +658,7 @@ pinned and on day one, with no distinct "getting a read" presentation (a fourth 
 |---|---|---|
 | Q-08 | What UI mechanism actually prevents top-ups and ATM withdrawals being recorded as Expenses? Copy alone will not do it. | Capture |
 | Q-13 | Cash discipline. Every cash spend must be recorded individually or the Cash Pocket silently under-reports. Is a periodic "cash reconciliation" adjustment Expense worth the conceptual cost? | Post-MVP, probably |
-| Q-14 | Backup / restore / erasure. Balances has all three, including a GDPR erasure path. Afloat holds spending data, which is arguably more sensitive. Defer, or parity from the start? **8 Dec 2026: the move to SQLite does not answer this, and Q-14 stays open.** Until an in-app Backup (#243) ships, the backup is a documented file-copy recipe and there is no engine exit ramp (`docs/adr/go/0006`, R4 and R5). | Post-MVP scope |
+| Q-14 | **Erasure.** (Split on 17 Dec 2026: **backup and restore are resolved** by issue #243 and `docs/adr/go/0007`, §4 In, and are no longer open here. The 8 Dec 2026 note stands for what it said: the move to SQLite does not answer erasure.) Balances has a GDPR-style erasure path. Afloat holds spending data, which is arguably more sensitive. Defer, or parity from the start? **Whatever the answer, it has to reckon with the copies a Backup makes:** a Backup holds soft-deleted rows and members' names and emails, and off-site storage is append-only (Afloat never deletes anything remote), so an erasure that touches only the live database leaves copies behind. Until an in-app Backup ships (#243), the backup is a documented file-copy recipe and there is no engine exit ramp (`docs/adr/go/0006`, R4 and R5). | Post-MVP scope |
 | Q-15 | Does a Household ever need more than one Budget Period shape — e.g. a weekly view for the daily bucket? | Post-MVP |
 | Q-16 | Multi-currency: exchange-rate source, which date's rate applies, how the trajectory sums mixed currencies. | Post-MVP, planned |
 | Q-17 | What is the recurring default? S12 and §4 say a new Period copies the previous Period's Budget "or uses a recurring default", and no document defines it. Three readings: (a) a Household-level standing Budget that rollover uses *instead of* the previous Period, so a one-off December does not carry into January; (b) a per-edit choice, "this Period only" or "from now on"; (c) nothing beyond the carry-forward itself. The maintainer leans to (b). #131, once designed with it, is closed: an edit always applies to its whole Period (2026-11-30, §13), so (b) is now only about what reaches later Periods. Until it is answered a new Period only copies forward. | Period rollover |
@@ -665,6 +685,7 @@ its due date by hand. Adding it back later is a non-breaking contract change plu
 
 | Date | Change |
 |---|---|
+| 2026-12-17 | Backup and Restore, ruled into scope and written down ahead of the code (issue #243; **docs only**: no contract, schema, fixture, migration or code change; `contract/openapi.yaml` changes in the first slice). **The maintainer ruled on 17 Dec 2026** (eleven answers, a grill, and rulings on it, all on #243; the reasons are in `docs/adr/go/0007-backups.md`, `draft`): **(1) scope and milestone:** §4 In gains Backup and Restore and §4 Out drops them, milestone v0.1.0, local Backups and off-site storage both. **(2) What it is:** one gzipped JSON file per Household, full fidelity (soft-deleted rows included), money as wire strings, no password hash and no session, the Members' names and emails (a recorded exception to #201's D14), a totals proof per table and per calendar month (a proof inside the file, never stored or shown, so N5 stands); `format_version` 1 until v1.0. **(3) The first background job:** S13 and Q-09 are narrowed, not reversed: the backend gets one scheduler, for Backups only (hourly tick, an injected clock, retention 7 scheduled, 3 manual and 3 pre-restore per Household); rollover stays lazy. **(4) Restore** loads only into the signed-in Member's own Household, from an upload (plain, or an age-encrypted file with its passphrase), from a stored Backup in the list (a pre-restore one included) or from off-site storage; takes a pre-restore Backup first, re-checks it inside the write transaction, never deletes a User or the Household, returns the Household's own settings to the file's, leaves every session standing, asks for the Member's password (as a download and any off-site change do) and shows a counts preview first; it **refuses a file holding a User the instance lacks**, saying to use `afloat restore`; **`afloat restore <file>`**, a fourth CLI subcommand, rebuilds a lost instance, asks a password for each Member who has none, and **refuses an instance that already holds the Household**, saying to use the in-app Restore. **(5) A scoped exception to rule 4:** only the Restore function hard-deletes, only the restoring Household's rows in `pockets`, `categories`, `budgets`, `monthly_budgets`, `allocations` and `expenses`; E6, N4 and Q-23 say so, and so do `BOOTSTRAP.md` §4 and `CONTEXT.md`; the proposed `CLAUDE.md` rule 4 wording is the maintainer's to approve. **(6) A named exception to rule 3:** the scheduler's one query listing every Household. **(7) Off-site storage** is Uruni's `internal/offsite` copied with its rules unchanged (S3-compatible, age-encrypted, nothing ever deleted remotely, its address rules, secrets never returned), per Household and per Member's password, restorable in the app; its one accepted cost, that on a shared instance a Member can make the server reach private addresses, is recorded in the ADR; **the held demo refuses off-site settings, Restore and Backup upload and download** (§4.1). **(8) Config:** `BACKUP_DIR` (`/backups` in the image, an unwritable one refuses boot) is described in `BOOTSTRAP.md` §12 in prose, not in its table, because `scripts/check-env-docs.sh` fails on a documented variable the backend does not read; the row arrives with the code. **(9) Q-14 is split:** backup and restore are resolved, **erasure stays `[OPEN Q-14]`**, with the note that Backups and off-site copies would hold erased data. **(10) Words:** Backup, Restore, database copy, off-site storage and dormant join `CONTEXT.md`; the file's `exported_at` is `taken_at`. **The maintainer then ruled the points the first draft left open** (17 Dec 2026): the refusals above, a stored Backup restorable from the list, "Take a Backup now" on an unchanged Household writing nothing new, the encrypted upload, and the Restore returning the Household's settings; file names, size caps and deadlines, the `BACKUP_DIR` default, the re-authentication backoff key and the rollback marker are left to the slices, each bringing a proposal. **`SELF-HOSTING.md`** tells a database copy and a Backup apart, and describes the Backups section as the target; it is ahead of the code until the slices land. No `/api/health` field, no notification, no banner (D8). |
 | 2026-12-17 | The Recycle Bin's undo renamed **Put back** (en-GB) / **Kembalikan** (id-ID), and "Restore" reserved for Backups (issue #243, Q11; **contract + backend + frontend + docs**: no schema, fixture or migration change). **The maintainer ruled on 17 Dec 2026:** the word Restore moves to Backups, so the Bin's Undo of a soft delete is no longer called that. `POST /expenses/{id}/restore`, `/categories/{id}/restore` and `/pockets/{id}/restore` become `/put-back` (operations `putBackExpense`, `putBackCategory`, `putBackPocket`), with no alias for the old paths (pre-1.0, the frontend ships in the same image). The toast and button strings change (en-GB "Put back", id-ID "Kembalikan" and "dikembalikan"), as do the sqlc query names, tests and conformance cases. Behaviour is unchanged. Older rows and ADR 0006 keep the old word as records. |
 | 2026-12-17 | A Category created or restored in an earlier time zone reaches the later Periods that already exist (issue #133; **backend only**: no contract, schema, migration or fixture change; the restore conformance cases assert the next Period's row). **The maintainer ruled on 17 Dec 2026:** each User's Today comes from their own time zone, so in a Household spread across time zones one member can materialise Period N+1 while another, still in N, creates a Category with an allocation or restores one; the allocation landed in N only and N+1's copy, already run, never took it, which understated N+1's Commitments Budget with no error (the allocation the member set never reached the Period the other already reads). On SQLite this is a plain sequence, not a race, so the real-Postgres race test the issue asked for no longer applies. **(1) Create:** after writing the allocation into the creator's Period, the Category is carried into every later Period that already exists (one with a `budgets` marker), oldest first, by `budget.CarryCategoryForward`, the restore rule of #130 C8: it fills only an absent row and never overwrites, so each later Period ends as it would have had the create landed before it was first read, and an edit is not cascaded. **(2) Restore:** the same, over the restorer's Period and every later existing one. A create with no allocation writes nothing. **Accepted with it (maintainer, 17 Dec 2026):** a Category so carried holds an amount in a later Period, so deleting it straight after the create is `CATEGORY_IN_USE`, as for any Category a following Period has carried (#313 revisits that refusal); and an allocation **set by an edit** in the writer's Period is not carried (edits do not cascade), so a Category created with none and given one later keeps this gap, tracked as #317. **(3) Tests:** integration tests with two Users in Pacific/Pago_Pago and Pacific/Kiritimati, in one Household, running that sequence for create and for restore. CONTEXT's Deleting a Category paragraph states the rule. |
 | 2026-12-17 | `PATCH /budget` reads its answer inside its write transaction (issue #264; **contract description + backend behaviour**: no schema, wire-shape, fixture or migration change). **The maintainer ruled on 17 Dec 2026:** the answer is read before the commit, in the same transaction, replacing #130's read after the commit, whose reason (a PostgreSQL serialisation failure at the commit) lapsed with the SQLite move. One writer makes that read this request's change and nothing else, and a failed read now rolls the change back, so a `500` always means nothing was saved. `BOOTSTRAP.md` §4 updated. |

@@ -35,11 +35,11 @@ What that says: the saving is the database server, about 45 MiB at idle (a third
 
 What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing passwords holds about 76 MiB at its busiest (it runs at most four hashes at once), and Go's garbage collector lets the process reach about twice that before it hands the memory back. Caddy needs memory of its own, and the database file grows with every Expense you enter.
 
-**Also needed:** `curl`, a browser, and `sqlite3` on the host (the `sqlite3` package on Debian and Ubuntu): the checks after founding and after publishing the name read a copy of the database with it, and so does proving a backup whole ([Data and backups](#data-and-backups)). The Afloat image has no shell and no `sqlite3`.
+**Also needed:** `curl`, a browser, and `sqlite3` on the host (the `sqlite3` package on Debian and Ubuntu): the checks after founding and after publishing the name read a copy of the database with it, and so does proving a copy of the database files whole ([Data and backups](#data-and-backups)). The Afloat image has no shell and no `sqlite3`.
 
 ## Read this first: Afloat is 0.x
 
-Below v1.0 an upgrade is not promised to keep your data. Until then a release may change the database schema by editing its one baseline migration in place, and nothing carries the old schema to the new one ([`docs/BOOTSTRAP.md` §7.1](docs/BOOTSTRAP.md#71-migrations-are-edited-in-place-until-v10), [§14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Upgrading across such a change means **starting the database again**, and what it held is gone. Run a `0.x` release only with data you are willing to enter again, and take a backup before every upgrade ([Data and backups](#data-and-backups)).
+Below v1.0 an upgrade is not promised to keep your data. Until then a release may change the database schema by editing its one baseline migration in place, and nothing carries the old schema to the new one ([`docs/BOOTSTRAP.md` §7.1](docs/BOOTSTRAP.md#71-migrations-are-edited-in-place-until-v10), [§14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Upgrading across such a change means **starting the database again**, and what it held is gone. Run a `0.x` release only with data you are willing to enter again, and copy the database files before every upgrade ([Data and backups](#data-and-backups)).
 
 Afloat does not let that happen silently. At every boot, after it has migrated, the binary builds the schema it expects and compares it with the database file it opened. If they differ in any way it **refuses to start**: it logs one line and exits before it listens. Docker restarts it and it refuses again, indefinitely. The line, as `docker compose logs app` shows it (the compose file sets `LOG_FORMAT=json`), for a file in which one column had been added to `households`:
 
@@ -93,7 +93,7 @@ docker compose up -d
 
 Do not create the DNS record yet: step 4 says when, and why.
 
-**Moving a Household here from a database file?** Do not run `docker compose up -d`. The app would create an empty database in its volume, and the file you bring would have to replace it. Go to [Restore into a fresh stack](#data-and-backups) instead: it creates the volume without starting the app, copies the file in, and only then starts the app.
+**Moving a Household here from a database file?** Do not run `docker compose up -d`. The app would create an empty database in its volume, and the file you bring would have to replace it. Go to [Put a copy back into a fresh stack](#data-and-backups) instead: it creates the volume without starting the app, copies the file in, and only then starts the app.
 
 The first run pulls the Afloat image from `ghcr.io` and the Caddy image from its registry, creates the volumes and the network, and starts the services in order: the app (it creates and migrates its database file, checks the schema and listens); Caddy, once the app is healthy. Then look at them:
 
@@ -288,6 +288,7 @@ The compose file fixes the rest, deliberately:
 - **`TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`.** The ranges Afloat believes a forwarded client address from, so that the rate limit keys on the visitor and not on Caddy. The four conditions that make it safe, and what to do if the daemon uses other address pools, are in [step 5 of First run](#5-check-that-afloat-sees-your-visitors-not-caddy).
 - **`LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
 - **`PORT=16730`, never published.** Only Caddy, on the `web` network, can reach the app.
+- **`BACKUP_DIR`** (from `v0.1.0`), left at its default, `/backups`: the `backups` volume, owned by the app's user (uid 65532) like `/data`. A directory the app cannot write refuses boot.
 - **`DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
 - **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
@@ -346,16 +347,74 @@ local     afloat-selfhost_data
 ```
 
 - `afloat-selfhost_data` is the database: everything Afloat knows. It is one SQLite file, `afloat.db`, and while the app runs, two companions, `afloat.db-wal` and `afloat.db-shm`.
-- `afloat-selfhost_caddy-data` holds the certificate and the account Caddy registered with the certificate authority. It does not need a backup: if you lose it Caddy asks again. But a certificate authority limits how often it will, so do not discard it casually. That is why this file removes only `data` where only the database is meant.
+- `afloat-selfhost_caddy-data` holds the certificate and the account Caddy registered with the certificate authority. It does not need a copy: if you lose it Caddy asks again. But a certificate authority limits how often it will, so do not discard it casually. That is why this file removes only `data` where only the database is meant.
 - `afloat-selfhost_caddy-config` is a saved copy of Caddy's configuration. Nothing to keep.
+- `afloat-selfhost_backups` (from `v0.1.0`; the list above shows it from then on) is where the app writes its Backups and its database copies, `/backups` inside the container. Like `data`, it belongs to the app's user (uid 65532), and **if the app cannot write to it, it refuses to start** and says which directory.
 
-**The application has no backup or restore of its own, and does not claim one** ([`docs/PRD.md`](docs/PRD.md) Q-14, [#243](https://github.com/kerti/afloat/issues/243)). The backup is a copy of the database's files, made by you, **with the app stopped**. Three things to know before you rely on it:
+**Three different things go by "a backup", and they are not the same.** (They are in `v0.1.0`. `v0.1.0-alpha.4` and earlier have only the third, and no Backups of their own: the app there has no backup or restore.)
+
+- **A Backup** is a file the app writes for **one Household**: its settings, its Members' names and email addresses, and every Expense, Pocket, Category and Budget row, the Recycle Bin included. It holds **no password and no sign-in session**, and any Afloat instance can read it. The app writes them on its own, a Member can take, download and restore one in Settings, and they can go, encrypted, to storage off the server. This is what to rely on for your data: [Backups](#backups).
+- **A database copy** is a copy of the **whole** database file, every Household and everyone's sign-in state, which the app makes by itself just before an upgrade so that you can run the previous version again. It is yours, the operator's: it is never shown in Settings and never uploaded, and it is not a Backup and cannot be restored as one: [The database copy before an upgrade](#the-database-copy-before-an-upgrade).
+- **A copy of the database files**, which you make by hand with the app stopped: [A copy of the database files, by hand](#a-copy-of-the-database-files-by-hand). It holds what the database copy holds, and it is the one way to move a **whole instance**, passwords and sign-ins included, which a Backup cannot do.
+
+### Backups
+
+**What the app does on its own.** There is nothing to switch on. Every hour it looks at each Household. If a Household has changed since its newest Backup, and its newest *scheduled* Backup is at least 24 hours old (or there is none), it writes a new one into `/backups`. For each Household it keeps the newest 7 scheduled Backups, the newest 3 that a Member took by hand and the newest 3 written just before a restore, three separate allowances, and removes older ones. Names are stamped in UTC. A Backup from an older `0.x` release is refused as unreadable if the format has changed since: below v1.0 the format is edited in place with the schema, and [Read this first](#read-this-first-afloat-is-0x) applies to a Backup as it does to the database.
+
+**What a Member can do,** any Member of the Household, in Settings:
+
+- **Take a Backup now.** It is kept like a scheduled one (the newest 3), and it is uploaded to off-site storage at once when the Household has set that up. It does not restart the 24 hours. If nothing has changed since the newest Backup, it writes no new file and says so.
+- **Download** one, **upload** one and **restore** one, from an upload (a plain Backup, or an off-site object ending in `.age`, with its passphrase typed in the same form), from the list (a Backup the app wrote, the one written before an earlier restore included) or from off-site storage. A download and a restore ask for the Member's password. Before a restore runs it shows the Backup's date and, for each kind of row, how many would go and how many would come back; then it writes a Backup of the state it is about to replace (kept, on this server only), so a mistaken restore is undone by restoring that one. **Nobody is signed out.** A restore changes only the Household of the Member who asks. It refuses a Backup of another Household, and one that holds a Member this instance has never had (`afloat restore`, below, is for that).
+- **See where each Backup lives**, "on this server" or "off-site too", and one plain line, "Last Backup", with the time. The app does not remind anyone and has no alarm. Nothing about Backups appears on `/api/health`.
+
+**A Backup holds sensitive data.** It has every Expense and every Member's name and email address (never a password or a hash). Keep a downloaded one as you keep the database. And **a Backup on the `backups` volume is on the same disk as the database and dies with it**, which is what off-site storage is for.
+
+### Off-site storage
+
+Each Household can name its own off-site storage in Settings. It is **S3-compatible object storage**, such as AWS S3, Backblaze B2 or a MinIO of your own, and nothing else. A Member sets the endpoint, the name S3 calls the bucket, the region, an access key, a secret key and a passphrase; any Member may set, change or remove them, and each change asks for that Member's password. The keys and the passphrase are never shown again.
+
+- **What is uploaded:** scheduled and manual Backups, **encrypted with the passphrase on the server, before they leave it** (the `age` format). The Backups written before a restore stay on the server.
+- **The app never deletes anything there.** The key you give it needs permission to put, get and list objects and nothing else. The storage grows until a lifecycle rule you set at the provider ages old objects out. Whether your provider can issue a key that cannot delete, and keep old versions of an object, decides how far this protects you from a stolen server; read your provider's documentation, because this file does not vouch for any provider.
+- **A lost passphrase cannot be recovered, by anyone.** It is at least 12 characters, and the screen asks for it twice. Keep it somewhere other than this server.
+- **The keys and the passphrase sit in plain text** in a file readable by the app's user only, beside the database on the `data` volume. A snapshot or a copy of that volume has them. They are in no Backup.
+- **It is the first connection the server makes on its own.** If you restrict the container's outgoing traffic, allow the endpoint. The app never connects to a link-local address (cloud metadata services live there); it connects to any other address over `https`, and over plain `http` only to a loopback or private address, so a MinIO on your own network works. **On an instance that several Households share, a Member of one can therefore make the server connect to private addresses.** This file's advice, to run one Household per instance and close founding, avoids it.
+
+**Opening an object without Afloat.** Download the object from your provider, then, on any machine with the `age` tool, `age -d -o household.json.gz <the object>` and the passphrase. What comes out is a plain Backup.
+
+**Restoring from off-site storage, in the app.** Settings lists what the storage holds beside the local Backups; picking one decrypts it with the stored passphrase (an older one may ask for the passphrase it was written under) and then goes through the same preview, password and restore as above.
+
+### A Backup on a new server
+
+A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup, and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
+
+1. Take the release's files and fill in `.env` as in [First run](#first-run) steps 1 and 2, and **set `FOUNDING_DISABLED=true` before you start**: a restored Household does not close founding by itself, and until it is set anyone who reaches the site can found a second Household. Start the stack ([step 3](#3-start-the-stack)) and do **not** found a Household.
+2. If the Backup is an off-site object, decrypt it with `age -d` as above. Put the file where the app can read it, in the `backups` volume: `docker compose cp household.json.gz app:/backups/`.
+3. Run `docker compose exec app /afloat restore /backups/household.json.gz`. It loads the Household with the ids the file holds and asks for each Member's new password, twice, without showing it, as [Getting back in](#getting-back-in) does. The password is never part of the command.
+4. Each Member signs in with the password you set, and the file in `/backups` can be deleted.
+
+A Member who has no password on the instance is *dormant*: `afloat reset-password` refuses one, so `afloat restore` is the command that gives it a first password.
+
+### The database copy before an upgrade
+
+When the app starts on a version different from the one it last recorded in the `backups` volume, and the database already has data in it, it first writes `VACUUM INTO` a copy of the whole database into `/backups`: a consistent copy of a live database, made without stopping the app. The newest 3 are kept. **If the copy cannot be written, the app refuses to migrate** rather than upgrade with no way back, and the previous tag still runs against the untouched file. A first run on an empty database makes none, and a restart on the same version makes none. These copies are not Backups: they are never listed in Settings or uploaded, and Restore does not read them.
+
+**To go back after a bad upgrade:** the copy is a whole `afloat.db` made by the version you are going back to.
+
+1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` in it.
+2. Put the previous release's files and `AFLOAT_TAG` back ([Rolling back](#rolling-back)).
+3. Put that file in as `afloat.db` with the commands of [Put a copy back into a fresh stack](#a-copy-of-the-database-files-by-hand), from `docker compose down` on, in a directory that holds only that file under that name.
+
+Entries made since the copy are lost and must be entered again.
+
+### A copy of the database files, by hand
+
+**This is the one you make yourself, with the app stopped** ([`docs/adr/go/0006`](docs/adr/go/0006-sqlite-replaces-postgres.md), R4). It is the only backup there is on `v0.1.0-alpha.4` and earlier. Three things to know before you rely on it:
 
 - **A copy of a running database is not a backup.** While the app runs, recent writes live in `afloat.db-wal` and only the three files together are the database; a copy of `afloat.db` alone, or of the three taken one after another while the app writes, can be missing writes or be torn. Stop the app first.
 - **The data directory must be on a local filesystem.** SQLite's write-ahead log needs shared memory, which a network share (NFS, SMB) does not give it. The named volume is local by default; keep it so.
 - **There is no `sqlite3` in the image** (it has no shell at all), so you copy files out with `docker compose cp` and open the copy on the host.
 
-**Take a backup, and prove it is whole.** Run these in one shell. The app is down for the few seconds the copy takes, and Caddy answers `502` meanwhile:
+**Copy the database files, and prove the copy is whole.** Run these in one shell. The app is down for the few seconds the copy takes, and Caddy answers `502` meanwhile:
 
 ```sh
 B=afloat-backup-$(date +%Y%m%d-%H%M%S)
@@ -392,11 +451,11 @@ ok
 
 A copy that is cut short makes `sqlite3` stop with `database disk image is malformed`.
 
-A backup is as sensitive as the database: it holds every Expense, every Member's name and email address, and the password hashes and session records. Keep it off public locations and encrypt it if it leaves the server. A backup that sits on the same disk as the database dies with it, so copy it off the machine (`scp`, `rsync` or an object store; whichever you already use) and keep more than one. There is no scheduler in Afloat: how often you back up is yours to decide, and you take one before every upgrade.
+A copy of the database files is as sensitive as the database: it holds every Expense of every Household on the instance, every Member's name and email address, and the password hashes and session records. Keep it off public locations and encrypt it if it leaves the server. A copy that sits on the same disk as the database dies with it, so copy it off the machine (`scp`, `rsync` or an object store; whichever you already use) and keep more than one. The app makes none of these copies for you (it writes Backups and, before an upgrade, a database copy, above): how often you make one is yours to decide, and you make one before every upgrade.
 
-**Restore into a fresh stack.** Start from an empty data volume and put the files in **before the app has ever run on it**: an app that starts on an empty volume creates a database, and the files you bring would have to replace it. A fresh stack on another machine is the same, minus the first two lines: take the files of the release the backup came from, fill in `.env`, and start at the third. Here `afloat-backup-20261211-000500` is the directory from the step above.
+**Put a copy back into a fresh stack.** Start from an empty data volume and put the files in **before the app has ever run on it**: an app that starts on an empty volume creates a database, and the files you bring would have to replace it. A fresh stack on another machine is the same, minus the first two lines: take the files of the release the copy came from, fill in `.env`, and start at the third. Here `afloat-backup-20261211-000500` is the directory from the step above.
 
-**This deletes the database you have now.** `docker volume rm` throws away everything Afloat holds on this stack. Run it only once the backup you are restoring has passed the check above.
+**This deletes the database you have now.** `docker volume rm` throws away everything Afloat holds on this stack. Run it only once the copy you are putting back has passed the check above.
 
 ```sh
 docker compose down
@@ -414,7 +473,7 @@ If you had set `FOUNDING_DISABLED=true`, it is still in `.env`, which is what yo
 
 If the files went in with the wrong owner, the app cannot write its database: see [Troubleshooting](#troubleshooting).
 
-**A backup holds the schema of the version that wrote it.** Put it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a backup is for **rolling back** (restoring onto the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
+**A copy of the database files holds the schema of the version that wrote it.** Put it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a copy is for **rolling back** (putting it back under the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
 
 ## Upgrading
 
@@ -425,7 +484,7 @@ Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it.
 From a release that is already SQLite, do it in this order:
 
 1. **Read the release notes** of the tag you are going to. They list the merged pull requests; look for one that changes the database schema (the baseline migration, `00001_baseline.sql`). Nothing guarantees the notes call it out. The refusal below is the guarantee.
-2. **Take a backup and check it** ([Data and backups](#data-and-backups); you need the four answers) and keep it, and keep the previous release's files (a directory per release works: the project name is fixed in the compose file, so the volumes are shared).
+2. **Copy the database files and check the copy** ([Data and backups](#data-and-backups); you need the four answers) and keep it (from `v0.1.0` the app also writes a [database copy](#the-database-copy-before-an-upgrade) itself before it migrates, which does not replace your own), and keep the previous release's files (a directory per release works: the project name is fixed in the compose file, so the volumes are shared).
 3. **Take the new release's files.** Download its `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` as in [First run](#1-get-the-files-from-the-release-you-will-run), not just a new tag: the files travel with the release. Compare them with yours and carry your `.env` values across; do not overwrite your `.env` with the template.
 4. **Set `AFLOAT_TAG`** in `.env` to the new tag.
 5. **Pull and start:**
@@ -457,25 +516,25 @@ dependency failed to start: container afloat-selfhost-app-1 is unhealthy
 
 and `docker compose logs app` shows the [refusal line](#read-this-first-afloat-is-0x), repeating. **Caddy never starts until the app is healthy** (`depends_on` waits for it): on a cold start nothing answers on port 443. In an upgrade, where Caddy was already running, it stays up and answers every request with `502`, because there is nothing behind it. Either way the site is down until you choose one of these. **The refusing app has written nothing,** for as long as the baseline is the only migration, as it is below v1.0: it refuses before it listens, and your data is as it was. A release that added a migration of its own would apply it before the check.
 
-**Go back.** Put the previous `AFLOAT_TAG` (and the previous release's files) back and run `docker compose up -d`. While the baseline is the only migration, the refusing release changed nothing and you are where you were. If a release ever adds a migration of its own, it applies that before the check, so after such an upgrade going back means restoring the backup you took before it. [Rolling back](#rolling-back) has the rest.
+**Go back.** Put the previous `AFLOAT_TAG` (and the previous release's files) back and run `docker compose up -d`. While the baseline is the only migration, the refusing release changed nothing and you are where you were. If a release ever adds a migration of its own, it applies that before the check, so after such an upgrade going back means putting back the copy of the database files you took before it. [Rolling back](#rolling-back) has the rest.
 
-**Start again.** The new release works only on a database it created. Take a backup first, and check it (you may want to go back). **The next two commands delete the database you have now:** run them only once the backup has passed the check, or when you are sure you want nothing from the old one.
+**Start again.** The new release works only on a database it created. Copy the database files first, and check the copy (you may want to go back). **The next two commands delete the database you have now:** run them only once the copy has passed the check, or when you are sure you want nothing from the old one.
 
 ```sh
 docker compose down
 docker volume rm afloat-selfhost_data
 ```
 
-If you had set `FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a backup of it cannot be loaded into the new schema.
+If you had set `FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a copy of it cannot be loaded into the new schema.
 
-If the refusal names an *unexpected* table or index you added yourself, the app has no statement for you to run: the image has no `sqlite3`. Take a backup, remove the object from the copy with `sqlite3`, and restore that copy ([Restore into a fresh stack](#data-and-backups)); or start again.
+If the refusal names an *unexpected* table or index you added yourself, the app has no statement for you to run: the image has no `sqlite3`. Copy the database files, remove the object from the copy with `sqlite3`, and put that copy back ([Put a copy back into a fresh stack](#data-and-backups)); or start again.
 
 ## Rolling back
 
 Afloat never runs a migration backwards. Rolling back means going back to what you had before the upgrade, which is two things:
 
 1. **The old tag and the old files.** Put the previous release's `docker-compose.yml`, `Caddyfile` and `.env` (with its `AFLOAT_TAG`) back.
-2. **The backup you took before the upgrade**, if the new version ran against your database (it started, and someone used it): a version that wrote to the database may have left it in a shape the old one does not read. Run the four statements from [Data and backups](#data-and-backups) on that backup again (you need the same four answers), then restore it. **This deletes the database you have now.**
+2. **The copy of the database files you took before the upgrade**, if the new version ran against your database (it started, and someone used it): a version that wrote to the database may have left it in a shape the old one does not read. Run the four statements from [Data and backups](#data-and-backups) on that copy again (you need the same four answers), then put it back. **This deletes the database you have now.**
 
    ```sh
    docker compose down
@@ -485,7 +544,9 @@ Afloat never runs a migration backwards. Rolling back means going back to what y
    docker compose up -d
    ```
 
-If the new version only ever refused to start, then while the baseline is the only migration nothing was written and the old tag alone is enough; when you are not sure, restore the backup. Either way, anything entered on the new version is lost and must be entered again.
+From `v0.1.0`, if you took no copy of your own, the app's [database copy](#the-database-copy-before-an-upgrade) from just before the upgrade is the copy to put back.
+
+If the new version only ever refused to start, then while the baseline is the only migration nothing was written and the old tag alone is enough; when you are not sure, put the copy back. Either way, anything entered on the new version is lost and must be entered again.
 
 ## Checking what runs
 
@@ -631,7 +692,7 @@ If the directory is writable but the **file** is not (a restored `afloat.db` own
 app-1  | {"time":"2026-12-10T17:01:51.927443502Z","level":"WARN","msg":"sweep login attempts","err":{"text":"sqlite extended code 8","sqlite_code":8}}
 ```
 
-The fix is the owner. Put the files in again with the `tar --owner=65532 --group=65532 ... | docker compose cp - app:/data` line of [Restore into a fresh stack](#data-and-backups), onto a volume made by `docker compose create app`, not by hand. Do not make `/data` writable by everyone.
+The fix is the owner. Put the files in again with the `tar --owner=65532 --group=65532 ... | docker compose cp - app:/data` line of [Put a copy back into a fresh stack](#data-and-backups), onto a volume made by `docker compose create app`, not by hand. Do not make `/data` writable by everyone.
 
 **`429` on sign-in or registration.** A wrong password starts a wait for that visitor's address and for that email address: 1 second after the first failure, doubling with each further failure, up to 5 minutes. A request inside the wait is answered `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header in seconds, and the app shows how long to wait. It is a wait, never a lock: a correct sign-in after the wait works and clears it, and a visitor who stays away for about 10 minutes after the wait ended starts again from 1 second. Registration has its own count with the same curve, keyed on the address, so failed sign-ins do not close registration and the other way round. It counts every attempt that reaches the password hashing, successful ones too, and joining by an Invitation counts under the same key: several people joining from the same home connection, one after another, can meet a `429` and a wait that doubles up to the 5 minutes. A refused join uses up nothing, so the Invitation still works once they wait out the `Retry-After`. In the log it is a request with `"status":429`:
 
@@ -659,13 +720,13 @@ Behind this stack the wait is **per visitor**, not per instance, as long as [the
 docker compose down
 ```
 
-stops and removes the containers and the network and **keeps the volumes**, so your data and certificate are still there, and `docker compose up -d` brings it all back. To remove everything, including the database and the certificate:
+stops and removes the containers and the network and **keeps the volumes**, so your data and certificate are still there, and `docker compose up -d` brings it all back. To remove everything, including the database, the Backups and the certificate:
 
 ```sh
 docker compose down -v
 ```
 
-That cannot be undone: take a backup first if you might want the data. Afterwards, `docker volume ls | grep afloat-selfhost` prints nothing. Then delete the files, the backups you no longer want, the DNS record, and, if you like, the image:
+That cannot be undone: copy the database files first if you might want the data. Afterwards, `docker volume ls | grep afloat-selfhost` prints nothing. Then delete the files, the copies and Backups you no longer want, the DNS record, and, if you like, the image:
 
 ```sh
 docker image rm "ghcr.io/kerti/afloat:$AFLOAT_TAG"   # the tag in your .env

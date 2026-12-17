@@ -47,3 +47,4 @@ change log.
 | [0004](go/0004-testing-strategy.md) | Testing strategy | implemented; superseded in part by 0006 (draft) |
 | [0005](go/0005-boot-time-schema-check.md) | Boot-time schema check: build the expected schema in `pg_temp`, refuse on any difference | implemented; mechanism superseded in part by 0006 (draft) |
 | [0006](go/0006-sqlite-replaces-postgres.md) | SQLite replaces PostgreSQL | `draft` |
+| [0007](go/0007-backups.md) | Backups: one Household's JSON file, a scheduler, off-site storage, Restore | `draft` |

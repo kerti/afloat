@@ -204,15 +204,17 @@ Close, Disable (each leaves it unclear whether history survives).
 
 **Delete**: In Afloat, always a soft delete: the row is marked deleted, leaves every list and figure,
 and can be brought back (Undo, or the Recycle Bin for an Expense). Nothing has a hard delete
-(`BOOTSTRAP.md` §4). Revoking an Invitation is not a Delete: it ends the Invitation for good.
+(`BOOTSTRAP.md` §4), except that a **Restore** replaces the Household's rows with a Backup's (below).
+Revoking an Invitation is not a Delete: it ends the Invitation for good.
 _Avoid_: Remove, Erase.
 
 **Recycle Bin**: Where a deleted Expense goes. Deleting an Expense is a soft delete: it leaves every
 list and figure, and can be put back from the Recycle Bin at any time. The Recycle Bin never empties;
-nothing in it is ever erased. It holds Expenses only. A deleted Expense still counts as using its
+nothing in it is ever erased, **except that a Restore replaces it with the Backup's** (#243, G7): after one,
+the Recycle Bin holds what it held when the Backup was taken. It holds Expenses only. A deleted Expense still counts as using its
 Pocket and Category, so neither can be deleted (only deactivated) once it has labelled one. Putting back
 an Expense never changes what it was: it comes back in the Pocket and Category it had, even one
-deactivated since. The act is **Put back** (id-ID: Kembalikan); **Restore** is reserved for Backups (#243). _Avoid_:
+deactivated since. The act is **Put back** (id-ID: Kembalikan); **Restore** is for Backups only (§Backups). _Avoid_:
 Trash, Archive, Restore (for this act).
 
 > **A Pocket is not a Balances Asset.** The same real-world OVO account may be a bank-account Asset in
@@ -320,6 +322,39 @@ fully committed. In the UI it is its name alone, **Afloat**, **Drifting** or **T
 the numbers: no colour, no gloss, no sentence about it (PRD D2, #155 R12); the waterline arrives with
 the brand session. It reads `afloat` on day one and while the warm-up pins it.
 
+### Backups
+
+**Backup**: One file holding one Household's whole state at an instant: its settings, its Users' names and
+emails, and every Pocket, Category, Budget row and Expense, soft-deleted ones included, so the Recycle Bin
+comes with it. A Backup holds **no password hash and no session**. It is one gzipped JSON format whatever its
+kind, readable on any instance. The kinds: a **scheduled** Backup (the app writes it in the background, when
+the Household has changed and the last scheduled one is a day old), a **manual** one (a Member took it) and a
+**pre-restore** one (the app writes it before every Restore and it never leaves the server). A Backup is kept on
+the server and, when the Household sets it, uploaded to **off-site storage**. Settings shows when the last one
+was taken, as one plain line. It is not the spreadsheet download. _Avoid_: Dump, Export (the spreadsheet
+download, PRD §4.1), Snapshot, Archive.
+
+**Restore**: Replacing the Household's state with a Backup's, after showing how many rows of each kind leave and
+how many come back, and after the Member's password. It is for **Backups only**: undoing a delete is **Put
+back**. A Restore never deletes a User or the Household, so Members stay signed in, and it is the one act that
+hard-deletes Household rows (BOOTSTRAP §4). The operator's `afloat restore` loads a Backup into an instance that
+lost the Household, and refuses one that still holds it; a Restore in the app refuses a Backup that holds a Member the instance
+never had. _Avoid_: Recover, Rollback, Import (template-based spreadsheet ingest, PRD §4.1).
+
+**Database copy**: The operator's copy of the **whole instance** database, every Household and the sign-in
+state included, which the app makes with `VACUUM INTO` before an upgrade so the previous version can be run
+again. It is for the operator only, never listed in Settings, never uploaded, and is **not a Backup** and
+cannot be restored by Restore. _Avoid_: Backup, Snapshot.
+
+**Off-site storage**: S3-compatible object storage that a Household names in its Settings. Its scheduled and
+manual Backups are uploaded there, encrypted with a passphrase (age), and the app never deletes anything
+there. _Avoid_: **Bucket** (it already means Daily and Commitment, §Money and buckets; S3's own word is a
+detail of the storage), Cloud, Sync.
+
+**Dormant**: A User with no credential: present, owns data, cannot sign in. `afloat reset-password` refuses a
+dormant User, because a reset only replaces a password that exists; `afloat restore` asks for one. _Avoid_:
+Inactive (a Pocket's or Category's state), Disabled, Deactivated.
+
 ### Indonesian (id-ID) terms
 
 The one id-ID word for each term. A slice that first shows a term in the UI adds its row here in the
@@ -357,6 +392,9 @@ JSON. Blank means not yet in the UI.
 | `expected_monthly_income` (as a user reads it: **Expected monthly income**) | penghasilan bulanan yang diharapkan | Budget (#130 PR 5), provisional (R16) |
 | Recycle Bin | tempat sampah | Recycle Bin (#140 PR 5), provisional |
 | Put back | kembalikan | Recycle Bin (renamed from Restore / pulihkan, 17 Dec 2026, #243 Q11) |
+| Backup | cadangan | proposed 17 Dec 2026 (#243), provisional |
+| Restore (a Backup) | pulihkan | proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
+| Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243), provisional |
 | `allowance_mode` (as a user reads it: **Allowance mode**) | mode jatah | approved 1 Dec 2026 (replaces "Allowance" / "jatah harian", 26 Nov, #155 PR 4): the label now also names a row on Home's figures face, beside the amounts, where "jatah harian" read as the allowance itself |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |
 | Baseline Daily Budget (as a user reads it: **Baseline**) | jatah dasar | approved 26 Nov 2026 (#155 PR 4, in the Allowance hint); first a figure label on Home (#155 PR 5) |
@@ -759,5 +797,12 @@ the day it is read.
 - **"Latest"** (the Budget's latest value) is no longer a word of the vocabulary: a Period has one Monthly
   Budget row and one row for each allocation, and an edit overwrites it, so there is no history to take
   the latest of (#172 follow-up ruling; before it, the last write, never the greatest `effective_on`).
+- **"Restore"** meant both the Recycle Bin's Undo and putting a Backup back. Resolved (#243 Q11): **Restore**
+  is for Backups, and the Bin's act is **Put back**.
+- **"Backup"** is not "Export" (the spreadsheet download), not the **database copy** the operator takes before an
+  upgrade, and not a copy of the database files an operator makes by hand (`SELF-HOSTING.md`). Only the first is
+  per Household and restorable in the app (#243).
+- **"Bucket"** is the Daily and Commitment buckets. Where the word would mean S3's container for **off-site
+  storage**, say off-site storage.
 - **"Day"** is ambiguous because of `day_starts_at`. Resolved: **Period Day** in code; UI copy says
   "today" and the offset is invisible unless the user changes it.

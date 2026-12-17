@@ -422,8 +422,21 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     soft-deleted session is a live session that merely looks dead, and every read of the table would
     have to remember the filter. Taking this literally while writing `00001_baseline.sql` produces a
     logout that does not log anyone out.
+  - *The one other exception: a Restore (#243, G7; `docs/adr/go/0007`).* **One function** may hard-delete
+    Household data, and **only the restoring Household's rows in six tables: `pockets`, `categories`,
+    `budgets`, `monthly_budgets`, `allocations` and `expenses`.** It **never hard-deletes `users` or
+    `households`**: it upserts Users by id and updates the Household's own row, because `credentials`,
+    `sessions` and `invitations.created_by` cascade from `users`, and a delete-and-reinsert would delete every
+    password and session. **The reason** is exact state: a Restore gives back precisely what the Backup holds,
+    Recycle Bin included, so a row that exists now and not in the Backup must go. It writes a pre-restore
+    Backup first and re-checks its hash inside the write transaction, so a mistaken Restore is undone by
+    restoring that Backup. No other code path deletes a Household row for good, and no endpoint exists whose
+    job is to delete one. *Written ahead of the code (§13 of `PRD.md`, 17 Dec 2026).*
 - **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, not only
-  in middleware.
+  in middleware. **Two named exceptions:** the two Invitation token lookups (§5.1.2), and the **Backup
+  scheduler's one query that lists every Household's id** (#243, G3; `docs/adr/go/0007`). Every query after
+  that one, in the scheduler or in a Restore, filters `household_id` in SQL, and the Household comes from the
+  row it listed or from the session, never from a request or a file.
 - **Constraints:** `CHECK (amount <> 0)` on expenses — negatives are valid (refunds with no recorded
   original), zero is not.
 - **Error envelope:** one shape, following Balances ADR-0027. It carries
@@ -809,7 +822,10 @@ not login's keys, and the reasons are the point: `email:<address>` would let a s
 the owner's sign-in, and the owner's own typos here would throttle sign-in on every device. Keyed on the
 User it needs no address, so it has no `ip:` component, adds at most one `login_attempts` row per User,
 and decays like every other key (§5.1.1). A User with no credential row is answered as a wrong current password, verified
-against the dummy hash at the same cost, as login's dormant User is.
+against the dummy hash at the same cost, as login's dormant User is. *Ahead of the code (#243, D2;
+`docs/adr/go/0007`):* the same check will also gate a **Restore**, a **download of a Backup** and **any
+change to a Household's off-site settings**, with the same refusal and backoff; whether the three share this
+key is the ADR's O9.
 
 **The operator's reset is that recipe from the command line (#118).** `afloat reset-password <email>`, run
 on the instance (`docker compose exec app /afloat reset-password <email>`), is a third subcommand of
@@ -1598,7 +1614,9 @@ conversation from a self-hosted app.
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
     `Caddyfile` (the development compose that was renamed `docker-compose.dev.yml` is gone since slice 5); the release workflow;
     `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118, built), which the alphas went
-    without and `v0.1.0` may not. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
+    without and `v0.1.0` may not; and, ahead of the code, Backup and Restore (#243, `docs/adr/go/0007`:
+    the Backup scheduler, the `/backups` volume, the `afloat restore` subcommand, off-site storage), which
+    `v0.1.0` may not go without either. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
 
 After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo", §14.7; `PRD.md`
 §4.1).
@@ -1610,7 +1628,8 @@ After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo
 > their oracles green on the old engine); (4) the engine swap; (5) conformance, CI, the `Makefile` and
 > the release gate's required-check names; (6) the Dockerfile, the operator compose, `SELF-HOSTING.md`
 > and the demo's notes; (7) converting and verifying an existing pre-release install, which commits
-> nothing. Slices 1 to 6 have landed; slice 7, then `v0.1.0`, then the in-app Backup (#243) follow. Step 10's
+> nothing. Slices 1 to 6 have landed; slice 7 follows, then the in-app Backup (#243, `docs/adr/go/0007`; it blocks
+> `v0.1.0`, ruled 17 Dec 2026), then `v0.1.0`. Step 10's
 > slices that are built stay built, and `afloat reset-password` (#118), written against SQLite, is one of them.
 
 ## 12. Environment variables
@@ -1642,6 +1661,15 @@ it: a name read but not documented, documented but not read, or a default that d
 | `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16730` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
 | `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
+
+**`BACKUP_DIR`, ahead of the code (#243, G5; `docs/adr/go/0007`; not a table row yet).** The directory the Backups
+and the database copies are written to: **`/backups` in the image** (a named volume, `backups`, owned by
+`65532:65532` the way `/data` is, §14.4), the default the table will document. **A directory the process cannot
+write refuses boot**, with a message that names it, as `DATABASE_PATH`'s directory does. It is described here and
+not in the table because `scripts/check-env-docs.sh` reads the table as the source of truth and fails on a variable
+it documents that the backend does not read: the row, with its default, arrives in the PR that adds `BACKUP_DIR` to
+`config.go` (slice 2 of the ADR), and this paragraph goes with it. Off-site settings are not variables at all: they
+are a per-Household file beside the database that the app writes and `config.Load` never reads.
 
 ### Parsing rules
 
@@ -1743,7 +1771,8 @@ Tag-driven SemVer, batched: several PRs land on `main`, then one tag cuts a rele
 on another alpha** (Uruni ADR-018), so every minor ships a version an operator can pin without a
 pre-release suffix. Milestone = minor is a convention: the version is the public contract and the
 milestone only a mnemonic. The final tag waited for `afloat reset-password` (#118, built): the alphas
-could ship without a way back in, `v0.1.0` may not.
+could ship without a way back in, `v0.1.0` may not. It waits for the in-app Backup and Restore (#243) as
+well (ruled on 17 Dec 2026, Q8, which records no further reason).
 
 The version is the **operator's upgrade contract**, what an upgrade costs whoever runs
 `docker compose pull && up -d` (Balances ADR-0033, Uruni ADR-018). From v1.0 a patch is drop-in; a
@@ -1787,14 +1816,15 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
 - **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
   IANA zone database (§3), so the image needs nothing else, and **the one thing it writes is the SQLite
-  database under `/data`**. Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
+  database under `/data`** (*ahead of the code, #243:* and the Backups and database copies under `/backups`, a
+  second directory made the same way and owned by 65532:65532, `docs/adr/go/0007`). Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
   the image path **with that path's ownership**, so `/data` is made in a build stage and copied in owned by
   65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
   Dockerfile declares no `VOLUME`. There is no `sqlite3` in the image, nor a shell, so an operator reads the
   database from outside it (`SELF-HOSTING.md`).
 - **The version is stamped at build**: `VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
-- **Three subcommands:** `afloat serve`, the image's default command and what a bare `afloat` runs;
+- **Three subcommands today, a fourth ahead of the code (#243, G1):** `afloat serve`, the image's default command and what a bare `afloat` runs;
   `afloat healthcheck`, which probes `GET http://127.0.0.1:<PORT>/api/health` (3 s, no redirect followed)
   and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
   body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
@@ -1803,7 +1833,11 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   /afloat reset-password <email>` (§5.1 has what it does; `exec` allocates a terminal by default, which is the
   prompt, and `-T` with a pipe on standard input is the non-interactive form; the password is never an argument). Only
   `reset-password` takes an argument: `serve` and `healthcheck` refuse any with exit 2, as does an unknown
-  subcommand, with usage on stderr.
+  subcommand, with usage on stderr. **The fourth, `afloat restore <file>` (`docs/adr/go/0007`, not built),** is
+  the operator's way to put a Household back on an instance that lost it: it opens `DATABASE_PATH` as
+  `reset-password` does, loads the Backup with the file's ids, asks for a password for each Member who has
+  none, and **refuses an instance that already holds the Household**, saying to use the in-app Restore (ruled 17 Dec 2026). It takes an argument too, so the sentence above reads "only `reset-password` and `restore`" once it
+  lands.
 - **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AUTO_MIGRATE` is
   off, and before the server listens. A difference is a refusal to start, with a non-zero exit and one log
   line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,
@@ -1834,7 +1868,9 @@ them from the release they pin, not from `main`, which may be ahead of the image
   `AFLOAT_TAG`). The project name is fixed (`afloat-selfhost`), so the volume is `afloat-selfhost_data` whatever
   directory the files live in. It is hardened: the app's root filesystem read-only (what it writes is `/data`
   and a `tmpfs` at `/tmp`), no capabilities, no new privileges. **`/data` must stay on a local filesystem**:
-  WAL needs shared memory, which a network share does not give.
+  WAL needs shared memory, which a network share does not give. *Ahead of the code (#243):* the app gains a
+  second named volume, `backups`, mounted at `/backups`, the app's second writable path
+  (`docs/adr/go/0007`'s `BACKUP_DIR`, §12); Caddy still has none of it.
 - **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
   is the only service with published ports; the app is `expose`-only. This departs from Balances
   ADR-0037, where Caddy is an optional profile and the app's port is published by default for a
@@ -1875,8 +1911,11 @@ them from the release they pin, not from `main`, which may be ahead of the image
   and its `-wal` and `-shm` out of the volume, start it; it says in so many words that **a copy of a running
   database is not a backup**, that the data directory must be on a local filesystem, and that the image has no
   `sqlite3`), restoring into a fresh stack, what the stack costs in memory and disk as measured and not
-  promised, verifying an image, and what a refusal at boot means. The application's own backup and restore
-  stays post-MVP (`PRD.md` Q-14, #243). A change to the compose file, its variables or the upgrade rules
+  promised, verifying an image, and what a refusal at boot means. **The application's own Backup and Restore
+  (#243, `docs/adr/go/0007`) are in `v0.1.0`** (ruled 17 Dec 2026) and not built yet: until they are,
+  the recipe above is the only backup there is, and `SELF-HOSTING.md` describes the Backups section ahead of the
+  code, as the target. It also tells a Backup apart from the database copy and from a copy of the files made by
+  hand. A change to the compose file, its variables or the upgrade rules
   changes it in the same PR, and every command and log line it quotes is copied from a run.
 
 ### 14.6 Release notes
@@ -1895,7 +1934,9 @@ failing.
 Milestone **v0.2.0 "Demo"** is held and unscheduled. The maintainer ruled its shape on 3 Dec 2026 and
 nothing is built. One setting, `AFLOAT_DEMO`, turns an instance into the project's demo: it **wipes and
 seeds the database at boot, refuses a database that is not a demo's, and exits after an hour of
-uptime**, so nothing a visitor leaves outlives the hour. It runs on Fly, on **SQLite on the machine's own
+uptime**, so nothing a visitor leaves outlives the hour. It also **refuses off-site settings, Restore, and Backup
+upload and download** (ruled 17 Dec 2026, #243, `docs/adr/go/0007`; as Uruni's demo does, since visitors share a
+published login and could otherwise make the server call an address of their choosing). It runs on Fly, on **SQLite on the machine's own
 disk** (no separate database service; ADR 0006 P6, on Uruni's ADR-045), at `demo.afloat.kerti.dev` (§1): the
 machine's root filesystem is rebuilt from the image at each start, so an empty database is the default and the
 hourly exit is the reset. It is deployed by a `demo.yml` workflow from the image of a **final** tag only

@@ -108,8 +108,11 @@
     },
     "commitments": {
       "title": "Komitmen",
-      "empty": "Komitmen Anda akan tampil di sini.",
-      "total": "Total"
+      "empty": "Komitmen Anda akan tampil di sini."
+    },
+    "totals": {
+      "title": "Total",
+      "all": "Semua pengeluaran"
     },
     "dailySpending": "Pengeluaran harian",
     "pockets": "Kantong",

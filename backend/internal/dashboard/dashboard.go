@@ -232,6 +232,8 @@ func read(ctx context.Context, q db.Querier, householdID uuid.UUID, req query) (
 		}
 		out.Categories = assembly.Breakdown.categoriesOnTheWire()
 		out.Pockets = assembly.Breakdown.pocketsOnTheWire()
+		out.DailyTotal = assembly.Breakdown.dailyTotalOnTheWire(assembly.DailyPool)
+		out.PeriodTotal = assembly.Breakdown.periodTotalOnTheWire(assembly.MonthlyBudget)
 		out.Commitments = assembly.Commitments.onTheWire()
 		out.Chart = assembly.chartOnTheWire(at)
 	}

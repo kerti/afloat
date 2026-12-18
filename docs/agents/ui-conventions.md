@@ -372,9 +372,9 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
 - **Home's Daily spending and Pockets rows (D7)** (confirmed by the maintainer on the phone preview,
   27 Nov 2026, for #155 PR 7, R18.) Each section is a `Section` (a `SectionTitle` h2, "Daily spending"
   and "Pockets", retitled from "By Category" and "By Pocket" on 1 Dec 2026) holding a `ListCard` of
-  `FigureRow`s. Home's order is the hero, **Daily spending, Commitments, Pockets**: daily spending
-  is what a Household looks for first (ruled by the maintainer, 1 Dec 2026, replacing Commitments
-  first). Where the Category has an allocation in force, the amount is the **share
+  `FigureRow`s. Home's order is the hero, **Totals, Daily spending, Commitments, Pockets**: daily spending
+  is what a Household looks for first after the Totals (ruled by the maintainer, 1 Dec 2026, replacing Commitments
+  first; Totals added 18 Dec 2026, #332). Where the Category has an allocation in force, the amount is the **share
   figure** "Rp40.000 / Rp1.500.000 (2%)", set `small` (the Hint size, 14px, still `tabular-nums`
   medium) so the longer line sits beside its name, over a `ShareBar` (ruled 28 Nov 2026, replacing
   the 27 Nov `detail` line "of Rp1.500.000"). The percent is whole and toward zero, so 100% shows
@@ -386,8 +386,7 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   half-up like every figure but the allowances; a refund can make it negative and it stays neutral. The
   row for spending with no Category is titled "Uncategorised" in the muted title (as `ExpenseRow` titles
   it), is not a link and carries no badge: Home never prompts about a missing Category ("Needs a
-  category" stays on `/expenses`). **Every other Daily spending row, and every Commitment row but the
-  Total, is a link** (`FigureRow`'s `to`): the whole row opens `/expenses` filtered to its Category
+  category" stays on `/expenses`). **Every other Daily spending row, and every Commitment row, is a link** (`FigureRow`'s `to`): the whole row opens `/expenses` filtered to its Category
   and the Period Home is showing, so its Expenses add up to the figure tapped, and it ends in a
   `RowChevron` as every row that opens a route does. Its accessible name is "{name}: see its
   Expenses". Pocket rows open nothing. (Ruled by the maintainer, 15 Dec 2026, #192.) Rows keep the order the server sent. A row whose spending nets to zero still shows, as "Rp0",
@@ -396,17 +395,29 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   yet this Period." (the Empty rule) and keeps its heading.
 - **Home's Commitments section (D6)** (confirmed by the maintainer on the phone preview, 27 Nov 2026,
   for #155 PR 9, per R16.) A `Section` ("Commitments") between Daily spending and Pockets, holding a
-  `ListCard` of `FigureRow`s: a "Total" row first, then one row per Commitment in the order the server
-  sent (the Category list's order, which is by name). Every row, the Total's too, reads as D7's share
+  `ListCard` of `FigureRow`s, one row per Commitment in the order the server
+  sent (the Category list's order, which is by name); its Total moved to the Totals section (#332). Every row reads as D7's share
   figure, paid for spent: "Rp1.500.000 / Rp2.000.000 (75%)", `small`, over a `ShareBar` (ruled
   28 Nov 2026, retiring the status words "still due", "Paid" and "more than you set aside" and the
   "paid of" line; `still_due` stays on the wire, unshown). An inactive Commitment gets
   `labelMuted` and the "Inactive" `Badge`; one with an allocation of zero and nothing paid says nothing and
-  is left out, as `/budget` leaves out an inactive Category without an allocation (the Total still
-  counts it; ruled by the maintainer, 27 Nov 2026; confirmed 15 Dec 2026, #186). A refund shows as it is ("-Rp50.000 / Rp0"), as
+  is left out, as `/budget` leaves out an inactive Category without an allocation (the Totals'
+  Commitments row still counts it; ruled by the maintainer, 27 Nov 2026; confirmed 15 Dec 2026, #186). A refund shows as it is ("-Rp50.000 / Rp0"), as
   D7 shows "Rp0" (confirmed by the maintainer, 27 Nov 2026). No meter, words about the figures or
-  live region. With no Commitment the
-  section keeps its heading over "Your Commitments will appear here." (the Empty rule).
+  live region. With no Commitment, or every row left out, the
+  section keeps its heading over "Your Commitments will appear here." (the Empty rule; every row left
+  out confirmed by the maintainer, 18 Dec 2026, #332).
+- **Home's Totals section (D7)** (confirmed by the maintainer on the phone preview, 18 Dec 2026,
+  #332.) A `Section` ("Totals") directly under the hero, before Daily spending: one `ListCard` of up
+  to three `FigureRow`s in the Commitment row form, the share figure "<spent> / <whole> (<percent>)",
+  `small`, over a `ShareBar`, none a link. In order: **Daily spending** (against the Daily Pool,
+  `daily_total`), **Commitments** (paid against the Commitments Budget, `commitments`) and **All
+  spending** (against the Monthly Budget, `period_total`). Where Commitments are not shown, the card
+  holds All spending alone. The section is not rendered while the Period has no Monthly Budget and
+  has no empty state; with a Monthly Budget it shows zeros as they are. Each figure is on Home once:
+  the Daily spending, Commitments and Pockets sections are plain lists with no total row. The server
+  sends every figure; the client derives only the percent. The Totals are display lines: no pace, no
+  tone beyond the share bar's attention colour past 100%, nothing in the hero.
 
 **Notices**
 

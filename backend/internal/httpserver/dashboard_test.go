@@ -308,6 +308,7 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 	}
 	got := strings.TrimSpace(rec.Body.String())
 	// PR 6's answer, every property of it byte for byte, and PR 8's `chart`:
+	// and the two totals (#332), which hang on the Budget and so read zero here;
 	// nothing else (no categories or pockets: nothing is spent or allocated).
 	var wholePR6, newer map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(dashboardAnswerPR6), &wholePR6); err != nil {
@@ -331,8 +332,14 @@ func TestTheAnswerWithAMonthlyBudgetIsEachEarlierAnswerPlusItsOwnProperties(t *t
 	if string(newer["period"]) != dashboardPeriodWithABudget || string(newer["periods"]) != dashboardPeriodsWithABudget {
 		t.Errorf("period = %s, periods = %s, want the current Period alone, with a Budget", newer["period"], newer["periods"])
 	}
-	if len(newer) != len(wholePR6)+3 {
-		t.Errorf("the answer has %d properties, want PR 6's %d, `chart`, `period` and `periods`", len(newer), len(wholePR6))
+	if got, want := string(newer["daily_total"]), `{"daily_pool":"3000000.0000","spent":"0.0000"}`; got != want {
+		t.Errorf("daily_total = %s, want %s", got, want)
+	}
+	if got, want := string(newer["period_total"]), `{"monthly_budget":"3000000.0000","spent":"0.0000"}`; got != want {
+		t.Errorf("period_total = %s, want %s", got, want)
+	}
+	if len(newer) != len(wholePR6)+5 {
+		t.Errorf("the answer has %d properties, want PR 6's %d, `chart`, `daily_total`, `period_total`, `period` and `periods`", len(newer), len(wholePR6))
 	}
 
 	var older map[string]json.RawMessage
@@ -546,8 +553,17 @@ func TestTheAnswerWithABreakdownIsPR6sAnswerPlusItsOwnProperties(t *testing.T) {
 	if _, ok := newer["pockets"]; ok {
 		t.Errorf("pockets = %s, want it omitted: no Pocket has spend", newer["pockets"])
 	}
-	if len(newer) != len(older)+4 {
-		t.Errorf("the answer has %d properties, want PR 6's %d, `categories`, `chart`, `period` and `periods`", len(newer), len(older))
+	// The two totals (#332) are there with the Budget: the pool in force (3.000.000,
+	// the allocation moving none) and nothing spent, the Monthly Budget and the
+	// same nothing. The Pockets list is omitted and its total is not.
+	if got, want := string(newer["daily_total"]), `{"daily_pool":"3000000.0000","spent":"0.0000"}`; got != want {
+		t.Errorf("daily_total = %s, want %s", got, want)
+	}
+	if got, want := string(newer["period_total"]), `{"monthly_budget":"3000000.0000","spent":"0.0000"}`; got != want {
+		t.Errorf("period_total = %s, want %s", got, want)
+	}
+	if len(newer) != len(older)+6 {
+		t.Errorf("the answer has %d properties, want PR 6's %d, `categories`, `daily_total`, `period_total`, `chart`, `period` and `periods`", len(newer), len(older))
 	}
 }
 

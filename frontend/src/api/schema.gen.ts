@@ -2291,8 +2291,56 @@ export interface components {
              *     no row, never `null` and never `[]`.
              */
             pockets?: components["schemas"]["PocketFigure"][];
+            daily_total?: components["schemas"]["DailyTotal"];
+            period_total?: components["schemas"]["PeriodTotal"];
             commitments?: components["schemas"]["Commitments"];
             chart?: components["schemas"]["Chart"];
+        };
+        /**
+         * @description The Daily spending row of Home's Totals section (PRD D7): everything
+         *     the daily bucket has spent, against the Daily Pool. A display line and
+         *     nothing more: it carries no pace, moves no Trajectory Variance and
+         *     touches no State.
+         *
+         *     `daily_pool` is the Daily Pool in force for the Period (the Monthly
+         *     Budget less the Commitments Budget, CONTEXT.md), not the sum of the
+         *     Categories' allocations, which may fall short of it; it is the same
+         *     figure `GET /budget` answers as `daily_pool`, signed and never
+         *     clamped, so it is zero or negative while the Household is fully
+         *     committed. `spent` is the daily bucket's spending counted as the
+         *     chart's actual line counts it, live Expenses dated in the Budget Period
+         *     and on or before the caller's Today, signed (a refund subtracts): it
+         *     equals the sum of `categories[].spent` and, in the current Period,
+         *     Today's `chart` actual. A past Period's is that Period's own.
+         *
+         *     Present whenever the Period has a Monthly Budget, with or without any
+         *     `categories` row (nothing spent reads `0.0000`), and absent otherwise,
+         *     never `null`. Every `Money` is in the answer's `currency`.
+         */
+        DailyTotal: {
+            daily_pool: components["schemas"]["Money"];
+            spent: components["schemas"]["Money"];
+        };
+        /**
+         * @description The All spending row of Home's Totals section (PRD D7): everything the
+         *     Period's spending added up to, of both buckets, against the Monthly
+         *     Budget. A display line and nothing more: it carries no pace, moves no
+         *     Trajectory Variance and touches no State.
+         *
+         *     `monthly_budget` is the Period's Monthly Budget in force (the one `GET
+         *     /budget` answers), so while the Household's Commitments are shown it
+         *     equals `daily_total.daily_pool` plus `commitments.commitments_budget`.
+         *     `spent` is the sum of the Expenses of both buckets dated in the Budget
+         *     Period and on or before the caller's Today, live and signed, and equals
+         *     the sum of `pockets[].spent`. A past Period's is that Period's own.
+         *
+         *     Present whenever the Period has a Monthly Budget, with or without any
+         *     `pockets` row (nothing spent reads `0.0000`), and absent otherwise,
+         *     never `null`. Every `Money` is in the answer's `currency`.
+         */
+        PeriodTotal: {
+            monthly_budget: components["schemas"]["Money"];
+            spent: components["schemas"]["Money"];
         };
         /**
          * @description One Budget Period as the dashboard names it (CONTEXT.md §Budget Period):

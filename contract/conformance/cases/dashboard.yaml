@@ -56,6 +56,15 @@
       # the backend's own (contract/testdata/periods.json, dashboard.json).
       trajectory.spent_share: "0"
       trajectory.today_elapsed_share: "<re:[0-9]|[1-9][0-9]>"
+      # The totals (#332) hang on the Monthly Budget, not on a row: with nothing
+      # spent there is no Category or Pocket row and both are there at zero.
+      daily_total.daily_pool: "3000000.0000"
+      daily_total.spent: "0.0000"
+      period_total.monthly_budget: "3000000.0000"
+      period_total.spent: "0.0000"
+    body_absent:
+      - categories
+      - pockets
 
 - name: dashboard - a fully committed Household has no pace, so neither trajectory_variance nor buffer_days
   issue: "155"

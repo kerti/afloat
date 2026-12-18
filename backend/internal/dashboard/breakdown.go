@@ -42,6 +42,10 @@ type PocketRow struct {
 type Breakdown struct {
 	Categories []CategoryRow
 	Pockets    []PocketRow
+	// DailySpent and PeriodSpent are the Totals section's spending: the daily bucket
+	// and both buckets, counted by the rule the rows are, so each is the sum of
+	// its list's rows (and DailySpent is the chart's actual on Today).
+	DailySpent, PeriodSpent decimal.Decimal
 }
 
 // FoldBreakdown works the two lists out of PeriodSpend's rows, the Household's
@@ -64,6 +68,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 	byCategory := map[uuid.UUID]*CategoryRow{}
 	var uncategorised *CategoryRow
 	byPocket := map[uuid.UUID]*PocketRow{}
+	var dailySpent, periodSpent decimal.Decimal
 
 	for _, row := range rows {
 		day, err := period.ParseDate(row.OccurredOn)
@@ -82,6 +87,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 			byPocket[row.PocketID] = p
 		}
 		p.Spent = p.Spent.Add(row.Amount.Decimal)
+		periodSpent = periodSpent.Add(row.Amount.Decimal)
 
 		switch api.Bucket(row.Bucket) {
 		case api.Commitment:
@@ -90,6 +96,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 		default:
 			return Breakdown{}, fmt.Errorf("period spend: a Category has the bucket %q", row.Bucket)
 		}
+		dailySpent = dailySpent.Add(row.Amount.Decimal)
 		if !row.CategoryID.Valid {
 			if uncategorised == nil {
 				uncategorised = &CategoryRow{}
@@ -128,7 +135,7 @@ func FoldBreakdown(rows []db.PeriodSpendRow, categories []db.Category, allocatio
 		c.Allocation = &amount
 	}
 
-	var out Breakdown
+	out := Breakdown{DailySpent: dailySpent, PeriodSpent: periodSpent}
 	for _, c := range byCategory {
 		out.Categories = append(out.Categories, *c)
 	}
@@ -200,6 +207,20 @@ func (b Breakdown) pocketsOnTheWire() *[]api.PocketFigure {
 		})
 	}
 	return &out
+}
+
+// dailyTotalOnTheWire is the Totals section's Daily spending row: the daily
+// bucket's spending against the Daily Pool. It is there whenever the Period has
+// a Monthly Budget, whether or not any row is, so a Period with nothing spent
+// reads 0.0000 of its pool.
+func (b Breakdown) dailyTotalOnTheWire(dailyPool decimal.Decimal) *api.DailyTotal {
+	return &api.DailyTotal{DailyPool: money(dailyPool), Spent: money(b.DailySpent)}
+}
+
+// periodTotalOnTheWire is the Totals section's All spending row: both buckets'
+// spending against the Monthly Budget, there on the same condition.
+func (b Breakdown) periodTotalOnTheWire(monthlyBudget decimal.Decimal) *api.PeriodTotal {
+	return &api.PeriodTotal{MonthlyBudget: money(monthlyBudget), Spent: money(b.PeriodSpent)}
 }
 
 func deref[T any](p *T) T {

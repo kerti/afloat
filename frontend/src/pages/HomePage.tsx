@@ -159,7 +159,9 @@ export function HomePage({ me }: { me: Me }) {
           chart={dashboard.data.chart}
           commitments={dashboard.data.commitments}
           categories={dashboard.data.categories}
+          dailyTotal={dashboard.data.daily_total}
           pockets={dashboard.data.pockets}
+          periodTotal={dashboard.data.period_total}
         />
       ) : !dashboard.data.trajectory ? (
         dashboard.data.period.is_current ? (
@@ -186,7 +188,9 @@ export function HomePage({ me }: { me: Me }) {
           chart={dashboard.data.chart}
           commitments={dashboard.data.commitments}
           categories={dashboard.data.categories}
+          dailyTotal={dashboard.data.daily_total}
           pockets={dashboard.data.pockets}
+          periodTotal={dashboard.data.period_total}
         />
       )}
     </>
@@ -237,7 +241,9 @@ function Figures({
   chart,
   commitments,
   categories,
+  dailyTotal,
   pockets,
+  periodTotal,
 }: {
   currency: string;
   locale: string;
@@ -247,7 +253,9 @@ function Figures({
   chart: Dashboard["chart"];
   commitments: Dashboard["commitments"];
   categories: Dashboard["categories"];
+  dailyTotal: Dashboard["daily_total"];
   pockets: Dashboard["pockets"];
+  periodTotal: Dashboard["period_total"];
 }) {
   const { t } = useTranslation();
   const { paceSentence, paceFigure, daysFigure } = paceWords(trajectory, currency, locale, t);
@@ -340,7 +348,9 @@ function Figures({
         period={period}
         commitments={commitments}
         categories={categories}
+        dailyTotal={dailyTotal}
         pockets={pockets}
+        periodTotal={periodTotal}
       />
     </>
   );
@@ -361,7 +371,9 @@ function Outcome({
   chart,
   commitments,
   categories,
+  dailyTotal,
   pockets,
+  periodTotal,
 }: {
   currency: string;
   locale: string;
@@ -371,7 +383,9 @@ function Outcome({
   chart: Dashboard["chart"];
   commitments: Dashboard["commitments"];
   categories: Dashboard["categories"];
+  dailyTotal: Dashboard["daily_total"];
   pockets: Dashboard["pockets"];
+  periodTotal: Dashboard["period_total"];
 }) {
   const { t } = useTranslation();
   const { paceSentence, paceFigure, daysFigure } = paceWords(outcome, currency, locale, t);
@@ -439,7 +453,9 @@ function Outcome({
         period={period}
         commitments={commitments}
         categories={categories}
+        dailyTotal={dailyTotal}
         pockets={pockets}
+        periodTotal={periodTotal}
       />
     </>
   );
@@ -454,18 +470,32 @@ function Breakdowns({
   period,
   commitments,
   categories,
+  dailyTotal,
   pockets,
+  periodTotal,
 }: {
   currency: string;
   locale: string;
   period: string;
   commitments: Dashboard["commitments"];
   categories: Dashboard["categories"];
+  dailyTotal: Dashboard["daily_total"];
   pockets: Dashboard["pockets"];
+  periodTotal: Dashboard["period_total"];
 }) {
   const { t } = useTranslation();
+  // The rows shown: the Total that used to head the list is in Totals now, so a
+  // list whose every Commitment is left out (shown) says what will appear.
+  const listed = commitments?.items.filter(shown) ?? [];
   return (
     <>
+      <Totals
+        currency={currency}
+        locale={locale}
+        dailyTotal={dailyTotal}
+        commitments={commitments}
+        periodTotal={periodTotal}
+      />
       <Section id="daily-spending" title={t("dashboard.dailySpending")}>
         <Rows empty={categories === undefined}>
           {categories?.map((c) => (
@@ -480,18 +510,11 @@ function Breakdowns({
         </Rows>
       </Section>
       <Section id="commitments" title={t("dashboard.commitments.title")}>
-        {commitments === undefined ? (
+        {listed.length === 0 ? (
           <EmptyState>{t("dashboard.commitments.empty")}</EmptyState>
         ) : (
           <ListCard>
-            <CommitmentRow
-              label={t("dashboard.commitments.total")}
-              allocation={commitments.commitments_budget}
-              paid={commitments.paid}
-              currency={currency}
-              locale={locale}
-            />
-            {commitments.items.filter(shown).map((c) => (
+            {listed.map((c) => (
               <CommitmentRow
                 key={c.category_id}
                 to={routes.expensesFiltered({ category: c.category_id, period })}
@@ -514,6 +537,63 @@ function Breakdowns({
         </Rows>
       </Section>
     </>
+  );
+}
+
+// What the Period's spending came to, in one card under the hero: Daily
+// spending against the Daily Pool, the Commitments against their budget, and all
+// spending against the Monthly Budget, each in the one figure form of a
+// Commitment's row and none of them a link (ruled 18 Dec 2026, #332). Without
+// Commitments there is no second figure to add up, so All spending stands
+// alone. The server sends the totals with the Monthly Budget; without one the
+// section is not there at all, as the lists below it are not.
+function Totals({
+  currency,
+  locale,
+  dailyTotal,
+  commitments,
+  periodTotal,
+}: {
+  currency: string;
+  locale: string;
+  dailyTotal: Dashboard["daily_total"];
+  commitments: Dashboard["commitments"];
+  periodTotal: Dashboard["period_total"];
+}) {
+  const { t } = useTranslation();
+  if (dailyTotal === undefined && periodTotal === undefined) return null;
+  return (
+    <Section id="totals" title={t("dashboard.totals.title")}>
+      <ListCard>
+        {commitments !== undefined && dailyTotal !== undefined && (
+          <CommitmentRow
+            label={t("dashboard.dailySpending")}
+            allocation={dailyTotal.daily_pool}
+            paid={dailyTotal.spent}
+            currency={currency}
+            locale={locale}
+          />
+        )}
+        {commitments !== undefined && (
+          <CommitmentRow
+            label={t("dashboard.commitments.title")}
+            allocation={commitments.commitments_budget}
+            paid={commitments.paid}
+            currency={currency}
+            locale={locale}
+          />
+        )}
+        {periodTotal !== undefined && (
+          <CommitmentRow
+            label={t("dashboard.totals.all")}
+            allocation={periodTotal.monthly_budget}
+            paid={periodTotal.spent}
+            currency={currency}
+            locale={locale}
+          />
+        )}
+      </ListCard>
+    </Section>
   );
 }
 
@@ -568,7 +648,7 @@ function outcomeRing(
 }
 
 // What has gone against what was set aside, as "spent / allocation (pct)", and
-// its bar: one form for a Commitment, the Commitments Total and a Category with
+// its bar: one form for a Commitment, a Totals row and a Category with
 // an allocation (ruled 28 Nov 2026, replacing D6's still-due words and D7's
 // "of <allocation>"). The percent is whole, toward zero, and absent against an
 // allocation of zero. The figures are the wire's; nothing else is shown.
@@ -629,7 +709,7 @@ function CommitmentRow({
 
 // An inactive Commitment with nothing set aside and nothing paid says nothing,
 // so it is left out, as /budget leaves out an inactive Category without an
-// allocation (ruled 27 Nov 2026). The Total still counts every row.
+// allocation (ruled 27 Nov 2026). The Commitments total still counts every row.
 function shown(c: NonNullable<Dashboard["commitments"]>["items"][number]): boolean {
   return c.active || compareMoney(c.allocation, "0") !== 0 || compareMoney(c.paid, "0") !== 0;
 }

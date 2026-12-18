@@ -14,7 +14,8 @@ import (
 )
 
 // Spend is what the Period's Expenses add up to against Today, for the daily
-// bucket: the only spend the trajectory reads (CONTEXT.md; #140 X16). A
+// bucket: the only spend the trajectory reads (CONTEXT.md; #140 X16), with
+// ByDayAll beside it for the chart's all-spending series. A
 // Commitment Category's Expense is in none of it and an uncategorised one is
 // (it is Daily). Every figure is bounded by the current Period: an Expense in
 // any other Period counts toward that Period's figures only (#140 R13).
@@ -22,6 +23,11 @@ type Spend struct {
 	// ByDay is the daily bucket's total per Period Day of the window, for the
 	// days that have any. A refund is a negative total.
 	ByDay map[period.Date]decimal.Decimal
+	// ByDayAll is the same per day over all spending: the daily bucket and the
+	// Commitment Categories together (CONTEXT.md, All spending). The chart's
+	// all-spending series is made of it and of nothing else; no State, no
+	// Settled, Today or Future figure reads it.
+	ByDayAll map[period.Date]decimal.Decimal
 	// Settled is S_settled: the Period's daily spend before Today.
 	Settled decimal.Decimal
 	// Today is S_today: the daily spend on Today.
@@ -63,7 +69,7 @@ func LoadSpend(ctx context.Context, q db.Querier, householdID uuid.UUID, at budg
 // statement bounds the window, so a row outside it is a bug in the statement and
 // an error here, not a figure that quietly includes it.
 func FoldSpend(rows []db.PeriodSpendRow, at budget.Position) (Spend, error) {
-	s := Spend{ByDay: map[period.Date]decimal.Decimal{}}
+	s := Spend{ByDay: map[period.Date]decimal.Decimal{}, ByDayAll: map[period.Date]decimal.Decimal{}}
 	for _, row := range rows {
 		day, err := period.ParseDate(row.OccurredOn)
 		if err != nil {
@@ -76,7 +82,8 @@ func FoldSpend(rows []db.PeriodSpendRow, at budget.Position) (Spend, error) {
 		case api.Daily:
 		case api.Commitment:
 			// Reported separately as "paid" (FoldCommitments), and in no daily
-			// figure.
+			// figure: only the all-spending series counts it.
+			s.ByDayAll[day] = s.ByDayAll[day].Add(row.Amount.Decimal)
 			continue
 		default:
 			// The CHECK on categories.bucket makes this unreachable; failing
@@ -84,6 +91,7 @@ func FoldSpend(rows []db.PeriodSpendRow, at budget.Position) (Spend, error) {
 			return Spend{}, fmt.Errorf("period spend: a Category has the bucket %q", row.Bucket)
 		}
 		s.ByDay[day] = s.ByDay[day].Add(row.Amount.Decimal)
+		s.ByDayAll[day] = s.ByDayAll[day].Add(row.Amount.Decimal)
 		switch {
 		case day.Before(at.Today):
 			s.Settled = s.Settled.Add(row.Amount.Decimal)

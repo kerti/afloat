@@ -417,6 +417,11 @@ function Ring({ ring, uid }: { ring: DialRing; uid: string }) {
   );
 }
 
+/** A face after the dial. `extra` is what sits at the foot of the faces, above
+ * the dots, while this face shows (the "Include Commitments" checkbox, under both
+ * chart faces; #306), in room the face leaves for it so the card never grows. */
+export type HeroFace = { label: string; content: ReactNode; extra?: ReactNode };
+
 /** Home's hero: one card holding a dial and the figures that support it. The
  * disc's top three quarters carry the label, the figure in the display role and
  * what it is out of; its bottom quarter is the sea, with a boat riding it that
@@ -447,7 +452,7 @@ export function HeroDial({
   // The dial's name as a face, for its dot and its group.
   dialLabel: string;
   // The faces swiped to after the dial, each named for its dot and its group.
-  faces?: { label: string; content: ReactNode }[];
+  faces?: HeroFace[];
   className?: string;
 }) {
   const labelId = useId();
@@ -551,7 +556,7 @@ export function HeroDial({
  * one that changes sides does it off screen, without a transition. Every face
  * stays in the accessibility tree (none holds a control); the dots are the way
  * between them without a swipe. Home opens on the first. Ruled 29 Nov 2026. */
-function Faces({ faces }: { faces: { label: string; content: ReactNode }[] }) {
+function Faces({ faces }: { faces: HeroFace[] }) {
   const n = faces.length;
   const [shown, setShown] = useState({ now: 0, before: 0 });
   const [drag, setDrag] = useState<number | null>(null);
@@ -598,35 +603,44 @@ function Faces({ faces }: { faces: { label: string; content: ReactNode }[] }) {
   };
 
   const moving = !stillWanted();
+  const extra = faces[shown.now]?.extra;
   return (
     <>
-      <div
-        ref={box}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
-        className="relative -mx-4 grid touch-pan-y overflow-hidden select-none"
-      >
-        {faces.map((f, i) => {
-          const at = place(i, shown.now, drag ?? 0);
-          const was = place(i, shown.before, drag ?? 0);
-          const slide = moving && drag === null && Math.abs(at - was) <= 1;
-          return (
-            <div
-              key={f.label}
-              role="group"
-              aria-label={f.label}
-              style={{ transform: `translateX(calc(${at * 100}% + ${drag ?? 0}px))` }}
-              className={cn(
-                "col-start-1 row-start-1 flex flex-col justify-center px-4 pt-3 pb-3",
-                slide && "transition-transform duration-300 ease-out",
-              )}
-            >
-              {f.content}
-            </div>
-          );
-        })}
+      {/* The card is as tall as its tallest face (the dial): `extra` sits in the
+          room a shorter face leaves at the bottom of that area, outside the
+          swiped faces (so it holds still between two faces that share it, and no
+          drag starts on it), and the card keeps one height on every face. */}
+      <div className="relative">
+        <div
+          ref={box}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerCancel}
+          className="relative -mx-4 grid touch-pan-y overflow-hidden select-none"
+        >
+          {faces.map((f, i) => {
+            const at = place(i, shown.now, drag ?? 0);
+            const was = place(i, shown.before, drag ?? 0);
+            const slide = moving && drag === null && Math.abs(at - was) <= 1;
+            return (
+              <div
+                key={f.label}
+                role="group"
+                aria-label={f.label}
+                style={{ transform: `translateX(calc(${at * 100}% + ${drag ?? 0}px))` }}
+                className={cn(
+                  "col-start-1 row-start-1 flex flex-col justify-center px-4 pt-3",
+                  f.extra ? "pb-14" : "pb-3",
+                  slide && "transition-transform duration-300 ease-out",
+                )}
+              >
+                {f.content}
+              </div>
+            );
+          })}
+        </div>
+        {extra && <div className="absolute inset-x-0 bottom-0 flex justify-center">{extra}</div>}
       </div>
       <div className="flex justify-center">
         {faces.map((f, i) => (

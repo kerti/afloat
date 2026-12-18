@@ -312,8 +312,11 @@ describe("a past Period with a Budget", () => {
       enGB.dashboard.faces.outcome,
       enGB.dashboard.faces.figures,
       enGB.dashboard.chart.title,
+      enGB.dashboard.bars.title,
     ]);
-    const row = (label: string) => screen.getByText(label, { selector: "span" }).closest("li")!;
+    // The Figures face's rows: the bar face's legend names its Baseline line too.
+    const figures = within(hero.getByRole("group", { name: enGB.dashboard.faces.figures }));
+    const row = (label: string) => figures.getByText(label, { selector: "span" }).closest("li")!;
     expect(row(enGB.budget.dailyPool)).toHaveTextContent("Rp6,000,000");
     expect(row(enGB.dashboard.outcome.spent)).toHaveTextContent("Rp4,500,000");
     expect(row(enGB.dashboard.baseline)).toHaveTextContent("Rp193,548");
@@ -324,9 +327,13 @@ describe("a past Period with a Budget", () => {
 
   it("has the whole chart, every day settled and none in progress", async () => {
     await home(signedIn(), "/?period=2026-10");
-    const image = await screen.findByRole("img", { name: /./ });
+    const image = await within(
+      await screen.findByRole("group", { name: enGB.dashboard.chart.title }),
+    ).findByRole("img");
     expect(image).toHaveAttribute("aria-label", "Rp1,500,000 surplus against the target");
-    const rows = within(await screen.findByRole("table")).getAllByRole("row");
+    const rows = within(
+      await screen.findByRole("table", { name: enGB.dashboard.chart.label }),
+    ).getAllByRole("row");
     expect(rows).toHaveLength(31 + 1);
     expect(screen.queryByText(enGB.dashboard.chart.inProgress)).not.toBeInTheDocument();
   });
@@ -486,6 +493,7 @@ describe("in Indonesian", () => {
       idID.dashboard.faces.outcome,
       idID.dashboard.faces.figures,
       idID.dashboard.chart.title,
+      idID.dashboard.bars.title,
     ]);
 
     await user.click(await arrow(idID.dashboard.period.previousTo.replace("{{label}}", sepId)));

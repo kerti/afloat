@@ -168,6 +168,14 @@ never clamped: below zero, more was paid than was set aside. The panel's total r
 formula over the sums: `Commitments Budget − Σ paid`. An inactive Commitment counts in both, as it
 does in the Commitments Budget.
 
+**All spending**: the signed `Σ amount` of every live Expense dated in the Period and on or before Today, the
+daily bucket and the Commitment Categories together (an uncategorised Expense is Daily and is in it). It is what
+Home's Totals row of that name reads against the Monthly Budget, and what the chart's `actual_all` and
+`day_spent_all` are made of (the line and the stacked bar "Include Commitments" adds, #306; the Commitments' own
+share of a day is `day_spent_commitments`). It exists to be shown: it **never feeds
+State, Trajectory Variance, the pace or any figure of the Calculation spec**, which stay daily-bucket only.
+_Avoid_: Total spending, Gross spend.
+
 **Daily Pool** (`P`): `Monthly Budget − Commitments Budget`. The money the daily figures divide. This
 single subtraction is why a rent payment on day two does not report a catastrophe.
 
@@ -412,6 +420,9 @@ JSON. Blank means not yet in the UI.
 | Pace, and *<amount> surplus* / *<amount> deficit* (the Figures face's row) | laju, *surplus <amount>* / *defisit <amount>* | approved 16 Dec 2026 (#186), replacing *<amount> ahead / behind*; the short forms of the pace sentence's words |
 | Date (the chart table's column) | tanggal | approved 27 Nov 2026 (#155 PR 8), provisional |
 | Daily spending / Pockets (the Home sections) | pengeluaran harian / kantong | approved 1 Dec 2026 (replaces "By Category" / "By Pocket", "per kategori" / "per kantong", 27 Nov, #155 PR 7); the section holds the daily bucket's Categories and Uncategorised, so it is named for the bucket |
+| All spending (the Totals row, the chart's all-spending series) | semua pengeluaran | #332 (Totals), as shipped |
+| Include Commitments (the checkbox) | termasuk komitmen | #306, provisional, to be confirmed on the phone: the UI reads "Termasuk Komitmen" |
+| Spending by day (the bar face) | pengeluaran per hari | #306: the face's title and its dot (ruled 18 Dec 2026, to be confirmed on the phone). Not "daily": ticked, the bars count Commitments too, and the Daily spending section owns *pengeluaran harian* |
 | *Starts tomorrow* (the pace rows on a Period's first day) | mulai besok | approved 1 Dec 2026 |
 | *of* (an allocation: "of Rp1.500.000") | dari | approved 27 Nov 2026 (#155 PR 7), provisional; off the screen since 28 Nov 2026 (the share figure "<spent> / <allocation> (<percent>)" replaced it); back on the screen as the hero's "of <Today's allowance>" (28 Nov 2026) |
 | Past Period (a Budget Period before the current one; the gap's sentence reads "No Budget was set for this past Period.") | periode anggaran lalu ("Tidak ada anggaran yang diatur untuk periode anggaran lalu ini.") | approved 2 Dec 2026 (#172 B-view frontend); "lalu" over "lampau", which reads as long ago |

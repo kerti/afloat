@@ -106,6 +106,12 @@
       "inProgress": "hari ini, sedang berjalan",
       "unavailable": "Grafik tidak dapat dimuat."
     },
+    "bars": {
+      "title": "Pengeluaran per hari",
+      "label": "Pengeluaran setiap hari pada periode anggaran ini",
+      "spent": "Terpakai"
+    },
+    "includeCommitments": "Termasuk Komitmen",
     "commitments": {
       "title": "Komitmen",
       "empty": "Komitmen Anda akan tampil di sini."

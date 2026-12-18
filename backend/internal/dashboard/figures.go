@@ -218,7 +218,7 @@ func (a Assembly) outcomeOnTheWire() *api.PeriodOutcome {
 // line over the whole Period, from the same line and the same fold as the
 // figures.
 func (a Assembly) chartOnTheWire(at budget.Position) *api.Chart {
-	return &api.Chart{Points: ChartPoints(a.Line, at.Period, at.Today, a.Spend.ByDay)}
+	return &api.Chart{Points: ChartPoints(a.Line, at.Period, at.Today, a.Spend.ByDay, a.Spend.ByDayAll)}
 }
 
 // trajectoryOnTheWire is the Assembly as #155 renders it (R5): the allowance,

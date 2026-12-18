@@ -67,6 +67,36 @@ func TestEveryTotalRowAgreesWithTheRowsAndTheChartItHeads(t *testing.T) {
 					if actual == nil || sum(*actual).Cmp(sum(got.DailyTotal.Spent)) != 0 {
 						t.Errorf("daily_total.spent = %s, the chart's last actual = %v", got.DailyTotal.Spent, actual)
 					}
+					// The all-spending series ends where the Totals' all row does, and
+					// every day's own spend is the difference of two cumulative points
+					// (the first day's, its cumulative): the bars and the line are one
+					// fold, whichever the checkbox draws.
+					if got.PeriodTotal != nil {
+						var actualAll *api.Money
+						prev, prevAll := decimal.Zero, decimal.Zero
+						for i, p := range got.Chart.Points {
+							if (p.Actual == nil) != (p.ActualAll == nil) || (p.Actual == nil) != (p.DaySpent == nil) || (p.Actual == nil) != (p.DaySpentAll == nil) || (p.Actual == nil) != (p.DaySpentCommitments == nil) {
+								t.Fatalf("point %d: the five spend figures are not there together: %+v", i+1, p)
+							}
+							if p.Actual == nil {
+								continue
+							}
+							actualAll = p.ActualAll
+							if g, want := sum(*p.DaySpent), sum(*p.Actual).Sub(prev); g.Cmp(want) != 0 {
+								t.Errorf("point %d: day_spent = %s, actual less the day before = %s", i+1, g, want)
+							}
+							if g, want := sum(*p.DaySpentAll), sum(*p.ActualAll).Sub(prevAll); g.Cmp(want) != 0 {
+								t.Errorf("point %d: day_spent_all = %s, actual_all less the day before = %s", i+1, g, want)
+							}
+							if g, want := sum(*p.DaySpent, *p.DaySpentCommitments), sum(*p.DaySpentAll); g.Cmp(want) != 0 {
+								t.Errorf("point %d: day_spent + day_spent_commitments = %s, day_spent_all = %s", i+1, g, want)
+							}
+							prev, prevAll = sum(*p.Actual), sum(*p.ActualAll)
+						}
+						if actualAll == nil || sum(*actualAll).Cmp(sum(got.PeriodTotal.Spent)) != 0 {
+							t.Errorf("period_total.spent = %s, the chart's last actual_all = %v", got.PeriodTotal.Spent, actualAll)
+						}
+					}
 					if got.Commitments != nil && got.PeriodTotal != nil {
 						if g, want := sum(got.DailyTotal.DailyPool, got.Commitments.CommitmentsBudget), sum(got.PeriodTotal.MonthlyBudget); g.Cmp(want) != 0 {
 							t.Errorf("daily_pool + commitments_budget = %s, monthly_budget = %s", g, want)

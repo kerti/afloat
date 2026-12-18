@@ -62,18 +62,25 @@ async function home(state: State) {
   await screen.findByRole("heading", { name: state.me.locale === "id-ID" ? "Beranda" : "Home" });
 }
 
-const chartImage = () => screen.findByRole("img", { name: /./ });
+// The hero holds two drawings now (#306): the line chart and the bars. These
+// tests are about the line chart, so they read inside its own face.
+const chartFace = (title: string = enGB.dashboard.chart.title) =>
+  document.querySelector(`[role=group][aria-label="${title}"]`)!;
+const chartImage = async (title: string = enGB.dashboard.chart.title) =>
+  within(await screen.findByRole("group", { name: title })).findByRole("img");
 // Recharts is a lazy chunk: wait for its legend, which it draws once it has.
 const drawn = () =>
   screen.findByText(enGB.dashboard.chart.target, { selector: ".recharts-legend-item-text span" });
 
 // The axes' tick text: Recharts draws its own in one layer (`orientation` says
 // which axis), and the X ticks are ChartCardImpl's own `text` elements.
-const yTicks = () => [
-  ...document.querySelectorAll("text.recharts-cartesian-axis-tick-value[orientation='left']"),
+const yTicks = (title?: string) => [
+  ...chartFace(title).querySelectorAll(
+    "text.recharts-cartesian-axis-tick-value[orientation='left']",
+  ),
 ];
-const xTicks = () => [
-  ...document.querySelectorAll("svg.recharts-surface > g text:not(.recharts-text)"),
+const xTicks = (title?: string) => [
+  ...chartFace(title).querySelectorAll("svg.recharts-surface > g text:not(.recharts-text)"),
 ];
 
 describe("the chart card", () => {
@@ -81,7 +88,13 @@ describe("the chart card", () => {
     await home(signedIn(dashboardOf(pointsOf())));
     const image = await chartImage();
     expect(image).toHaveAttribute("aria-label", "Rp420,000 surplus against the target");
-    expect(screen.getAllByRole("img", { name: /./ })).toHaveLength(1);
+    // The chart's face holds that one image; the bars' face holds the other.
+    expect(
+      within(screen.getByRole("group", { name: enGB.dashboard.chart.title })).getAllByRole("img"),
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByRole("img", { name: /./ }).map((i) => i.getAttribute("aria-label")),
+    ).toEqual(["Rp420,000 surplus against the target", enGB.dashboard.bars.label]);
   });
 
   it("is named for what it shows when there is no pace to read", async () => {
@@ -96,10 +109,13 @@ describe("the chart card", () => {
 
   it("is named in Indonesian when the locale is", async () => {
     await home(signedIn(dashboardOf(pointsOf(), "-420000.0000"), "id-ID"));
-    expect(await chartImage()).toHaveAttribute("aria-label", "Defisit Rp420.000 terhadap target");
+    expect(await chartImage(idID.dashboard.chart.title)).toHaveAttribute(
+      "aria-label",
+      "Defisit Rp420.000 terhadap target",
+    );
   });
 
-  it("is the hero's third face, after the dial and the figures", async () => {
+  it("is the hero's third face, after the dial and the figures, and the bars the fourth", async () => {
     await home(signedIn(dashboardOf(pointsOf())));
     const hero = await screen.findByRole("region", { name: enGB.dashboard.leftToSpendToday });
     const names = within(hero)
@@ -109,6 +125,7 @@ describe("the chart card", () => {
       enGB.dashboard.faces.dial,
       enGB.dashboard.faces.figures,
       enGB.dashboard.chart.title,
+      enGB.dashboard.bars.title,
     ]);
     const face = within(hero).getByRole("group", { name: enGB.dashboard.chart.title });
     expect(within(face).getByRole("img")).toBeInTheDocument();
@@ -200,7 +217,7 @@ describe("the hidden table", () => {
     expect(rows[19]).toHaveTextContent(enGB.dashboard.chart.inProgress);
     await drawn();
     // One open dot, on Today: the drawing marks the point the server marked.
-    expect(document.querySelectorAll(".recharts-reference-dot")).toHaveLength(1);
+    expect(chartFace().querySelectorAll(".recharts-reference-dot")).toHaveLength(1);
   });
 
   it("is worded in Indonesian with Indonesian separators", async () => {
@@ -219,7 +236,7 @@ describe("the drawing", () => {
   it("draws two named lines and the Today stretch, and no keyboard layer", async () => {
     await home(signedIn(dashboardOf(pointsOf())));
     await drawn();
-    const legend = document.querySelector(".recharts-legend-wrapper")!;
+    const legend = chartFace().querySelector(".recharts-legend-wrapper")!;
     expect(legend).toHaveTextContent(enGB.dashboard.chart.target);
     expect(legend).toHaveTextContent(enGB.dashboard.chart.actual);
     // The Today stretch is not a legend entry of its own.
@@ -234,7 +251,7 @@ describe("the drawing", () => {
   it("tells the lines apart by style: the target dashed, the actual solid, Today's stretch dashed", async () => {
     await home(signedIn(dashboardOf(pointsOf())));
     await drawn();
-    const dashes = [...document.querySelectorAll("path.recharts-line-curve")].map((p) => ({
+    const dashes = [...chartFace().querySelectorAll("path.recharts-line-curve")].map((p) => ({
       stroke: p.getAttribute("stroke"),
       dash: p.getAttribute("stroke-dasharray"),
     }));
@@ -283,8 +300,8 @@ describe("the drawing", () => {
     await screen.findByText(idID.dashboard.chart.target, {
       selector: ".recharts-legend-item-text span",
     });
-    await waitFor(() => expect(yTicks().length).toBeGreaterThan(1));
-    const ticks = yTicks().map((t) => t.textContent ?? "");
+    await waitFor(() => expect(yTicks(idID.dashboard.chart.title).length).toBeGreaterThan(1));
+    const ticks = yTicks(idID.dashboard.chart.title).map((t) => t.textContent ?? "");
     expect(ticks.some((t) => /^Rp\d+(,\d)?\u00a0(rb|jt)$/.test(t))).toBe(true);
     expect(ticks.join(" ")).not.toMatch(/\d\.\d/);
   });

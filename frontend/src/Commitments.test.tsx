@@ -107,7 +107,7 @@ describe("Commitments", () => {
     const [rentRow, schoolRow, taxRow] = rowsOf();
     const figure = within(rentRow!).getByText("Rp1,500,000 / Rp2,000,000 (75%)");
     expect(figure.className).toContain("tabular-nums");
-    expect(figure.className).toContain("text-sm");
+    expect(figure.className).toContain("text-xs");
     expect(figure).not.toHaveTextContent("Rent");
     expect(schoolRow).toHaveTextContent("Rp1,000,000 / Rp1,000,000 (100%)");
     expect(taxRow).toHaveTextContent("Rp1,200,000 / Rp1,000,000 (120%)");

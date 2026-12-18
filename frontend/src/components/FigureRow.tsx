@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { RowChevron } from "@/components/RowChevron";
+import { listSmallText } from "@/components/List";
 import { cn } from "@/lib/utils";
 
 // A read-only figure: a label and its amount, in a ListCard. The amount is
@@ -44,7 +45,7 @@ export function FigureRow({
     <span
       className={cn(
         muted ? "text-muted-foreground" : "font-medium tabular-nums",
-        small && "text-sm",
+        small && listSmallText,
       )}
     >
       {children}
@@ -59,7 +60,7 @@ export function FigureRow({
       ) : (
         <span className="flex flex-col items-end">
           {amount}
-          <span className="text-sm text-muted-foreground tabular-nums">{detail}</span>
+          <span className={cn(listSmallText, "text-muted-foreground tabular-nums")}>{detail}</span>
         </span>
       )}
     </>
@@ -72,13 +73,13 @@ export function FigureRow({
           to={to}
           aria-label={linkLabel}
           className={cn(
-            "flex px-3 py-2 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            bar ? "flex-col gap-2" : "min-h-11 items-center gap-3",
+            "flex px-3 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            bar ? "flex-col gap-2 py-[11px]" : "min-h-11 items-center gap-3 py-2",
           )}
         >
           {bar ? (
             <>
-              <span className="flex min-h-11 items-center gap-3">
+              <span className="flex items-center gap-3">
                 {line}
                 <RowChevron />
               </span>
@@ -96,8 +97,8 @@ export function FigureRow({
   }
   if (bar) {
     return (
-      <li className="flex flex-col gap-2 px-3 py-2">
-        <span className="flex min-h-11 items-center gap-3">{line}</span>
+      <li className="flex flex-col gap-2 px-3 py-[11px]">
+        <span className="flex items-center gap-3">{line}</span>
         {bar}
       </li>
     );

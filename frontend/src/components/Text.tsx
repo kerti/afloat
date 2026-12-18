@@ -1,3 +1,4 @@
+import { CompassRose } from "@phosphor-icons/react";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
@@ -23,8 +24,15 @@ export function PageTitle({
 }
 
 /** The title that opens a section of a screen. */
-export function SectionTitle({ className, ...props }: ComponentProps<"h2">) {
-  return <h2 className={cn("text-lg font-semibold", className)} {...props} />;
+export function SectionTitle({ className, children, ...props }: ComponentProps<"h2">) {
+  // Led by a small compass rose in --primary, Afloat's take on Uruni's
+  // SectionLabel dot (ruled by the maintainer on the phone preview, 18 Dec 2026).
+  return (
+    <h2 className={cn("flex items-center gap-2 text-lg font-semibold", className)} {...props}>
+      <CompassRose aria-hidden="true" weight="fill" className="size-4 shrink-0 text-primary" />
+      {children}
+    </h2>
+  );
 }
 
 /** The h3 that labels a stretch inside a section: one step under SectionTitle.

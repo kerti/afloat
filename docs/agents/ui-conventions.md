@@ -50,7 +50,10 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 
 - `PageTitle`: the screen's one `h1`. `visuallyHidden` keeps it for screen readers only, on Home
   (§ Layout and navigation, Screen title).
-- `SectionTitle`: the `h2` that opens a section.
+- `SectionTitle`: the `h2` that opens a section, led by a 16px Phosphor `CompassRose` (`fill`,
+  `--primary`, `aria-hidden`, `gap-2`): Afloat's take on Uruni's `SectionLabel` dot, tied to the
+  marine theme (ruled by the maintainer on the phone preview, 18 Dec 2026, over an outline `Compass`
+  and Uruni's plain dot). The title's text stays foreground.
 - `SubsectionLabel`: the `h3` that labels a stretch inside a section (Settings' You section: Profile,
   Email, Password). One step under `SectionTitle`: small, semibold, muted. `Section` renders it for
   its `subsection` prop. Confirmed on the phone preview, 24 Nov 2026. (Uruni `SubsectionLabel.tsx`;
@@ -158,7 +161,8 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 
 **Home's figures** (Confirmed by the maintainer on the phone preview, 27 Nov 2026, for #155 PR 5, R18.)
 
-- `HeroDial` (`components/HeroDial.tsx`): Home's hero, one card (`rounded-2xl bg-card hero-glass`; the
+- `HeroDial` (`components/HeroDial.tsx`): Home's hero, one card (`rounded-2xl bg-card hero-glass`, which carries the same 1px `--glass-rim`
+  all round as `list-glass`, ruled 18 Dec 2026; the
   highlight at its upper left kept faint and short, white at 10% fading by half its 80% by 55% ellipse,
   so it does not wash into the dial, ruled 11 Dec 2026)
   holding a **dial** and the figures that support it (ruled by the maintainer at the phone preview,
@@ -307,8 +311,12 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 
 **Lists**
 
-- `ListCard`, `ListRow` (`components/List.tsx`): the bordered divided list, and its 44px tappable
-  row that opens an edit dialog. **`ListCard bare`** drops the border for rows on a surface that is
+- `ListCard`, `ListRow` (`components/List.tsx`): the raised divided list, and its 44px tappable
+  row that opens an edit dialog. **Every list's surface is `listSurface`** (`rounded-md list-glass`,
+  `styles/index.css`): `--card`, a shade lighter than the page, with the bars' `--glass-rim` 1px all
+  round, its `--glass-glow` falling from the top edge and a soft `--glass-shadow` lift, solid as the
+  hero is; `ListCard`, `DayGroup` and `FilterRow` share it, and no list draws its own border (ruled by
+  the maintainer on the phone preview, 18 Dec 2026, replacing the hairline `border`). **`ListCard bare`** drops the surface for rows on a surface that is
   already a card, so cards never nest: hairlines between rows only, the rows' inset pulled back so
   their text lines up with the card's (the hero's Figures face; Uruni `web/src/screens/Home.tsx`'s
   figure lines on its hero; confirmed by the maintainer on the phone preview, 16 Dec 2026, #186). The row (muted title when inactive, a trailing badge slot). A row may end in
@@ -366,8 +374,10 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
 - `ShareBar` (`components/ShareBar.tsx`): how much of an allocation has gone, drawn under a
   `FigureRow` through its `bar` option, full row width under both lines. An 8px `bg-muted` track
   that runs to 125%, a thin tick at 100%, the fill in `--primary`, the share past 100% in
-  `--attention`, and the fill stops at the track's end. Nothing against an allocation of zero or
-  none; a negative share draws empty. `aria-hidden`: the figures beside it say it. (Balances'
+  `--attention`, and the fill stops at the track's end. Against an allocation of zero or none it is a still, **striped** track
+  instead: thin -45° stripes of `--muted-foreground` at 45% opacity, no fill and no tick, as the dial
+  hatches what is not in use (ruled by the maintainer on the phone preview, 18 Dec 2026, replacing
+  "nothing"; a solid grey read the same as `--muted` and was dropped); a negative share draws empty. `aria-hidden`: the figures beside it say it. (Balances'
   `DashboardScreen` breakdown bar; ruled by the maintainer on the phone preview, 28 Nov 2026.)
 - **Home's Daily spending and Pockets rows (D7)** (confirmed by the maintainer on the phone preview,
   27 Nov 2026, for #155 PR 7, R18.) Each section is a `Section` (a `SectionTitle` h2, "Daily spending"
@@ -375,12 +385,13 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   `FigureRow`s. Home's order is the hero, **Totals, Daily spending, Commitments, Pockets**: daily spending
   is what a Household looks for first after the Totals (ruled by the maintainer, 1 Dec 2026, replacing Commitments
   first; Totals added 18 Dec 2026, #332). Where the Category has an allocation in force, the amount is the **share
-  figure** "Rp40.000 / Rp1.500.000 (2%)", set `small` (the Hint size, 14px, still `tabular-nums`
+  figure** "Rp40.000 / Rp1.500.000 (2%)", set `small` (the List small size, 12px, still `tabular-nums`
   medium) so the longer line sits beside its name, over a `ShareBar` (ruled 28 Nov 2026, replacing
   the 27 Nov `detail` line "of Rp1.500.000"). The percent is whole and toward zero, so 100% shows
   only once the whole is spent, grouped as the locale groups, and absent against an allocation of
-  zero ("Rp0 / Rp0"), where no bar is drawn. A Pocket, a Category without an allocation and the
-  uncategorised row show the spent alone at the full size, with no bar, and never "No allocation" or
+  zero ("Rp0 / Rp0"), where the bar is the striped track. A Category without an allocation and the
+  uncategorised row show the spent alone at the full List row size over the striped track (ruled 18 Dec
+  2026, so every Daily spending row has one shape); a Pocket shows the spent alone with no bar; never "No allocation" or
   zero. `labelMuted` is the muted title of an inactive row, with the "Inactive" `Badge`
   beside it as every list row has. The amount is the row's spent, `tabular-nums` medium, formatted
   half-up like every figure but the allowances; a refund can make it negative and it stays neutral. The
@@ -549,8 +560,10 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 | Subsection label         | 14px (`text-sm`)                                          | semibold            | muted-foreground                      | `SubsectionLabel`: Uruni's grey semibold h3, one step under the section title (ruled 24 Nov 2026, #140 PR 1)            |
 | Brand                    | 18px (`text-lg`)                                          | semibold            | foreground                            | the top bar's "Afloat" link                                                                                             |
 | Hero figure              | 9.9cqw to 4.6cqw of the dial, stepped by length (4cqw past 24 characters) | bold | foreground, never coloured | `HeroDial`: Left to Spend Today (Uruni's Balance / display role, tabular). Ruled 28 Nov 2026 (the dial) |
-| Body                     | 16px (base)                                               | regular             | foreground                            | `BodyText`, a list row's title, inputs, select values                                                                   |
+| Body                     | 16px (base)                                               | regular             | foreground                            | `BodyText`, inputs, select values                                                                                        |
 | Muted body               | 16px                                                      | regular             | muted-foreground                      | `MutedText`, `EmptyState`, `Loading`, `BackLink`, an inactive row's title                                               |
+| List row                 | 14px (`text-sm`)                                          | regular; an amount medium | foreground                      | every list's rows: `listText` on the container of `ListCard`, `DayGroup` and `FilterRow`, inherited by its rows (ruled 18 Dec 2026, a step under Body for the information a row carries) |
+| List small               | 12px (`text-xs`)                                          | regular; a figure medium | muted-foreground, or foreground for a figure | `listSmallText`: a row's second line (`ExpenseRow`, `FigureRow`'s `detail`) and `FigureRow`'s `small` share figure (ruled 18 Dec 2026) |
 | Label                    | 14px (`text-sm`)                                          | medium              | foreground                            | `Label`, buttons                                                                                                        |
 | Destructive label        | 14px                                                      | medium              | destructive                           | the `destructive` Button, DetailActions' Delete (ruled 22 Nov)                                                          |
 | Hint                     | 14px                                                      | regular             | muted-foreground                      | `FieldHint`, `SectionDescription`, `CheckboxRow`                                                                        |
@@ -889,7 +902,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 
 - **Phosphor** (`@phosphor-icons/react`), **duotone app-wide**, set once by an `IconContext.Provider`
   in `main.tsx` (weight `duotone`, size 24), as Uruni does. A page or component never sets a weight
-  of its own except in the two cases below. Icons are `aria-hidden` unless they are the only label.
+  of its own except in the three cases below. Icons are `aria-hidden` unless they are the only label.
 - **Icons only, no authored SVG.** Every icon is a Phosphor icon; no inline `<svg>` is written for
   an icon, and none is left in `frontend/src` (the 25 Nov 2026 rule, #140 PR 3b, which moved the last
   hand-drawn ones). The rule is about icons: **a data graphic is not an icon**, and the chart's SVG is
@@ -899,6 +912,8 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   primary square.
 - **A glyph that is itself a control** is `regular`, never duotone: the close ✕ (dialog, notice, the
   time clear) and the select chevrons (`X`, `CaretDown`).
+- **The section mark** is `fill`: `SectionTitle`'s `CompassRose`, which at 16px blurs in duotone
+  (ruled 18 Dec 2026).
   (Uruni `web/src/main.tsx`; ruled 25 Nov 2026, #140 PR 3b.)
 
 ## Colour and type
@@ -982,7 +997,10 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   remembered per screen: `Button` (default and `sm`) and `Input` are `h-11` app-wide. A control drawn
   smaller than 44px (`TextLink`) gets its target from the `touch-target` utility (`styles/index.css`),
   an invisible 44px box centred on it, so its look and the layout don't change. (Uruni `index.css`
-  `touch-target`, Balances; ruled 22 Nov.)
+  `touch-target`, Balances; ruled 22 Nov.) **A list row's minimum is the row's, not a line's**: a
+  single-line row is 44px (`min-h-11`); a row with a `ShareBar` is its text line, the 8px gap, the bar
+  and 11px padding above and below (`py-[11px]`, 58px with List row text), with no 44px minimum on the
+  line inside it (ruled by the maintainer on the phone preview, 18 Dec 2026: 52px read too dense).
 - **Text contrast is AA (4.5:1) on every surface it sits on**, the muted badge included: the light
   `--muted-foreground` is `#566a78` (4.89:1 on `--muted`), a step darker than the Shallows study's
   `#5e7280`. (Ruled 22 Nov.)

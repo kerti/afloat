@@ -25,9 +25,13 @@ describe("ShareBar", () => {
     expect(screen.getByTestId("share-bar-over").style.width).toBe("20%");
   });
 
-  it("draws nothing against no allocation, and nothing below zero", () => {
-    const { container, rerender } = render(<ShareBar spent="100" allocation="0" />);
-    expect(container).toBeEmptyDOMElement();
+  it("stands still as the striped track against no allocation, and fills nothing below zero", () => {
+    const { rerender } = render(<ShareBar spent="100" allocation="0" />);
+    expect(screen.getByTestId("share-bar-empty")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByTestId("share-bar-fill")).toBeNull();
+    rerender(<ShareBar spent="100" />);
+    expect(screen.getByTestId("share-bar-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("share-bar-fill")).toBeNull();
     rerender(<ShareBar spent="-100" allocation="1000" />);
     expect(screen.getByTestId("share-bar-fill").style.width).toBe("0%");
   });

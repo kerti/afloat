@@ -494,6 +494,29 @@ type Chart struct {
 // lowers none. On Today's point it is what has settled plus what is spent
 // today so far, so it moves through the day.
 //
+// `actual_all` is the same running sum over **all spending**
+// (CONTEXT.md): the daily bucket and the Commitment Categories' Expenses
+// together, signed, from `occurred_on` alone, with the same presence as
+// `actual` (on and before Today, absent after, a future-dated Expense on no
+// point before its date). It reads on Today's point as the Totals'
+// `period_total.spent` does, and `actual` as `daily_total.spent` does. It
+// feeds neither the State nor `trajectory_variance` nor the pace: those read
+// the daily bucket alone.
+//
+// `day_spent` and `day_spent_all` are that one day's spending, not the
+// running sum: the daily bucket's and all spending's, signed (a day on
+// which refunds beat spending is negative), with the same presence as
+// `actual`. For a day `j` after the first, `day_spent` is `actual` of
+// `j` less `actual` of the day before, and the first day's is its `actual`;
+// `day_spent_all` reads the same way against `actual_all`. On Today's point
+// they move through the day with the actual.
+//
+// `day_spent_commitments` is the rest of that day's all spending: the day's
+// own spend of the Commitment Categories, signed, with the same presence as
+// `actual`. On every point `day_spent` plus `day_spent_commitments` is
+// `day_spent_all`, so a stacked bar of the two is the day's all spending and
+// the client adds nothing.
+//
 // `in_progress` is `true` on Today's point only, the day that is not over,
 // and absent on every other point, never `false`. The client marks Today
 // from it and derives no date of its own.
@@ -509,8 +532,52 @@ type ChartPoint struct {
 	// Example: 9000000.0000
 	Actual *Money `json:"actual,omitempty"`
 
+	// ActualAll A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	ActualAll *Money `json:"actual_all,omitempty"`
+
 	// Date Example: 2026-11-14
 	Date openapi_types.Date `json:"date"`
+
+	// DaySpent A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	DaySpent *Money `json:"day_spent,omitempty"`
+
+	// DaySpentAll A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	DaySpentAll *Money `json:"day_spent_all,omitempty"`
+
+	// DaySpentCommitments A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	DaySpentCommitments *Money `json:"day_spent_commitments,omitempty"`
 
 	// InProgress Always `true` where present.
 	InProgress *bool `json:"in_progress,omitempty"`

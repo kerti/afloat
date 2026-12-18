@@ -120,6 +120,10 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   above its create button: on `/budget` under the two Category lists, not between the summary and
   the Commitments heading, where it read as part of the summary (27 Nov 2026); in Settings under the
   Pockets list, as on `/budget` (15 Dec 2026).
+  **"Include Commitments"** (ruled by the maintainer 18 Dec 2026, #306) is the second named use: one
+  per-device boolean in local storage (`afloat.includeCommitments`, no money, nothing sent), unticked
+  by default, a **layer toggle** over both chart faces of the hero (§ Home's figures). It never changes
+  the dial, the Figures or the State. A checkbox, never a switch, as "Show inactive" is.
 - **The bottom bar** (`Shell`, `styles/index.css`): `bar-glass` (the page's `--card` at 75% over a
   blur, as the top bar's glass was before it went opaque), the Capture tab on a raised rounded square in `fab-glass`
   (`--fab-shadow-near`/`--fab-shadow-far` in `theme.css`). **Always visible**: it does not hide when
@@ -209,20 +213,22 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     by the maintainer, 1 Dec 2026); under reduced motion they are drawn where they end.
     The drawing is hidden from assistive technology and the State's name is read instead. No sea and
     no boat when the server sends no State.
-  - **Three faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026; neither
+  - **Four faces, in a loop** (ruled by the maintainer at the phone preview, 29 Nov 2026, the fourth
+    added 18 Dec 2026, #306; neither
     Uruni nor Balances has a carousel): the dial; **Figures**, a `ListCard bare` of `FigureRow`s for the
     **Allowance mode** first ("Adaptive" / "Fixed", the Settings field's own label and values, since the
     mode decides the rows under it; ruled 1 Dec 2026), the Baseline (adaptive mode only, and not while
     fully committed), the Remaining Daily Pool and the **Pace** ("Rp420.000 deficit", "Even") and,
     under it, **Pace in days** ("2.3-day deficit", one decimal; no direction words, ruled by the
-    maintainer 16 Dec 2026, #186); then the chart card (D5). **The rows
+    maintainer 16 Dec 2026, #186); then the chart card (D5); then **Spending by day**, the bar face
+    (below). **The rows
     hold their place from day to day** (ruled by the maintainer, 1 Dec 2026, so nothing shifts between
     a Period's first day and its second): on a Period's first day, when the server sends a Baseline but
     no variance, both pace rows show with the `muted` words "Starts tomorrow" where the amount stands,
     as "No allocation" does. This is a row's placeholder, not a fourth State (R13 is about the State).
     While fully committed there is no pace on any day, so both pace rows are left out, as the Baseline
-    is. Each face is a `role="group"` named "Today", "Figures" or "This Period", and
-    all three stay in the accessibility tree. The faces share one grid cell and sit a width to the
+    is. Each face is a `role="group"` named "Today", "Figures", "This Period" or "Spending by day",
+    and all four stay in the accessibility tree. The faces share one grid cell and sit a width to the
     left or right of the one showing, so a swipe either way always has a face to bring; past the
     last comes the first, and the face that changes sides moves off screen with no transition.
     The swipe is pointer events (`touch-pan-y`, so a vertical drag still scrolls the page; 8px
@@ -231,7 +237,11 @@ tag each, so it has components only. A missing element is proposed first (see Ho
     for the face showing and `bg-border` for the rest, each a 24px `button` named for its face
     with `aria-current` on the one showing) picks the face. Home opens on the dial every visit.
     Nothing sits under the dots: the pace sentence and the figures row that were there are the
-    Figures face now.
+    Figures face now. **The card is one height on every face** (ruled 18 Dec 2026, #306): it is as
+    tall as its tallest face (the dial), and the **Include Commitments** `CheckboxRow`
+    (`justify-center`) shows only while a chart face does, at the foot of the faces area just above the
+    dots, in room those faces leave for it (`HeroFace.extra`, `pb-14`). It sits outside the swiped
+    faces, so it holds still between the two chart faces and no drag starts on it.
   (Uruni `web/src/screens/Home.tsx` hero card and its `heroSize`, stepped by length; the waterline is
   `VISION.md` §4's identity. Its colours are provisional until the brand session, PRD §9.)
 - **The chart card (D5)** (R17 approved the card and `recharts`; its look, the "This Period" title,
@@ -263,6 +273,33 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   over, so a CSP without `'unsafe-inline'` for styles stays possible. (Precedent: Balances
   `components/ui/chart.tsx` and `components/charts/*Impl.tsx`, recharts 3, behind a lazy boundary; the
   card surface is Uruni's `cardClasses.ts` card. Uruni has no chart library.)
+  **Include Commitments ticked** (ruled by the maintainer at the phone check, 18 Dec 2026, #306): the
+  daily target and the daily actual stay, and two lines join them: the **Monthly Budget**, flat,
+  dotted ("1 3"), `--muted-foreground`, at `period_total.monthly_budget`; and **All spending**
+  (`actual_all`), a 5px `--muted-foreground` band drawn **under** the 2px daily actual (z-order, so
+  where no Commitment is paid the daily line rides the band), with the same dashed last stretch and
+  open dot on Today. Weight, not colour, tells the two actuals apart. With no `period_total` it stays
+  the two daily lines. The card is still named by the pace sentence, which is daily in both modes;
+  the hidden table gets the matching columns.
+  **The legend is in rows, references above values** (ruled 18 Dec 2026): unticked, Target and Actual
+  on one row; ticked, Target and Monthly Budget, then Daily spending and All spending. All spending's
+  key is drawn as much wider as its band (5 to 2), so the key matches the line. Recharts' own legend
+  items, grouped (`legendRows`), never an authored legend.
+- **Spending by day, the bar face** (ruled by the maintainer 18 Dec 2026, #306): the hero's fourth
+  face, `BarsCard` in `components/ChartCard.tsx`, drawn by `DayBarsImpl` in the same lazy chunk and
+  tokens as the chart card. One bar for each Period Day up to Today, from the server's `day_spent`.
+  A day refunds beat draws below the zero line, unclamped (`stackOffset="sign"`). Today's bar is open
+  (`--card` fill), outlined and dashed ("2 3"), as the chart's last stretch and open dot are. A flat
+  dashed `--muted-foreground` line at the Baseline Daily Budget is drawn wherever Figures shows a
+  Baseline: never while fully committed, never in Fixed mode. **Ticked**, each bar is **stacked**: the
+  daily segment solid `--primary`, the Commitments' (`day_spent_commitments`) **striped** on it (an
+  SVG pattern of the empty `ShareBar`'s stripes, outlined `--muted-foreground`), so pattern and
+  position, not colour alone, tell them apart; each segment stacks on its own side of zero; both are
+  hollow and dashed on Today; the Baseline line stays. The legend's rows follow the chart card's:
+  Baseline first (when there is one), then the bars ("Spending by day"; ticked, Daily spending and
+  Commitments). The face is one `role="img"` named "Spending for each day of this Period" with a
+  visually hidden table of the same days (ticked: Daily spending, Commitments, All spending), and the
+  keyboard layer is off. No client arithmetic: every figure is the server's string.
 
 - **The Period selector** (`components/PeriodSelector.tsx`; ruled 2 Dec 2026, #172 B-view frontend).
   One row directly above the hero card, in the page flow and outside the card so it holds still

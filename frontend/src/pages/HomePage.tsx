@@ -11,12 +11,13 @@ import {
   type PocketFigure,
 } from "@/api/client";
 import { useDashboard } from "@/api/queries";
-import { ChartCard } from "@/components/ChartCard";
+import { BarsCard, ChartCard } from "@/components/ChartCard";
 import { Badge } from "@/components/Badge";
+import { CheckboxRow } from "@/components/CheckboxRow";
 import { FigureRow } from "@/components/FigureRow";
 import { ShareBar } from "@/components/ShareBar";
 import { Section } from "@/components/Form";
-import { HeroDial, type DialRing } from "@/components/HeroDial";
+import { HeroDial, type DialRing, type HeroFace } from "@/components/HeroDial";
 import { ListCard } from "@/components/List";
 import { NoticeCard } from "@/components/NoticeCard";
 import { PeriodSelector } from "@/components/PeriodSelector";
@@ -26,6 +27,7 @@ import { TextLink } from "@/components/TextLink";
 import { ButtonLink } from "@/components/ButtonLink";
 import { compareMoney, formatAllowance, formatMoney, formatPercent, percentOf } from "@/lib/money";
 import { paceDaysOf, paceOf } from "@/lib/pace";
+import { useIncludeCommitments } from "@/lib/useIncludeCommitments";
 import { useRetapCount } from "@/lib/retap";
 import { periodParam, routes } from "@/lib/routes";
 
@@ -259,6 +261,7 @@ function Figures({
 }) {
   const { t } = useTranslation();
   const { paceSentence, paceFigure, daysFigure } = paceWords(trajectory, currency, locale, t);
+  const [include, onInclude] = useIncludeCommitments();
   // Today's Allowance is what the hero is out of, so it sits under it, unless
   // it is zero or less: "of" nothing, or of a debt, says nothing. The Baseline
   // (adaptive only, and none while fully committed), the Remaining Daily Pool
@@ -325,21 +328,17 @@ function Figures({
               </ListCard>
             ),
           },
-          ...(chart
-            ? [
-                {
-                  label: t("dashboard.chart.title"),
-                  content: (
-                    <ChartCard
-                      points={chart.points}
-                      currency={currency}
-                      locale={locale}
-                      paceSentence={paceSentence}
-                    />
-                  ),
-                },
-              ]
-            : []),
+          ...chartFaces({
+            chart,
+            periodTotal,
+            baseline,
+            paceSentence,
+            currency,
+            locale,
+            include,
+            onInclude,
+            t,
+          }),
         ]}
       />
       <Breakdowns
@@ -389,6 +388,7 @@ function Outcome({
 }) {
   const { t } = useTranslation();
   const { paceSentence, paceFigure, daysFigure } = paceWords(outcome, currency, locale, t);
+  const [include, onInclude] = useIncludeCommitments();
   const poolOpen = compareMoney(outcome.daily_pool, "0") === 1;
   return (
     <>
@@ -429,21 +429,17 @@ function Outcome({
               </ListCard>
             ),
           },
-          ...(chart
-            ? [
-                {
-                  label: t("dashboard.chart.title"),
-                  content: (
-                    <ChartCard
-                      points={chart.points}
-                      currency={currency}
-                      locale={locale}
-                      paceSentence={paceSentence}
-                    />
-                  ),
-                },
-              ]
-            : []),
+          ...chartFaces({
+            chart,
+            periodTotal,
+            baseline: outcome.baseline_daily_budget,
+            paceSentence,
+            currency,
+            locale,
+            include,
+            onInclude,
+            t,
+          }),
         ]}
       />
       <ButtonLink to={routes.budgetPeriod(period)}>{t("dashboard.period.editBudget")}</ButtonLink>
@@ -459,6 +455,76 @@ function Outcome({
       />
     </>
   );
+}
+
+// The hero's two chart faces and the one checkbox under them (#306): the line
+// chart (D5) and the bars, each from the server's series. "Include Commitments"
+// is a layer toggle and never takes the daily layer away: ticked, the line chart
+// adds the flat Monthly Budget and All spending to the daily target and the daily
+// actual, and the bars stack the Commitments' segment on the daily one; unticked,
+// both are the daily bucket alone. The bars' Baseline Daily Budget line is there
+// where the Figures show a Baseline (adaptive mode, not fully committed), ticked
+// or not. The dial, the Figures and the State never read the choice. With no
+// Monthly Budget to draw the flat line at, the line chart stays the two daily lines.
+function chartFaces({
+  chart,
+  periodTotal,
+  baseline,
+  paceSentence,
+  currency,
+  locale,
+  include,
+  onInclude,
+  t,
+}: {
+  chart: Dashboard["chart"];
+  periodTotal: Dashboard["period_total"];
+  baseline: string | undefined;
+  paceSentence: string | undefined;
+  currency: string;
+  locale: string;
+  include: boolean;
+  onInclude: (include: boolean) => void;
+  t: TFunction;
+}): HeroFace[] {
+  if (chart === undefined) return [];
+  const extra = (
+    <CheckboxRow checked={include} onChange={onInclude} className="justify-center">
+      {t("dashboard.includeCommitments")}
+    </CheckboxRow>
+  );
+  const allSpending =
+    include && periodTotal !== undefined
+      ? { monthlyBudget: periodTotal.monthly_budget }
+      : undefined;
+  return [
+    {
+      label: t("dashboard.chart.title"),
+      extra,
+      content: (
+        <ChartCard
+          points={chart.points}
+          currency={currency}
+          locale={locale}
+          paceSentence={paceSentence}
+          allSpending={allSpending}
+        />
+      ),
+    },
+    {
+      label: t("dashboard.bars.title"),
+      extra,
+      content: (
+        <BarsCard
+          points={chart.points}
+          currency={currency}
+          locale={locale}
+          allSpending={include}
+          baseline={baseline}
+        />
+      ),
+    },
+  ];
 }
 
 // What the Period's spending went to: Daily spending, Commitments and Pockets,

@@ -60,7 +60,7 @@ func pointRows(points []api.ChartPoint) []string {
 func chartOf(t *testing.T, today string, line trajectory.TargetLine, spend map[period.Date]decimal.Decimal) []api.ChartPoint {
 	t.Helper()
 	at := positionOf(t, today)
-	return dashboard.ChartPoints(line, at.Period, at.Today, spend)
+	return dashboard.ChartPoints(line, at.Period, at.Today, spend, nil)
 }
 
 func TestTheChartHasOnePointForEveryDayOfThePeriodInOrder(t *testing.T) {
@@ -219,7 +219,7 @@ func TestACommitmentsSpendIsOnNoPointAndAnUncategorisedOneIs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FoldSpend: %v", err)
 	}
-	got := pointRows(dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, spend.ByDay))
+	got := pointRows(dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, spend.ByDay, spend.ByDayAll))
 	if got[2] != "2026-11-03 300000.0000 1000.0000" || got[3] != "2026-11-04 400000.0000 1250.0000" {
 		t.Errorf("points 3 and 4 = %q, %q: the rent is in neither and the uncategorised 250 is in the second", got[2], got[3])
 	}
@@ -232,9 +232,146 @@ func TestThePointsFollowThePeriodsLength(t *testing.T) {
 		want int
 	}{{"2026-12-05", 31}, {"2028-02-10", 29}, {"2027-02-10", 28}} {
 		at := positionOf(t, tc.day)
-		points := dashboard.ChartPoints(lineOf(t, at.Period.Days(), "1000000"), at.Period, at.Today, nil)
+		points := dashboard.ChartPoints(lineOf(t, at.Period.Days(), "1000000"), at.Period, at.Today, nil, nil)
 		if len(points) != tc.want {
 			t.Errorf("%s: %d points, want %d", tc.day, len(points), tc.want)
+		}
+	}
+}
+
+// pointSpend reads the points' four spend figures as a test writes them:
+// "date actual actual_all day_spent day_spent_all" per point, "-" where absent.
+func pointSpend(points []api.ChartPoint) []string {
+	str := func(m *api.Money) string {
+		if m == nil {
+			return "-"
+		}
+		return *m
+	}
+	var out []string
+	for _, p := range points {
+		out = append(out, fmt.Sprintf("%s %s %s %s %s", p.Date.Format("2006-01-02"), str(p.Actual), str(p.ActualAll), str(p.DaySpent), str(p.DaySpentAll)))
+	}
+	return out
+}
+
+// The all-spending series and each day's own spend, from rows folded the way the
+// dashboard folds them: a lumpy Commitment on the first day (in the all series
+// and no daily figure), a day on which a refund beats the spend (negative, not
+// clamped), an uncategorised Expense (Daily), a Commitment refund, and a
+// future-dated Expense and refund that are on no point before their date and
+// have none of the four after Today.
+func TestTheAllSpendingSeriesAndTheDaysOwnSpendAreFoldedFromOneSetOfRows(t *testing.T) {
+	at := positionOf(t, "2026-11-05")
+	food, rent, wallet := uid(1), uid(2), uid(10)
+	spend, err := dashboard.FoldSpend([]db.PeriodSpendRow{
+		spendRow(t, "2026-11-01", rent, "Rent", true, "commitment", wallet, "Wallet", "3000000"), // lumpy, day 1
+		spendRow(t, "2026-11-01", food, "Food", true, "daily", wallet, "Wallet", "10000"),
+		spendRow(t, "2026-11-03", food, "Food", true, "daily", wallet, "Wallet", "-4000"),         // a day of net refund
+		spendRow(t, "2026-11-04", uuid.UUID{}, "", true, "daily", wallet, "Wallet", "250"),        // uncategorised is Daily
+		spendRow(t, "2026-11-04", rent, "Rent", true, "commitment", wallet, "Wallet", "-500000"),  // a Commitment refund
+		spendRow(t, "2026-11-05", food, "Food", true, "daily", wallet, "Wallet", "700"),           // Today
+		spendRow(t, "2026-11-07", food, "Food", true, "daily", wallet, "Wallet", "99999"),         // future-dated
+		spendRow(t, "2026-11-08", rent, "Rent", true, "commitment", wallet, "Wallet", "-1000000"), // future-dated refund
+	}, at)
+	if err != nil {
+		t.Fatalf("FoldSpend: %v", err)
+	}
+	got := pointSpend(dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, spend.ByDay, spend.ByDayAll))
+
+	want := []string{
+		"2026-11-01 10000.0000 3010000.0000 10000.0000 3010000.0000",
+		"2026-11-02 10000.0000 3010000.0000 0.0000 0.0000", // a day with nothing is a bar of zero
+		"2026-11-03 6000.0000 3006000.0000 -4000.0000 -4000.0000",
+		"2026-11-04 6250.0000 2506250.0000 250.0000 -499750.0000",
+		"2026-11-05 6950.0000 2506950.0000 700.0000 700.0000",
+		"2026-11-06 - - - -",
+		"2026-11-07 - - - -",
+		"2026-11-08 - - - -",
+	}
+	for i, w := range want {
+		if got[i] != w {
+			t.Errorf("point %d = %q, want %q", i+1, got[i], w)
+		}
+	}
+	// The Commitments' own share of each day, for the stacked bar: the day-1 rent,
+	// nothing on days 2 and 3, the refund on the 4th, nothing Today, and no
+	// figure at all after Today.
+	points := dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, spend.ByDay, spend.ByDayAll)
+	for i, w := range []string{"3000000.0000", "0.0000", "0.0000", "-500000.0000", "0.0000", ""} {
+		got := ""
+		if points[i].DaySpentCommitments != nil {
+			got = *points[i].DaySpentCommitments
+		}
+		if got != w {
+			t.Errorf("point %d: day_spent_commitments = %q, want %q", i+1, got, w)
+		}
+	}
+}
+
+// A day's spend is the difference of two cumulative points (the first day's is
+// its cumulative), and Today's cumulative points are the Totals' figures: the
+// invariants the wire promises, over every day, with spending, refunds and gaps.
+func TestADaysSpendIsTheDifferenceOfTwoCumulativePoints(t *testing.T) {
+	at := positionOf(t, "2026-11-20")
+	food, rent, wallet := uid(1), uid(2), uid(10)
+	spend, err := dashboard.FoldSpend([]db.PeriodSpendRow{
+		spendRow(t, "2026-11-01", rent, "Rent", true, "commitment", wallet, "Wallet", "2500000.5"),
+		spendRow(t, "2026-11-02", food, "Food", true, "daily", wallet, "Wallet", "-7"),
+		spendRow(t, "2026-11-09", food, "Food", true, "daily", wallet, "Wallet", "1234.5678"),
+		spendRow(t, "2026-11-09", rent, "Rent", true, "commitment", wallet, "Wallet", "-0.0001"),
+		spendRow(t, "2026-11-20", food, "Food", true, "daily", wallet, "Wallet", "3"),
+		spendRow(t, "2026-11-25", rent, "Rent", true, "commitment", wallet, "Wallet", "100"),
+	}, at)
+	if err != nil {
+		t.Fatalf("FoldSpend: %v", err)
+	}
+	points := dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, spend.ByDay, spend.ByDayAll)
+
+	prev, prevAll := decimal.Zero, decimal.Zero
+	for i, p := range points {
+		if p.Actual == nil {
+			if p.ActualAll != nil || p.DaySpent != nil || p.DaySpentAll != nil || p.DaySpentCommitments != nil {
+				t.Errorf("point %d has some of the four after Today and not all or none: %+v", i+1, p)
+			}
+			continue
+		}
+		if p.ActualAll == nil || p.DaySpent == nil || p.DaySpentAll == nil {
+			t.Fatalf("point %d has an actual and not all four: %+v", i+1, p)
+		}
+		actual, all := decimal.RequireFromString(*p.Actual), decimal.RequireFromString(*p.ActualAll)
+		if got := decimal.RequireFromString(*p.DaySpent); !got.Equal(actual.Sub(prev)) {
+			t.Errorf("point %d: day_spent %s, want actual less the day before = %s", i+1, got, actual.Sub(prev))
+		}
+		if got := decimal.RequireFromString(*p.DaySpentAll); !got.Equal(all.Sub(prevAll)) {
+			t.Errorf("point %d: day_spent_all %s, want actual_all less the day before = %s", i+1, got, all.Sub(prevAll))
+		}
+		prev, prevAll = actual, all
+		if p.DaySpentCommitments == nil {
+			t.Fatalf("point %d has no day_spent_commitments: %+v", i+1, p)
+		}
+		sum := decimal.RequireFromString(*p.DaySpent).Add(decimal.RequireFromString(*p.DaySpentCommitments))
+		if !sum.Equal(decimal.RequireFromString(*p.DaySpentAll)) {
+			t.Errorf("point %d: day_spent %s + day_spent_commitments %s = %s, want day_spent_all %s", i+1, *p.DaySpent, *p.DaySpentCommitments, sum, *p.DaySpentAll)
+		}
+	}
+	today := points[19]
+	if *today.Actual != spend.Settled.Add(spend.Today).StringFixed(4) {
+		t.Errorf("Today's actual = %s, want settled + today = %s", *today.Actual, spend.Settled.Add(spend.Today).StringFixed(4))
+	}
+	if *today.ActualAll != "2501231.0677" { // 2500000.5 - 7 + 1234.5678 - 0.0001 + 3
+		t.Errorf("Today's actual_all = %s, want 2501231.0677", *today.ActualAll)
+	}
+}
+
+// A day with nothing spent is a bar of zero, present on every day up to Today.
+func TestADayOfNothingIsAZeroBarNotAnAbsentOne(t *testing.T) {
+	at := positionOf(t, "2026-11-03")
+	points := dashboard.ChartPoints(lineOf(t, 30, "3000000"), at.Period, at.Today, nil, nil)
+	for i := 0; i < 3; i++ {
+		got := pointSpend(points)[i]
+		if want := fmt.Sprintf("2026-11-0%d 0.0000 0.0000 0.0000 0.0000", i+1); got != want {
+			t.Errorf("point %d = %q, want %q", i+1, got, want)
 		}
 	}
 }

@@ -3604,6 +3604,29 @@ components:
         lowers none. On Today's point it is what has settled plus what is spent
         today so far, so it moves through the day.
 
+        `actual_all` is the same running sum over **all spending**
+        (CONTEXT.md): the daily bucket and the Commitment Categories' Expenses
+        together, signed, from `occurred_on` alone, with the same presence as
+        `actual` (on and before Today, absent after, a future-dated Expense on no
+        point before its date). It reads on Today's point as the Totals'
+        `period_total.spent` does, and `actual` as `daily_total.spent` does. It
+        feeds neither the State nor `trajectory_variance` nor the pace: those read
+        the daily bucket alone.
+
+        `day_spent` and `day_spent_all` are that one day's spending, not the
+        running sum: the daily bucket's and all spending's, signed (a day on
+        which refunds beat spending is negative), with the same presence as
+        `actual`. For a day `j` after the first, `day_spent` is `actual` of
+        `j` less `actual` of the day before, and the first day's is its `actual`;
+        `day_spent_all` reads the same way against `actual_all`. On Today's point
+        they move through the day with the actual.
+
+        `day_spent_commitments` is the rest of that day's all spending: the day's
+        own spend of the Commitment Categories, signed, with the same presence as
+        `actual`. On every point `day_spent` plus `day_spent_commitments` is
+        `day_spent_all`, so a stacked bar of the two is the day's all spending and
+        the client adds nothing.
+
         `in_progress` is `true` on Today's point only, the day that is not over,
         and absent on every other point, never `false`. The client marks Today
         from it and derives no date of its own.
@@ -3616,6 +3639,14 @@ components:
         target:
           $ref: '#/components/schemas/Money'
         actual:
+          $ref: '#/components/schemas/Money'
+        actual_all:
+          $ref: '#/components/schemas/Money'
+        day_spent:
+          $ref: '#/components/schemas/Money'
+        day_spent_all:
+          $ref: '#/components/schemas/Money'
+        day_spent_commitments:
           $ref: '#/components/schemas/Money'
         in_progress:
           type: boolean

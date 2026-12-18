@@ -758,11 +758,7 @@ function CategoryRow({
       labelMuted={inactive || figure.category_display_name === undefined}
       badge={inactive && <Badge>{t("pockets.inactive")}</Badge>}
       small={figure.allocation !== undefined}
-      bar={
-        figure.allocation !== undefined && (
-          <ShareBar spent={figure.spent} allocation={figure.allocation} />
-        )
-      }
+      bar={<ShareBar spent={figure.spent} allocation={figure.allocation} />}
     >
       {figure.allocation === undefined ? (
         formatMoney(figure.spent, currency, locale)

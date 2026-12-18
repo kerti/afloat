@@ -1,6 +1,15 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+// The List row type role (docs/agents/ui-conventions.md, Typography): set once on
+// every list's container so its rows inherit it, a step under Body; a row's
+// second line or smaller figure is `listSmallText`. Ruled 18 Dec 2026.
+export const listText = "text-sm";
+export const listSmallText = "text-xs";
+// Every list's raised surface: the card colour with the glass rim and a soft
+// lift (styles/index.css `list-glass`). Ruled 18 Dec 2026.
+export const listSurface = "rounded-md list-glass";
+
 // A divided list of tappable rows. Tapping a row opens its edit dialog, so a
 // row has no chevron (docs/agents/ui-conventions.md, Editing surfaces).
 
@@ -19,7 +28,10 @@ export function ListCard({
   return (
     <ul
       aria-label={label}
-      className={bare ? "-mx-3 flex flex-col divide-y" : "flex flex-col divide-y rounded-md border"}
+      className={cn(
+        listText,
+        bare ? "-mx-3 flex flex-col divide-y" : cn(listSurface, "flex flex-col divide-y"),
+      )}
     >
       {children}
     </ul>

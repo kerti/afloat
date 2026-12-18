@@ -2,8 +2,10 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import { RowChevron } from "@/components/RowChevron";
+import { listSmallText, listSurface, listText } from "@/components/List";
 import { SubsectionLabel } from "@/components/Text";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 // The day heading is the SubsectionLabel over a bordered divided list; the row
 // is two lines (Uruni web/src/screens/Home.tsx purpose row); Load more is Uruni
@@ -18,7 +20,7 @@ export function DayGroup({ heading, children }: { heading: string; children: Rea
   return (
     <section className="flex flex-col gap-2">
       <SubsectionLabel>{heading}</SubsectionLabel>
-      <ul className="flex flex-col divide-y rounded-md border">{children}</ul>
+      <ul className={cn(listText, listSurface, "flex flex-col divide-y")}>{children}</ul>
     </section>
   );
 }
@@ -50,7 +52,7 @@ export function ExpenseRow({
     <>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={muted ? "truncate text-muted-foreground" : "truncate"}>{title}</span>
-        <span className="truncate text-sm text-muted-foreground">{detail}</span>
+        <span className={cn(listSmallText, "truncate text-muted-foreground")}>{detail}</span>
       </span>
       <span className="shrink-0 font-medium tabular-nums">{amount}</span>
     </>
@@ -75,7 +77,7 @@ export function ExpenseRow({
  * narrows it ("Needs a category (3)"; no badge, no colour, #140 R8). */
 export function FilterRow({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <ul className="flex flex-col rounded-md border">
+    <ul className={cn(listText, listSurface, "flex flex-col")}>
       <li>
         <Link to={to} className={rowLink}>
           <span className="min-w-0 flex-1">{children}</span>

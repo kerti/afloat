@@ -69,6 +69,13 @@
       outcome.state: afloat
       commitments.commitments_budget: "2000000.0000"
       commitments.paid: "0.0000"
+      # The totals (#332) are the Period's own: the uncategorised 500.000 is
+      # Daily and in both, the other Household's 777.000 in neither, and the
+      # Daily Pool plus the Commitments Budget is the Monthly Budget.
+      daily_total.daily_pool: "4000000.0000"
+      daily_total.spent: "500000.0000"
+      period_total.monthly_budget: "6000000.0000"
+      period_total.spent: "500000.0000"
     body_absent:
       - trajectory
     rows:
@@ -98,7 +105,9 @@
       - trajectory
       - chart
       - categories
+      - daily_total
       - pockets
+      - period_total
       - commitments
     rows:
       - sql: |

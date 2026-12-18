@@ -24,6 +24,9 @@ type Assembly struct {
 	// one GET /budget answers as `daily_pool` on the same state. There is one
 	// for the whole Period: a change of the Budget redraws every day.
 	DailyPool decimal.Decimal
+	// MonthlyBudget is the Period's Monthly Budget in force, the figure the Totals
+	// section's All spending row is read against (DailyPool plus the Commitments Budget).
+	MonthlyBudget decimal.Decimal
 	// PeriodDays is D, DaysElapsed is e; r = D - e counts Today.
 	PeriodDays, DaysElapsed int
 	Spend                   Spend
@@ -139,7 +142,7 @@ func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budge
 			return Assembly{}, false, fmt.Errorf("settle: %w", err)
 		}
 		return Assembly{
-			DailyPool: pool, PeriodDays: periodDays, DaysElapsed: elapsed, Spend: spend, Line: line, Past: true, Pace: pace,
+			DailyPool: pool, MonthlyBudget: current.MonthlyBudget, PeriodDays: periodDays, DaysElapsed: elapsed, Spend: spend, Line: line, Past: true, Pace: pace,
 			Breakdown: breakdown, Commitments: commitments,
 		}, true, nil
 	}
@@ -157,7 +160,7 @@ func Assemble(ctx context.Context, q db.Querier, householdID uuid.UUID, at budge
 		return Assembly{}, false, fmt.Errorf("calculate: %w", err)
 	}
 	return Assembly{
-		DailyPool: pool, PeriodDays: periodDays, DaysElapsed: elapsed, Spend: spend, Line: line, Figures: figures,
+		DailyPool: pool, MonthlyBudget: current.MonthlyBudget, PeriodDays: periodDays, DaysElapsed: elapsed, Spend: spend, Line: line, Figures: figures,
 		Breakdown: breakdown, Commitments: commitments,
 	}, true, nil
 }

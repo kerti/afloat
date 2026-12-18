@@ -75,15 +75,16 @@ const section = (name = "Commitments") => within(screen.getByRole("region", { na
 const rowsOf = (name = "Commitments") => section(name).queryAllByRole("listitem");
 
 describe("Commitments", () => {
-  it("is a section titled Commitments with a totals row first, then one row per Commitment in the order sent", async () => {
+  it("is a section titled Commitments with one row per Commitment in the order sent, and no total: that is in Totals", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, school, tax]) }));
     expect(screen.getByRole("heading", { level: 2, name: "Commitments" })).toBeInTheDocument();
     const rows = rowsOf();
-    expect(rows).toHaveLength(4);
-    expect(rows[0]).toHaveTextContent("Total");
-    expect(rows[1]).toHaveTextContent("Rent");
-    expect(rows[2]).toHaveTextContent("School");
-    expect(rows[3]).toHaveTextContent("Tax");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Rent");
+    expect(rows[1]).toHaveTextContent("School");
+    expect(rows[2]).toHaveTextContent("Tax");
+    expect(section().queryByText("Total")).not.toBeInTheDocument();
+    expect(section().queryByText("Rp3,700,000 / Rp4,000,000 (92%)")).not.toBeInTheDocument();
   });
 
   it("goes after Daily spending and before Pockets, daily spending being what a person looks for first", async () => {
@@ -103,8 +104,7 @@ describe("Commitments", () => {
 
   it("reads paid / set aside (percent), on one line beside the name", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, school, tax]) }));
-    const [total, rentRow, schoolRow, taxRow] = rowsOf();
-    expect(within(total!).getByText("Rp3,700,000 / Rp4,000,000 (92%)")).toBeInTheDocument();
+    const [rentRow, schoolRow, taxRow] = rowsOf();
     const figure = within(rentRow!).getByText("Rp1,500,000 / Rp2,000,000 (75%)");
     expect(figure.className).toContain("tabular-nums");
     expect(figure.className).toContain("text-sm");
@@ -115,10 +115,9 @@ describe("Commitments", () => {
     expect(section().queryByText(/still due|Paid|set aside|paid of/)).not.toBeInTheDocument();
   });
 
-  it("draws paid against the allocation as a share bar, the Total's too", async () => {
+  it("draws paid against the allocation as a share bar", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, tax]) }));
-    const [total, rentRow, taxRow] = rowsOf();
-    expect(within(total!).getByTestId("share-bar")).toBeInTheDocument();
+    const [rentRow, taxRow] = rowsOf();
     expect(within(rentRow!).getByTestId("share-bar-fill").style.width).toBe("60%");
     expect(within(rentRow!).queryByTestId("share-bar-over")).not.toBeInTheDocument();
     // Paid more than set aside: the share past 100% shows.
@@ -131,7 +130,7 @@ describe("Commitments", () => {
         commitments: commitmentsOf([{ ...rent, paid: "1999999.9999", still_due: "0.0001" }]),
       }),
     );
-    expect(rowsOf()[1]).toHaveTextContent("Rp2,000,000 / Rp2,000,000 (99%)");
+    expect(rowsOf()[0]).toHaveTextContent("Rp2,000,000 / Rp2,000,000 (99%)");
   });
 
   it("shows an allocation of zero as it is, with no percent and no bar, and a refund as a negative paid", async () => {
@@ -142,14 +141,14 @@ describe("Commitments", () => {
         ]),
       }),
     );
-    const row = rowsOf()[1]!;
+    const row = rowsOf()[0]!;
     expect(within(row).getByText("-Rp50,000 / Rp0")).toBeInTheDocument();
     expect(within(row).queryByTestId("share-bar")).not.toBeInTheDocument();
   });
 
   it("wears an inactive Commitment as a muted title and the Inactive badge, as every list row does", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, tax]) }));
-    const [, rentRow, taxRow] = rowsOf();
+    const [rentRow, taxRow] = rowsOf();
     expect(within(taxRow!).getByText("Tax").className).toContain("text-muted-foreground");
     expect(within(taxRow!).getByText("Inactive")).toBeInTheDocument();
     expect(within(rentRow!).getByText("Rent").className).not.toContain("text-muted-foreground");
@@ -180,10 +179,22 @@ describe("Commitments", () => {
     };
     await home(dashboardOf({ commitments: commitmentsOf([rent, empty, paidOnly, activeEmpty]) }));
     const names = rowsOf().map((r) => r.textContent ?? "");
-    expect(names).toHaveLength(4);
+    expect(names).toHaveLength(3);
     expect(names.join(" ")).not.toContain("Trip");
-    expect(names[2]).toContain("Visa");
-    expect(names[3]).toContain("Gift");
+    expect(names[1]).toContain("Visa");
+    expect(names[2]).toContain("Gift");
+  });
+
+  it("says what will appear when every Commitment is left out, as the total that used to head the list is in Totals now", async () => {
+    const quiet = {
+      ...tax,
+      allocation: "0.0000",
+      paid: "0.0000",
+      still_due: "0.0000",
+    };
+    await home(dashboardOf({ commitments: commitmentsOf([quiet]) }));
+    expect(section().getByText("Your Commitments will appear here.")).toBeInTheDocument();
+    expect(rowsOf()).toHaveLength(0);
   });
 
   it("formats half-up and never abbreviates, to sixteen digits", async () => {
@@ -199,10 +210,7 @@ describe("Commitments", () => {
         },
       }),
     );
-    expect(
-      within(rowsOf()[0]!).getByText("Rp1,500,001 / Rp9,999,999,999,999,999 (0%)"),
-    ).toBeInTheDocument();
-    expect(within(rowsOf()[1]!).getByText("Rp1,500,001 / Rp1,500,000 (100%)")).toBeInTheDocument();
+    expect(within(rowsOf()[0]!).getByText("Rp1,500,001 / Rp1,500,000 (100%)")).toBeInTheDocument();
   });
 
   it("says what will appear, and keeps its heading, when the server sent no Commitments", async () => {
@@ -253,12 +261,10 @@ describe("Commitments", () => {
   });
 
   // A Commitment row opens the Expenses list filtered to it and this Period
-  // (#192, E11); the Total is a sum of rows and opens nothing. No button.
-  it("links each Commitment to its Expenses in this Period, and the Total to nothing", async () => {
+  // (#192, E11). No button.
+  it("links each Commitment to its Expenses in this Period", async () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, school, tax]) }));
-    const [total, ...rows] = rowsOf();
-    expect(total!.querySelector("a,button")).toBeNull();
-    for (const row of rows) {
+    for (const row of rowsOf()) {
       expect(row.querySelector("button")).toBeNull();
       expect(row.querySelector("a")?.getAttribute("href")).toMatch(
         /^\/expenses\?category=[0-9a-f-]+&period=\d{4}-\d{2}$/,
@@ -272,10 +278,9 @@ describe("in Indonesian", () => {
     await home(dashboardOf({ commitments: commitmentsOf([rent, school, tax]) }), "id-ID");
     expect(screen.getByRole("heading", { level: 2, name: "Komitmen" })).toBeInTheDocument();
     const rows = section("Komitmen").getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent("Total");
-    expect(within(rows[0]!).getByText("Rp3.700.000 / Rp4.000.000 (92%)")).toBeInTheDocument();
-    expect(within(rows[1]!).getByText("Rp1.500.000 / Rp2.000.000 (75%)")).toBeInTheDocument();
-    expect(within(rows[3]!).getByText(idID.pockets.inactive)).toBeInTheDocument();
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]!).getByText("Rp1.500.000 / Rp2.000.000 (75%)")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText(idID.pockets.inactive)).toBeInTheDocument();
   });
 
   it("says what will appear in Indonesian when the server sent none", async () => {

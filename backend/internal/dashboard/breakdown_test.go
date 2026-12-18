@@ -227,3 +227,86 @@ func TestAnEmptyBreakdownPutsNothingOnTheWire(t *testing.T) {
 		t.Error("an empty list was put on the wire: it is omitted, never [] and never null")
 	}
 }
+
+// The Total rows (#332): the daily bucket's spending and both buckets' are the
+// sums of the lists' rows, counted by the rows' own rule (live, in the Period,
+// on or before Today), so the Total and its section cannot disagree.
+func TestFoldBreakdownTotalsAreTheSumsOfTheRowsTheyHeadAndNothingMore(t *testing.T) {
+	at := positionOf(t, "2026-11-14")
+	food, rent, wallet, card := uid(1), uid(2), uid(10), uid(11)
+	got, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
+		spendRow(t, "2026-11-05", rent, "Rent", true, "commitment", card, "Card", "3000"),
+		spendRow(t, "2026-11-06", food, "Food", true, "daily", wallet, "Wallet", "100"),
+		spendRow(t, "2026-11-07", food, "Food", true, "daily", wallet, "Wallet", "-30"),    // a refund subtracts
+		spendRow(t, "2026-11-08", uuid.UUID{}, "", false, "daily", wallet, "Wallet", "20"), // uncategorised is Daily
+		spendRow(t, "2026-11-14", food, "Food", true, "daily", wallet, "Wallet", "5"),      // Today counts
+		spendRow(t, "2026-11-15", food, "Food", true, "daily", wallet, "Wallet", "900"),    // future: in neither
+		spendRow(t, "2026-11-20", rent, "Rent", true, "commitment", card, "Card", "-7000"), // a future refund lowers neither
+	}, nil, nil, at)
+	if err != nil {
+		t.Fatalf("FoldBreakdown: %v", err)
+	}
+	if got.DailySpent.String() != "95" {
+		t.Errorf("DailySpent = %s, want 95 (100 - 30 + 20 + 5; no Commitment, nothing after Today)", got.DailySpent)
+	}
+	if got.PeriodSpent.String() != "3095" {
+		t.Errorf("PeriodSpent = %s, want 3095: both buckets", got.PeriodSpent)
+	}
+	var categories, pockets decimal.Decimal
+	for _, c := range got.Categories {
+		categories = categories.Add(c.Spent)
+	}
+	for _, p := range got.Pockets {
+		pockets = pockets.Add(p.Spent)
+	}
+	if !categories.Equal(got.DailySpent) || !pockets.Equal(got.PeriodSpent) {
+		t.Errorf("the rows add up to %s and %s, the totals say %s and %s", categories, pockets, got.DailySpent, got.PeriodSpent)
+	}
+}
+
+func TestTotalsAreOnTheWireAtFourDecimalsWithOrWithoutAnyRow(t *testing.T) {
+	at := positionOf(t, "2026-11-14")
+	wallet := uid(10)
+	// A Period with a Budget and nothing spent: no row in either list, and both
+	// totals are there at zero, since they hang on the Budget and not on a row.
+	none, err := dashboard.FoldBreakdown(nil, nil, nil, at)
+	if err != nil {
+		t.Fatalf("FoldBreakdown: %v", err)
+	}
+	daily := none.DailyTotalOnTheWireForTest(decimal.NewFromInt(4000))
+	period := none.PeriodTotalOnTheWireForTest(decimal.NewFromInt(6500))
+	if daily == nil || daily.DailyPool != "4000.0000" || daily.Spent != "0.0000" {
+		t.Errorf("daily_total = %+v, want pool 4000.0000 and spent 0.0000 with no row", daily)
+	}
+	if period == nil || period.MonthlyBudget != "6500.0000" || period.Spent != "0.0000" {
+		t.Errorf("period_total = %+v, want budget 6500.0000 and spent 0.0000 with no row", period)
+	}
+	// A negative pool is signed and not clamped; a refund-only Period is a negative total.
+	refund, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
+		spendRow(t, "2026-11-05", uid(1), "Food", true, "daily", wallet, "Wallet", "-12.5"),
+	}, nil, nil, at)
+	if err != nil {
+		t.Fatalf("FoldBreakdown: %v", err)
+	}
+	daily = refund.DailyTotalOnTheWireForTest(decimal.NewFromInt(-1000000))
+	if daily == nil || daily.DailyPool != "-1000000.0000" || daily.Spent != "-12.5000" {
+		t.Errorf("daily_total = %+v, want pool -1000000.0000 and spent -12.5000", daily)
+	}
+	period = refund.PeriodTotalOnTheWireForTest(decimal.NewFromInt(0))
+	if period == nil || period.MonthlyBudget != "0.0000" || period.Spent != "-12.5000" {
+		t.Errorf("period_total = %+v, want budget 0.0000 and spent -12.5000", period)
+	}
+	// Only a Commitment is spent: the daily total is zero, the all-spending total is not.
+	only, err := dashboard.FoldBreakdown([]db.PeriodSpendRow{
+		spendRow(t, "2026-11-05", uid(2), "Rent", true, "commitment", wallet, "Wallet", "3000"),
+	}, nil, nil, at)
+	if err != nil {
+		t.Fatalf("FoldBreakdown: %v", err)
+	}
+	if got := only.DailyTotalOnTheWireForTest(decimal.NewFromInt(4000)); got.Spent != "0.0000" {
+		t.Errorf("daily spent = %s, want 0.0000: a Commitment is in no daily figure", got.Spent)
+	}
+	if got := only.PeriodTotalOnTheWireForTest(decimal.NewFromInt(7000)); got.Spent != "3000.0000" {
+		t.Errorf("period spent = %s, want 3000.0000: both buckets", got.Spent)
+	}
+}

@@ -79,6 +79,8 @@ const october: Dashboard = {
     state: "afloat",
   },
   chart: octoberChart,
+  daily_total: { daily_pool: "6000000.0000", spent: "4500000.0000" },
+  period_total: { monthly_budget: "7000000.0000", spent: "5500000.0000" },
   categories: [
     {
       category_id: "c-food",
@@ -349,6 +351,20 @@ describe("a past Period with a Budget", () => {
       expect(h).toMatch(/&period=2026-10$/);
     }
     expect(main.queryByRole("button", { name: /edit|add|set|save/i })).not.toBeInTheDocument();
+  });
+
+  it("reads its own Totals under the hero: Daily spending, Commitments and All spending, none a link", async () => {
+    await home(signedIn(), "/?period=2026-10");
+    await outcomeHero();
+    const rows = within(
+      screen.getByRole("region", { name: enGB.dashboard.totals.title }),
+    ).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Daily spending");
+    expect(within(rows[0]!).getByText("Rp4,500,000 / Rp6,000,000 (75%)")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("Rp1,000,000 / Rp1,000,000 (100%)")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Rp5,500,000 / Rp7,000,000 (78%)")).toBeInTheDocument();
+    for (const row of rows) expect(row.querySelector("a,button")).toBeNull();
   });
 
   it("shows what a fully committed Period shows, minus today's figures: the two it always states", async () => {

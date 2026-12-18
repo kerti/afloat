@@ -109,8 +109,11 @@
     },
     "commitments": {
       "title": "Commitments",
-      "empty": "Your Commitments will appear here.",
-      "total": "Total"
+      "empty": "Your Commitments will appear here."
+    },
+    "totals": {
+      "title": "Totals",
+      "all": "All spending"
     },
     "dailySpending": "Daily spending",
     "pockets": "Pockets",

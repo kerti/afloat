@@ -207,6 +207,162 @@ describe("Pockets", () => {
   });
 });
 
+// The Totals section (#332, ruled 18 Dec 2026): the server's `daily_total`,
+// `commitments` and `period_total` as three rows in the one figure form, in a
+// card under the hero and before Daily spending, none of them a link. The
+// percent is the one thing worked out here (D6, D7); the figures are the wire's.
+describe("the Totals section", () => {
+  const totals = {
+    daily_total: { daily_pool: "4000000.0000", spent: "101000.0000" },
+    commitments: {
+      commitments_budget: "2500000.0000",
+      paid: "3000000.0000",
+      still_due: "-500000.0000",
+      items: [],
+    },
+    period_total: { monthly_budget: "6500000.0000", spent: "3111000.0000" },
+  } satisfies Partial<Dashboard>;
+
+  it("is a section titled Totals under the hero and before Daily spending", async () => {
+    await home(dashboardOf({ categories: [food], pockets: [wallet], ...totals }));
+    expect(screen.getByRole("heading", { level: 2, name: "Totals" })).toBeInTheDocument();
+    const main = document.querySelector("main")!.textContent!;
+    expect(main.indexOf("Remaining Daily Pool")).toBeLessThan(main.indexOf("Totals"));
+    expect(main.indexOf("Totals")).toBeLessThan(main.indexOf("Daily spending"));
+  });
+
+  it("has three rows in order, Daily spending, Commitments and All spending, as spent / whole (percent) over a share bar", async () => {
+    await home(dashboardOf({ ...totals }));
+    const rows = rowsOf("Totals");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Daily spending");
+    expect(within(rows[0]!).getByText("Rp101,000 / Rp4,000,000 (2%)").className).toContain(
+      "tabular-nums",
+    );
+    expect(rows[1]).toHaveTextContent("Commitments");
+    expect(within(rows[1]!).getByText("Rp3,000,000 / Rp2,500,000 (120%)")).toBeInTheDocument();
+    expect(rows[2]).toHaveTextContent("All spending");
+    expect(within(rows[2]!).getByText("Rp3,111,000 / Rp6,500,000 (47%)")).toBeInTheDocument();
+    for (const row of rows) {
+      expect(within(row).getByTestId("share-bar")).toBeInTheDocument();
+      expect(row.querySelector("a,button")).toBeNull();
+    }
+  });
+
+  it("is one row, All spending, where the server sent no Commitments", async () => {
+    await home(dashboardOf({ daily_total: totals.daily_total, period_total: totals.period_total }));
+    const rows = rowsOf("Totals");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent("All spending");
+    expect(within(rows[0]!).getByText("Rp3,111,000 / Rp6,500,000 (47%)")).toBeInTheDocument();
+    expect(section("Totals").queryByText("Daily spending")).not.toBeInTheDocument();
+  });
+
+  it("is there with a Budget and nothing spent, the lists below it saying what will appear", async () => {
+    await home(
+      dashboardOf({
+        daily_total: { daily_pool: "4000000.0000", spent: "0.0000" },
+        period_total: { monthly_budget: "6500000.0000", spent: "0.0000" },
+      }),
+    );
+    expect(within(rowsOf("Totals")[0]!).getByText("Rp0 / Rp6,500,000 (0%)")).toBeInTheDocument();
+    expect(screen.getAllByText("Nothing recorded yet this Period.")).toHaveLength(2);
+  });
+
+  it("is not rendered at all where the server sent no total, and no empty state stands in", async () => {
+    await home(dashboardOf({ categories: [food], pockets: [wallet] }));
+    expect(screen.queryByRole("region", { name: "Totals" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Totals")).not.toBeInTheDocument();
+  });
+
+  it("is not a figure of Daily spending, Commitments or Pockets, each of which is a plain list", async () => {
+    await home(
+      dashboardOf({
+        categories: [food, snacks],
+        pockets: [wallet],
+        ...totals,
+        commitments: {
+          ...totals.commitments,
+          items: [
+            {
+              category_id: "0192f0a0-0000-7000-8000-0000000000c9",
+              category_display_name: "Rent",
+              active: true,
+              allocation: "2500000.0000",
+              paid: "3000000.0000",
+              still_due: "-500000.0000",
+            },
+          ],
+        },
+      }),
+    );
+    expect(rowsOf("Daily spending")).toHaveLength(2);
+    expect(rowsOf("Commitments")).toHaveLength(1);
+    expect(rowsOf("Pockets")).toHaveLength(1);
+    for (const name of ["Daily spending", "Commitments", "Pockets"]) {
+      expect(section(name).queryByText("Total")).not.toBeInTheDocument();
+    }
+    // Each figure is on Home once.
+    expect(screen.getAllByText("Rp3,000,000 / Rp2,500,000 (120%)")).toHaveLength(2);
+  });
+
+  it("reads past 100% as the share it is, with the bar's attention mark and no word of fault", async () => {
+    await home(
+      dashboardOf({
+        daily_total: { daily_pool: "3000000.0000", spent: "3900000.0000" },
+        period_total: { monthly_budget: "6500000.0000", spent: "3900000.0000" },
+        commitments: totals.commitments,
+      }),
+    );
+    const [row] = rowsOf("Totals");
+    expect(within(row!).getByText("Rp3,900,000 / Rp3,000,000 (130%)")).toBeInTheDocument();
+    expect(within(row!).getByTestId("share-bar-over")).toBeInTheDocument();
+    expect(section("Totals").queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Totals" }).textContent).not.toMatch(
+      /overspen|over budget|warning|careful/i,
+    );
+  });
+
+  it("drops the percent against a Daily Pool at or below zero, and keeps the figures", async () => {
+    await home(
+      dashboardOf({
+        daily_total: { daily_pool: "-1000000.0000", spent: "40000.0000" },
+        period_total: { monthly_budget: "6000000.0000", spent: "40000.0000" },
+        commitments: { ...totals.commitments, commitments_budget: "7000000.0000" },
+      }),
+    );
+    const [row] = rowsOf("Totals");
+    expect(row).toHaveTextContent("Rp40,000 / -Rp1,000,000");
+    expect(row!.textContent).not.toContain("%");
+  });
+
+  it("states a net refund as a negative spent, toward zero, and formats half-up to sixteen digits", async () => {
+    await home(
+      dashboardOf({
+        daily_total: { daily_pool: "3000000.0000", spent: "-330000.0000" },
+        period_total: { monthly_budget: "9999999999999999.4999", spent: "1500000.9999" },
+        commitments: totals.commitments,
+      }),
+    );
+    const [daily, , all] = rowsOf("Totals");
+    expect(daily).toHaveTextContent("-Rp330,000 / Rp3,000,000 (-11%)");
+    expect(all).toHaveTextContent("Rp1,500,001 / Rp9,999,999,999,999,999 (0%)");
+  });
+
+  it("is worded in Indonesian, grouped with dots", async () => {
+    await home(dashboardOf({ ...totals }), "id-ID");
+    expect(screen.getByRole("heading", { level: 2, name: "Total" })).toBeInTheDocument();
+    const rows = within(
+      screen.getByRole("region", { name: idID.dashboard.totals.title }),
+    ).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("Pengeluaran harian");
+    expect(within(rows[0]!).getByText("Rp101.000 / Rp4.000.000 (2%)")).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent("Komitmen");
+    expect(rows[2]).toHaveTextContent("Semua pengeluaran");
+    expect(within(rows[2]!).getByText("Rp3.111.000 / Rp6.500.000 (47%)")).toBeInTheDocument();
+  });
+});
+
 describe("both sections", () => {
   it("say so, each in its own place, on a Period with no spending at all", async () => {
     await home(dashboardOf());
@@ -226,6 +382,7 @@ describe("both sections", () => {
     await screen.findByText(enGB.dashboard.noBudget);
     expect(screen.queryByText("Daily spending")).not.toBeInTheDocument();
     expect(screen.queryByText("Pockets")).not.toBeInTheDocument();
+    expect(screen.queryByText("Totals")).not.toBeInTheDocument();
   });
 
   it("derive nothing but the percent: no meter or difference, colour only past 100% of a bar, and no word of fault", async () => {

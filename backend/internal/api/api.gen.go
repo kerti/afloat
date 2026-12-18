@@ -711,6 +711,49 @@ type CreatePocketRequest struct {
 	PocketDisplayName string             `json:"pocket_display_name"`
 }
 
+// DailyTotal The Daily spending row of Home's Totals section (PRD D7): everything
+// the daily bucket has spent, against the Daily Pool. A display line and
+// nothing more: it carries no pace, moves no Trajectory Variance and
+// touches no State.
+//
+// `daily_pool` is the Daily Pool in force for the Period (the Monthly
+// Budget less the Commitments Budget, CONTEXT.md), not the sum of the
+// Categories' allocations, which may fall short of it; it is the same
+// figure `GET /budget` answers as `daily_pool`, signed and never
+// clamped, so it is zero or negative while the Household is fully
+// committed. `spent` is the daily bucket's spending counted as the
+// chart's actual line counts it, live Expenses dated in the Budget Period
+// and on or before the caller's Today, signed (a refund subtracts): it
+// equals the sum of `categories[].spent` and, in the current Period,
+// Today's `chart` actual. A past Period's is that Period's own.
+//
+// Present whenever the Period has a Monthly Budget, with or without any
+// `categories` row (nothing spent reads `0.0000`), and absent otherwise,
+// never `null`. Every `Money` is in the answer's `currency`.
+type DailyTotal struct {
+	// DailyPool A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	DailyPool Money `json:"daily_pool"`
+
+	// Spent A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	Spent Money `json:"spent"`
+}
+
 // Dashboard What the Household's Budget and Expenses add up to for one Budget Period
 // (the one it is in now unless `GET /dashboard` named another), every
 // figure computed on the server (PRD N5a). The client formats a figure
@@ -761,6 +804,27 @@ type Dashboard struct {
 	// Example: IDR
 	Currency string `json:"currency"`
 
+	// DailyTotal The Daily spending row of Home's Totals section (PRD D7): everything
+	// the daily bucket has spent, against the Daily Pool. A display line and
+	// nothing more: it carries no pace, moves no Trajectory Variance and
+	// touches no State.
+	//
+	// `daily_pool` is the Daily Pool in force for the Period (the Monthly
+	// Budget less the Commitments Budget, CONTEXT.md), not the sum of the
+	// Categories' allocations, which may fall short of it; it is the same
+	// figure `GET /budget` answers as `daily_pool`, signed and never
+	// clamped, so it is zero or negative while the Household is fully
+	// committed. `spent` is the daily bucket's spending counted as the
+	// chart's actual line counts it, live Expenses dated in the Budget Period
+	// and on or before the caller's Today, signed (a refund subtracts): it
+	// equals the sum of `categories[].spent` and, in the current Period,
+	// Today's `chart` actual. A past Period's is that Period's own.
+	//
+	// Present whenever the Period has a Monthly Budget, with or without any
+	// `categories` row (nothing spent reads `0.0000`), and absent otherwise,
+	// never `null`. Every `Money` is in the answer's `currency`.
+	DailyTotal *DailyTotal `json:"daily_total,omitempty"`
+
 	// Outcome How a **past Period** came out (CONTEXT.md §Past Periods), present only
 	// for a past Period that holds a Monthly Budget, in place of `trajectory`.
 	// A past Period has no Today: every one of its days is settled
@@ -797,6 +861,23 @@ type Dashboard struct {
 	// and both dates are always sent. `year_month` is what `GET /dashboard`
 	// takes as `period`.
 	Period DashboardPeriod `json:"period"`
+
+	// PeriodTotal The All spending row of Home's Totals section (PRD D7): everything the
+	// Period's spending added up to, of both buckets, against the Monthly
+	// Budget. A display line and nothing more: it carries no pace, moves no
+	// Trajectory Variance and touches no State.
+	//
+	// `monthly_budget` is the Period's Monthly Budget in force (the one `GET
+	// /budget` answers), so while the Household's Commitments are shown it
+	// equals `daily_total.daily_pool` plus `commitments.commitments_budget`.
+	// `spent` is the sum of the Expenses of both buckets dated in the Budget
+	// Period and on or before the caller's Today, live and signed, and equals
+	// the sum of `pockets[].spent`. A past Period's is that Period's own.
+	//
+	// Present whenever the Period has a Monthly Budget, with or without any
+	// `pockets` row (nothing spent reads `0.0000`), and absent otherwise,
+	// never `null`. Every `Money` is in the answer's `currency`.
+	PeriodTotal *PeriodTotal `json:"period_total,omitempty"`
 
 	// Periods Every Budget Period that can be named as `GET /dashboard`'s
 	// `period`, **oldest first**, from the Household's first Period with a
@@ -1463,6 +1544,45 @@ type PeriodOutcome struct {
 	//
 	// Example: 9000000.0000
 	TrajectoryVariance *Money `json:"trajectory_variance,omitempty"`
+}
+
+// PeriodTotal The All spending row of Home's Totals section (PRD D7): everything the
+// Period's spending added up to, of both buckets, against the Monthly
+// Budget. A display line and nothing more: it carries no pace, moves no
+// Trajectory Variance and touches no State.
+//
+// `monthly_budget` is the Period's Monthly Budget in force (the one `GET
+// /budget` answers), so while the Household's Commitments are shown it
+// equals `daily_total.daily_pool` plus `commitments.commitments_budget`.
+// `spent` is the sum of the Expenses of both buckets dated in the Budget
+// Period and on or before the caller's Today, live and signed, and equals
+// the sum of `pockets[].spent`. A past Period's is that Period's own.
+//
+// Present whenever the Period has a Monthly Budget, with or without any
+// `pockets` row (nothing spent reads `0.0000`), and absent otherwise,
+// never `null`. Every `Money` is in the answer's `currency`.
+type PeriodTotal struct {
+	// MonthlyBudget A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	MonthlyBudget Money `json:"monthly_budget"`
+
+	// Spent A decimal serialised as a string at exactly four decimal places (PRD
+	// N2, BOOTSTRAP.md §4): `"9000000.0000"`, never a JSON number, never
+	// trimmed, never exponent notation. In the Household's
+	// `reporting_currency`; a Budget's money carries no `currency` of its own
+	// (PRD N3), an Expense's has one. May be negative where it is a difference
+	// (`unallocated`) or a refund (an Expense's `amount`).
+	//
+	//
+	// Example: 9000000.0000
+	Spent Money `json:"spent"`
 }
 
 // Pocket A practical container the Household spends from (PRD S10, CONTEXT.md):

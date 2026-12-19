@@ -42,7 +42,7 @@ describe("the edit dialog's actions", () => {
   it("puts Deactivate and Delete above a Save-only footer, Delete last", async () => {
     server.use(...defaultHandlers(signedIn({ pockets: [pocket("a", "Cash")] })));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     const footer = dialog.querySelector('[data-slot="dialog-footer"]') as HTMLElement;
@@ -61,7 +61,7 @@ describe("the edit dialog's actions", () => {
 
   it("the create dialog keeps Cancel and Add, with no record actions", async () => {
     server.use(...defaultHandlers(signedIn({ pockets: [] })));
-    renderApp("/settings?new=pocket");
+    renderApp("/settings/pockets?new=pocket");
 
     const dialog = await screen.findByRole("dialog", { name: p.addHeading });
     expect(within(dialog).queryByRole("button", { name: p.delete })).not.toBeInTheDocument();
@@ -75,7 +75,7 @@ describe("deleting a Pocket", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash"), pocket("b", "OVO")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "OVO");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -99,7 +99,7 @@ describe("deleting a Pocket", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -114,7 +114,7 @@ describe("deleting a Pocket", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash", false), pocket("b", "OVO")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash", true);
@@ -136,7 +136,7 @@ describe("deleting a Pocket", () => {
       ...defaultHandlers(signedIn({ pockets: [pocket("a", "Cash")] })),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -151,7 +151,7 @@ describe("deleting a Pocket", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     state.pockets = [];
@@ -167,7 +167,7 @@ describe("deleting a Pocket", () => {
     const state = signedIn({ pockets: [pocket("a", "OVO")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "OVO");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -191,7 +191,7 @@ describe("a Pocket an Expense references (POCKET_IN_USE)", () => {
     });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -221,7 +221,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash")] });
     server.use(refuse("delete"), ...defaultHandlers(state));
     const user = userEvent.setup();
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -242,7 +242,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
   it("refuses Deactivate the same way", async () => {
     server.use(refuse("patch"), ...defaultHandlers(signedIn({ pockets: [pocket("a", "Cash")] })));
     const user = userEvent.setup();
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.deactivate }));
@@ -257,7 +257,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
   it("clears the refusal when the name is edited", async () => {
     server.use(refuse("delete"), ...defaultHandlers(signedIn({ pockets: [pocket("a", "Cash")] })));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
@@ -270,7 +270,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash"), pocket("b", "OVO")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "OVO");
     await user.click(within(dialog).getByRole("button", { name: p.deactivate }));
@@ -285,7 +285,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
     const state = signedIn({ pockets: [pocket("a", "Cash", false), pocket("b", "OVO")] });
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     await user.click(await screen.findByLabelText("Show inactive (1)"));
     const dialog = await openEdit(user, "Cash", true);
@@ -309,7 +309,7 @@ describe("the last active Pocket (LAST_POCKET)", () => {
       ...defaultHandlers(signedIn({ pockets: [pocket("a", "Cash")] })),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     const dialog = await openEdit(user, "Cash");
     await user.click(within(dialog).getByRole("button", { name: p[key] }));

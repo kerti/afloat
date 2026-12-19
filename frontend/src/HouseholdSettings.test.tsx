@@ -27,6 +27,7 @@ describe("household settings", () => {
     renderApp("/");
 
     await user.click(await screen.findByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("link", { name: /^Household/ }));
 
     expect(await screen.findByLabelText("Household name")).toHaveValue("Test Household");
     expect(screen.getByRole("button", { name: "Reporting currency" })).toHaveTextContent(/^IDR/);
@@ -40,7 +41,7 @@ describe("household settings", () => {
   it("offers exactly the pinned currency codes, plus the current one if it is missing", async () => {
     const odd = { ...alice, household: { ...alice.household, reporting_currency: "ZWL" } };
     server.use(...defaultHandlers(signedIn({ me: odd })));
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const select = await screen.findByRole("button", { name: "Reporting currency" });
     expect(select).toHaveTextContent(/^ZWL/);
@@ -55,7 +56,7 @@ describe("household settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const field = await screen.findByLabelText("Household name");
     await user.clear(field);
@@ -73,6 +74,7 @@ describe("household settings", () => {
     await user.click(nav().getByRole("link", { name: "Home" }));
     expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
     await user.click(nav().getByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("link", { name: /^Household/ }));
     expect(await screen.findByLabelText("Household name")).toHaveValue("Kos Kuning");
   });
 
@@ -80,7 +82,7 @@ describe("household settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const field = await screen.findByLabelText("Household name");
     await user.type(field, " ");
@@ -101,7 +103,7 @@ describe("household settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     await searchPick(
       user,
@@ -142,7 +144,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const field = await screen.findByLabelText("Household name");
     await user.type(field, "x");
@@ -181,7 +183,7 @@ describe("household settings", () => {
         ...defaultHandlers(signedIn()),
       );
       const user = userEvent.setup();
-      renderApp("/settings");
+      renderApp("/settings/household");
 
       if (field === "reporting_currency") {
         await searchPick(user, await screen.findByRole("button", { name: label }), after, after);
@@ -207,7 +209,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     await searchPick(
       user,
@@ -231,7 +233,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/household");
 
     await user.type(await screen.findByLabelText("Household name"), "x");
     await user.click(household().getByRole("button", { name: "Save" }));
@@ -246,7 +248,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     await user.type(await screen.findByLabelText("Household name"), "x");
     await user.click(household().getByRole("button", { name: "Save" }));
@@ -257,7 +259,7 @@ describe("household settings", () => {
 
   it("renders in Indonesian for an Indonesian User", async () => {
     server.use(...defaultHandlers(signedIn({ me: { ...alice, locale: "id-ID" } })));
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     expect(await screen.findByLabelText("Nama rumah tangga")).toBeInTheDocument();
     expect(screen.getByLabelText("Mata uang pelaporan")).toBeInTheDocument();
@@ -275,7 +277,7 @@ describe("household settings", () => {
         signedIn({ me: { ...alice, household: { ...alice.household, allowance_mode: "fixed" } } }),
       ),
     );
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     expect(await screen.findByRole("combobox", { name: "Allowance mode" })).toHaveTextContent(
       /^Fixed$/,
@@ -291,7 +293,7 @@ describe("household settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const select = await screen.findByRole("combobox", { name: "Allowance mode" });
     expect(select).toHaveTextContent(/^Adaptive$/);
@@ -314,7 +316,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     await selectPick(
       user,
@@ -337,7 +339,7 @@ describe("household settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     await selectPick(
       user,
@@ -357,7 +359,7 @@ describe("household settings", () => {
   it("renders the allowance setting in Indonesian", async () => {
     server.use(...defaultHandlers(signedIn({ me: { ...alice, locale: "id-ID" } })));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/household");
 
     const select = await screen.findByRole("combobox", { name: "Mode jatah" });
     expect(select).toHaveTextContent(/^Adaptif$/);
@@ -368,7 +370,7 @@ describe("household settings", () => {
 
   it("sends a signed-out visitor to sign in", async () => {
     server.use(...defaultHandlers());
-    renderApp("/settings");
+    renderApp("/settings/household");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });

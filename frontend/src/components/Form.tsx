@@ -23,6 +23,7 @@ export function Section({
   title,
   description,
   subsection,
+  labelledBy,
   children,
 }: {
   id?: string;
@@ -30,10 +31,12 @@ export function Section({
   description?: string;
   // A stretch inside another section: its title is an h3 SubsectionLabel.
   subsection?: boolean;
+  // The id of a heading elsewhere that names this section (a page's own title).
+  labelledBy?: string;
   children: ReactNode;
 }) {
   const Title = subsection ? SubsectionLabel : SectionTitle;
-  const headingId = id && title ? `${id}-heading` : undefined;
+  const headingId = labelledBy ?? (id && title ? `${id}-heading` : undefined);
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
       {title && <Title id={headingId}>{title}</Title>}

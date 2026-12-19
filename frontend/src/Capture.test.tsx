@@ -609,7 +609,10 @@ describe("Capture", () => {
     renderApp("/capture");
 
     expect(await screen.findByText(c.noPocket)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: c.noPocketLink })).toHaveAttribute("href", "/settings");
+    expect(screen.getByRole("link", { name: c.noPocketLink })).toHaveAttribute(
+      "href",
+      "/settings/pockets",
+    );
     expect(screen.queryByRole("button", { name: c.add })).not.toBeInTheDocument();
   });
 

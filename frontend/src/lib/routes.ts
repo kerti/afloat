@@ -10,6 +10,13 @@ export const routes = {
   // An Invitation link is `/join#<token>`; the token stays in the fragment.
   join: "/join",
   settings: "/settings",
+  // The Settings index's pages, one for each thing (#339). Each keeps the
+  // Settings tab lit.
+  settingsProfile: "/settings/profile",
+  settingsSignIn: "/settings/sign-in",
+  settingsHousehold: "/settings/household",
+  settingsMembers: "/settings/members",
+  settingsPockets: "/settings/pockets",
   budget: "/budget",
   // The Budget of a past Period, named by the `YYYY-MM` label the server listed.
   budgetPeriod: (label: string) => `/budget?${new URLSearchParams({ period: label })}`,
@@ -42,14 +49,6 @@ export const expenseFilterParams = {
   pocket: "pocket",
   period: "period",
   q: "q",
-} as const;
-
-// Paths that used to be screens. Each only redirects to /settings, keeping the
-// query string, so an old link (or an old ?edit=pocket:<id>) still lands.
-export const legacyRedirects = {
-  householdSettings: "/settings/household",
-  userSettings: "/settings/user",
-  pockets: "/pockets",
 } as const;
 
 // Router state an Expense row carries from the uncategorised view, so the edit

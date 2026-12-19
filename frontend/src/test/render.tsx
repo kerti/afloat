@@ -26,7 +26,8 @@ export function renderApp(
   return {
     ...view,
     client,
-    navigate: (delta: number) => navigateFn!(delta),
+    // A history step back or forward, or a push to a path (as a link would).
+    navigate: (to: number | string) => (typeof to === "number" ? navigateFn!(to) : navigateFn!(to)),
     // The search param's value, or null.
     param: (name: string) =>
       new URLSearchParams(view.getByTestId("location").textContent!.split("?")[1] ?? "").get(name),

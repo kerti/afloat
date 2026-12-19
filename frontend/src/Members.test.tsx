@@ -54,7 +54,7 @@ describe("the Members section", () => {
         }),
       ),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const members = await section();
     const items = await members.findAllByRole("listitem");
@@ -73,7 +73,7 @@ describe("the Members section", () => {
 
   it("shows for a one-User Household, with its empty sentence", async () => {
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const members = await section();
     expect(await members.findByText(m.noPending)).toBeVisible();
@@ -85,7 +85,7 @@ describe("the Members section", () => {
     const user = userEvent.setup();
     const state = signedIn();
     server.use(...defaultHandlers(state));
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/members");
 
     const dialog = await invite(user, "Dana@Example.com");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -122,7 +122,7 @@ describe("the Members section", () => {
   it("Copy writes the link to the clipboard", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     const link = (await screen.findByRole("textbox", { name: m.linkLabel })) as HTMLInputElement;
@@ -135,7 +135,7 @@ describe("the Members section", () => {
   it("does not show the link again once dismissed", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     await screen.findByRole("textbox", { name: m.linkLabel });
@@ -150,13 +150,14 @@ describe("the Members section", () => {
     const logs = (["log", "info", "warn", "error", "debug"] as const).map((k) =>
       vi.spyOn(console, k),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     await screen.findByRole("textbox", { name: m.linkLabel });
     await user.click(screen.getByRole("link", { name: "Home" }));
     await screen.findByRole("heading", { level: 1, name: "Home" });
     await user.click(screen.getByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("link", { name: /^Members/ }));
     await section();
     await screen.findByText("dana@example.com");
 
@@ -169,7 +170,7 @@ describe("the Members section", () => {
   it("moves focus to the card's Copy button after a create", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     const copy = await screen.findByRole("button", { name: m.copy });
@@ -179,7 +180,7 @@ describe("the Members section", () => {
   it("drops the card when its invitation is revoked", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     await screen.findByRole("textbox", { name: m.linkLabel });
@@ -193,7 +194,7 @@ describe("the Members section", () => {
     const user = userEvent.setup();
     const state = signedIn();
     server.use(...defaultHandlers(state));
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     await screen.findByRole("textbox", { name: m.linkLabel });
@@ -206,7 +207,7 @@ describe("the Members section", () => {
     const user = userEvent.setup();
     const state = signedIn();
     server.use(...defaultHandlers(state));
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/members");
 
     await invite(user, "dana@example.com");
     await screen.findByRole("textbox", { name: m.linkLabel });
@@ -222,7 +223,7 @@ describe("the Members section", () => {
   it("an outside tap closes the dialog", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings?new=invitation");
+    renderApp("/settings/members?new=invitation");
 
     await screen.findByRole("dialog", { name: m.inviteHeading });
     await user.click(document.querySelector('[data-slot="dialog-overlay"]')!);
@@ -232,7 +233,7 @@ describe("the Members section", () => {
   it("shows EMAIL_TAKEN inline and keeps the dialog open", async () => {
     const user = userEvent.setup();
     server.use(...defaultHandlers(signedIn({ inviteFails: { status: 409, code: "EMAIL_TAKEN" } })));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const dialog = await invite(user, "bob@example.com");
     const field = within(dialog).getByLabelText(enGB.fields.invitedEmail);
@@ -250,7 +251,7 @@ describe("the Members section", () => {
         }),
       ),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const dialog = await invite(user, "nonsense");
     expect(
@@ -264,7 +265,7 @@ describe("the Members section", () => {
     const user = userEvent.setup();
     const state = signedIn();
     server.use(...defaultHandlers(state));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await user.click(await screen.findByRole("button", { name: m.invite }));
     const dialog = await screen.findByRole("dialog", { name: m.inviteHeading });
@@ -279,7 +280,7 @@ describe("revoking", () => {
     const user = userEvent.setup();
     const state = signedIn({ pendingInvitations: [pending(1, "carol@example.com")] });
     server.use(...defaultHandlers(state));
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await user.click(
       await screen.findByRole("button", { name: "Revoke the invitation for carol@example.com" }),
@@ -301,7 +302,7 @@ describe("revoking", () => {
       ),
       ...defaultHandlers(signedIn({ pendingInvitations: [pending(1, "carol@example.com")] })),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await user.click(
       await screen.findByRole("button", { name: "Revoke the invitation for carol@example.com" }),
@@ -329,7 +330,7 @@ describe("revoking", () => {
       }),
       ...defaultHandlers(state),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     await user.click(
       await screen.findByRole("button", { name: "Revoke the invitation for carol@example.com" }),
@@ -343,18 +344,20 @@ describe("revoking", () => {
 });
 
 describe("when a list fails", () => {
-  it("shows the section's ErrorState and still renders the rest of Settings", async () => {
+  it("shows the section's ErrorState and still renders the page's title and way back", async () => {
     server.use(
       http.get("/api/invitations", () => HttpResponse.json(envelope("INTERNAL"), { status: 500 })),
       ...defaultHandlers(signedIn()),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const members = await section();
     expect(await members.findByRole("alert")).toHaveTextContent(enGB.errors.INTERNAL);
     expect(members.getByRole("button", { name: enGB.app.retry })).toBeVisible();
-    expect(await screen.findByRole("region", { name: "Pockets" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "You" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Members" })).toBeVisible();
+    expect(
+      within(screen.getByRole("main")).getByRole("link", { name: "Settings" }),
+    ).toHaveAttribute("href", "/settings");
   });
 });
 
@@ -369,7 +372,7 @@ describe("both locales", () => {
         }),
       ),
     );
-    renderApp("/settings");
+    renderApp("/settings/members");
 
     const members = within(await screen.findByRole("region", { name: idID.members.title }));
     expect(await members.findByText(idID.members.you)).toBeVisible();

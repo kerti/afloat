@@ -20,7 +20,7 @@ type Config struct {
 	// writes beside it (the -wal and -shm files). The directory is checked at
 	// boot (sqlite.CheckWritableDir), not here, so Load stays a function of the
 	// environment alone.
-	DatabasePath string `env:"DATABASE_PATH" envDefault:"/data/afloat.db"`
+	DatabasePath string `env:"AFLOAT_DATABASE_PATH" envDefault:"/data/afloat.db"`
 
 	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the
 	// port the binary serves everything on in release and in the image. The
@@ -29,30 +29,30 @@ type Config struct {
 	Port int `env:"PORT" envDefault:"16730"`
 
 	// text for a terminal, json for anywhere logs are collected.
-	LogFormat string `env:"LOG_FORMAT" envDefault:"text"`
-	LogLevel  string `env:"LOG_LEVEL" envDefault:"info"`
+	LogFormat string `env:"AFLOAT_LOG_FORMAT" envDefault:"text"`
+	LogLevel  string `env:"AFLOAT_LOG_LEVEL" envDefault:"info"`
 
 	// Applied by the binary on boot, mirroring Balances. Disable only to run a
 	// server against a database migrated by something else — a second process
 	// on an already-migrated database, say, which is a debugging move and not a
 	// deployment.
-	AutoMigrate bool `env:"AUTO_MIGRATE" envDefault:"true"`
+	AutoMigrate bool `env:"AFLOAT_AUTO_MIGRATE" envDefault:"true"`
 
 	// ReadTimeout bounds a slow request body, WriteTimeout a slow reader, and
 	// IdleTimeout an idle keep-alive connection. Self-hosting means there may be
 	// no proxy in front, so these are the only defence against a client holding
 	// a goroutine open indefinitely.
-	ReadTimeout     time.Duration `env:"HTTP_READ_TIMEOUT" envDefault:"30s"`
-	WriteTimeout    time.Duration `env:"HTTP_WRITE_TIMEOUT" envDefault:"60s"`
-	IdleTimeout     time.Duration `env:"HTTP_IDLE_TIMEOUT" envDefault:"120s"`
-	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
+	ReadTimeout     time.Duration `env:"AFLOAT_HTTP_READ_TIMEOUT" envDefault:"30s"`
+	WriteTimeout    time.Duration `env:"AFLOAT_HTTP_WRITE_TIMEOUT" envDefault:"60s"`
+	IdleTimeout     time.Duration `env:"AFLOAT_HTTP_IDLE_TIMEOUT" envDefault:"120s"`
+	ShutdownTimeout time.Duration `env:"AFLOAT_SHUTDOWN_TIMEOUT" envDefault:"10s"`
 
 	// Which identity providers are live. Local is the only one built (PRD S2a);
 	// Google is planned and additive (PRD §4.1), and the flag exists so enabling
 	// it later is configuration rather than a new concept. GET /auth/methods
 	// reports these so the client renders only what works.
-	AuthLocalEnabled  bool `env:"AUTH_LOCAL_ENABLED" envDefault:"true"`
-	AuthGoogleEnabled bool `env:"AUTH_GOOGLE_ENABLED" envDefault:"false"`
+	AuthLocalEnabled  bool `env:"AFLOAT_AUTH_LOCAL_ENABLED" envDefault:"true"`
+	AuthGoogleEnabled bool `env:"AFLOAT_AUTH_GOOGLE_ENABLED" envDefault:"false"`
 
 	// Whether a new Household may be founded here. While it is false, registration
 	// and the gate are open to anyone who reaches the instance, so an operator
@@ -60,30 +60,30 @@ type Config struct {
 	// registration is refused 403 FOUNDING_DISABLED, and so is the commit at the
 	// gate; joining by an Invitation and sign-in are unaffected. It reports
 	// through GET /auth/methods as founding_open.
-	FoundingDisabled bool `env:"FOUNDING_DISABLED" envDefault:"false"`
+	FoundingDisabled bool `env:"AFLOAT_FOUNDING_DISABLED" envDefault:"false"`
 
 	// SessionTTL is the sliding window, refreshed once a session is past half
 	// its life rather than on every request. SessionMaxLifetime is the absolute
 	// cap measured from creation: without it a stolen cookie stays valid
 	// indefinitely on continued use (BOOTSTRAP.md §5.1).
-	SessionTTL         time.Duration `env:"SESSION_TTL" envDefault:"720h"`
-	SessionMaxLifetime time.Duration `env:"SESSION_MAX_LIFETIME" envDefault:"2160h"`
+	SessionTTL         time.Duration `env:"AFLOAT_SESSION_TTL" envDefault:"720h"`
+	SessionMaxLifetime time.Duration `env:"AFLOAT_SESSION_MAX_LIFETIME" envDefault:"2160h"`
 
 	// The login backoff (BOOTSTRAP.md §5.1): LoginFirstBackoff after the first
 	// failure, doubling per failure after it, capped at LoginMaxBackoff. The
 	// curve these defaults produce is contract/testdata/login_backoff.json.
-	LoginFirstBackoff time.Duration `env:"LOGIN_FIRST_BACKOFF" envDefault:"1s"`
-	LoginMaxBackoff   time.Duration `env:"LOGIN_MAX_BACKOFF" envDefault:"5m"`
+	LoginFirstBackoff time.Duration `env:"AFLOAT_LOGIN_FIRST_BACKOFF" envDefault:"1s"`
+	LoginMaxBackoff   time.Duration `env:"AFLOAT_LOGIN_MAX_BACKOFF" envDefault:"5m"`
 
 	// Off only for local development over plain HTTP. Every deployment leaves it
 	// on — a session cookie without Secure travels in clear (BOOTSTRAP.md §5.1).
-	CookieSecure bool `env:"COOKIE_SECURE" envDefault:"true"`
+	CookieSecure bool `env:"AFLOAT_COOKIE_SECURE" envDefault:"true"`
 
 	// TrustedProxies is the operator's list of reverse proxies whose
 	// X-Forwarded-For is believed (BOOTSTRAP.md §12, #110). No default: empty
 	// trusts nothing, so the connection's own address keys the rate limiter.
 	// A bad entry fails boot (Load), and a /0 prefix is refused.
-	TrustedProxies string `env:"TRUSTED_PROXIES"`
+	TrustedProxies string `env:"AFLOAT_TRUSTED_PROXIES"`
 
 	// Trusted is TrustedProxies parsed, by Load. Not read from the
 	// environment: a caller that builds a Config by hand gets the zero value,
@@ -91,7 +91,7 @@ type Config struct {
 	Trusted clientip.Trusted
 
 	// Version is stamped at build time via -ldflags and reported by GET /health.
-	Version string `env:"VERSION" envDefault:"dev"`
+	Version string `env:"AFLOAT_VERSION" envDefault:"dev"`
 }
 
 // Load parses the environment and rejects a configuration that cannot serve.
@@ -102,6 +102,9 @@ func Load() (Config, error) { return LoadFrom(nil) }
 // Defaults and validation are the same ones. A nil environ reads the process's
 // environment.
 func LoadFrom(environ map[string]string) (Config, error) {
+	if err := checkRenamed(environ); err != nil {
+		return Config{}, err
+	}
 	var cfg Config
 	if err := env.ParseWithOptions(&cfg, env.Options{Environment: environ}); err != nil {
 		return Config{}, fmt.Errorf("parse environment: %w", err)
@@ -122,12 +125,12 @@ func (c Config) validate() error {
 	// variable), and would fail at open time instead: the exact late failure this
 	// package exists to prevent.
 	if strings.TrimSpace(c.DatabasePath) == "" {
-		return fmt.Errorf("DATABASE_PATH is empty")
+		return fmt.Errorf("AFLOAT_DATABASE_PATH is empty")
 	}
 	// A server nobody can sign in to is a misconfiguration, not a runtime
 	// surprise to discover at the login screen.
 	if !c.AuthLocalEnabled && !c.AuthGoogleEnabled {
-		return fmt.Errorf("no identity provider enabled: set AUTH_LOCAL_ENABLED or AUTH_GOOGLE_ENABLED")
+		return fmt.Errorf("no identity provider enabled: set AFLOAT_AUTH_LOCAL_ENABLED or AFLOAT_AUTH_GOOGLE_ENABLED")
 	}
 	if err := validatePort(c.Port); err != nil {
 		return err
@@ -135,18 +138,18 @@ func (c Config) validate() error {
 	switch c.LogFormat {
 	case "text", "json":
 	default:
-		return fmt.Errorf("LOG_FORMAT %q: want text or json", c.LogFormat)
+		return fmt.Errorf("AFLOAT_LOG_FORMAT %q: want text or json", c.LogFormat)
 	}
 	// A cap shorter than the window would expire every session early and make
 	// the sliding refresh pointless.
 	if c.SessionMaxLifetime < c.SessionTTL {
-		return fmt.Errorf("SESSION_MAX_LIFETIME (%s) is shorter than SESSION_TTL (%s)",
+		return fmt.Errorf("AFLOAT_SESSION_MAX_LIFETIME (%s) is shorter than AFLOAT_SESSION_TTL (%s)",
 			c.SessionMaxLifetime, c.SessionTTL)
 	}
 	switch c.LogLevel {
 	case "debug", "info", "warn", "error":
 	default:
-		return fmt.Errorf("LOG_LEVEL %q: want debug, info, warn or error", c.LogLevel)
+		return fmt.Errorf("AFLOAT_LOG_LEVEL %q: want debug, info, warn or error", c.LogLevel)
 	}
 	// A zero or sub-millisecond first window is not a backoff a caller could
 	// ever observe (#69): time.Duration can express nanoseconds, but nothing
@@ -155,17 +158,17 @@ func (c Config) validate() error {
 	// floor would also make the second failure's window shorter than the
 	// first's.
 	if c.LoginFirstBackoff < time.Millisecond {
-		return fmt.Errorf("LOGIN_FIRST_BACKOFF (%s) must be at least 1ms", c.LoginFirstBackoff)
+		return fmt.Errorf("AFLOAT_LOGIN_FIRST_BACKOFF (%s) must be at least 1ms", c.LoginFirstBackoff)
 	}
 	if c.LoginMaxBackoff < c.LoginFirstBackoff {
-		return fmt.Errorf("LOGIN_MAX_BACKOFF (%s) is shorter than LOGIN_FIRST_BACKOFF (%s)",
+		return fmt.Errorf("AFLOAT_LOGIN_MAX_BACKOFF (%s) is shorter than AFLOAT_LOGIN_FIRST_BACKOFF (%s)",
 			c.LoginMaxBackoff, c.LoginFirstBackoff)
 	}
 	// http.Server reads 0 as "no timeout", but the same value also feeds
 	// middleware.Timeout (#30), where 0 is a deadline already passed: every
 	// request would be cancelled on arrival. Refused at boot.
 	if c.WriteTimeout <= 0 {
-		return fmt.Errorf("HTTP_WRITE_TIMEOUT (%s) must be positive", c.WriteTimeout)
+		return fmt.Errorf("AFLOAT_HTTP_WRITE_TIMEOUT (%s) must be positive", c.WriteTimeout)
 	}
 	return nil
 }

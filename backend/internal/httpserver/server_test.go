@@ -21,7 +21,7 @@ type fakeQuerier struct{ db.Querier }
 func (fakeQuerier) Ping(context.Context) (int64, error) { return 1, nil }
 
 // testHandlerTimeout is what production gets by default (config.Config's
-// HTTP_WRITE_TIMEOUT envDefault) — long enough that no test in this file
+// AFLOAT_HTTP_WRITE_TIMEOUT envDefault) — long enough that no test in this file
 // competes with it. TestHandlerTimeoutReadsConfig is the one test that
 // overrides it.
 const testHandlerTimeout = 60 * time.Second

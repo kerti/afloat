@@ -12,7 +12,7 @@ import (
 // Boot says how many proxies are trusted, and never which (#110): the entries
 // describe the operator's network.
 func TestBootLogsTheTrustedProxyCount(t *testing.T) {
-	t.Setenv("TRUSTED_PROXIES", "172.16.0.0/12,192.168.0.0/16")
+	t.Setenv("AFLOAT_TRUSTED_PROXIES", "172.16.0.0/12,192.168.0.0/16")
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)

@@ -36,7 +36,7 @@ make help     # every target
 ```
 
 To run the app: start the backend (`make backend-dev`, with a `.env`
-from `.env.example`; its `DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:16730. For a single binary
+from `.env.example`; its `AFLOAT_DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:16730. For a single binary
 that serves both, `make frontend-build` before `go build`.
 
 Until v1.0, a schema change **edits `backend/internal/migrations/00001_baseline.sql` in place**

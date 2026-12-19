@@ -1,7 +1,7 @@
 {
   "_comment": [
     "The login backoff as pinned (BOOTSTRAP.md §5.1, §5.1.1, issues #16 and #110).",
-    "`parameters` are the §12 defaults, LOGIN_FIRST_BACKOFF and LOGIN_MAX_BACKOFF; the config test holds",
+    "`parameters` are the §12 defaults, AFLOAT_LOGIN_FIRST_BACKOFF and AFLOAT_LOGIN_MAX_BACKOFF; the config test holds",
     "the defaults to them, so a default that drifts fails there.",
     "`curve`: the window after the nth consecutive failure on one key, in seconds. \"Consecutive\" means with no quiet",
     "gap between them: a failure that arrives more than `retention` after the key's previous backoff ended is",

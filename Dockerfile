@@ -63,7 +63,7 @@ LABEL org.opencontainers.image.source="https://github.com/kerti/afloat" \
 # What GET /api/health reports. release.yml fills it from the pushed tag; an
 # image that says dev makes the upgrade contract unverifiable (BOOTSTRAP.md 14.4).
 ARG VERSION=dev
-ENV VERSION=${VERSION}
+ENV AFLOAT_VERSION=${VERSION}
 COPY --from=build /out/afloat /afloat
 COPY --from=build /licenses /licenses
 COPY --from=data --chown=65532:65532 /stage/data /data

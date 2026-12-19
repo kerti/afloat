@@ -160,7 +160,7 @@ func runResetPassword(ctx context.Context, args []string, env resetEnv) int {
 		return refuse(err)
 	}
 	// Before sqlite.Open touches the path: Open creates a file that is absent
-	// and switches one that is empty or foreign to WAL, so a wrong DATABASE_PATH
+	// and switches one that is empty or foreign to WAL, so a wrong AFLOAT_DATABASE_PATH
 	// would leave a database, a -wal and a -shm behind.
 	if err := checkIsDatabaseFile(cfg.DatabasePath); err != nil {
 		return refuse(err)
@@ -369,12 +369,12 @@ const sqliteHeader = "SQLite format 3\x00"
 func checkIsDatabaseFile(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("there is no database at DATABASE_PATH (%s): %w", path, errors.Unwrap(err))
+		return fmt.Errorf("there is no database at AFLOAT_DATABASE_PATH (%s): %w", path, errors.Unwrap(err))
 	}
 	defer func() { _ = f.Close() }()
 	header := make([]byte, len(sqliteHeader))
 	if _, err := io.ReadFull(f, header); err != nil || string(header) != sqliteHeader {
-		return fmt.Errorf("DATABASE_PATH (%s) is not a SQLite database", path)
+		return fmt.Errorf("AFLOAT_DATABASE_PATH (%s) is not a SQLite database", path)
 	}
 	return nil
 }

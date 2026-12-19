@@ -35,7 +35,7 @@ export type State = {
   signedIn: boolean;
   me: Me;
   handshake?: Handshake | null;
-  // Defaults to open. Set false to run an instance with FOUNDING_DISABLED.
+  // Defaults to open. Set false to run an instance with AFLOAT_FOUNDING_DISABLED.
   foundingOpen?: boolean;
   // What the fake server was sent, for a test to assert on.
   registered?: RegisterBody;

@@ -260,10 +260,10 @@ type RowsExpect struct {
 
 const (
 	ProfileDefault = "default"
-	// ProfileLocalDisabled is AUTH_LOCAL_ENABLED=false with Google on, since a
+	// ProfileLocalDisabled is AFLOAT_AUTH_LOCAL_ENABLED=false with Google on, since a
 	// backend refuses to boot with no provider at all.
 	ProfileLocalDisabled = "local-disabled"
-	// ProfileFoundingDisabled is FOUNDING_DISABLED=true with local auth on: a
+	// ProfileFoundingDisabled is AFLOAT_FOUNDING_DISABLED=true with local auth on: a
 	// person can still register and reach the gate, which refuses to found.
 	ProfileFoundingDisabled = "founding-disabled"
 )

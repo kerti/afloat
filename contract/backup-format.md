@@ -310,7 +310,7 @@ Household's name answers the same `404` as an unknown one. Stamps are **UTC**.
 - `fv<N>` is `format_version`; `<hash12>` the first 12 hex digits of the change hash.
 - `<version>` in the database copy is the app version string as `afloat --version` prints it, with a
   character outside `[0-9A-Za-z.+-]` replaced by `-`, so the name is one path element.
-- The marker is a plain file in `BACKUP_DIR` holding the version of the binary that last started.
+- The marker is a plain file in `AFLOAT_BACKUP_DIR` holding the version of the binary that last started.
 - **A temporary file carries the `.afloat-tmp-` prefix, which no listing, retention pass or name check
   matches**, so a file half-written when the process died is never taken for a Backup, and is swept at
   boot. A Backup's final name is given by a rename, after the file is synced.

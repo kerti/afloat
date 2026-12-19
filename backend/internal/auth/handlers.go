@@ -18,7 +18,7 @@ type Handlers struct {
 	sessionMaxLifetime time.Duration
 	cookieSecure       bool
 
-	// foundingDisabled is FOUNDING_DISABLED (BOOTSTRAP.md §12): while it is set,
+	// foundingDisabled is AFLOAT_FOUNDING_DISABLED (BOOTSTRAP.md §12): while it is set,
 	// registration and the commit at the onboarding gate are refused 403.
 	// Joining by an Invitation is not.
 	foundingDisabled bool
@@ -26,11 +26,11 @@ type Handlers struct {
 	// The backoff for failed logins: firstBackoff after the first, doubling per
 	// failure after it, capped at maxBackoff. Backoff, never a hard lockout - a
 	// lockout on a self-hosted household app locks the household out of its own
-	// data. LOGIN_FIRST_BACKOFF and LOGIN_MAX_BACKOFF (BOOTSTRAP.md §12).
+	// data. AFLOAT_LOGIN_FIRST_BACKOFF and AFLOAT_LOGIN_MAX_BACKOFF (BOOTSTRAP.md §12).
 	firstBackoff time.Duration
 	maxBackoff   time.Duration
 
-	// trusted is TRUSTED_PROXIES (BOOTSTRAP.md §12): the proxies whose
+	// trusted is AFLOAT_TRUSTED_PROXIES (BOOTSTRAP.md §12): the proxies whose
 	// X-Forwarded-For names the client. The zero value trusts nothing.
 	trusted clientip.Trusted
 
@@ -53,7 +53,7 @@ type Deps struct {
 	FoundingDisabled   bool
 	FirstBackoff       time.Duration
 	MaxBackoff         time.Duration
-	// TrustedProxies is clientip.Parse of TRUSTED_PROXIES. The zero value
+	// TrustedProxies is clientip.Parse of AFLOAT_TRUSTED_PROXIES. The zero value
 	// trusts nothing, so the connection's own address keys the backoff.
 	TrustedProxies clientip.Trusted
 	Now            func() time.Time

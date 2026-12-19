@@ -47,7 +47,7 @@ info:
   # disagree. An operation marked `x-afloat-transfer` has per-route limits:
   # `upload` and `download` move a file, `fetch` is the server fetching one from
   # off-site storage; every other operation keeps the ordinary 1 MiB body cap and
-  # HTTP_READ_TIMEOUT / HTTP_WRITE_TIMEOUT.
+  # AFLOAT_HTTP_READ_TIMEOUT / AFLOAT_HTTP_WRITE_TIMEOUT.
   x-afloat-backup-limits:
     # A request body (the whole multipart body, framing included), or an off-site
     # object, that holds a Backup. 32 MiB.
@@ -247,7 +247,7 @@ paths:
 
         1. The body's shape (`INVALID_JSON_BODY`, `VALIDATION`), judged by the
            contract's own validation before the handler runs.
-        2. `403 FOUNDING_DISABLED` when the operator set `FOUNDING_DISABLED`:
+        2. `403 FOUNDING_DISABLED` when the operator set `AFLOAT_FOUNDING_DISABLED`:
            the instance is closed to new Households, so nothing below is
            reached. It costs nothing and records nothing: no hash, no backoff
            attempt, no handshake, no cookie. A weak password is therefore
@@ -2302,7 +2302,7 @@ paths:
         **Limits (a transfer route, `x-afloat-transfer: download`).** The request
         body is the ordinary 1 MiB. The answer must be written within 5 minutes
         (the connection's write deadline is moved to that, instead of
-        `HTTP_WRITE_TIMEOUT`), and the handler is cut off at 6 minutes. A Backup
+        `AFLOAT_HTTP_WRITE_TIMEOUT`), and the handler is cut off at 6 minutes. A Backup
         is at most 32 MiB less 64 KiB compressed (and 64 MiB expanded, 200,000
         rows in a table), because the writer refuses to write a file over those
         caps.
@@ -2385,7 +2385,7 @@ paths:
         checks the file's size against this cap before it sends (the app does,
         #326). The body
         must arrive within 5 minutes (the connection's read deadline is moved to
-        that, instead of `HTTP_READ_TIMEOUT`, and the write deadline with it, so
+        that, instead of `AFLOAT_HTTP_READ_TIMEOUT`, and the write deadline with it, so
         the answer can still be sent); and the handler is cut off at 6 minutes.
         It is the only route the 1 MiB body cap does not apply to. A file that
         expands past 64 MiB, counted from the bytes actually read, or holds more
@@ -2874,7 +2874,7 @@ paths:
         (PRD S10), so founding is what gives it its first one: active, named
         by `pocket_display_name`.
 
-        Founding disabled (`FOUNDING_DISABLED`) answers `403`. Registration is
+        Founding disabled (`AFLOAT_FOUNDING_DISABLED`) answers `403`. Registration is
         refused with the same code before it opens a handshake, so this is
         defence in depth, reached only by a handshake opened before the flag
         was set. The address having been taken since registration answers
@@ -3009,7 +3009,7 @@ components:
         founding_open:
           type: boolean
           description: |
-            True unless the operator set `FOUNDING_DISABLED`. The sign-in
+            True unless the operator set `AFLOAT_FOUNDING_DISABLED`. The sign-in
             screen offers "Create account" from it. The server enforces it
             itself: with it false, `POST /auth/local/register` answers
             `403 FOUNDING_DISABLED` before doing any work, and the commit at
@@ -3141,7 +3141,7 @@ components:
         founding_open:
           type: boolean
           description: |
-            False when the operator set `FOUNDING_DISABLED`. Registration is
+            False when the operator set `AFLOAT_FOUNDING_DISABLED`. Registration is
             then refused at the door, so the gate is reached only by a
             handshake opened before the flag was set, and it has nothing to
             offer: the commit answers `403 FOUNDING_DISABLED`.

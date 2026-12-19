@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// healthcheck runs where DATABASE_PATH may not be set, and must still agree
+// healthcheck runs where AFLOAT_DATABASE_PATH may not be set, and must still agree
 // with what serve listens on.
 func TestLoadPortNeedsNoDatabasePath(t *testing.T) {
 	setEnv(t, nil)

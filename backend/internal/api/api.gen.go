@@ -406,7 +406,7 @@ type Appearance string
 
 // AuthMethods defines model for AuthMethods.
 type AuthMethods struct {
-	// FoundingOpen True unless the operator set `FOUNDING_DISABLED`. The sign-in
+	// FoundingOpen True unless the operator set `AFLOAT_FOUNDING_DISABLED`. The sign-in
 	// screen offers "Create account" from it. The server enforces it
 	// itself: with it false, `POST /auth/local/register` answers
 	// `403 FOUNDING_DISABLED` before doing any work, and the commit at
@@ -1960,7 +1960,7 @@ type OnboardingChoiceRequest struct {
 type OnboardingOptions struct {
 	Email string `json:"email"`
 
-	// FoundingOpen False when the operator set `FOUNDING_DISABLED`. Registration is
+	// FoundingOpen False when the operator set `AFLOAT_FOUNDING_DISABLED`. Registration is
 	// then refused at the door, so the gate is reached only by a
 	// handshake opened before the flag was set, and it has nothing to
 	// offer: the commit answers `403 FOUNDING_DISABLED`.

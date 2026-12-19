@@ -118,7 +118,7 @@ func (e *MismatchError) Error() string {
 // CheckSchema refuses, with a *MismatchError, when the schema of db differs
 // from the one the embedded baseline creates, and with another error when the
 // check could not run. A nil return means the two match. It runs whatever
-// AUTO_MIGRATE says, and writes nothing to db.
+// AFLOAT_AUTO_MIGRATE says, and writes nothing to db.
 func CheckSchema(ctx context.Context, db *sql.DB) error {
 	up, err := baselineUp()
 	if err != nil {

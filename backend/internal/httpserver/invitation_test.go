@@ -39,7 +39,7 @@ func newInvitationFixture(t *testing.T, localEnabled bool) invitationFixture {
 	return newInvitationFixtureWith(t, localEnabled, false)
 }
 
-// newInvitationFixtureWith is newInvitationFixture with FOUNDING_DISABLED as
+// newInvitationFixtureWith is newInvitationFixture with AFLOAT_FOUNDING_DISABLED as
 // given, on both the system and auth handlers as main wires them.
 func newInvitationFixtureWith(t *testing.T, localEnabled, foundingDisabled bool) invitationFixture {
 	t.Helper()

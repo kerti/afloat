@@ -294,7 +294,7 @@ func sessionCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
 	return ""
 }
 
-// FOUNDING_DISABLED (#204, D7) closes registration at the door and leaves the
+// AFLOAT_FOUNDING_DISABLED (#204, D7) closes registration at the door and leaves the
 // contract's own body checks in front of it and joining untouched, through the
 // router: a valid or weak-password register is 403 and writes nothing, a
 // malformed body is still the validator's 400, and the seeded Invitation joins.

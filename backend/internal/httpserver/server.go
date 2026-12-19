@@ -57,7 +57,7 @@ type Deps struct {
 	Web http.Handler
 
 	// HandlerTimeout bounds how long a handler may run before middleware.Timeout
-	// cuts it off. It is config.Config.WriteTimeout (HTTP_WRITE_TIMEOUT) — issue
+	// cuts it off. It is config.Config.WriteTimeout (AFLOAT_HTTP_WRITE_TIMEOUT) — issue
 	// #30 folded the two rather than inventing a second variable that would
 	// need to agree with the first.
 	HandlerTimeout time.Duration
@@ -233,7 +233,7 @@ func New(d Deps) http.Handler {
 	// self-hosted deployment with no proxy in front — so an attacker would
 	// choose their own rate-limit key and the per-IP login backoff would stop
 	// existing. The client address is resolved by auth.RequestContextMiddleware
-	// instead, which reads the header only from a peer in TRUSTED_PROXIES
+	// instead, which reads the header only from a peer in AFLOAT_TRUSTED_PROXIES
 	// (clientip, #110).
 	//
 	// recoverer (middleware.go) turns a handler panic into the shared envelope

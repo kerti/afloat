@@ -25,7 +25,7 @@ ehthumbs.db
 Desktop.ini
 
 # ---------------------------------------------------------------------------
-# A development database: the SQLite file DATABASE_PATH names in .env.example,
+# A development database: the SQLite file AFLOAT_DATABASE_PATH names in .env.example,
 # and the -wal and -shm files WAL mode keeps beside it.
 # ---------------------------------------------------------------------------
 afloat.db

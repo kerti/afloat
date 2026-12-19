@@ -34,7 +34,7 @@ func (h harness) atTheGate(t *testing.T, ip, email string, opts ...func(*registr
 
 // seedHandshake inserts a live handshake in SQL and returns the context of a
 // request carrying its cookie, as atTheGate does through register. With
-// FOUNDING_DISABLED set, register is refused, so a closed harness reaches the
+// AFLOAT_FOUNDING_DISABLED set, register is refused, so a closed harness reaches the
 // gate only this way: it stands for a handshake opened before the flag was set.
 // The insert is the one openHandshake makes: the token hashed as a session's,
 // a 15-minute expiry on the database's clock.
@@ -151,7 +151,7 @@ func TestOnboardingOptionsReportFoundingClosed(t *testing.T) {
 		t.Fatalf("response = %T, want 200", h.options(ctx, t))
 	}
 	if got.FoundingOpen {
-		t.Error("founding_open = true with FOUNDING_DISABLED set")
+		t.Error("founding_open = true with AFLOAT_FOUNDING_DISABLED set")
 	}
 }
 

@@ -487,7 +487,7 @@ func serveTransfer(t *testing.T, serverTimeout time.Duration, h http.Handler) *h
 	return srv
 }
 
-// An upload may take 5 minutes to arrive, whatever HTTP_READ_TIMEOUT says. The
+// An upload may take 5 minutes to arrive, whatever AFLOAT_HTTP_READ_TIMEOUT says. The
 // control is the same slow body to a route with no transfer limits, which the
 // server's own read timeout cuts off.
 func TestAnUploadsReadDeadlineIsItsOwnNotTheServers(t *testing.T) {
@@ -525,7 +525,7 @@ func TestAnUploadsReadDeadlineIsItsOwnNotTheServers(t *testing.T) {
 	}
 }
 
-// A download may take 5 minutes to be written, whatever HTTP_WRITE_TIMEOUT says.
+// A download may take 5 minutes to be written, whatever AFLOAT_HTTP_WRITE_TIMEOUT says.
 func TestADownloadsWriteDeadlineIsItsOwnNotTheServers(t *testing.T) {
 	lowered(t, &backup.DownloadWriteDeadline, 5*time.Second)
 	lowered(t, &backup.TransferHandlerBound, 5*time.Second)
@@ -558,7 +558,7 @@ func TestADownloadsWriteDeadlineIsItsOwnNotTheServers(t *testing.T) {
 }
 
 // The handler of a transfer route is bounded by its own bound, not by chi's
-// Timeout at HTTP_WRITE_TIMEOUT: a handler that waits is cut off at the bound.
+// Timeout at AFLOAT_HTTP_WRITE_TIMEOUT: a handler that waits is cut off at the bound.
 func TestATransferHandlerIsCutOffAtItsOwnBound(t *testing.T) {
 	lowered(t, &backup.TransferHandlerBound, 80*time.Millisecond)
 	var cause error

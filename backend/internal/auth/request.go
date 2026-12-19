@@ -28,7 +28,7 @@ type (
 // short-change.
 //
 // The client IP is the connection's own address unless the peer is in
-// TRUSTED_PROXIES, in which case it is the visitor the proxy forwarded
+// AFLOAT_TRUSTED_PROXIES, in which case it is the visitor the proxy forwarded
 // (clientip, BOOTSTRAP.md §5.1, §12). A method, not a function, because the
 // trust list is the Handlers' configuration and not a package global.
 func (h *Handlers) RequestContextMiddleware(next http.Handler) http.Handler {

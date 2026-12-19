@@ -98,7 +98,7 @@ func ipKey(t *testing.T, keys []string, prefix string) string {
 }
 
 // Behind one trusted proxy, two visitors are two keys. This is the whole point
-// of TRUSTED_PROXIES: without it every visitor is the proxy's one key.
+// of AFLOAT_TRUSTED_PROXIES: without it every visitor is the proxy's one key.
 func TestTwoClientsBehindATrustedProxyGetDistinctKeys(t *testing.T) {
 	for _, c := range []struct{ name, path, body, prefix string }{
 		{"login", "/api/auth/local/login", loginBody, "ip:"},

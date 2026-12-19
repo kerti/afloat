@@ -25,11 +25,11 @@
         path: /
         max_age: 2592000
         http_only: true
-        secure: false   # COOKIE_SECURE=false in the harness, which speaks plain HTTP
+        secure: false   # AFLOAT_COOKIE_SECURE=false in the harness, which speaks plain HTTP
         same_site: Lax
         expires: max-age
     rows:
-      # SESSION_TTL=720h. last_seen_at starts at created_at.
+      # AFLOAT_SESSION_TTL=720h. last_seen_at starts at created_at.
       - sql: |
           SELECT user_id, user_agent,
                  CAST(round(unixepoch(expires_at, 'subsec') - unixepoch(created_at, 'subsec')) AS INTEGER) AS ttl_seconds,
@@ -259,7 +259,7 @@
           - {key: "email:alice@example.com", failure_count: 2, window_seconds: 2}
           - {key: "ip:*", failure_count: 2, window_seconds: 2}
 
-# #110: the harness runs with TRUSTED_PROXIES empty, so no peer is vouched for
+# #110: the harness runs with AFLOAT_TRUSTED_PROXIES empty, so no peer is vouched for
 # and X-Forwarded-For is not evidence. Two failed logins that each carry a
 # different forged address land on ONE ip key, the harness's own, and nothing
 # ever names a forged address. (A profile with a trusted proxy would need a port

@@ -1,6 +1,6 @@
 # GET /me and the session behind it (BOOTSTRAP.md §5.1): a sliding window of
-# SESSION_TTL (720h), refreshed once less than half of it remains, inside an
-# absolute cap of SESSION_MAX_LIFETIME (2160h) from created_at. A session
+# AFLOAT_SESSION_TTL (720h), refreshed once less than half of it remains, inside an
+# absolute cap of AFLOAT_SESSION_MAX_LIFETIME (2160h) from created_at. A session
 # that fails any check is refused as UNAUTHORIZED and its cookie cleared, so
 # the client stops presenting it.
 #
@@ -76,7 +76,7 @@
         same_site: Lax
         expires: past
 
-# Less than half the window left: the expiry slides to a full SESSION_TTL from
+# Less than half the window left: the expiry slides to a full AFLOAT_SESSION_TTL from
 # now, and the cookie is re-sent with it.
 - name: me with a session past half its window refreshes it
   given:
@@ -143,7 +143,7 @@
       afloat_session: *cleared-cookie
 
 # The absolute cap: a session still inside its sliding window but created more
-# than SESSION_MAX_LIFETIME ago is over, however recently it was used.
+# than AFLOAT_SESSION_MAX_LIFETIME ago is over, however recently it was used.
 - name: me with a session past its absolute lifetime is unauthorized
   given:
     - request:

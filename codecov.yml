@@ -14,7 +14,7 @@
 #
 # backend/internal/sqlite is deliberately NOT here. It is the handle, the
 # pragmas, the migration run and the boot-time schema check, with real error
-# paths - including the promise that an unusable DATABASE_PATH fails at boot
+# paths - including the promise that an unusable AFLOAT_DATABASE_PATH fails at boot
 # rather than at first request. Excluding it would buy points by shrinking the
 # denominator; testing it is the honest route to the same number.
 ignore:

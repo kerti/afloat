@@ -37,7 +37,7 @@ import (
 const readHeaderTimeout = 5 * time.Second
 
 // writeTimeoutGrace is how much longer the connection's write deadline runs
-// than the handler timeout. Both come from HTTP_WRITE_TIMEOUT (#30), but they
+// than the handler timeout. Both come from AFLOAT_HTTP_WRITE_TIMEOUT (#30), but they
 // cannot be equal: http.Server starts its deadline when the headers are read,
 // before middleware.Timeout starts its own, so the write deadline would always
 // pass first and the handler's 503 would be dropped with the connection. The
@@ -107,8 +107,8 @@ func NewHandler(cfg config.Config, sqlDB *sql.DB) http.Handler {
 	})
 }
 
-// PrepareSchema migrates when AUTO_MIGRATE says so, then checks the schema
-// against the one this binary's baseline creates, whatever AUTO_MIGRATE says
+// PrepareSchema migrates when AFLOAT_AUTO_MIGRATE says so, then checks the schema
+// against the one this binary's baseline creates, whatever AFLOAT_AUTO_MIGRATE says
 // (BOOTSTRAP.md section 7.1): goose records version numbers and nothing else,
 // so it cannot tell a database on an older baseline from a current one. A
 // mismatch is an error and the server does not start.
@@ -118,7 +118,7 @@ func PrepareSchema(ctx context.Context, cfg config.Config, sqlDB *sql.DB) error 
 			return fmt.Errorf("migrate: %w", err)
 		}
 	} else {
-		slog.Warn("AUTO_MIGRATE is off; migrations are not applied, but the schema is still checked")
+		slog.Warn("AFLOAT_AUTO_MIGRATE is off; migrations are not applied, but the schema is still checked")
 	}
 	if err := sqlite.CheckSchema(ctx, sqlDB); err != nil {
 		return err

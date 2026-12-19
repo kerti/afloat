@@ -1,7 +1,7 @@
 // Package clientip decides which address keys the login and registration rate
 // limiters. A forwarding header is only evidence when the host that sent it is
 // one the operator vouched for, so the TCP peer is checked first and every
-// header is ignored unless the peer is inside TRUSTED_PROXIES (BOOTSTRAP.md §12,
+// header is ignored unless the peer is inside AFLOAT_TRUSTED_PROXIES (BOOTSTRAP.md §12,
 // #110).
 //
 // It is a port of Balances' internal/clientip, with two differences. It has no
@@ -21,14 +21,14 @@ import (
 	"strings"
 )
 
-// Trusted is the parsed TRUSTED_PROXIES setting. The zero value trusts
+// Trusted is the parsed AFLOAT_TRUSTED_PROXIES setting. The zero value trusts
 // nothing: every request is keyed on its TCP peer, which is today's behaviour
 // exactly.
 type Trusted struct {
 	nets []netip.Prefix
 }
 
-// Parse reads a TRUSTED_PROXIES value: a comma-separated list of CIDRs, a bare
+// Parse reads a AFLOAT_TRUSTED_PROXIES value: a comma-separated list of CIDRs, a bare
 // address being a /32 or /128. Blank means trust nothing. An entry that is
 // empty, is not an address, or is a /0 prefix is an error that names it.
 func Parse(s string) (Trusted, error) {
@@ -39,14 +39,14 @@ func Parse(s string) (Trusted, error) {
 	for _, raw := range strings.Split(s, ",") {
 		entry := strings.TrimSpace(raw)
 		if entry == "" {
-			return Trusted{}, fmt.Errorf("TRUSTED_PROXIES: empty entry in %q", s)
+			return Trusted{}, fmt.Errorf("AFLOAT_TRUSTED_PROXIES: empty entry in %q", s)
 		}
 		p, err := parseEntry(entry)
 		if err != nil {
-			return Trusted{}, fmt.Errorf("TRUSTED_PROXIES: invalid entry %q (want a CIDR such as 10.0.0.0/8, or a bare IP)", entry)
+			return Trusted{}, fmt.Errorf("AFLOAT_TRUSTED_PROXIES: invalid entry %q (want a CIDR such as 10.0.0.0/8, or a bare IP)", entry)
 		}
 		if p.Bits() == 0 {
-			return Trusted{}, fmt.Errorf("TRUSTED_PROXIES: entry %q would trust every address; a /0 prefix is refused", entry)
+			return Trusted{}, fmt.Errorf("AFLOAT_TRUSTED_PROXIES: entry %q would trust every address; a /0 prefix is refused", entry)
 		}
 		t.nets = append(t.nets, p)
 	}

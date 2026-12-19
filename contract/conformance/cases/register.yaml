@@ -4,7 +4,7 @@
 # two credentials are all there is afterwards (#108).
 #
 # Validation order: the contract's own checks first (the email's shape,
-# additionalProperties), then FOUNDING_DISABLED (the founding-disabled profile's
+# additionalProperties), then AFLOAT_FOUNDING_DISABLED (the founding-disabled profile's
 # cases at the end), then the password policy, then whether the address is
 # held. The ip key is the harness's own loopback address; the row queries fold
 # it to `register-ip:*`, as login.yaml does for `ip:*`.
@@ -26,7 +26,7 @@
         path: /
         max_age: 900
         http_only: true
-        secure: false   # COOKIE_SECURE=false in the harness, which speaks plain HTTP
+        secure: false   # AFLOAT_COOKIE_SECURE=false in the harness, which speaks plain HTTP
         same_site: Lax
         expires: max-age
     rows:
@@ -347,7 +347,7 @@
   expect:
     status: 405
 
-# FOUNDING_DISABLED closes registration at the door (BOOTSTRAP.md §5.1.1, §12, D7):
+# AFLOAT_FOUNDING_DISABLED closes registration at the door (BOOTSTRAP.md §5.1.1, §12, D7):
 # the first act after the contract's own shape checks, so it hashes nothing,
 # records no backoff attempt, parks no handshake and sets no cookie.
 - name: founding disabled - a valid register is FOUNDING_DISABLED and writes nothing

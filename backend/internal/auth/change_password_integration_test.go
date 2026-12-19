@@ -261,7 +261,7 @@ func TestChangePasswordBackoffGrowsOnLoginsCurve(t *testing.T) {
 		`SELECT unixepoch(backoff_until, 'subsec') - unixepoch(updated_at, 'subsec') FROM login_attempts WHERE key = ?1`, currentPasswordKey(m)).Scan(&seconds); err != nil {
 		t.Fatal(err)
 	}
-	// LOGIN_FIRST_BACKOFF is 1s in the harness and doubles: the second window is
+	// AFLOAT_LOGIN_FIRST_BACKOFF is 1s in the harness and doubles: the second window is
 	// about 2s, where a first failure's would be about 1s.
 	if seconds < 1.2 || seconds > 2.0 {
 		t.Errorf("window after the second failure = %.2fs, want about 2s", seconds)

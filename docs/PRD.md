@@ -195,7 +195,7 @@ must not be foreclosed.
   no account: it parks the credential in a 15-minute onboarding handshake, and the User, the
   Household, the credential and the Household's first Pocket are created together, in one
   transaction, only when the SPA commits the choice (silently since #140 R2). An operator sets
-  `FOUNDING_DISABLED=true` to stop any further Household being founded and, with it, registration: a
+  `AFLOAT_FOUNDING_DISABLED=true` to stop any further Household being founded and, with it, registration: a
   registration is then refused `403 FOUNDING_DISABLED`, and the only way to a new account is an
   invitation. Operators found their own Household *before* exposing the instance and then set it:
   until they do, the first person through the gate founds one, and so does an invited person who

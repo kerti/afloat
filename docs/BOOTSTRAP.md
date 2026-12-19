@@ -92,7 +92,7 @@ afloat/
 │   ├── testdata/                   # fixtures the backend's tests read (trajectory, periods, budget…) — §6
 │   └── conformance/                # the conformance cases and seed, run by backend/internal/conformance (#276)
 ├── docs/{adr/go,brand,qa}/
-├── scripts/                        # repo tooling: the .sh files the Makefile shells out to (third-party-notices.sh also runs inside the image build, §14.4); backup-golden.py is run by hand to regenerate a golden (§6), in neither CI nor `make check`
+├── scripts/                        # repo tooling: the .sh files the Makefile shells out to (third-party-notices.sh also runs inside the image build, §14.4); backup-golden.py is run by hand to regenerate a golden (§6), in neither CI nor `make check`; seed-dev.mjs is the development seed behind `make seed` and `make seed-topup`, also in neither, and not the held demo's seed (§14.7)
 ├── Dockerfile                      # the image: four stages, distroless nonroot — §14.4
 ├── .dockerignore                   # keeps secrets and local state out of the build context
 ├── docker-compose.yml              # the operator's stack: app, Caddy — §14.5

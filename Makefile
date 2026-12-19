@@ -1,6 +1,6 @@
 .PHONY: help setup hooks-install claude-install doctor start-task check test-migrations \
         db-reset gen-oapi gen-sqlc gen-ts gen check-go check-backend lint-install lint-install-prebuilt \
-        frontend-install frontend-dev backend-dev frontend-build preview preview-stop check-frontend image
+        frontend-install frontend-dev backend-dev seed seed-topup frontend-build preview preview-stop check-frontend image
 
 # `make` with no target prints help.
 .DEFAULT_GOAL := help
@@ -19,6 +19,15 @@ GOLANGCI_LINUX_AMD64_SHA256 := ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30c
 # run of the suite and the mirror would stop being one. Gitignored.
 GO_COVERAGE := coverage.out
 
+# The development database: AFLOAT_DATABASE_PATH from the environment, else from
+# .env, else .run/dev/afloat.db (gitignored), so a fresh clone runs without a
+# .env. A relative path is the server's, which runs from backend/ (README).
+# backend-dev, db-reset and seed all resolve it here, so they name one file.
+DEV_DB_DEFAULT := $(CURDIR)/.run/dev/afloat.db
+DEV_DB_PATH = path="$${AFLOAT_DATABASE_PATH:-$$(sed -n 's/^AFLOAT_DATABASE_PATH=//p' .env 2>/dev/null | tail -1)}"; \
+	path="$${path:-$(DEV_DB_DEFAULT)}"; \
+	case "$$path" in /*) ;; *) path="$(CURDIR)/backend/$$path" ;; esac
+
 help:
 	@echo "afloat - make targets (run 'make <target>')"
 	@echo ""
@@ -29,7 +38,9 @@ help:
 	@echo "  doctor                  report what's installed and what's missing"
 	@echo ""
 	@echo "Database:"
-	@echo "  db-reset                delete the development database file (AFLOAT_DATABASE_PATH); the next start recreates it"
+	@echo "  db-reset                delete the development database file (AFLOAT_DATABASE_PATH, else .run/dev/afloat.db); the next start recreates it"
+	@echo "  seed                    seed an empty development database through a running backend-dev (demo@afloat.test / afloat-demo-pass)"
+	@echo "  seed-topup              add the seeded Household's Expenses up to now (re-runs add nothing twice)"
 	@echo ""
 	@echo "Workflow:"
 	@echo "  start-task              before new work: clean tree + GitHub access, then main fast-forwarded"
@@ -160,15 +171,22 @@ test-migrations:
 # is only safe paired with throwing the database away; the boot-time schema check
 # refuses to start against one that differs. This is that command. It deletes
 # the file and its -wal and -shm, and the next start migrates a fresh one.
-# AFLOAT_DATABASE_PATH is read from the environment or, failing that, from .env, and
-# there is no default: the image's /data/afloat.db is not a path to guess at.
-# A relative path is the server's, which runs from backend/ (README).
+# The file is DEV_DB_PATH's (above): never the image's /data/afloat.db.
 db-reset:
-	@path="$${AFLOAT_DATABASE_PATH:-$$(sed -n 's/^AFLOAT_DATABASE_PATH=//p' .env 2>/dev/null | tail -1)}"; \
-	if [ -z "$$path" ]; then echo 'FAIL AFLOAT_DATABASE_PATH is not set - export it or put it in .env (see .env.example)'; exit 1; fi; \
-	case "$$path" in /*) ;; *) path="backend/$$path" ;; esac; \
+	@$(DEV_DB_PATH); \
 	rm -f -- "$$path" "$$path-wal" "$$path-shm"; \
 	echo "ok removed $$path - the next start creates and migrates a fresh one"
+
+# The development seed (scripts/seed-dev.mjs): an invented Household with months
+# of history, written through the API of a running backend-dev, so start that
+# first. seed wants an empty database (db-reset, restart backend-dev); seed-topup
+# fills the seeded Household up to now and adds nothing it already added. Needs
+# node and the sqlite3 shell. Not the public demo's seed, which is held (#223).
+seed:
+	@$(DEV_DB_PATH); node scripts/seed-dev.mjs fresh --db "$$path"
+
+seed-topup:
+	@node scripts/seed-dev.mjs topup
 
 # ---- workflow --------------------------------------------------------------
 # Pre-push gate: .claude/hooks/pre-push-gate.sh runs this before every
@@ -227,12 +245,16 @@ frontend-dev:
 
 # The development Go server, behind Vite's forwarding (ADR-052 role 1). It sets
 # its own port: PORT is the instance's port, so it is never taken from .env.
-# Everything else comes from .env, which the binary does not read itself.
+# Everything else comes from .env, which the binary does not read itself. With
+# no .env it still runs: the database is DEV_DB_PATH's, and cookies are not
+# Secure, as .env.example has it, because Vite serves plain http.
 # AFLOAT_BACKUP_DIR must exist or `serve` refuses to boot, so the target makes it:
 # from .env (a relative path is from backend/, where the server runs), or, with
 # none set, ./backups at the repository root (gitignored). It never deletes it.
 backend-dev:
 	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	$(DEV_DB_PATH); mkdir -p "$$(dirname "$$path")"; export AFLOAT_DATABASE_PATH="$$path"; \
+	export AFLOAT_COOKIE_SECURE="$${AFLOAT_COOKIE_SECURE:-false}"; \
 	cd backend && mkdir -p "$${AFLOAT_BACKUP_DIR:=$(CURDIR)/backups}" && export AFLOAT_BACKUP_DIR && \
 	PORT=16731 go run ./cmd/afloat
 

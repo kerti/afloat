@@ -218,9 +218,10 @@ Restore whose inserted rows do not sum to `totals` rolls back.
 The refusal says the file is unreadable, never why in the file's own words, and nothing of its content.
 
 **Version.** A `format_version` **greater than the binary's** is `BACKUP_FORMAT_TOO_NEW`
-(`args: {format_version, supported_format_version}`). Anything else that is not `1` (an older alpha's)
-is `BACKUP_UNREADABLE`. The version is read before the rest is looked at, so a newer file is told so
-whatever else it holds.
+(`args: {format_version, supported_format_version}`). Anything else that is not `1` is
+`BACKUP_UNREADABLE`. Until v1.0 an older alpha's Backup also says `1`; when its shape no longer matches
+the schema, strict decode refuses it as `BACKUP_UNREADABLE`. The version is read before the rest is
+looked at, so a newer file is told so whatever else it holds.
 
 **Order.** A reader accepts any key order and any whitespace, and **does not trust a file's row order**:
 it checks the rows against the rules below, not against the order. A file that is out of canonical order
@@ -326,7 +327,7 @@ and each **changes nothing**. No code carries a row's content or another Househo
 
 | Code | Status | When |
 |---|---|---|
-| `BACKUP_UNREADABLE` | 422 | Not gzip, not one JSON object, an unknown, duplicate or missing key, a wrong type, an old `format_version`, a row that breaks a per-row or across-a-table rule, a `hash12` that disagrees with the rows. |
+| `BACKUP_UNREADABLE` | 422 | Not gzip, not one JSON object, an unknown, duplicate or missing key, a wrong type, a `format_version` below `1`, a row that breaks a per-row or across-a-table rule, a `hash12` that disagrees with the rows. |
 | `BACKUP_FORMAT_TOO_NEW` | 422 | `format_version` greater than this binary's. |
 | `BACKUP_WRONG_HOUSEHOLD` | 422 | `household_id` is not the request's Household. |
 | `BACKUP_TOTALS_MISMATCH` | 422 | `totals` disagrees with the rows, or the inserted rows do not sum to it. |

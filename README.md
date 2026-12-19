@@ -35,8 +35,11 @@ make doctor   # what's installed, what's missing
 make help     # every target
 ```
 
-To run the app: start the backend (`make backend-dev`, with a `.env`
-from `.env.example`; its `AFLOAT_DATABASE_PATH` is the SQLite file it creates, a relative path being from `backend/`), then `make frontend-dev` and open http://localhost:16730. For a single binary
+To run the app: start the backend (`make backend-dev`; with no `.env` its database is
+`.run/dev/afloat.db`, and a `.env` from `.env.example` can name another, a relative
+`AFLOAT_DATABASE_PATH` being from `backend/`), then `make frontend-dev` and open http://localhost:16730.
+`make seed` fills an empty database with an invented Household and six months of history (sign in as
+`demo@afloat.test` / `afloat-demo-pass`), and `make seed-topup` brings its Expenses up to today. For a single binary
 that serves both, `make frontend-build` before `go build`.
 
 Until v1.0, a schema change **edits `backend/internal/migrations/00001_baseline.sql` in place**

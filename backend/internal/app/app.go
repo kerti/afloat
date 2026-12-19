@@ -138,8 +138,18 @@ func NewHandlerWith(cfg config.Config, sqlDB *sql.DB, backups *backup.Service) h
 // (BOOTSTRAP.md section 7.1): goose records version numbers and nothing else,
 // so it cannot tell a database on an older baseline from a current one. A
 // mismatch is an error and the server does not start.
-func PrepareSchema(ctx context.Context, cfg config.Config, sqlDB *sql.DB) error {
+//
+// Before it migrates a database that already has a schema it writes the database
+// copy the operator rolls back to (ADR 0007, the database copy before an
+// upgrade), on now, the application's clock; when the copy is due and cannot be
+// written it refuses to migrate and touches nothing. AFLOAT_AUTO_MIGRATE off
+// writes no copy, because nothing migrates.
+func PrepareSchema(ctx context.Context, cfg config.Config, sqlDB *sql.DB, now func() time.Time) error {
 	if cfg.AutoMigrate {
+		pre := backup.PreUpgrade{DB: sqlDB, Path: cfg.DatabasePath, Dir: cfg.BackupDir, Version: cfg.Version, Now: now}
+		if err := pre.Run(ctx); err != nil {
+			return err
+		}
 		if err := sqlite.Migrate(ctx, sqlDB); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}

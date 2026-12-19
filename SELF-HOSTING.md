@@ -396,15 +396,74 @@ A Member who has no password on the instance is *dormant*: `afloat reset-passwor
 
 ### The database copy before an upgrade
 
-When the app starts on a version different from the one it last recorded in the `backups` volume, and the database already has data in it, it first writes `VACUUM INTO` a copy of the whole database into `/backups`: a consistent copy of a live database, made without stopping the app. The newest 3 are kept. **If the copy cannot be written, the app refuses to migrate** rather than upgrade with no way back, and the previous tag still runs against the untouched file. A first run on an empty database makes none, and a restart on the same version makes none. These copies are not Backups: they are never listed in Settings or uploaded, and Restore does not read them.
+When the app starts on a version different from the one it last recorded in the `backups` volume, and the database already has data in it, it first writes `VACUUM INTO` a copy of the whole database into `/backups`: a consistent copy of a live database, made without stopping the app. The copy is named for the two versions and the moment it was made, in UTC: `afloat-pre-upgrade-<YYYYMMDD>-<HHMMSS>_from-<old version>_to-<new version>.sqlite`. The newest 3 are kept, in a count of their own that no Backup is part of. A first run on an empty database makes none, and a database that has data and no record of a version (the first upgrade onto a version that keeps this record) is copied as `from-unknown`.
+
+The app records what it did in one small file in the same directory, `afloat-boot-version`. Leave it alone: it is what stops a version that fails to start, and is restarted again and again, from writing a copy every time and pushing the one taken before the first attempt out of the newest 3. It holds the version the app last started on, the version it last made a copy for, and a checksum of the database file as that copy was made. The app copies again, on a version it has already copied for, only when a migration is waiting and the database file is not the one it copied: a file you put back by hand.
+
+**If the copy cannot be written, the app refuses to migrate** rather than upgrade with no way back. It stops with a message that names the directory and the error, and exits with a non-zero code; no data in the database has changed, and the previous tag still runs against it. Make `/backups` writable and give it room, and start the app again.
+
+What the refusal looks like (captured 19 Dec 2026 on two test builds of `v0.1.0`, `v0.1.0-test.1` and `v0.1.0-test.2`, with a `/backups` too small for the copy; `docker compose logs app` prints the same line after `app-1  | `):
+
+```text
+{"time":"2026-12-19T10:47:28.540447178Z","level":"ERROR","msg":"fatal","err":"refusing to migrate: the database copy before the upgrade could not be written to /backups: copy the database: database or disk is full (13). No data in the database has changed, and the previous version still runs against it. Make the directory writable and give it room, then start again (SELF-HOSTING.md, The database copy before an upgrade)"}
+```
+
+The app exits with code 1, and `docker compose ps -a` shows it `Restarting (1)` while the restart policy tries again; each try refuses the same way and copies nothing. A `/backups` that is read-only or not owned by uid 65532 is refused even earlier, before the database is opened, with the `AFLOAT_BACKUP_DIR` message in [Troubleshooting](#troubleshooting).
+
+These copies are not Backups: they are never listed in Settings or uploaded, and Restore does not read them. They hold every Household and every sign-in, so [keep them as private as the database](#a-copy-of-the-database-files-by-hand).
+
+From the same run. An upgrade writes the copy before anything else and says so:
+
+```text
+app-1  | {"time":"2026-12-19T10:45:36.110264833Z","level":"INFO","msg":"database copy written before the upgrade","file":"afloat-pre-upgrade-20261219-104536_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite","dir":"/backups","from":"v0.1.0-test.1","to":"v0.1.0-test.2"}
+```
+
+The volume after two upgrades, the first onto a version that keeps the record (`from-unknown`) and the second from it (`docker compose cp app:/backups/. pre-upgrade`, then `ls -1 pre-upgrade` and `cat pre-upgrade/afloat-boot-version`):
+
+```text
+afloat-boot-version
+afloat-pre-upgrade-20261219-104521_from-unknown_to-v0.1.0-test.1.sqlite
+afloat-pre-upgrade-20261219-104536_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite
+```
+
+```text
+booted=v0.1.0-test.2
+snapshotted=v0.1.0-test.2
+checksum=
+```
+
+A restart on the same version writes no copy. The first start on an empty database writes none either:
+
+```text
+app-1  | {"time":"2026-12-19T10:46:14.875888977Z","level":"INFO","msg":"no schema yet; no database copy is needed before the first migration"}
+```
 
 **To go back after a bad upgrade:** the copy is a whole `afloat.db` made by the version you are going back to.
 
-1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` in it.
+1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` whose name ends `_to-<the version you are leaving>` in it.
 2. Put the previous release's files and `AFLOAT_TAG` back ([Rolling back](#rolling-back)).
 3. Put that file in as `afloat.db` with the commands of [Put a copy back into a fresh stack](#a-copy-of-the-database-files-by-hand), from `docker compose down` on, in a directory that holds only that file under that name.
 
 Entries made since the copy are lost and must be entered again.
+
+**You never have to delete `afloat-boot-version`.** Going back is just another change of version: the old tag finds that the app last started on the newer one, makes a copy of the file you put back (`_from-<new>_to-<old>`: harmless, and the newest 3 still hold the one you came back from), and records that it started. The copy you put back stays in the newest 3 until three more version changes have pushed it out, so copy it somewhere of your own as well if you want to keep it longer ([A copy of the database files, by hand](#a-copy-of-the-database-files-by-hand)).
+
+Going back from `v0.1.0-test.2` to `v0.1.0-test.1` with these steps (the commands are in [Rolling back](#rolling-back)), the old tag's first lines:
+
+```text
+app-1  | {"time":"2026-12-19T10:45:56.734618426Z","level":"INFO","msg":"database copy written before the upgrade","file":"afloat-pre-upgrade-20261219-104556_from-v0.1.0-test.2_to-v0.1.0-test.1.sqlite","dir":"/backups","from":"v0.1.0-test.2","to":"v0.1.0-test.1"}
+app-1  | {"time":"2026-12-19T10:45:56.736673093Z","level":"INFO","msg":"schema matches this version"}
+app-1  | {"time":"2026-12-19T10:45:56.75215551Z","level":"INFO","msg":"listening","port":16730,"version":"v0.1.0-test.1"}
+```
+
+and the volume after it, the copy you put back still in it:
+
+```text
+afloat-boot-version
+afloat-pre-upgrade-20261219-104521_from-unknown_to-v0.1.0-test.1.sqlite
+afloat-pre-upgrade-20261219-104536_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite
+afloat-pre-upgrade-20261219-104556_from-v0.1.0-test.2_to-v0.1.0-test.1.sqlite
+```
 
 ### A copy of the database files, by hand
 
@@ -546,7 +605,27 @@ Afloat never runs a migration backwards. Rolling back means going back to what y
    docker compose up -d
    ```
 
-From `v0.1.0`, if you took no copy of your own, the app's [database copy](#the-database-copy-before-an-upgrade) from just before the upgrade is the copy to put back.
+From `v0.1.0`, if you took no copy of your own, the app's [database copy](#the-database-copy-before-an-upgrade) from just before the upgrade is the copy to put back: the newest one whose name ends `_to-` and the version you are leaving. You do not touch `afloat-boot-version`: starting the old tag after the copy is put back is one more change of version, and the app handles it.
+
+The rollback, command by command, as it was run on 19 Dec 2026 (from `v0.1.0-test.2` back to `v0.1.0-test.1`):
+
+```sh
+docker compose stop app
+docker compose cp app:/backups/. pre-upgrade
+ls -1 pre-upgrade
+# the newest name ending _to-v0.1.0-test.2:
+mkdir putback
+cp pre-upgrade/afloat-pre-upgrade-20261219-104536_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite putback/afloat.db
+# put the old release's files back, with AFLOAT_TAG=v0.1.0-test.1 in .env
+docker compose down
+docker volume rm afloat-selfhost_data
+docker compose create app
+tar --owner=65532 --group=65532 -cf - -C putback . | docker compose cp - app:/data
+docker compose up -d app
+docker compose exec app /afloat healthcheck
+```
+
+The test stack ran the `app` service alone, so it was `up -d app`; on a full stack `docker compose up -d` starts Caddy with it. The old tag starts healthy (`docker compose ps` shows it `(healthy)` and the health check exits 0), writes the one harmless copy shown in [The database copy before an upgrade](#the-database-copy-before-an-upgrade), and records `booted=v0.1.0-test.1`. `afloat-boot-version` was not touched by hand.
 
 If the new version only ever refused to start, then while the baseline is the only migration nothing was written and the old tag alone is enough; when you are not sure, put the copy back. Either way, anything entered on the new version is lost and must be entered again.
 

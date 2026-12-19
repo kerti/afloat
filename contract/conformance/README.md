@@ -70,6 +70,8 @@ the decisions in this milestone.
     path: /health        # relative to the /api base, which the base URL carries
     headers: {}
     body: ""             # sent verbatim, so a case can send invalid JSON on purpose
+    # body_file: backup/upload.bin   # or: bytes a YAML string cannot hold, read from
+                                     #   fixtures/ and sent verbatim (see below)
   expect:
     status: 200
     headers: {}          # compared exactly, by value
@@ -80,6 +82,8 @@ the decisions in this milestone.
     # body_json_at: {a.b: "x"}   # or alongside: parts of the answer, by dotted path
     # body_absent: [a.c]         #   (see below); each path must have no key
     # body_empty: true   # or: assert a zero-length body, as every 204 requires
+    # body_file: x.bin   # or: the answer is exactly this file's bytes, or
+    # body_prefix_hex: 1f8b   #   begins with these (see below)
     # same_as:           # or alongside: this answer must equal the server's
     #   method: GET      #   own answer to a second request (see below)
     #   path: /no-such-route
@@ -281,6 +285,28 @@ still applies even writing bytes directly: it refuses NUL, `0x01`, `0x1B`,
 byte (`0x80`–`0xFF`) included — a case naming one of the refused bytes needs a
 raw socket instead (`backend/internal/httpserver/obs_fold_test.go`), not this
 harness.
+
+### `body_file`, `body_prefix_hex`: bodies that are bytes and not text
+
+A request body is a YAML string, which is Unicode text, so it cannot hold a
+gzip, or a multipart upload whose file part has a NUL in it (#321, the Backup
+upload). `request.body_file` is `body`'s alternative: a slash-separated path
+under `fixtures/` (the directory beside `cases/`, which also holds `seed.sql`),
+sent verbatim. It is exclusive with `body` and `pad`, may not leave `fixtures/`
+(no absolute path, no `..`, no backslash), and the loader refuses a case whose
+file does not exist, in a `given` step and a `same_as` as much as in `request`.
+Set `Content-Type` (and a multipart `boundary`) in `headers`, as for any body.
+
+For an answer that is bytes, `expect.body_file` asserts the body equals a file
+exactly, and `expect.body_prefix_hex` that it begins with the given hex, for an
+answer whose rest a case cannot know. Both are exclusive with each other and
+with `body_json`, `body_raw`, `body_empty`, `body_json_at` and `body_absent`. A
+mismatch names the length or the first differing offset and never prints the
+bytes: a Backup is not something to write into a log. A fixture is committed as
+it is, so a diff of it is a diff of bytes, and it is small: a case that needs
+the 32 MiB cap is a test in `backend/internal/httpserver`, which lowers the cap,
+because a 33 MiB body the server answers before reading is a connection the
+client sees reset rather than the 413.
 
 ## Design decisions, and what they rejected
 

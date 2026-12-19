@@ -1,0 +1,61 @@
+// Package backup is where a Household's Backup lives in code
+// (docs/adr/go/0007-backups.md). Today it holds only the numbers the maintainer
+// ruled on 18 Dec 2026 (#321, O2); the writer, the reader, the scheduler and the
+// Restore arrive with their slices and grow it.
+//
+// Each is a var so a test can lower it, as a cap too large to commit a fixture
+// for is otherwise untestable: a test sets one and puts it back, and nothing in
+// production assigns to any of them. The transfer limits are read when a
+// request arrives, never copied at start-up, so a lowered one is seen by a
+// server already built. contract/openapi.yaml's info.x-afloat-backup-limits
+// states the same numbers and a test in internal/httpserver fails when they
+// differ from these; the same test checks that the operations that bind a limit
+// name it in their text.
+package backup
+
+import "time"
+
+var (
+	// UploadMaxBytes caps a request body that carries a Backup, and an off-site
+	// object read as one (the ciphertext, and what it decrypts to). 32 MiB, the
+	// whole multipart body, framing included.
+	UploadMaxBytes int64 = 32 << 20
+
+	// UploadReadDeadline is how long an upload's body may take to arrive. It
+	// replaces HTTP_READ_TIMEOUT on that route alone.
+	UploadReadDeadline = 5 * time.Minute
+
+	// DownloadWriteDeadline is how long a download's answer may take to be
+	// written. It replaces HTTP_WRITE_TIMEOUT on that route alone.
+	DownloadWriteDeadline = 5 * time.Minute
+
+	// TransferHandlerBound is how long the handler of a transfer route may run:
+	// a deadline and a minute to work in. It replaces the handler Timeout
+	// (HTTP_WRITE_TIMEOUT) on those routes alone.
+	TransferHandlerBound = 6 * time.Minute
+
+	// ExpandedMaxBytes is what a file may expand to, counted from the bytes
+	// actually read and never from a header the file declares for itself.
+	ExpandedMaxBytes int64 = 64 << 20
+
+	// BackupFileMaxBytes is the most the writer will write: a Backup over it,
+	// compressed, is not written (ruled 18 Dec 2026, after review), so the
+	// writer makes no file an upload would refuse for its size. 32 MiB less
+	// 64 KiB (ruled 19 Dec 2026): UploadMaxBytes counts the whole multipart
+	// body, and the 64 KiB is room for the framing around the file.
+	BackupFileMaxBytes int64 = 32<<20 - 64<<10
+
+	// RowsMaxPerTable is the most rows a file may hold in one table. The writer
+	// refuses to make a file over its own caps.
+	RowsMaxPerTable = 200_000
+
+	// StagingExpiry is how long a staged Backup waits for its Restore: one per
+	// Member, a second inspect replacing it.
+	StagingExpiry = 15 * time.Minute
+
+	// RestoreDeadline is the ceiling on a Restore's write transaction: past it
+	// the Restore rolls back and asks to be retried, rather than hold up every
+	// other request on the one connection. The Restore slice measures it and
+	// may lower it; raising it comes back to the maintainer.
+	RestoreDeadline = 10 * time.Second
+)

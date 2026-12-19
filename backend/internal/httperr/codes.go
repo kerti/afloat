@@ -74,6 +74,13 @@ const (
 	// route is not this: it answers a bare 404 (#56).
 	CodeNotFound Code = "NOT_FOUND"
 
+	// CodeBackupTooLarge is a file over a cap (413 for an upload, 422 for a Take on a
+	// Household over the writer's own caps): args carry {limit, max}, `limit`
+	// being upload_bytes, expanded_bytes or rows (#321). The rest of the
+	// BACKUP_* codes the contract declares join this list with the slice that
+	// first emits each.
+	CodeBackupTooLarge Code = "BACKUP_TOO_LARGE"
+
 	// CodeInternal is the only code an unexpected failure may produce. The cause
 	// is logged; the response says nothing about it.
 	CodeInternal Code = "INTERNAL"

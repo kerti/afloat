@@ -179,7 +179,22 @@
     },
     "FOUNDING_DISABLED": "This instance isn't accepting new accounts or Households. Ask whoever runs it, or use an invitation link.",
     "INVALID_CURRENT_PASSWORD": "That isn't your current password.",
-    "NOT_FOUND": "Afloat couldn't find that. It may have been removed."
+    "NOT_FOUND": "Afloat couldn't find that. It may have been removed.",
+    "NOT_AVAILABLE_IN_DEMO": "This isn't available in the demo.",
+    "BACKUP_UNREADABLE": "Afloat couldn't read that file as a Backup.",
+    "BACKUP_FORMAT_TOO_NEW": "That Backup was made by a newer version of Afloat than this one.",
+    "BACKUP_WRONG_HOUSEHOLD": "That Backup belongs to another Household.",
+    "BACKUP_TOTALS_MISMATCH": "That Backup doesn't add up, so it may be damaged. Nothing was changed.",
+    "BACKUP_TOO_LARGE": "That Backup is larger than Afloat can handle.",
+    "BACKUP_UNKNOWN_MEMBER": "That Backup holds a Member who isn't on this instance, so it can't be restored here.",
+    "BACKUP_ID_CLASH": "Part of that Backup clashes with another Household's records, so it can't be restored here.",
+    "BACKUP_EMAIL_TAKEN": "That Backup holds an email address that another Member already uses.",
+    "BACKUP_RETRY": "Afloat couldn't finish the restore in time. Nothing was changed. Try again.",
+    "BACKUP_HANDLE_GONE": "That Backup is no longer ready to restore. Choose it again.",
+    "BACKUP_WRONG_PASSPHRASE": "That passphrase doesn't open this Backup.",
+    "BACKUP_WORK_FACTOR_TOO_HIGH": "That Backup's passphrase protection is too heavy for Afloat to open. Decrypt it first, then upload it.",
+    "BACKUP_OFFSITE_UNREACHABLE": "Afloat couldn't reach your off-site storage. Check its settings and try again.",
+    "BACKUP_OFFSITE_NOT_SET": "Off-site storage isn't set up yet."
   },
   "register": {
     "title": "Create your account",

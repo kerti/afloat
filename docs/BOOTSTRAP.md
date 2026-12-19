@@ -92,7 +92,7 @@ afloat/
 │   ├── testdata/                   # fixtures the backend's tests read (trajectory, periods, budget…) — §6
 │   └── conformance/                # the conformance cases and seed, run by backend/internal/conformance (#276)
 ├── docs/{adr/go,brand,qa}/
-├── scripts/                        # repo tooling the Makefile shells out to; third-party-notices.sh runs inside the image build (§14.4)
+├── scripts/                        # repo tooling: the .sh files the Makefile shells out to (third-party-notices.sh also runs inside the image build, §14.4); backup-golden.py is run by hand to regenerate a golden (§6), in neither CI nor `make check`
 ├── Dockerfile                      # the image: four stages, distroless nonroot — §14.4
 ├── .dockerignore                   # keeps secrets and local state out of the build context
 ├── docker-compose.yml              # the operator's stack: app, Caddy — §14.5
@@ -176,6 +176,11 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   `category_id`) and no `id` column. Minting a UUIDv7 for
   it in Go would be a second server-minted key with nothing
   to ever name it by.
+  *A second clarification, of the same kind (#321, ruled 18 Dec 2026):* **a Backup is a file the server
+  writes and names**, not a row a client creates, so `POST /backups` (Take a Backup now) takes **no client
+  id**, as an Invitation's create takes none. Its idempotence is the change hash's: a repeat Take on a
+  Household unchanged since its newest Backup finds the same hash, writes nothing and answers **200** with
+  that Backup, where a first writes and answers 201 (`docs/adr/go/0007`, D5).
 - **Idempotent create:** `POST` accepts the client-supplied id; a replay returns **200** with the
   existing resource, a first write returns **201**. Implemented as `INSERT ... ON CONFLICT (id) DO
   NOTHING RETURNING *` plus a read-back (#121, the first one; every later create copies it):
@@ -432,6 +437,12 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     Backup first and re-checks its hash inside the write transaction, so a mistaken Restore is undone by
     restoring that Backup. No other code path deletes a Household row for good, and no endpoint exists whose
     job is to delete one. *Written ahead of the code (§13 of `PRD.md`, 17 Dec 2026).*
+  - *A clarification, not a third exception (#321, ruled 18 Dec 2026):* a Household's **off-site settings**
+    are **instance-local configuration, not Household data** (they sit in a file beside the Backups, never in
+    a Backup and never in a table of the database), so **removing them is not a delete endpoint** in this
+    rule's sense: `POST /offsite/remove` forgets the Household's destination and keys on this instance and
+    touches no Household row. **The Backups already uploaded stay where they are**: Afloat never deletes
+    off-site (`docs/adr/go/0007`, Q10).
 - **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, not only
   in middleware. **Two named exceptions:** the two Invitation token lookups (§5.1.2), and the **Backup
   scheduler's one query that lists every Household's id** (#243, G3; `docs/adr/go/0007`). Every query after
@@ -1396,6 +1407,22 @@ every Period Day, worked out in exact fractions from the rows' raw Expenses and 
 against the row's own `trajectory_variance` and `spend`; PR 9: `commitments`, with a key for each id as the
 breakdowns, worked out in exact fractions from the rows' raw Expenses and allocations). The dashboard's tests read it through the real statements
 (`internal/dashboard`), and assert the pool equal to `GET /budget`'s `daily_pool` on the same state.
+
+**`contract/testdata/backup.json` is the Backup file's golden** (#321; the format is
+`contract/backup-format.md`, the authority on its bytes): one Household with a soft-deleted row of each
+kind, both Category Kinds, an inactive Pocket, a refund, the largest and smallest amounts the schema holds,
+Users in two time zones, and Expenses in two calendar months under a `period_start_day` that is not 1. It
+holds `backup`, the file as a reader sees it (the file's bytes are that object compacted, which is what a
+writer's output is compared to: the gzip's bytes are not stable across Go releases, so a `.gz` is only a
+decode test), and what the spec's rules make of it, `change_hash` and `file_name`. **The totals and the hash
+were computed from the rows by `scripts/backup-golden.py`, which follows the spec and reads no backend code** (exact integers at
+four decimals, since a sum can exceed 64 bits: the golden's `expenses` sum does), so the backend's writer is checked against an independent
+figure, not against itself. **A baseline edit to a backed-up column regenerates it**: the spec changes first,
+then the rows in the script, then `python3 scripts/backup-golden.py` rewrites the file (python3 is needed
+only for that), never a total or the hash edited by hand; `format_version` stays 1
+until v1.0 (ADR 0007, G6), so the file changes in place with the schema and the golden round-trip test
+(slice 2) fails the build until it does. The schema-coverage test fails on a table that is neither in the
+Backup nor on its exclusion list.
 
 **`contract/testdata/periods.json`'s `days` rows pin a Period's day counts** (#155): D, the window's length,
 e, the days before Today inside it, and r = D - e, which counts Today (the last day reads 1), for start

@@ -1,0 +1,117 @@
+# The Backup surface that is in the contract before it is built (#321, slice 1
+# of #243). Every operation answers a bare 501 until its slice replaces it, and
+# is still held to everything a route is held to: a session (#114), the
+# cross-site guard, and a body that is the declared type. The cases here are the
+# ones a conformance case is for - bytes on the wire, none of them JSON - and the
+# full table of twelve is backend/internal/httpserver/backup_stubs_test.go.
+#
+# fixtures/backup/upload-multipart.bin is a multipart/form-data body with a
+# `passphrase` part and then a `file` part holding a gzip's first bytes and a
+# NUL: bytes a YAML string cannot hold, which request.body_file sends verbatim.
+# Each slice that builds an operation replaces its 501 case here with the real
+# ones; #330 asserts no 501 is left.
+
+- name: backups - an upload of a multipart body reaches the stub, past the 1 MiB JSON cap's route
+  issue: "321"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-multipart.bin
+  expect:
+    status: 501
+    body_empty: true
+    cookies: {}
+
+- name: backups - an upload that is JSON is a body that did not decode
+  issue: "321"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"x"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: backups - an upload with no session is refused before its body is weighed
+  issue: "321"
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-multipart.bin
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: backups - the list with no session is refused
+  issue: "321"
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: backups - the list answers a bare 501 until it is built
+  issue: "321"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 501
+    body_empty: true
+    cookies: {}
+
+- name: backups - a Restore from another origin is blocked before anything else
+  issue: "321"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"handle":"0192f0a0-0000-7000-8000-0000000000f1","current_password":"x"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}

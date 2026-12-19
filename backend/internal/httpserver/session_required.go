@@ -122,8 +122,12 @@ var contractSessionRequirements = sync.OnceValue(func() map[string]bool {
 // unauthenticated caller is refused before the validator can tell them
 // anything about their body (#114). Path parameters are bound before any of
 // this runs, which is why paramErrorHandlerFor asks the same question.
+//
+// Between the two, a transfer route is held to its own limits (transfer.go):
+// after the session, so a caller with none learns no cap, and before the
+// validator, which for an upload leaves the body alone.
 func operationMiddlewaresFor(required map[string]bool) []api.MiddlewareFunc {
-	return []api.MiddlewareFunc{openapiRequestValidator(), sessionRequired(required)}
+	return []api.MiddlewareFunc{streamedBodyAware, transferLimitsMiddleware(), sessionRequired(required)}
 }
 
 // sessionRequired is where a session is enforced, as per-operation middleware

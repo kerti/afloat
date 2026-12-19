@@ -1,0 +1,88 @@
+{
+  "_comment": [
+    "The Backup file's golden (#321, contract/backup-format.md, BOOTSTRAP.md §6). `backup` is the file as a",
+    "reader sees it; the file's bytes are that object compacted (every space and newline outside a string removed,",
+    "no trailing newline, keys in the order written here), which is also what a test compares a written file to:",
+    "the gzip of it is not golden, its bytes are not stable across Go releases, so `.gz` is only ever a decode test.",
+    "`change_hash` is the SHA-256 of the eight sections (`household` to `expenses`, serialised as the file serialises",
+    "them, in canonical row order, wrapped in one object and nothing else), as 64 lowercase hex; `file_name` is the",
+    "name a manual Backup of it, taken at `taken_at`, would carry: its last segment is the first 12 hex.",
+    "The Household's `period_start_day` is 25, so a calendar month is not a Period, which is what `expenses_by_month`",
+    "is for (D6: it deliberately does not read Budget Periods).",
+    "Covered on purpose: a soft-deleted Pocket, Category, User and Expense (the Bin, one with a name a live row also",
+    "holds, which a deleted row may), an inactive Pocket and an inactive Category, both Kinds (`bucket`), a refund",
+    "(a negative amount), the largest amount the schema holds, the smallest,",
+    "a null `occurred_time`, `category_id`, `description` and `allocation`, an allocation of zero, two Users with",
+    "different `time_zone`s, a sole-owner Expense, Expenses in two calendar months, two Budget Periods, and a",
+    "category name and descriptions that the string rules must escape (`\"`, `\\`, a tab, U+2028) or leave alone",
+    "(`&`, `<`, `>`, accented and CJK letters). The rows are one to a line. A sum past 9223372036854775807 once",
+    "scaled by 10^4 (which no 64-bit integer holds) needs more than 922 rows of the largest amount, too many to read",
+    "here, so the writer's unit test in #322 proves that case instead of this file.",
+    "The totals and the hash were computed from the rows by a small script that follows the spec's rules and reads no",
+    "backend code, as dashboard.json's were: exact integers at four decimals. They are never typed by hand; a change to the backed-up columns changes the spec first, then",
+    "the rows in scripts/backup-golden.py, then the totals and the hash by running it, and the slice-2 test that writes",
+    "this file from the same rows is what proves the writer and the spec agree."
+  ],
+  "file_name": "afloat-0192f0a0-0000-7000-8000-000000000001-20261218-093000-manual-fv1-99572fb35dc9.json.gz",
+  "change_hash": "99572fb35dc998a7f8d3755344b0719370cc4bf50995d14b0c61111e87dda476",
+  "backup": {
+    "format_version": 1,
+    "taken_at": "2026-12-18T09:30:00.000Z",
+    "app_version": "0.1.0-alpha.5",
+    "household_id": "0192f0a0-0000-7000-8000-000000000001",
+    "totals": {
+      "rows": {"households":1,"users":3,"pockets":4,"categories":5,"budgets":2,"monthly_budgets":2,"allocations":6,"expenses":9},
+      "sums": {"expected_monthly_income":"12000000.0000","monthly_budgets":"18500000.5000","allocations":"14200000.0000","expenses":"1000004249332.2501"},
+      "expenses_by_month": [
+        {"month":"2026-10","amount":"4085011.0000"},
+        {"month":"2026-11","amount":"1000000164321.2501"}
+      ]
+    },
+    "household": {"household_display_name":"Rumah Contoh","reporting_currency":"IDR","period_start_day":25,"day_starts_at":"04:00","expected_monthly_income":"12000000.0000","allowance_mode":"adaptive","created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-12-01T03:15:00.250Z","deleted_at":null},
+    "users": [
+      {"id":"0192f0a0-0000-7000-8000-0000000000a1","email":"alice@example.com","user_display_name":"Alice","locale":"id-ID","time_zone":"Asia/Jakarta","appearance":"dark","created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-11-02T01:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8000-0000000000b1","email":"bob@example.com","user_display_name":"Bob","locale":"en-GB","time_zone":"Europe/London","appearance":"light","created_at":"2026-10-03T08:00:00.000Z","updated_at":"2026-10-03T08:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8000-0000000000c1","email":"carol@example.com","user_display_name":"Carol","locale":"en-GB","time_zone":"Asia/Jakarta","appearance":"system","created_at":"2026-10-04T08:00:00.000Z","updated_at":"2026-11-20T08:00:00.000Z","deleted_at":"2026-11-20T08:00:00.000Z"}
+    ],
+    "pockets": [
+      {"id":"0192f0a0-0000-7000-8001-000000000001","pocket_display_name":"Cash","active":true,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-10-01T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8001-000000000002","pocket_display_name":"BCA debit","active":true,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-10-01T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8001-000000000003","pocket_display_name":"Old wallet","active":false,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-11-05T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8001-000000000004","pocket_display_name":"Cash","active":true,"created_at":"2026-10-01T02:05:00.000Z","updated_at":"2026-10-20T02:05:00.000Z","deleted_at":"2026-10-20T02:05:00.000Z"}
+    ],
+    "categories": [
+      {"id":"0192f0a0-0000-7000-8002-000000000001","category_display_name":"Groceries","bucket":"daily","active":true,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-10-01T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8002-000000000002","category_display_name":"Rent","bucket":"commitment","active":true,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-10-01T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8002-000000000003","category_display_name":"Café & Kopi <3 日本","bucket":"daily","active":true,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-10-01T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8002-000000000004","category_display_name":"Gym","bucket":"commitment","active":false,"created_at":"2026-10-01T02:00:00.000Z","updated_at":"2026-11-05T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8002-000000000005","category_display_name":"Groceries","bucket":"daily","active":true,"created_at":"2026-10-01T02:10:00.000Z","updated_at":"2026-10-10T02:10:00.000Z","deleted_at":"2026-10-10T02:10:00.000Z"}
+    ],
+    "budgets": [
+      {"year_month":"2026-10","created_at":"2026-10-01T02:00:00.000Z"},
+      {"year_month":"2026-11","created_at":"2026-11-25T03:00:00.000Z"}
+    ],
+    "monthly_budgets": [
+      {"year_month":"2026-10","monthly_budget":"9000000.5000","updated_at":"2026-10-12T04:00:00.000Z"},
+      {"year_month":"2026-11","monthly_budget":"9500000.0000","updated_at":"2026-11-25T03:00:00.000Z"}
+    ],
+    "allocations": [
+      {"year_month":"2026-10","category_id":"0192f0a0-0000-7000-8002-000000000001","allocation":"3000000.0000","updated_at":"2026-10-01T02:00:00.000Z"},
+      {"year_month":"2026-10","category_id":"0192f0a0-0000-7000-8002-000000000002","allocation":"4000000.0000","updated_at":"2026-10-01T02:00:00.000Z"},
+      {"year_month":"2026-10","category_id":"0192f0a0-0000-7000-8002-000000000004","allocation":null,"updated_at":"2026-10-01T02:00:00.000Z"},
+      {"year_month":"2026-11","category_id":"0192f0a0-0000-7000-8002-000000000001","allocation":"3200000.0000","updated_at":"2026-11-25T03:00:00.000Z"},
+      {"year_month":"2026-11","category_id":"0192f0a0-0000-7000-8002-000000000002","allocation":"4000000.0000","updated_at":"2026-11-25T03:00:00.000Z"},
+      {"year_month":"2026-11","category_id":"0192f0a0-0000-7000-8002-000000000004","allocation":"0.0000","updated_at":"2026-11-25T03:00:00.000Z"}
+    ],
+    "expenses": [
+      {"id":"0192f0a0-0000-7000-8003-000000000001","occurred_on":"2026-10-26","occurred_time":"12:30","captured_at":"2026-10-26T05:31:00.000Z","amount":"85000.5000","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000001","category_id":"0192f0a0-0000-7000-8002-000000000001","description":"Pasar Minggu","ownership":"joint","owner_user_id":null,"created_at":"2026-10-26T05:31:00.000Z","updated_at":"2026-10-26T05:31:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000002","occurred_on":"2026-10-31","occurred_time":null,"captured_at":"2026-10-31T10:00:00.000Z","amount":"4000000.0000","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000002","category_id":"0192f0a0-0000-7000-8002-000000000002","description":null,"ownership":"joint","owner_user_id":null,"created_at":"2026-10-31T10:00:00.000Z","updated_at":"2026-10-31T10:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000003","occurred_on":"2026-11-03","occurred_time":"18:05","captured_at":"2026-11-03T11:05:30.100Z","amount":"120000.2500","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000002","category_id":"0192f0a0-0000-7000-8002-000000000003","description":"Kopi & kue <enak>","ownership":"sole_owner","owner_user_id":"0192f0a0-0000-7000-8000-0000000000a1","created_at":"2026-11-03T11:05:30.100Z","updated_at":"2026-11-03T11:05:30.100Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000004","occurred_on":"2026-11-04","occurred_time":"09:00","captured_at":"2026-11-04T02:00:00.000Z","amount":"-35000.0000","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000001","category_id":"0192f0a0-0000-7000-8002-000000000001","description":"Refund: wrong item","ownership":"joint","owner_user_id":null,"created_at":"2026-11-04T02:00:00.000Z","updated_at":"2026-11-04T02:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000005","occurred_on":"2026-11-10","occurred_time":null,"captured_at":"2026-11-10T14:00:00.000Z","amount":"25000.0000","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000003","category_id":null,"description":null,"ownership":"joint","owner_user_id":null,"created_at":"2026-11-10T14:00:00.000Z","updated_at":"2026-11-10T14:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000006","occurred_on":"2026-11-12","occurred_time":"10:00","captured_at":"2026-11-12T03:00:00.000Z","amount":"999999999999.9999","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000004","category_id":"0192f0a0-0000-7000-8002-000000000001","description":"in the Bin","ownership":"joint","owner_user_id":null,"created_at":"2026-11-12T03:00:00.000Z","updated_at":"2026-11-13T03:00:00.000Z","deleted_at":"2026-11-13T03:00:00.000Z"},
+      {"id":"0192f0a0-0000-7000-8003-000000000007","occurred_on":"2026-11-20","occurred_time":"12:00","captured_at":"2026-11-20T05:01:02.003Z","amount":"54321.0001","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000001","category_id":"0192f0a0-0000-7000-8002-000000000003","description":"line\u2028break and a \"quote\" and a \\ and a tab\t","ownership":"sole_owner","owner_user_id":"0192f0a0-0000-7000-8000-0000000000b1","created_at":"2026-11-20T05:01:02.003Z","updated_at":"2026-11-20T05:01:02.003Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000008","occurred_on":"2026-10-02","occurred_time":"07:00","captured_at":"2026-10-02T00:00:00.000Z","amount":"10.5000","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000001","category_id":null,"description":"before the first Budget","ownership":"joint","owner_user_id":null,"created_at":"2026-10-02T00:00:00.000Z","updated_at":"2026-10-02T00:00:00.000Z","deleted_at":null},
+      {"id":"0192f0a0-0000-7000-8003-000000000009","occurred_on":"2026-11-30","occurred_time":"23:59","captured_at":"2026-12-01T01:00:00.000Z","amount":"0.0001","currency":"IDR","pocket_id":"0192f0a0-0000-7000-8001-000000000001","category_id":"0192f0a0-0000-7000-8002-000000000001","description":"smallest","ownership":"joint","owner_user_id":null,"created_at":"2026-12-01T01:00:00.000Z","updated_at":"2026-12-01T01:00:00.000Z","deleted_at":null}
+    ]
+  }
+}

@@ -283,13 +283,16 @@ func mountAPI(r chi.Router, srv *Server, d Deps) {
 	// /auth/methods tells the client.
 	r.Use(disabledLocalAuth404(d.System.LocalEnabled()))
 	// A body limit on every JSON route. Balances caps only its file uploads,
-	// which leaves an unbounded decode everywhere else.
-	r.Use(maxBodyBytes(1 << 20))
+	// which leaves an unbounded decode everywhere else. The three transfer routes
+	// (transfer.go) are the only exception, and they keep a cap of their own,
+	// applied per operation once the session is known.
+	r.Use(exceptRoutes(transferRoutes(), maxBodyBytes(ordinaryBodyMax)))
 	// The bare literal this used to read is gone (#30): HandlerTimeout is
 	// config.Config.WriteTimeout, and main.go derives http.Server.WriteTimeout
 	// from the same value plus a grace, so operators set both with one
 	// variable and the cut-off handler's answer still reaches the client.
-	r.Use(middleware.Timeout(d.HandlerTimeout))
+	// Not on the transfer routes, which are bounded by their own (transfer.go).
+	r.Use(exceptRoutes(transferRoutes(), middleware.Timeout(d.HandlerTimeout)))
 	// Second CSRF layer, behind SameSite=Lax.
 	r.Use(crossSiteGuard)
 	// Carries the client IP, User-Agent and presented token into the handler

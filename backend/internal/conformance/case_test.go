@@ -325,3 +325,201 @@ func TestLoadRejectsABodyPathAssertionThatCouldNeverBeChecked(t *testing.T) {
 		})
 	}
 }
+
+// ---- binary bodies: a request body from a fixture file, a binary answer --------
+
+// writeCasesAndFixtures lays out what Load expects: <root>/cases holding the
+// case file and a sibling <root>/fixtures holding the files cases name.
+func writeCasesAndFixtures(t *testing.T, body string, fixtures map[string][]byte) (casesDir, fixturesDir string) {
+	t.Helper()
+	root := t.TempDir()
+	casesDir = filepath.Join(root, "cases")
+	fixturesDir = conformance.FixturesDir(casesDir)
+	if err := os.MkdirAll(casesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(casesDir, "cases.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range fixtures {
+		p := filepath.Join(fixturesDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return casesDir, fixturesDir
+}
+
+// Bytes a YAML string cannot hold, and a gzip's magic number, which no Go
+// release promises to follow with the same bytes after it.
+var binaryFixture = []byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0xff, 0xfe, 0x80, 0x0d, 0x0a}
+
+func TestLoadRejectsUnusableBinaryCases(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "body_file and body",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body: a, body_file: b.bin}\n  expect: {status: 200}\n",
+			want: "request.body_file and request.body are mutually exclusive",
+		},
+		{
+			name: "body_file and pad",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body_file: b.bin, pad: {with: a, count: 3}}\n  expect: {status: 200}\n",
+			want: "request.body_file and request.pad are mutually exclusive",
+		},
+		{
+			name: "body_file that leaves the fixtures directory",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body_file: ../cases/cases.yaml}\n  expect: {status: 200}\n",
+			want: "must stay inside the fixtures directory",
+		},
+		{
+			name: "body_file that is absolute",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body_file: /etc/passwd}\n  expect: {status: 200}\n",
+			want: "must stay inside the fixtures directory",
+		},
+		{
+			name: "body_file with a backslash",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body_file: 'a\\b.bin'}\n  expect: {status: 200}\n",
+			want: "must stay inside the fixtures directory",
+		},
+		{
+			name: "body_file that does not exist",
+			yaml: "- name: x\n  request: {method: POST, path: /x, body_file: missing.bin}\n  expect: {status: 200}\n",
+			want: "request.body_file missing.bin",
+		},
+		{
+			name: "expect.body_file that does not exist",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_file: missing.bin}\n",
+			want: "expect.body_file missing.bin",
+		},
+		{
+			name: "a request body_file in a given step that does not exist",
+			yaml: "- name: x\n  given: [{request: {method: POST, path: /x, body_file: missing.bin}, status: 200}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "given[0].request.body_file missing.bin",
+		},
+		{
+			name: "body_file and body_json",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_file: b.bin, body_json: {a: 1}}\n",
+			want: "mutually exclusive",
+		},
+		{
+			name: "body_file and body_prefix_hex",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_file: b.bin, body_prefix_hex: 1f8b}\n",
+			want: "mutually exclusive",
+		},
+		{
+			name: "body_file and body_empty",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_file: b.bin, body_empty: true}\n",
+			want: "cannot be combined",
+		},
+		{
+			name: "body_prefix_hex with invalid hex",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_prefix_hex: zz}\n",
+			want: "body_prefix_hex is not valid hex",
+		},
+		{
+			name: "a binary answer and a JSON path",
+			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_prefix_hex: 1f8b, body_json_at: {a: 1}}\n",
+			want: "assert a JSON body",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := writeCasesAndFixtures(t, tc.yaml, map[string][]byte{"b.bin": binaryFixture})
+			_, err := conformance.Load(dir)
+			if err == nil {
+				t.Fatalf("want an error mentioning %q, got none", tc.want)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want an error mentioning %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsBinaryCases(t *testing.T) {
+	dir, _ := writeCasesAndFixtures(t,
+		"- name: up\n  request: {method: POST, path: /x, headers: {Content-Type: application/octet-stream}, body_file: sub/b.bin}\n"+
+			"  expect: {status: 200, body_file: sub/b.bin}\n"+
+			"- name: down\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_prefix_hex: 1F8B}\n",
+		map[string][]byte{"sub/b.bin": binaryFixture})
+	cases, err := conformance.Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cases) != 2 {
+		t.Fatalf("loaded %d cases, want 2", len(cases))
+	}
+}
+
+// A request body from a file is those exact bytes, not text: a NUL, a lone
+// 0xff and a CRLF all arrive as written.
+func TestSentBytesReadsTheFixtureFileVerbatim(t *testing.T) {
+	_, fixtures := writeCasesAndFixtures(t, "[]\n", map[string][]byte{"sub/b.bin": binaryFixture})
+
+	got, err := conformance.Request{Body: "", BodyFile: "sub/b.bin"}.SentBytes(fixtures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(binaryFixture) {
+		t.Errorf("SentBytes = % x, want % x", got, binaryFixture)
+	}
+
+	got, err = conformance.Request{Body: `{"a":1}`}.SentBytes(fixtures)
+	if err != nil || string(got) != `{"a":1}` {
+		t.Errorf("with no file, SentBytes = %q, %v; want the body verbatim", got, err)
+	}
+	padded := conformance.Request{Body: "{pad}", Pad: &conformance.Pad{With: "ab", Count: 2}}
+	if got, _ := padded.SentBytes(fixtures); string(got) != "abab" {
+		t.Errorf("with a pad, SentBytes = %q, want the pad expanded", got)
+	}
+
+	if _, err := (conformance.Request{BodyFile: "missing.bin"}).SentBytes(fixtures); err == nil {
+		t.Error("SentBytes of a missing file: want an error")
+	}
+}
+
+func TestMatchBinary(t *testing.T) {
+	_, fixtures := writeCasesAndFixtures(t, "[]\n", map[string][]byte{"b.bin": binaryFixture})
+
+	for _, tc := range []struct {
+		name   string
+		expect conformance.Expect
+		got    []byte
+		want   string // "" is a match
+	}{
+		{"no binary assertion", conformance.Expect{}, []byte("anything"), ""},
+		{"the file, exactly", conformance.Expect{BodyFile: "b.bin"}, binaryFixture, ""},
+		{
+			"one byte different, named by offset", conformance.Expect{BodyFile: "b.bin"},
+			append(append([]byte{}, binaryFixture[:5]...), append([]byte{0x00}, binaryFixture[6:]...)...),
+			"first differs at byte 5",
+		},
+		{"shorter", conformance.Expect{BodyFile: "b.bin"}, binaryFixture[:4], "4 bytes, want 10"},
+		{"longer", conformance.Expect{BodyFile: "b.bin"}, append(append([]byte{}, binaryFixture...), 0x00), "11 bytes, want 10"},
+		{"a prefix", conformance.Expect{BodyPrefixHex: "1f8b08"}, binaryFixture, ""},
+		{"a prefix in upper case", conformance.Expect{BodyPrefixHex: "1F8B"}, binaryFixture, ""},
+		{"the wrong prefix", conformance.Expect{BodyPrefixHex: "504b"}, binaryFixture, "does not begin with 504b"},
+		{"a body shorter than the prefix", conformance.Expect{BodyPrefixHex: "1f8b08"}, []byte{0x1f, 0x8b}, "does not begin with 1f8b08"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.expect.MatchBinary(fixtures, tc.got)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("want a match, got %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("want an error mentioning %q, got %v", tc.want, err)
+			}
+			// What a failure says never includes the bytes: a Backup is not
+			// something to print into a log.
+			if err != nil && strings.Contains(err.Error(), "\x1f") {
+				t.Errorf("the error carries the body's bytes: %q", err)
+			}
+		})
+	}
+}

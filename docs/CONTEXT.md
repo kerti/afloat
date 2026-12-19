@@ -814,6 +814,8 @@ the day it is read.
   upgrade, and not a copy of the database files an operator makes by hand (`SELF-HOSTING.md`). Only the first is
   per Household and restorable in the app (#243).
 - **"Bucket"** is the Daily and Commitment buckets. Where the word would mean S3's container for **off-site
-  storage**, say off-site storage.
+  storage**, say off-site storage. **The one exception** is the S3 wire field `bucket_name` on the off-site
+  settings (`contract/openapi.yaml`), kept because it is the S3 standard name (ruled 18 Dec 2026, #321); it
+  is a field name only, and the domain word and every user-facing string stay "off-site storage".
 - **"Day"** is ambiguous because of `day_starts_at`. Resolved: **Period Day** in code; UI copy says
   "today" and the offset is invisible unless the user changes it.

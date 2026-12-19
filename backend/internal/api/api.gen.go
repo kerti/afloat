@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
@@ -56,6 +58,45 @@ func (e Appearance) Valid() bool {
 	}
 }
 
+// Defines values for BackupKind.
+const (
+	Manual     BackupKind = "manual"
+	PreRestore BackupKind = "pre_restore"
+	Scheduled  BackupKind = "scheduled"
+)
+
+// Valid indicates whether the value is a known member of the BackupKind enum.
+func (e BackupKind) Valid() bool {
+	switch e {
+	case Manual:
+		return true
+	case PreRestore:
+		return true
+	case Scheduled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackupLocation.
+const (
+	Server           BackupLocation = "server"
+	ServerAndOffsite BackupLocation = "server_and_offsite"
+)
+
+// Valid indicates whether the value is a known member of the BackupLocation enum.
+func (e BackupLocation) Valid() bool {
+	switch e {
+	case Server:
+		return true
+	case ServerAndOffsite:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Bucket.
 const (
 	Commitment Bucket = "commitment"
@@ -76,30 +117,73 @@ func (e Bucket) Valid() bool {
 
 // Defines values for ErrorCode.
 const (
-	CATEGORYINUSE           ErrorCode = "CATEGORY_IN_USE"
-	CROSSSITEREQUESTBLOCKED ErrorCode = "CROSS_SITE_REQUEST_BLOCKED"
-	CURRENCYLOCKED          ErrorCode = "CURRENCY_LOCKED"
-	EMAILTAKEN              ErrorCode = "EMAIL_TAKEN"
-	FOUNDINGDISABLED        ErrorCode = "FOUNDING_DISABLED"
-	IDTAKEN                 ErrorCode = "ID_TAKEN"
-	INTERNAL                ErrorCode = "INTERNAL"
-	INVALIDCREDENTIALS      ErrorCode = "INVALID_CREDENTIALS"
-	INVALIDCURRENTPASSWORD  ErrorCode = "INVALID_CURRENT_PASSWORD"
-	INVALIDJSONBODY         ErrorCode = "INVALID_JSON_BODY"
-	INVITATIONNOLONGERVALID ErrorCode = "INVITATION_NO_LONGER_VALID"
-	LASTPOCKET              ErrorCode = "LAST_POCKET"
-	NAMETAKEN               ErrorCode = "NAME_TAKEN"
-	NOTFOUND                ErrorCode = "NOT_FOUND"
-	POCKETINUSE             ErrorCode = "POCKET_IN_USE"
-	TOOMANYATTEMPTS         ErrorCode = "TOO_MANY_ATTEMPTS"
-	UNAUTHORIZED            ErrorCode = "UNAUTHORIZED"
-	VALIDATION              ErrorCode = "VALIDATION"
-	WEAKPASSWORD            ErrorCode = "WEAK_PASSWORD"
+	BACKUPEMAILTAKEN         ErrorCode = "BACKUP_EMAIL_TAKEN"
+	BACKUPFORMATTOONEW       ErrorCode = "BACKUP_FORMAT_TOO_NEW"
+	BACKUPHANDLEGONE         ErrorCode = "BACKUP_HANDLE_GONE"
+	BACKUPIDCLASH            ErrorCode = "BACKUP_ID_CLASH"
+	BACKUPOFFSITENOTSET      ErrorCode = "BACKUP_OFFSITE_NOT_SET"
+	BACKUPOFFSITEUNREACHABLE ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
+	BACKUPRETRY              ErrorCode = "BACKUP_RETRY"
+	BACKUPTOOLARGE           ErrorCode = "BACKUP_TOO_LARGE"
+	BACKUPTOTALSMISMATCH     ErrorCode = "BACKUP_TOTALS_MISMATCH"
+	BACKUPUNKNOWNMEMBER      ErrorCode = "BACKUP_UNKNOWN_MEMBER"
+	BACKUPUNREADABLE         ErrorCode = "BACKUP_UNREADABLE"
+	BACKUPWORKFACTORTOOHIGH  ErrorCode = "BACKUP_WORK_FACTOR_TOO_HIGH"
+	BACKUPWRONGHOUSEHOLD     ErrorCode = "BACKUP_WRONG_HOUSEHOLD"
+	BACKUPWRONGPASSPHRASE    ErrorCode = "BACKUP_WRONG_PASSPHRASE"
+	CATEGORYINUSE            ErrorCode = "CATEGORY_IN_USE"
+	CROSSSITEREQUESTBLOCKED  ErrorCode = "CROSS_SITE_REQUEST_BLOCKED"
+	CURRENCYLOCKED           ErrorCode = "CURRENCY_LOCKED"
+	EMAILTAKEN               ErrorCode = "EMAIL_TAKEN"
+	FOUNDINGDISABLED         ErrorCode = "FOUNDING_DISABLED"
+	IDTAKEN                  ErrorCode = "ID_TAKEN"
+	INTERNAL                 ErrorCode = "INTERNAL"
+	INVALIDCREDENTIALS       ErrorCode = "INVALID_CREDENTIALS"
+	INVALIDCURRENTPASSWORD   ErrorCode = "INVALID_CURRENT_PASSWORD"
+	INVALIDJSONBODY          ErrorCode = "INVALID_JSON_BODY"
+	INVITATIONNOLONGERVALID  ErrorCode = "INVITATION_NO_LONGER_VALID"
+	LASTPOCKET               ErrorCode = "LAST_POCKET"
+	NAMETAKEN                ErrorCode = "NAME_TAKEN"
+	NOTAVAILABLEINDEMO       ErrorCode = "NOT_AVAILABLE_IN_DEMO"
+	NOTFOUND                 ErrorCode = "NOT_FOUND"
+	POCKETINUSE              ErrorCode = "POCKET_IN_USE"
+	TOOMANYATTEMPTS          ErrorCode = "TOO_MANY_ATTEMPTS"
+	UNAUTHORIZED             ErrorCode = "UNAUTHORIZED"
+	VALIDATION               ErrorCode = "VALIDATION"
+	WEAKPASSWORD             ErrorCode = "WEAK_PASSWORD"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
 func (e ErrorCode) Valid() bool {
 	switch e {
+	case BACKUPEMAILTAKEN:
+		return true
+	case BACKUPFORMATTOONEW:
+		return true
+	case BACKUPHANDLEGONE:
+		return true
+	case BACKUPIDCLASH:
+		return true
+	case BACKUPOFFSITENOTSET:
+		return true
+	case BACKUPOFFSITEUNREACHABLE:
+		return true
+	case BACKUPRETRY:
+		return true
+	case BACKUPTOOLARGE:
+		return true
+	case BACKUPTOTALSMISMATCH:
+		return true
+	case BACKUPUNKNOWNMEMBER:
+		return true
+	case BACKUPUNREADABLE:
+		return true
+	case BACKUPWORKFACTORTOOHIGH:
+		return true
+	case BACKUPWRONGHOUSEHOLD:
+		return true
+	case BACKUPWRONGPASSPHRASE:
+		return true
 	case CATEGORYINUSE:
 		return true
 	case CROSSSITEREQUESTBLOCKED:
@@ -125,6 +209,8 @@ func (e ErrorCode) Valid() bool {
 	case LASTPOCKET:
 		return true
 	case NAMETAKEN:
+		return true
+	case NOTAVAILABLEINDEMO:
 		return true
 	case NOTFOUND:
 		return true
@@ -173,6 +259,60 @@ func (e Locale) Valid() bool {
 	case EnGB:
 		return true
 	case IdID:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OffsiteCheck.
+const (
+	AddressRefused OffsiteCheck = "address_refused"
+	Denied         OffsiteCheck = "denied"
+	Failed         OffsiteCheck = "failed"
+	Missing        OffsiteCheck = "missing"
+	Passed         OffsiteCheck = "passed"
+	Unreachable    OffsiteCheck = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the OffsiteCheck enum.
+func (e OffsiteCheck) Valid() bool {
+	switch e {
+	case AddressRefused:
+		return true
+	case Denied:
+		return true
+	case Failed:
+		return true
+	case Missing:
+		return true
+	case Passed:
+		return true
+	case Unreachable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OffsiteState.
+const (
+	Failing        OffsiteState = "failing"
+	NeedsAttention OffsiteState = "needs_attention"
+	NotSet         OffsiteState = "not_set"
+	Set            OffsiteState = "set"
+)
+
+// Valid indicates whether the value is a known member of the OffsiteState enum.
+func (e OffsiteState) Valid() bool {
+	switch e {
+	case Failing:
+		return true
+	case NeedsAttention:
+		return true
+	case NotSet:
+		return true
+	case Set:
 		return true
 	default:
 		return false
@@ -280,6 +420,97 @@ type AuthMethods struct {
 	// Local Email + password. The only method in MVP.
 	Local bool `json:"local"`
 }
+
+// Backup One Backup as the list shows it: read from its file name and the file's
+// size, never from its contents.
+type Backup struct {
+	// FormatVersion The `format_version` in its name, 1 until v1.0.
+	FormatVersion int `json:"format_version"`
+
+	// Kind `scheduled` (the app wrote it in the background, the Household having
+	// changed and the last scheduled one being a day old), `manual` (a User
+	// took it) or `pre_restore` (the app wrote it before a Restore: it is never
+	// uploaded off-site). In a Backup's file name the last is spelled
+	// `pre-restore`.
+	Kind BackupKind `json:"kind"`
+
+	// Location Where a Backup lives: `server` (on this server only) or
+	// `server_and_offsite` (on this server and in off-site storage). A
+	// `pre_restore` Backup is always `server`.
+	Location BackupLocation `json:"location"`
+
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
+
+	// SizeBytes The file's size on the volume.
+	SizeBytes int `json:"size_bytes"`
+
+	// TakenAt When it was taken, UTC, to the whole second: the instant in its name.
+	// (The file's own `taken_at` carries the millisecond too.)
+	TakenAt time.Time `json:"taken_at"`
+}
+
+// BackupKind `scheduled` (the app wrote it in the background, the Household having
+// changed and the last scheduled one being a day old), `manual` (a User
+// took it) or `pre_restore` (the app wrote it before a Restore: it is never
+// uploaded off-site). In a Backup's file name the last is spelled
+// `pre-restore`.
+type BackupKind string
+
+// BackupList The Household's Backups, newest first, and the two instants of the status
+// line. An object rather than a bare array so it can grow without breaking
+// a client.
+type BackupList struct {
+	Items []Backup `json:"items"`
+
+	// LastBackupAt When the newest Backup, of any kind, was taken. Omitted when the
+	// Household has none.
+	LastBackupAt *time.Time `json:"last_backup_at,omitempty"`
+
+	// LastOffsiteAt When the last upload to the Household's off-site storage succeeded.
+	// Kept in memory, so it is omitted after a restart until the next
+	// upload, and when off-site storage is not set.
+	LastOffsiteAt *time.Time `json:"last_offsite_at,omitempty"`
+
+	// OffsiteState What the status line says about off-site storage: `not_set`; `set` (set,
+	// and no upload has failed since the server started); `failing` (the last
+	// upload run failed); `needs_attention` (the settings file is there but
+	// cannot be read, so off-site is off until someone looks).
+	OffsiteState OffsiteState `json:"offsite_state"`
+}
+
+// BackupLocation Where a Backup lives: `server` (on this server only) or
+// `server_and_offsite` (on this server and in off-site storage). A
+// `pre_restore` Backup is always `server`.
+type BackupLocation string
+
+// BackupName A Backup's name, which the app makes and a request only ever quotes:
+// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+// The Household's id (so listing and retention need no file read), the UTC
+// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+// `pre-restore`, hyphenated here as in the file name), its
+// `format_version`, and the first 12 hex digits of its change hash
+// (`contract/backup-format.md`). A request's `name` selects among the
+// Household's own listed Backups by exact match and is never joined into a
+// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+// well-formed one the Household does not hold, or that another Household
+// holds, is `404 NOT_FOUND`.
+//
+// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+type BackupName = string
 
 // Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 // `commitment` is money committed before the Period starts, a `daily`
@@ -778,6 +1009,11 @@ type CreatePocketRequest struct {
 	PocketDisplayName string             `json:"pocket_display_name"`
 }
 
+// CurrentPasswordRequest defines model for CurrentPasswordRequest.
+type CurrentPasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+}
+
 // DailyTotal The Daily spending row of Home's Totals section (PRD D7): everything
 // the daily bucket has spent, against the Daily Pool. A display line and
 // nothing more: it carries no pace, moves no Trajectory Variance and
@@ -1062,6 +1298,27 @@ type DashboardPeriod struct {
 	YearMonth string `json:"year_month"`
 }
 
+// DownloadBackupRequest defines model for DownloadBackupRequest.
+type DownloadBackupRequest struct {
+	CurrentPassword string `json:"current_password"`
+
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
+}
+
 // Error The one error envelope the API emits (PRD N7), identical in shape
 // to Balances ADR-0027. It carries **codes, not messages** — the frontend
 // looks `code` up in its i18n catalogue and interpolates `args`. There is
@@ -1119,6 +1376,28 @@ type Error struct {
 	// byte for byte, with no `args`, and so does a join whose Invitation was
 	// consumed or revoked while it ran. A path that matches no route at all is
 	// not this: it answers a bare `404`.
+	//
+	// **Backups** (docs/adr/go/0007-backups.md; every code but the first is
+	// prefixed `BACKUP_`, and none carries a row's content or another
+	// Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+	// operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
+	// `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
+	// (`422`) carries `{format_version, supported_format_version}`, integers.
+	// `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
+	// `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
+	// User this instance lacks, which only the operator's `afloat restore`
+	// loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+	// (`422`, no `args`; the second is an `.age` file asking for a scrypt work
+	// factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+	// for Take now on a Household over the writer's caps)
+	// carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
+	// `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
+	// `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
+	// Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
+	// (`404`, no `args`) is a Restore handle that no longer works.
+	// `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+	// of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
 	Code ErrorCode `json:"code"`
 }
 
@@ -1168,6 +1447,28 @@ type Error struct {
 // byte for byte, with no `args`, and so does a join whose Invitation was
 // consumed or revoked while it ran. A path that matches no route at all is
 // not this: it answers a bare `404`.
+//
+// **Backups** (docs/adr/go/0007-backups.md; every code but the first is
+// prefixed `BACKUP_`, and none carries a row's content or another
+// Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+// operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
+// `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
+// (`422`) carries `{format_version, supported_format_version}`, integers.
+// `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
+// `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
+// User this instance lacks, which only the operator's `afloat restore`
+// loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+// (`422`, no `args`; the second is an `.age` file asking for a scrypt work
+// factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+// for Take now on a Household over the writer's caps)
+// carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
+// `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
+// `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
+// Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
+// (`404`, no `args`) is a Restore handle that no longer works.
+// `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+// of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -1296,6 +1597,49 @@ type Household struct {
 	//
 	// Example: IDR
 	ReportingCurrency string `json:"reporting_currency"`
+}
+
+// InspectOffsiteBackupRequest defines model for InspectOffsiteBackupRequest.
+type InspectOffsiteBackupRequest struct {
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
+
+	// Passphrase The passphrase an object written under an earlier one was encrypted
+	// with. Used once and never stored. Left out, the stored passphrase is
+	// tried.
+	Passphrase *string `json:"passphrase,omitempty"`
+}
+
+// InspectStoredBackupRequest defines model for InspectStoredBackupRequest.
+type InspectStoredBackupRequest struct {
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
 }
 
 // Invitation A pending Invitation, as the inviter's Household sees it. There is no
@@ -1468,6 +1812,121 @@ type MoneyInput = string
 //
 // Example: 3000000
 type MoneyInputOrNull = string
+
+// OffsiteBackup One Backup at the destination, read from its object's name and size.
+type OffsiteBackup struct {
+	// CurrentPassphrase Whether it was written under the passphrase now saved. When `false`
+	// the stored passphrase will not open it, and the caller supplies the
+	// passphrase of that time.
+	CurrentPassphrase bool `json:"current_passphrase"`
+
+	// Kind `scheduled` (the app wrote it in the background, the Household having
+	// changed and the last scheduled one being a day old), `manual` (a User
+	// took it) or `pre_restore` (the app wrote it before a Restore: it is never
+	// uploaded off-site). In a Backup's file name the last is spelled
+	// `pre-restore`.
+	Kind BackupKind `json:"kind"`
+
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name      BackupName `json:"name"`
+	SizeBytes int        `json:"size_bytes"`
+
+	// TakenAt The instant in its name, UTC, to the whole second.
+	TakenAt time.Time `json:"taken_at"`
+}
+
+// OffsiteBackupList defines model for OffsiteBackupList.
+type OffsiteBackupList struct {
+	Items []OffsiteBackup `json:"items"`
+}
+
+// OffsiteCheck What one of the connection test's three checks found, as a category and
+// never the provider's own words: `passed`; `unreachable` (no connection,
+// or the connection timed out); `address_refused` (the address is one the
+// server never connects to); `denied` (the destination refused the keys or
+// the permission); `missing` (no such storage name); `failed` (anything
+// else). Named so that no value spells another enum's (the generated Go
+// constants would otherwise be prefixed with their type, `ok` and
+// `not_found` being the ones taken).
+type OffsiteCheck string
+
+// OffsiteSettings The Household's off-site storage settings. The three secrets are never
+// returned, only whether each is set. `bucket_name` is S3's own word for the
+// container the Backups go in, kept because the storage's API and an
+// operator's console both say it; the Household's screens call it the
+// storage's name.
+type OffsiteSettings struct {
+	AccessKeyIdSet bool `json:"access_key_id_set"`
+
+	// BucketName Omitted when not configured.
+	BucketName *string `json:"bucket_name,omitempty"`
+
+	// Configured Whether this Household has saved off-site storage settings.
+	Configured bool `json:"configured"`
+
+	// Endpoint Omitted when not configured.
+	Endpoint      *string `json:"endpoint,omitempty"`
+	PassphraseSet bool    `json:"passphrase_set"`
+
+	// PathStyle Omitted when not configured.
+	PathStyle *bool `json:"path_style,omitempty"`
+
+	// Region Omitted when not configured.
+	Region             *string `json:"region,omitempty"`
+	SecretAccessKeySet bool    `json:"secret_access_key_set"`
+}
+
+// OffsiteState What the status line says about off-site storage: `not_set`; `set` (set,
+// and no upload has failed since the server started); `failing` (the last
+// upload run failed); `needs_attention` (the settings file is there but
+// cannot be read, so off-site is off until someone looks).
+type OffsiteState string
+
+// OffsiteTestResult defines model for OffsiteTestResult.
+type OffsiteTestResult struct {
+	// Get What one of the connection test's three checks found, as a category and
+	// never the provider's own words: `passed`; `unreachable` (no connection,
+	// or the connection timed out); `address_refused` (the address is one the
+	// server never connects to); `denied` (the destination refused the keys or
+	// the permission); `missing` (no such storage name); `failed` (anything
+	// else). Named so that no value spells another enum's (the generated Go
+	// constants would otherwise be prefixed with their type, `ok` and
+	// `not_found` being the ones taken).
+	Get OffsiteCheck `json:"get"`
+
+	// List What one of the connection test's three checks found, as a category and
+	// never the provider's own words: `passed`; `unreachable` (no connection,
+	// or the connection timed out); `address_refused` (the address is one the
+	// server never connects to); `denied` (the destination refused the keys or
+	// the permission); `missing` (no such storage name); `failed` (anything
+	// else). Named so that no value spells another enum's (the generated Go
+	// constants would otherwise be prefixed with their type, `ok` and
+	// `not_found` being the ones taken).
+	List OffsiteCheck `json:"list"`
+
+	// Put What one of the connection test's three checks found, as a category and
+	// never the provider's own words: `passed`; `unreachable` (no connection,
+	// or the connection timed out); `address_refused` (the address is one the
+	// server never connects to); `denied` (the destination refused the keys or
+	// the permission); `missing` (no such storage name); `failed` (anything
+	// else). Named so that no value spells another enum's (the generated Go
+	// constants would otherwise be prefixed with their type, `ok` and
+	// `not_found` being the ones taken).
+	Put OffsiteCheck `json:"put"`
+}
 
 // OnboardingChoiceRequest A found choice, the only one there is. A person who holds an Invitation
 // joins by `POST /auth/local/join` and never reaches the gate, so this
@@ -1697,6 +2156,105 @@ type PocketList struct {
 	// live. Derived on read; omitted when there is none.
 	DefaultPocketId *openapi_types.UUID `json:"default_pocket_id,omitempty"`
 	Items           []Pocket            `json:"items"`
+}
+
+// RestorePreview What a Restore would change, and the handle that runs it. It informs and
+// gates nothing.
+type RestorePreview struct {
+	// ExpiresAt When the handle stops working, 15 minutes after the inspect.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Handle An opaque staging handle that `POST /restore` takes. Held per Member:
+	// a later inspect by the same Member replaces it. A secret in effect
+	// (it names a staged file), so never logged.
+	Handle string `json:"handle"`
+
+	// Rows The preview's counts, for each kind of row a Restore replaces. `budgets`
+	// counts Budget Periods (a Period's Monthly Budget and allocations go with
+	// it). Users and the Household are not here: a Restore never removes them.
+	Rows RestoreRows `json:"rows"`
+
+	// TakenAt The Backup's own `taken_at`, UTC, to the millisecond.
+	TakenAt time.Time `json:"taken_at"`
+}
+
+// RestoreRequest defines model for RestoreRequest.
+type RestoreRequest struct {
+	CurrentPassword string `json:"current_password"`
+	Handle          string `json:"handle"`
+}
+
+// RestoreResult defines model for RestoreResult.
+type RestoreResult struct {
+	// PreRestoreBackup One Backup as the list shows it: read from its file name and the file's
+	// size, never from its contents.
+	PreRestoreBackup Backup `json:"pre_restore_backup"`
+}
+
+// RestoreRowCount For one kind of row, matched by id (a Budget Period by its natural key):
+// how many rows the Household holds now that the Backup does not, which a
+// Restore removes for good, and how many the Backup holds that the
+// Household does not hold now, which a Restore brings back. Soft-deleted
+// rows count, so the Recycle Bin is in the figures.
+type RestoreRowCount struct {
+	ComeBack int `json:"come_back"`
+	Leave    int `json:"leave"`
+}
+
+// RestoreRows The preview's counts, for each kind of row a Restore replaces. `budgets`
+// counts Budget Periods (a Period's Monthly Budget and allocations go with
+// it). Users and the Household are not here: a Restore never removes them.
+type RestoreRows struct {
+	// Budgets For one kind of row, matched by id (a Budget Period by its natural key):
+	// how many rows the Household holds now that the Backup does not, which a
+	// Restore removes for good, and how many the Backup holds that the
+	// Household does not hold now, which a Restore brings back. Soft-deleted
+	// rows count, so the Recycle Bin is in the figures.
+	Budgets RestoreRowCount `json:"budgets"`
+
+	// Categories For one kind of row, matched by id (a Budget Period by its natural key):
+	// how many rows the Household holds now that the Backup does not, which a
+	// Restore removes for good, and how many the Backup holds that the
+	// Household does not hold now, which a Restore brings back. Soft-deleted
+	// rows count, so the Recycle Bin is in the figures.
+	Categories RestoreRowCount `json:"categories"`
+
+	// Expenses For one kind of row, matched by id (a Budget Period by its natural key):
+	// how many rows the Household holds now that the Backup does not, which a
+	// Restore removes for good, and how many the Backup holds that the
+	// Household does not hold now, which a Restore brings back. Soft-deleted
+	// rows count, so the Recycle Bin is in the figures.
+	Expenses RestoreRowCount `json:"expenses"`
+
+	// Pockets For one kind of row, matched by id (a Budget Period by its natural key):
+	// how many rows the Household holds now that the Backup does not, which a
+	// Restore removes for good, and how many the Backup holds that the
+	// Household does not hold now, which a Restore brings back. Soft-deleted
+	// rows count, so the Recycle Bin is in the figures.
+	Pockets RestoreRowCount `json:"pockets"`
+}
+
+// SaveOffsiteRequest defines model for SaveOffsiteRequest.
+type SaveOffsiteRequest struct {
+	// AccessKeyId Left out, the stored one is kept.
+	AccessKeyId     *string `json:"access_key_id,omitempty"`
+	BucketName      string  `json:"bucket_name"`
+	CurrentPassword string  `json:"current_password"`
+
+	// Endpoint The storage's S3-compatible endpoint, `https://...`, or plain
+	// `http://` for a loopback or private address only.
+	Endpoint string `json:"endpoint"`
+
+	// Passphrase At least 12 characters, used exactly as typed. Left out, the stored
+	// one is kept. A new one starts a new key generation.
+	Passphrase *string `json:"passphrase,omitempty"`
+
+	// PathStyle Path-style addressing, which most self-hosted storage needs.
+	PathStyle bool   `json:"path_style"`
+	Region    string `json:"region"`
+
+	// SecretAccessKey Left out, the stored one is kept.
+	SecretAccessKey *string `json:"secret_access_key,omitempty"`
 }
 
 // Share One figure's share of another, as a whole percent rounded toward zero
@@ -2077,6 +2635,13 @@ type InvitationId = openapi_types.UUID
 // PocketId defines model for PocketId.
 type PocketId = openapi_types.UUID
 
+// BadGateway The one error envelope the API emits (PRD N7), identical in shape
+// to Balances ADR-0027. It carries **codes, not messages** — the frontend
+// looks `code` up in its i18n catalogue and interpolates `args`. There is
+// deliberately no `message` field: shipping English beside the code invites
+// copy drift between the two.
+type BadGateway = Error
+
 // BadRequest The one error envelope the API emits (PRD N7), identical in shape
 // to Balances ADR-0027. It carries **codes, not messages** — the frontend
 // looks `code` up in its i18n catalogue and interpolates `args`. There is
@@ -2119,6 +2684,13 @@ type NotFound = Error
 // copy drift between the two.
 type OnboardingUnauthorized = Error
 
+// PayloadTooLarge The one error envelope the API emits (PRD N7), identical in shape
+// to Balances ADR-0027. It carries **codes, not messages** — the frontend
+// looks `code` up in its i18n catalogue and interpolates `args`. There is
+// deliberately no `message` field: shipping English beside the code invites
+// copy drift between the two.
+type PayloadTooLarge = Error
+
 // TooManyRequests The one error envelope the API emits (PRD N7), identical in shape
 // to Balances ADR-0027. It carries **codes, not messages** — the frontend
 // looks `code` up in its i18n catalogue and interpolates `args`. There is
@@ -2132,6 +2704,13 @@ type TooManyRequests = Error
 // deliberately no `message` field: shipping English beside the code invites
 // copy drift between the two.
 type Unauthorized = Error
+
+// UnprocessableBackup The one error envelope the API emits (PRD N7), identical in shape
+// to Balances ADR-0027. It carries **codes, not messages** — the frontend
+// looks `code` up in its i18n catalogue and interpolates `args`. There is
+// deliberately no `message` field: shipping English beside the code invites
+// copy drift between the two.
+type UnprocessableBackup = Error
 
 // GetBudgetParams defines parameters for GetBudget.
 type GetBudgetParams struct {
@@ -2239,6 +2818,16 @@ type ListExpensesParams struct {
 	Deleted *bool `form:"deleted,omitempty" json:"deleted,omitempty"`
 }
 
+// InspectUploadedBackupMultipartBody defines body for InspectUploadedBackup for multipart/form-data ContentType.
+type InspectUploadedBackupMultipartBody struct {
+	// File The Backup, plain or `age`-encrypted. Sent last.
+	File openapi_types.File `json:"file"`
+
+	// Passphrase The passphrase an `.age` file was encrypted with. Sent
+	// before `file`. Used exactly as typed.
+	Passphrase *string `json:"passphrase,omitempty"`
+}
+
 // ChangeLocalEmailJSONRequestBody defines body for ChangeLocalEmail for application/json ContentType.
 type ChangeLocalEmailJSONRequestBody = ChangeEmailRequest
 
@@ -2253,6 +2842,9 @@ type LocalLoginJSONRequestBody = LocalLoginRequest
 
 // LocalRegisterJSONRequestBody defines body for LocalRegister for application/json ContentType.
 type LocalRegisterJSONRequestBody = LocalRegisterRequest
+
+// DownloadBackupJSONRequestBody defines body for DownloadBackup for application/json ContentType.
+type DownloadBackupJSONRequestBody = DownloadBackupRequest
 
 // UpdateBudgetJSONRequestBody defines body for UpdateBudget for application/json ContentType.
 type UpdateBudgetJSONRequestBody = UpdateBudgetRequest
@@ -2281,6 +2873,12 @@ type LookupInvitationJSONRequestBody = InvitationLookupRequest
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = UpdateMeRequest
 
+// SaveOffsiteSettingsJSONRequestBody defines body for SaveOffsiteSettings for application/json ContentType.
+type SaveOffsiteSettingsJSONRequestBody = SaveOffsiteRequest
+
+// RemoveOffsiteSettingsJSONRequestBody defines body for RemoveOffsiteSettings for application/json ContentType.
+type RemoveOffsiteSettingsJSONRequestBody = CurrentPasswordRequest
+
 // CommitOnboardingChoiceJSONRequestBody defines body for CommitOnboardingChoice for application/json ContentType.
 type CommitOnboardingChoiceJSONRequestBody = OnboardingChoiceRequest
 
@@ -2289,6 +2887,18 @@ type CreatePocketJSONRequestBody = CreatePocketRequest
 
 // UpdatePocketJSONRequestBody defines body for UpdatePocket for application/json ContentType.
 type UpdatePocketJSONRequestBody = UpdatePocketRequest
+
+// RestoreBackupJSONRequestBody defines body for RestoreBackup for application/json ContentType.
+type RestoreBackupJSONRequestBody = RestoreRequest
+
+// InspectOffsiteBackupJSONRequestBody defines body for InspectOffsiteBackup for application/json ContentType.
+type InspectOffsiteBackupJSONRequestBody = InspectOffsiteBackupRequest
+
+// InspectStoredBackupJSONRequestBody defines body for InspectStoredBackup for application/json ContentType.
+type InspectStoredBackupJSONRequestBody = InspectStoredBackupRequest
+
+// InspectUploadedBackupMultipartRequestBody defines body for InspectUploadedBackup for multipart/form-data ContentType.
+type InspectUploadedBackupMultipartRequestBody InspectUploadedBackupMultipartBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -2313,6 +2923,15 @@ type ServerInterface interface {
 	// GetAuthMethods Which identity providers this instance has enabled.
 	// (GET /auth/methods)
 	GetAuthMethods(w http.ResponseWriter, r *http.Request)
+	// ListBackups The Household's Backups, and the two instants of the status line.
+	// (GET /backups)
+	ListBackups(w http.ResponseWriter, r *http.Request)
+	// TakeBackup Take a Backup now.
+	// (POST /backups)
+	TakeBackup(w http.ResponseWriter, r *http.Request)
+	// DownloadBackup Download one of the Household's Backups.
+	// (POST /backups/download)
+	DownloadBackup(w http.ResponseWriter, r *http.Request)
 	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
 	GetBudget(w http.ResponseWriter, r *http.Request, params GetBudgetParams)
@@ -2379,6 +2998,21 @@ type ServerInterface interface {
 	// UpdateMe Change the signed-in User's own settings.
 	// (PATCH /me)
 	UpdateMe(w http.ResponseWriter, r *http.Request)
+	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
+	// (GET /offsite)
+	GetOffsiteSettings(w http.ResponseWriter, r *http.Request)
+	// SaveOffsiteSettings Set or change the Household's off-site storage.
+	// (PUT /offsite)
+	SaveOffsiteSettings(w http.ResponseWriter, r *http.Request)
+	// ListOffsiteBackups The Backups the Household's off-site storage holds.
+	// (GET /offsite/backups)
+	ListOffsiteBackups(w http.ResponseWriter, r *http.Request)
+	// RemoveOffsiteSettings Remove the Household's off-site storage settings.
+	// (POST /offsite/remove)
+	RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request)
+	// TestOffsiteSettings Try the saved off-site storage settings.
+	// (POST /offsite/test)
+	TestOffsiteSettings(w http.ResponseWriter, r *http.Request)
 	// CommitOnboardingChoice Commit the gate's choice, creating the account.
 	// (POST /onboarding/choice)
 	CommitOnboardingChoice(w http.ResponseWriter, r *http.Request)
@@ -2400,6 +3034,18 @@ type ServerInterface interface {
 	// PutBackPocket Put back a deleted Pocket.
 	// (POST /pockets/{id}/put-back)
 	PutBackPocket(w http.ResponseWriter, r *http.Request, id PocketId)
+	// RestoreBackup Restore the Household from a staged Backup.
+	// (POST /restore)
+	RestoreBackup(w http.ResponseWriter, r *http.Request)
+	// InspectOffsiteBackup Inspect a Backup held in off-site storage, before a Restore.
+	// (POST /restore/inspect/offsite)
+	InspectOffsiteBackup(w http.ResponseWriter, r *http.Request)
+	// InspectStoredBackup Inspect a Backup stored on this server, before a Restore.
+	// (POST /restore/inspect/stored)
+	InspectStoredBackup(w http.ResponseWriter, r *http.Request)
+	// InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
+	// (POST /restore/inspect/upload)
+	InspectUploadedBackup(w http.ResponseWriter, r *http.Request)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -2447,6 +3093,24 @@ func (_ Unimplemented) Logout(w http.ResponseWriter, r *http.Request) {
 // GetAuthMethods Which identity providers this instance has enabled.
 // (GET /auth/methods)
 func (_ Unimplemented) GetAuthMethods(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBackups The Household's Backups, and the two instants of the status line.
+// (GET /backups)
+func (_ Unimplemented) ListBackups(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TakeBackup Take a Backup now.
+// (POST /backups)
+func (_ Unimplemented) TakeBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadBackup Download one of the Household's Backups.
+// (POST /backups/download)
+func (_ Unimplemented) DownloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2582,6 +3246,36 @@ func (_ Unimplemented) UpdateMe(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetOffsiteSettings The Household's off-site storage settings, without a secret.
+// (GET /offsite)
+func (_ Unimplemented) GetOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SaveOffsiteSettings Set or change the Household's off-site storage.
+// (PUT /offsite)
+func (_ Unimplemented) SaveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListOffsiteBackups The Backups the Household's off-site storage holds.
+// (GET /offsite/backups)
+func (_ Unimplemented) ListOffsiteBackups(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveOffsiteSettings Remove the Household's off-site storage settings.
+// (POST /offsite/remove)
+func (_ Unimplemented) RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// TestOffsiteSettings Try the saved off-site storage settings.
+// (POST /offsite/test)
+func (_ Unimplemented) TestOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // CommitOnboardingChoice Commit the gate's choice, creating the account.
 // (POST /onboarding/choice)
 func (_ Unimplemented) CommitOnboardingChoice(w http.ResponseWriter, r *http.Request) {
@@ -2621,6 +3315,30 @@ func (_ Unimplemented) UpdatePocket(w http.ResponseWriter, r *http.Request, id P
 // PutBackPocket Put back a deleted Pocket.
 // (POST /pockets/{id}/put-back)
 func (_ Unimplemented) PutBackPocket(w http.ResponseWriter, r *http.Request, id PocketId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreBackup Restore the Household from a staged Backup.
+// (POST /restore)
+func (_ Unimplemented) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectOffsiteBackup Inspect a Backup held in off-site storage, before a Restore.
+// (POST /restore/inspect/offsite)
+func (_ Unimplemented) InspectOffsiteBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectStoredBackup Inspect a Backup stored on this server, before a Restore.
+// (POST /restore/inspect/stored)
+func (_ Unimplemented) InspectStoredBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
+// (POST /restore/inspect/upload)
+func (_ Unimplemented) InspectUploadedBackup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2728,6 +3446,48 @@ func (siw *ServerInterfaceWrapper) GetAuthMethods(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAuthMethods(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBackups operation middleware
+func (siw *ServerInterfaceWrapper) ListBackups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBackups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TakeBackup operation middleware
+func (siw *ServerInterfaceWrapper) TakeBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TakeBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadBackup operation middleware
+func (siw *ServerInterfaceWrapper) DownloadBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadBackup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3308,6 +4068,76 @@ func (siw *ServerInterfaceWrapper) UpdateMe(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetOffsiteSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOffsiteSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SaveOffsiteSettings operation middleware
+func (siw *ServerInterfaceWrapper) SaveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SaveOffsiteSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListOffsiteBackups operation middleware
+func (siw *ServerInterfaceWrapper) ListOffsiteBackups(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListOffsiteBackups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveOffsiteSettings operation middleware
+func (siw *ServerInterfaceWrapper) RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveOffsiteSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestOffsiteSettings operation middleware
+func (siw *ServerInterfaceWrapper) TestOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestOffsiteSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CommitOnboardingChoice operation middleware
 func (siw *ServerInterfaceWrapper) CommitOnboardingChoice(w http.ResponseWriter, r *http.Request) {
 
@@ -3433,6 +4263,62 @@ func (siw *ServerInterfaceWrapper) PutBackPocket(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBackPocket(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreBackup operation middleware
+func (siw *ServerInterfaceWrapper) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectOffsiteBackup operation middleware
+func (siw *ServerInterfaceWrapper) InspectOffsiteBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectOffsiteBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectStoredBackup operation middleware
+func (siw *ServerInterfaceWrapper) InspectStoredBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectStoredBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InspectUploadedBackup operation middleware
+func (siw *ServerInterfaceWrapper) InspectUploadedBackup(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InspectUploadedBackup(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3676,6 +4562,42 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Post(options.BaseURL+"/expenses/{id}/put-back", wrapper.PutBackExpense)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/backups", wrapper.ListBackups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/backups", wrapper.TakeBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/backups/download", wrapper.DownloadBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/restore/inspect/upload", wrapper.InspectUploadedBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/restore/inspect/stored", wrapper.InspectStoredBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/restore/inspect/offsite", wrapper.InspectOffsiteBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/restore", wrapper.RestoreBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/offsite", wrapper.GetOffsiteSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/offsite", wrapper.SaveOffsiteSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/offsite/remove", wrapper.RemoveOffsiteSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/offsite/test", wrapper.TestOffsiteSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/offsite/backups", wrapper.ListOffsiteBackups)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/onboarding/options", wrapper.GetOnboardingOptions)
 	})
 	r.Group(func(r chi.Router) {
@@ -3684,6 +4606,8 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 
 	return r
 }
+
+type BadGatewayJSONResponse Error
 
 type BadRequestJSONResponse Error
 
@@ -3695,6 +4619,9 @@ type InternalErrorJSONResponse Error
 
 type NotFoundJSONResponse Error
 
+type NotImplementedResponse struct {
+}
+
 type OnboardingUnauthorizedResponseHeaders struct {
 	SetCookie *string
 }
@@ -3703,6 +4630,8 @@ type OnboardingUnauthorizedJSONResponse struct {
 
 	Headers OnboardingUnauthorizedResponseHeaders
 }
+
+type PayloadTooLargeJSONResponse Error
 
 type TooManyRequestsResponseHeaders struct {
 	RetryAfter *int
@@ -3714,6 +4643,8 @@ type TooManyRequestsJSONResponse struct {
 }
 
 type UnauthorizedJSONResponse Error
+
+type UnprocessableBackupJSONResponse Error
 
 type ChangeLocalEmailRequestObject struct {
 	Body *ChangeLocalEmailJSONRequestBody
@@ -4300,6 +5231,288 @@ func (response GetAuthMethods200JSONResponse) VisitGetAuthMethodsResponse(w http
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
+}
+
+type ListBackupsRequestObject struct {
+}
+
+type ListBackupsResponseObject interface {
+	VisitListBackupsResponse(w http.ResponseWriter) error
+}
+
+type ListBackups200JSONResponse BackupList
+
+func (response ListBackups200JSONResponse) VisitListBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBackups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListBackups401JSONResponse) VisitListBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBackups500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListBackups500JSONResponse) VisitListBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBackups501Response = NotImplementedResponse
+
+func (response ListBackups501Response) VisitListBackupsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type TakeBackupRequestObject struct {
+}
+
+type TakeBackupResponseObject interface {
+	VisitTakeBackupResponse(w http.ResponseWriter) error
+}
+
+type TakeBackup200JSONResponse Backup
+
+func (response TakeBackup200JSONResponse) VisitTakeBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeBackup201JSONResponse Backup
+
+func (response TakeBackup201JSONResponse) VisitTakeBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TakeBackup401JSONResponse) VisitTakeBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeBackup422JSONResponse Error
+
+func (response TakeBackup422JSONResponse) VisitTakeBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response TakeBackup500JSONResponse) VisitTakeBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TakeBackup501Response = NotImplementedResponse
+
+func (response TakeBackup501Response) VisitTakeBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type DownloadBackupRequestObject struct {
+	Body *DownloadBackupJSONRequestBody
+}
+
+type DownloadBackupResponseObject interface {
+	VisitDownloadBackupResponse(w http.ResponseWriter) error
+}
+
+type DownloadBackup200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type DownloadBackup200ApplicationgzipResponse struct {
+	Body          io.Reader
+	Headers       DownloadBackup200ResponseHeaders
+	ContentLength int64
+}
+
+func (response DownloadBackup200ApplicationgzipResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/gzip")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", *response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+			}
+			w.Header().Set("Content-Disposition", v)
+		}
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadBackup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response DownloadBackup400JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response DownloadBackup401JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response DownloadBackup403JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DownloadBackup404JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response DownloadBackup429JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response DownloadBackup500JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBackup501Response = NotImplementedResponse
+
+func (response DownloadBackup501Response) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
 }
 
 type GetBudgetRequestObject struct {
@@ -5859,6 +7072,482 @@ func (response UpdateMe500JSONResponse) VisitUpdateMeResponse(w http.ResponseWri
 	return err
 }
 
+type GetOffsiteSettingsRequestObject struct {
+}
+
+type GetOffsiteSettingsResponseObject interface {
+	VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetOffsiteSettings200JSONResponse OffsiteSettings
+
+func (response GetOffsiteSettings200JSONResponse) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOffsiteSettings401JSONResponse) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetOffsiteSettings403JSONResponse) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetOffsiteSettings500JSONResponse) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteSettings501Response = NotImplementedResponse
+
+func (response GetOffsiteSettings501Response) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type SaveOffsiteSettingsRequestObject struct {
+	Body *SaveOffsiteSettingsJSONRequestBody
+}
+
+type SaveOffsiteSettingsResponseObject interface {
+	VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error
+}
+
+type SaveOffsiteSettings200JSONResponse OffsiteSettings
+
+func (response SaveOffsiteSettings200JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SaveOffsiteSettings400JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SaveOffsiteSettings401JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SaveOffsiteSettings403JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SaveOffsiteSettings429JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SaveOffsiteSettings500JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SaveOffsiteSettings501Response = NotImplementedResponse
+
+func (response SaveOffsiteSettings501Response) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type SaveOffsiteSettings502JSONResponse struct{ BadGatewayJSONResponse }
+
+func (response SaveOffsiteSettings502JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadGatewayJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackupsRequestObject struct {
+}
+
+type ListOffsiteBackupsResponseObject interface {
+	VisitListOffsiteBackupsResponse(w http.ResponseWriter) error
+}
+
+type ListOffsiteBackups200JSONResponse OffsiteBackupList
+
+func (response ListOffsiteBackups200JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackups401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListOffsiteBackups401JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackups403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListOffsiteBackups403JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackups409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ListOffsiteBackups409JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackups500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ListOffsiteBackups500JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListOffsiteBackups501Response = NotImplementedResponse
+
+func (response ListOffsiteBackups501Response) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type ListOffsiteBackups502JSONResponse struct{ BadGatewayJSONResponse }
+
+func (response ListOffsiteBackups502JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadGatewayJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettingsRequestObject struct {
+	Body *RemoveOffsiteSettingsJSONRequestBody
+}
+
+type RemoveOffsiteSettingsResponseObject interface {
+	VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error
+}
+
+type RemoveOffsiteSettings204Response struct {
+}
+
+func (response RemoveOffsiteSettings204Response) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveOffsiteSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveOffsiteSettings400JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveOffsiteSettings401JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveOffsiteSettings403JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response RemoveOffsiteSettings429JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RemoveOffsiteSettings500JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveOffsiteSettings501Response = NotImplementedResponse
+
+func (response RemoveOffsiteSettings501Response) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type TestOffsiteSettingsRequestObject struct {
+}
+
+type TestOffsiteSettingsResponseObject interface {
+	VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error
+}
+
+type TestOffsiteSettings200JSONResponse OffsiteTestResult
+
+func (response TestOffsiteSettings200JSONResponse) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestOffsiteSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestOffsiteSettings401JSONResponse) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestOffsiteSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestOffsiteSettings403JSONResponse) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestOffsiteSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TestOffsiteSettings409JSONResponse) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestOffsiteSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response TestOffsiteSettings500JSONResponse) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestOffsiteSettings501Response = NotImplementedResponse
+
+func (response TestOffsiteSettings501Response) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
 type CommitOnboardingChoiceRequestObject struct {
 	Body *CommitOnboardingChoiceJSONRequestBody
 }
@@ -6442,6 +8131,545 @@ func (response PutBackPocket500JSONResponse) VisitPutBackPocketResponse(w http.R
 	return err
 }
 
+type RestoreBackupRequestObject struct {
+	Body *RestoreBackupJSONRequestBody
+}
+
+type RestoreBackupResponseObject interface {
+	VisitRestoreBackupResponse(w http.ResponseWriter) error
+}
+
+type RestoreBackup200JSONResponse RestoreResult
+
+func (response RestoreBackup200JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RestoreBackup400JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RestoreBackup401JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RestoreBackup403JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RestoreBackup404JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RestoreBackup409JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup422JSONResponse struct {
+	UnprocessableBackupJSONResponse
+}
+
+func (response RestoreBackup422JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableBackupJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response RestoreBackup429JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response RestoreBackup500JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup501Response = NotImplementedResponse
+
+func (response RestoreBackup501Response) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type InspectOffsiteBackupRequestObject struct {
+	Body *InspectOffsiteBackupJSONRequestBody
+}
+
+type InspectOffsiteBackupResponseObject interface {
+	VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error
+}
+
+type InspectOffsiteBackup200JSONResponse RestorePreview
+
+func (response InspectOffsiteBackup200JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response InspectOffsiteBackup400JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response InspectOffsiteBackup401JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response InspectOffsiteBackup403JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response InspectOffsiteBackup404JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup409JSONResponse struct{ ConflictJSONResponse }
+
+func (response InspectOffsiteBackup409JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response InspectOffsiteBackup413JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLargeJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup422JSONResponse struct {
+	UnprocessableBackupJSONResponse
+}
+
+func (response InspectOffsiteBackup422JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableBackupJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response InspectOffsiteBackup500JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectOffsiteBackup501Response = NotImplementedResponse
+
+func (response InspectOffsiteBackup501Response) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type InspectOffsiteBackup502JSONResponse struct{ BadGatewayJSONResponse }
+
+func (response InspectOffsiteBackup502JSONResponse) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadGatewayJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackupRequestObject struct {
+	Body *InspectStoredBackupJSONRequestBody
+}
+
+type InspectStoredBackupResponseObject interface {
+	VisitInspectStoredBackupResponse(w http.ResponseWriter) error
+}
+
+type InspectStoredBackup200JSONResponse RestorePreview
+
+func (response InspectStoredBackup200JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response InspectStoredBackup400JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response InspectStoredBackup401JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response InspectStoredBackup403JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response InspectStoredBackup404JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup422JSONResponse struct {
+	UnprocessableBackupJSONResponse
+}
+
+func (response InspectStoredBackup422JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableBackupJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response InspectStoredBackup500JSONResponse) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectStoredBackup501Response = NotImplementedResponse
+
+func (response InspectStoredBackup501Response) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
+type InspectUploadedBackupRequestObject struct {
+	Body *multipart.Reader
+}
+
+type InspectUploadedBackupResponseObject interface {
+	VisitInspectUploadedBackupResponse(w http.ResponseWriter) error
+}
+
+type InspectUploadedBackup200JSONResponse RestorePreview
+
+func (response InspectUploadedBackup200JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response InspectUploadedBackup400JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response InspectUploadedBackup401JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response InspectUploadedBackup403JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response InspectUploadedBackup413JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLargeJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup422JSONResponse struct {
+	UnprocessableBackupJSONResponse
+}
+
+func (response InspectUploadedBackup422JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableBackupJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response InspectUploadedBackup500JSONResponse) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InspectUploadedBackup501Response = NotImplementedResponse
+
+func (response InspectUploadedBackup501Response) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
+	w.WriteHeader(501)
+	return nil
+}
+
 type ListUsersRequestObject struct {
 }
 
@@ -6514,6 +8742,15 @@ type StrictServerInterface interface {
 	// GetAuthMethods Which identity providers this instance has enabled.
 	// (GET /auth/methods)
 	GetAuthMethods(ctx context.Context, request GetAuthMethodsRequestObject) (GetAuthMethodsResponseObject, error)
+	// ListBackups The Household's Backups, and the two instants of the status line.
+	// (GET /backups)
+	ListBackups(ctx context.Context, request ListBackupsRequestObject) (ListBackupsResponseObject, error)
+	// TakeBackup Take a Backup now.
+	// (POST /backups)
+	TakeBackup(ctx context.Context, request TakeBackupRequestObject) (TakeBackupResponseObject, error)
+	// DownloadBackup Download one of the Household's Backups.
+	// (POST /backups/download)
+	DownloadBackup(ctx context.Context, request DownloadBackupRequestObject) (DownloadBackupResponseObject, error)
 	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
 	GetBudget(ctx context.Context, request GetBudgetRequestObject) (GetBudgetResponseObject, error)
@@ -6580,6 +8817,21 @@ type StrictServerInterface interface {
 	// UpdateMe Change the signed-in User's own settings.
 	// (PATCH /me)
 	UpdateMe(ctx context.Context, request UpdateMeRequestObject) (UpdateMeResponseObject, error)
+	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
+	// (GET /offsite)
+	GetOffsiteSettings(ctx context.Context, request GetOffsiteSettingsRequestObject) (GetOffsiteSettingsResponseObject, error)
+	// SaveOffsiteSettings Set or change the Household's off-site storage.
+	// (PUT /offsite)
+	SaveOffsiteSettings(ctx context.Context, request SaveOffsiteSettingsRequestObject) (SaveOffsiteSettingsResponseObject, error)
+	// ListOffsiteBackups The Backups the Household's off-site storage holds.
+	// (GET /offsite/backups)
+	ListOffsiteBackups(ctx context.Context, request ListOffsiteBackupsRequestObject) (ListOffsiteBackupsResponseObject, error)
+	// RemoveOffsiteSettings Remove the Household's off-site storage settings.
+	// (POST /offsite/remove)
+	RemoveOffsiteSettings(ctx context.Context, request RemoveOffsiteSettingsRequestObject) (RemoveOffsiteSettingsResponseObject, error)
+	// TestOffsiteSettings Try the saved off-site storage settings.
+	// (POST /offsite/test)
+	TestOffsiteSettings(ctx context.Context, request TestOffsiteSettingsRequestObject) (TestOffsiteSettingsResponseObject, error)
 	// CommitOnboardingChoice Commit the gate's choice, creating the account.
 	// (POST /onboarding/choice)
 	CommitOnboardingChoice(ctx context.Context, request CommitOnboardingChoiceRequestObject) (CommitOnboardingChoiceResponseObject, error)
@@ -6601,6 +8853,18 @@ type StrictServerInterface interface {
 	// PutBackPocket Put back a deleted Pocket.
 	// (POST /pockets/{id}/put-back)
 	PutBackPocket(ctx context.Context, request PutBackPocketRequestObject) (PutBackPocketResponseObject, error)
+	// RestoreBackup Restore the Household from a staged Backup.
+	// (POST /restore)
+	RestoreBackup(ctx context.Context, request RestoreBackupRequestObject) (RestoreBackupResponseObject, error)
+	// InspectOffsiteBackup Inspect a Backup held in off-site storage, before a Restore.
+	// (POST /restore/inspect/offsite)
+	InspectOffsiteBackup(ctx context.Context, request InspectOffsiteBackupRequestObject) (InspectOffsiteBackupResponseObject, error)
+	// InspectStoredBackup Inspect a Backup stored on this server, before a Restore.
+	// (POST /restore/inspect/stored)
+	InspectStoredBackup(ctx context.Context, request InspectStoredBackupRequestObject) (InspectStoredBackupResponseObject, error)
+	// InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
+	// (POST /restore/inspect/upload)
+	InspectUploadedBackup(ctx context.Context, request InspectUploadedBackupRequestObject) (InspectUploadedBackupResponseObject, error)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -6844,6 +9108,85 @@ func (sh *strictHandler) GetAuthMethods(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAuthMethodsResponseObject); ok {
 		if err := validResponse.VisitGetAuthMethodsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBackups operation middleware
+func (sh *strictHandler) ListBackups(w http.ResponseWriter, r *http.Request) {
+	var request ListBackupsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListBackups(ctx, request.(ListBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBackupsResponseObject); ok {
+		if err := validResponse.VisitListBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TakeBackup operation middleware
+func (sh *strictHandler) TakeBackup(w http.ResponseWriter, r *http.Request) {
+	var request TakeBackupRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TakeBackup(ctx, request.(TakeBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TakeBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TakeBackupResponseObject); ok {
+		if err := validResponse.VisitTakeBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadBackup operation middleware
+func (sh *strictHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) {
+	var request DownloadBackupRequestObject
+
+	var body DownloadBackupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DownloadBackup(ctx, request.(DownloadBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadBackupResponseObject); ok {
+		if err := validResponse.VisitDownloadBackupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7466,6 +9809,140 @@ func (sh *strictHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// GetOffsiteSettings operation middleware
+func (sh *strictHandler) GetOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetOffsiteSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOffsiteSettings(ctx, request.(GetOffsiteSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOffsiteSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOffsiteSettingsResponseObject); ok {
+		if err := validResponse.VisitGetOffsiteSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SaveOffsiteSettings operation middleware
+func (sh *strictHandler) SaveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	var request SaveOffsiteSettingsRequestObject
+
+	var body SaveOffsiteSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SaveOffsiteSettings(ctx, request.(SaveOffsiteSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SaveOffsiteSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SaveOffsiteSettingsResponseObject); ok {
+		if err := validResponse.VisitSaveOffsiteSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListOffsiteBackups operation middleware
+func (sh *strictHandler) ListOffsiteBackups(w http.ResponseWriter, r *http.Request) {
+	var request ListOffsiteBackupsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListOffsiteBackups(ctx, request.(ListOffsiteBackupsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListOffsiteBackups")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListOffsiteBackupsResponseObject); ok {
+		if err := validResponse.VisitListOffsiteBackupsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveOffsiteSettings operation middleware
+func (sh *strictHandler) RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	var request RemoveOffsiteSettingsRequestObject
+
+	var body RemoveOffsiteSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveOffsiteSettings(ctx, request.(RemoveOffsiteSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveOffsiteSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveOffsiteSettingsResponseObject); ok {
+		if err := validResponse.VisitRemoveOffsiteSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestOffsiteSettings operation middleware
+func (sh *strictHandler) TestOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	var request TestOffsiteSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TestOffsiteSettings(ctx, request.(TestOffsiteSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestOffsiteSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestOffsiteSettingsResponseObject); ok {
+		if err := validResponse.VisitTestOffsiteSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CommitOnboardingChoice operation middleware
 func (sh *strictHandler) CommitOnboardingChoice(w http.ResponseWriter, r *http.Request) {
 	var request CommitOnboardingChoiceRequestObject
@@ -7654,6 +10131,130 @@ func (sh *strictHandler) PutBackPocket(w http.ResponseWriter, r *http.Request, i
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutBackPocketResponseObject); ok {
 		if err := validResponse.VisitPutBackPocketResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreBackup operation middleware
+func (sh *strictHandler) RestoreBackup(w http.ResponseWriter, r *http.Request) {
+	var request RestoreBackupRequestObject
+
+	var body RestoreBackupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RestoreBackup(ctx, request.(RestoreBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreBackupResponseObject); ok {
+		if err := validResponse.VisitRestoreBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectOffsiteBackup operation middleware
+func (sh *strictHandler) InspectOffsiteBackup(w http.ResponseWriter, r *http.Request) {
+	var request InspectOffsiteBackupRequestObject
+
+	var body InspectOffsiteBackupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectOffsiteBackup(ctx, request.(InspectOffsiteBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectOffsiteBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectOffsiteBackupResponseObject); ok {
+		if err := validResponse.VisitInspectOffsiteBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectStoredBackup operation middleware
+func (sh *strictHandler) InspectStoredBackup(w http.ResponseWriter, r *http.Request) {
+	var request InspectStoredBackupRequestObject
+
+	var body InspectStoredBackupJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectStoredBackup(ctx, request.(InspectStoredBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectStoredBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectStoredBackupResponseObject); ok {
+		if err := validResponse.VisitInspectStoredBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InspectUploadedBackup operation middleware
+func (sh *strictHandler) InspectUploadedBackup(w http.ResponseWriter, r *http.Request) {
+	var request InspectUploadedBackupRequestObject
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InspectUploadedBackup(ctx, request.(InspectUploadedBackupRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InspectUploadedBackup")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InspectUploadedBackupResponseObject); ok {
+		if err := validResponse.VisitInspectUploadedBackupResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -177,7 +177,22 @@
     },
     "FOUNDING_DISABLED": "Instans ini tidak menerima akun atau rumah tangga baru. Tanyakan kepada pengelolanya, atau gunakan tautan undangan.",
     "INVALID_CURRENT_PASSWORD": "Itu bukan kata sandi Anda saat ini.",
-    "NOT_FOUND": "Afloat tidak dapat menemukannya. Mungkin sudah dihapus."
+    "NOT_FOUND": "Afloat tidak dapat menemukannya. Mungkin sudah dihapus.",
+    "NOT_AVAILABLE_IN_DEMO": "Ini tidak tersedia di demo.",
+    "BACKUP_UNREADABLE": "Afloat tidak dapat membaca berkas itu sebagai cadangan.",
+    "BACKUP_FORMAT_TOO_NEW": "Cadangan itu dibuat oleh Afloat versi yang lebih baru dari yang ini.",
+    "BACKUP_WRONG_HOUSEHOLD": "Cadangan itu milik rumah tangga lain.",
+    "BACKUP_TOTALS_MISMATCH": "Total cadangan itu tidak cocok, jadi mungkin rusak. Tidak ada yang diubah.",
+    "BACKUP_TOO_LARGE": "Cadangan itu lebih besar dari yang dapat ditangani Afloat.",
+    "BACKUP_UNKNOWN_MEMBER": "Cadangan itu memuat anggota yang tidak ada di instans ini, jadi tidak dapat dipulihkan di sini.",
+    "BACKUP_ID_CLASH": "Sebagian cadangan itu bentrok dengan catatan rumah tangga lain, jadi tidak dapat dipulihkan di sini.",
+    "BACKUP_EMAIL_TAKEN": "Cadangan itu memuat alamat email yang sudah dipakai anggota lain.",
+    "BACKUP_RETRY": "Afloat tidak dapat menyelesaikan pemulihan tepat waktu. Tidak ada yang diubah. Coba lagi.",
+    "BACKUP_HANDLE_GONE": "Cadangan itu tidak lagi siap dipulihkan. Pilih lagi.",
+    "BACKUP_WRONG_PASSPHRASE": "Frasa sandi itu tidak membuka cadangan ini.",
+    "BACKUP_WORK_FACTOR_TOO_HIGH": "Perlindungan frasa sandi cadangan itu terlalu berat untuk dibuka Afloat. Dekripsi dulu, lalu unggah.",
+    "BACKUP_OFFSITE_UNREACHABLE": "Afloat tidak dapat menjangkau cadangan di luar server Anda. Periksa pengaturannya lalu coba lagi.",
+    "BACKUP_OFFSITE_NOT_SET": "Cadangan di luar server belum diatur."
   },
   "register": {
     "title": "Buat akun Anda",

@@ -131,6 +131,19 @@ func strictJSONBodyDecoder(body io.Reader, _ http.Header, _ *openapi3.SchemaRef,
 // sync.Map). A load failure panics on every call, as it did before: a panic
 // inside sync.OnceValue is re-raised on each later call.
 var openapiRequestValidator = sync.OnceValue(func() func(http.Handler) http.Handler {
+	return newRequestValidator(false)
+})
+
+// openapiStreamedBodyValidator is the same validator over everything but the
+// body: path, query and header parameters are checked, and the body is left for
+// the handler to stream. kin-openapi reads a body it validates whole into
+// memory, which is right for a 1 MiB JSON document and wrong for a Backup,
+// which the upload route streams to disk (#321, G8). Built once, like the other.
+var openapiStreamedBodyValidator = sync.OnceValue(func() func(http.Handler) http.Handler {
+	return newRequestValidator(true)
+})
+
+func newRequestValidator(excludeBody bool) func(http.Handler) http.Handler {
 	registerEmailFormat()
 	registerStrictJSONDecoder()
 
@@ -147,6 +160,7 @@ var openapiRequestValidator = sync.OnceValue(func() func(http.Handler) http.Hand
 		Options: openapi3filter.Options{
 			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
 			MultiError:         true,
+			ExcludeRequestBody: excludeBody,
 		},
 		// The servers entry is a bare path ("/api"), not a host, so kin-openapi's
 		// router matches no Host header: silencing this skips the Host-header
@@ -167,7 +181,7 @@ var openapiRequestValidator = sync.OnceValue(func() func(http.Handler) http.Hand
 			validated.ServeHTTP(w, r)
 		})
 	}
-})
+}
 
 // withoutSecurityRequirements removes every security requirement from the
 // validator's copy of the spec (api.GetSpec decodes a fresh one per call).

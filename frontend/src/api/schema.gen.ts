@@ -1527,6 +1527,470 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Household's Backups, and the two instants of the status line.
+         * @description The Backups held on this server for the caller's Household, newest first
+         *     (`taken_at`, then `name`), each labelled with where it lives. **Never
+         *     paginated**: the server keeps at most 7 scheduled, 3 manual and 3
+         *     pre-restore Backups for a Household. Read from the files on the volume,
+         *     so it costs no database read and needs no password: a list hands over no
+         *     Expense. The Household is the caller's own, from the session; nothing in
+         *     the request names one.
+         *
+         *     `last_backup_at` and `last_offsite_at` are the two instants of the one
+         *     plain line Settings shows ("Last Backup: ..., off-site ..."), and each is
+         *     omitted when there is none. There is no backup field on `GET /health`:
+         *     that route is unauthenticated, and a per-Household instant would say
+         *     which Households exist.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        get: operations["listBackups"];
+        put?: never;
+        /**
+         * Take a Backup now.
+         * @description Writes a **manual** Backup of the caller's Household and keeps the newest
+         *     3 manual ones. It needs no password: it hands nothing over. The body is
+         *     empty. **There is no client id and no name in the request**: a Backup is
+         *     a file the server writes and names, not a row a client creates, so this
+         *     is not an idempotent create on a client-supplied id (BOOTSTRAP.md §4).
+         *     The name is made from the Household's id, the server's clock, the kind
+         *     and the change hash (`backup-format.md`).
+         *
+         *     What makes a repeat safe is the change hash. When the Household's rows
+         *     are the same as in the newest Backup **of any kind**, nothing is written:
+         *     the answer is `200` and carries that newest Backup, so a `200` says
+         *     nothing is new. A first write is `201` and carries the new one. When
+         *     off-site storage is set, the Backup is uploaded like a scheduled one, and
+         *     a `200` also uploads the newest Backup if the destination lacks it; the
+         *     answer does not wait for the upload.
+         *
+         *     The writer refuses to write a file over its own caps, so a Household whose
+         *     rows come to more than 200,000 rows in a table, or more than 64 MiB once
+         *     written, or a file of more than 32 MiB less 64 KiB compressed, cannot be backed up:
+         *     `422 BACKUP_TOO_LARGE` (`args.limit` is `rows`, `expanded_bytes` or
+         *     `upload_bytes` for the compressed one, and `max` the cap), and nothing is
+         *     written. It is a `422` and not the `413` an upload answers, because this
+         *     request carries no body to be too large.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["takeBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download one of the Household's Backups.
+         * @description Answers the stored file itself, raw `application/gzip`, byte for byte as
+         *     it lies on the volume, with `Content-Disposition: attachment` carrying its
+         *     name. A `POST` with the name in the body and not a `GET` with it in the
+         *     path, because the validator checks a path on its encoded form and the
+         *     binder reads the decoded one (#106), and a request that hands over every
+         *     Expense and every Member's email is not one a link should repeat.
+         *
+         *     **The current password is required**, and is checked and throttled
+         *     exactly as `POST /auth/local/change-password` does: a wrong one is
+         *     `403 INVALID_CURRENT_PASSWORD` and arms a backoff, a request inside the
+         *     window is a `429 TOO_MANY_ATTEMPTS`, and a success clears it. Validation
+         *     runs in this order: the body's shape, then the password, then the name.
+         *     `name` only selects among the Household's own listed Backups, by exact
+         *     match, and is never joined into a path; an unknown name and another
+         *     Household's are one `404 NOT_FOUND`, byte for byte.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: download`).** The request
+         *     body is the ordinary 1 MiB. The answer must be written within 5 minutes
+         *     (the connection's write deadline is moved to that, instead of
+         *     `HTTP_WRITE_TIMEOUT`), and the handler is cut off at 6 minutes. A Backup
+         *     is at most 32 MiB less 64 KiB compressed (and 64 MiB expanded, 200,000
+         *     rows in a table), because the writer refuses to write a file over those
+         *     caps.
+         *     The file is streamed from the volume, never held in memory.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["downloadBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restore/inspect/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect a Backup file the caller uploads, before a Restore.
+         * @description The first of a Restore's two requests (the Member sees what it will change
+         *     before it runs). It streams the file to a staging file on the server,
+         *     validates it, and answers the **preview** and a **staging handle** that
+         *     `POST /restore` takes. It changes nothing in the Household. A second
+         *     inspect by the same Member replaces their staging file (one per Member),
+         *     and a handle expires after 15 minutes.
+         *
+         *     **The request is `multipart/form-data`, streamed.** Two parts, in this
+         *     order: `passphrase` (optional), then `file`. The passphrase part comes
+         *     **first** so the server has it before the file starts to arrive, and the
+         *     file is the last part read: anything after it is ignored. The file is a
+         *     plain Backup (`.json.gz`) or one encrypted with `age` and a passphrase
+         *     (`.age`, a passphrase recipient, which the server tells by the file's
+         *     first bytes and not by its name). A passphrase is never in a URL and
+         *     never in a log; sent with a plain file it is ignored. An `.age` file
+         *     asking for a scrypt work factor above 17, such as one made with
+         *     `age -p`, is `422 BACKUP_WORK_FACTOR_TOO_HIGH` (decrypt it with `age -d`
+         *     first); a wrong or missing passphrase is `422 BACKUP_WRONG_PASSPHRASE`,
+         *     reported apart from a damaged file; and nothing reaches the decoder until
+         *     the stream has ended cleanly. A request whose `Content-Type` is not
+         *     `multipart/form-data` with a boundary is `400 INVALID_JSON_BODY`, the
+         *     code for a body that did not decode at all.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: upload`).** The body is
+         *     capped at 32 MiB, the whole multipart body, framing included (a
+         *     `Content-Length` above it is refused at once, without reading,
+         *     `413 BACKUP_TOO_LARGE` with `limit` `upload_bytes`). **That refusal is
+         *     sent from the `Content-Length` and the body is not drained**, so a client
+         *     still sending may see a closed connection instead of the `413`: a client
+         *     checks the file's size against this cap before it sends (the app does,
+         *     #326). The body
+         *     must arrive within 5 minutes (the connection's read deadline is moved to
+         *     that, instead of `HTTP_READ_TIMEOUT`, and the write deadline with it, so
+         *     the answer can still be sent); and the handler is cut off at 6 minutes.
+         *     It is the only route the 1 MiB body cap does not apply to. A file that
+         *     expands past 64 MiB, counted from the bytes actually read, or holds more
+         *     than 200,000 rows in a table, is the same `413` with `limit`
+         *     `expanded_bytes` or `rows`. The validator does not read this body: a
+         *     file is streamed to disk, never held in memory.
+         *
+         *     The rows are judged as `docs/adr/go/0007-backups.md` and
+         *     `contract/backup-format.md` say: strict decode, `format_version`,
+         *     `household_id` (the caller's own, never taken from the file), the totals
+         *     proof, and every row against the rules its create and edit apply. A file
+         *     that holds a User this instance lacks is `422 BACKUP_UNKNOWN_MEMBER`
+         *     (load it with the operator's `afloat restore` command).
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["inspectUploadedBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restore/inspect/stored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect a Backup stored on this server, before a Restore.
+         * @description As `POST /restore/inspect/upload`, for a Backup already in the Household's
+         *     list: scheduled, manual or **pre-restore** (a pre-restore Backup is how a
+         *     mistaken Restore is undone). `name` only selects among the Household's own
+         *     listed Backups, by exact match; an unknown name and another Household's
+         *     are one `404 NOT_FOUND`. Its answer, its staging handle (one per Member,
+         *     15 minutes) and its refusals are the upload's, bar the ones that belong to
+         *     an upload (the body cap, the passphrase). It changes nothing in the
+         *     Household and needs no password, which `POST /restore` asks.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["inspectStoredBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restore/inspect/offsite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect a Backup held in off-site storage, before a Restore.
+         * @description As `POST /restore/inspect/upload`, for a Backup in the Household's own
+         *     off-site storage (`GET /offsite/backups` lists them). The server streams
+         *     the object through decryption into a staging file, reading at most 32 MiB
+         *     of ciphertext and 32 MiB of what it decrypts to, and nothing reaches the
+         *     decoder until the stream has ended cleanly. `name` is the Backup's own
+         *     name, without the object's key generation; the server picks the highest
+         *     generation present.
+         *
+         *     The stored passphrase is tried first. An object written under an earlier
+         *     passphrase is `422 BACKUP_WRONG_PASSPHRASE`, and the caller sends the
+         *     passphrase of that time as `passphrase`, used once and never stored, in a
+         *     body and never in a URL or a log. The scrypt work-factor cap of 17
+         *     applies as it does to an upload.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: fetch`).** The request is
+         *     the ordinary 1 MiB, but the server fetches the object from the
+         *     destination, so the handler is cut off at 6 minutes and the write
+         *     deadline moves with it.
+         *
+         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`; when the
+         *     destination cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`; an
+         *     object the destination does not hold, `404 NOT_FOUND`.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["inspectOffsiteBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore the Household from a staged Backup.
+         * @description The second of a Restore's two requests. It replaces the caller's
+         *     Household's rows with the staged Backup's: the Pockets, Categories,
+         *     Budget rows and Expenses (soft-deleted ones included, so the Recycle Bin
+         *     comes back as it was), and the Household's own settings. This is the one
+         *     act that hard-deletes Household rows (BOOTSTRAP.md §4); it never deletes
+         *     a User or the Household, so **sessions stay valid**: Members stay signed
+         *     in.
+         *
+         *     **The current password is required**, checked and throttled as
+         *     `POST /auth/local/change-password` does. Validation
+         *     runs in this order: the body's shape, then the password, then the handle.
+         *     A handle that is unknown, expired (15 minutes), replaced by a later
+         *     inspect, or another Member's is one `404 BACKUP_HANDLE_GONE`: inspect
+         *     again.
+         *
+         *     The server first writes a **pre-restore** Backup of the current state,
+         *     local only, then in one write transaction re-checks that the rows have
+         *     not moved since, replaces them, re-proves the file's totals against what
+         *     it inserted, and commits, all within 10 seconds. If a write landed in
+         *     between, or the deadline passes, nothing is changed and the answer is
+         *     `409 BACKUP_RETRY`. An id the file holds that another Household's row
+         *     holds is `409 BACKUP_ID_CLASH` (no `args`, so the answer cannot be used
+         *     to probe another Household's ids); an email the file holds that a
+         *     different live User holds is `409 BACKUP_EMAIL_TAKEN`; a totals proof
+         *     that fails is `422 BACKUP_TOTALS_MISMATCH`. Each of them changes nothing.
+         *
+         *     A mistaken Restore is undone by restoring the pre-restore Backup, which
+         *     the answer names.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offsite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Household's off-site storage settings, without a secret.
+         * @description Where this Household's Backups are uploaded, if anywhere: the endpoint,
+         *     the name, the region and the path-style flag, and **only whether** each
+         *     of the access key id, the secret access key and the passphrase is set.
+         *     **No secret is ever returned**, by this or by any other operation. The
+         *     settings are the Household's own, not instance-wide, and live in a file
+         *     beside the database, never in it, so a Restore never repoints them and
+         *     the keys never ride inside the Backups they protect.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        get: operations["getOffsiteSettings"];
+        /**
+         * Set or change the Household's off-site storage.
+         * @description Any User of the Household may set or change it. **The current password is
+         *     required**, checked and throttled as `POST /auth/local/change-password`
+         *     does. Validation runs in this order: the body's shape,
+         *     then the password, then the settings.
+         *
+         *     A whole replacement of the non-secret settings. The three secrets are
+         *     each optional: **a property left out keeps the stored one** (a client
+         *     sends none for a field the person did not touch), and a first save with
+         *     one missing is `VALIDATION` with `rule: required`. The passphrase is at
+         *     least 12 characters and used exactly as typed (the screen asks for it
+         *     twice; the server sees it once). **A lost passphrase is unrecoverable.**
+         *     Changing it starts a new key generation, which the object names carry.
+         *
+         *     Saving checks shape and makes no network call except one listing of the
+         *     destination, on a first save or a changed endpoint, to choose the key
+         *     generation; the destination being unreachable then is
+         *     `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored. Where the server
+         *     may connect is decided on the address actually dialled: link-local
+         *     addresses (every cloud's metadata service), the unspecified address and
+         *     multicast are always refused; `https` may reach any other address; plain
+         *     `http` only a loopback, private or unique-local one.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        put: operations["saveOffsiteSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offsite/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove the Household's off-site storage settings.
+         * @description Forgets the settings, the keys and the passphrase, and stops uploads.
+         *     **Nothing at the destination is touched**: the Backups already there stay
+         *     (the app never deletes anything off-site; the destination's own lifecycle
+         *     rule prunes). A `POST` and not a `DELETE` because it needs a body, the
+         *     current password, and a `DELETE` body is not one every proxy forwards. It
+         *     removes instance-local configuration, not Household data, so it is not a
+         *     hard-delete endpoint in `BOOTSTRAP.md` §4's sense.
+         *
+         *     **The current password is required**, checked and throttled as
+         *     `POST /auth/local/change-password` does. Idempotent:
+         *     removing settings that are not set is `204` too.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["removeOffsiteSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offsite/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try the saved off-site storage settings.
+         * @description Proves the three permissions the app needs at the destination: put, get
+         *     and list. It answers a **category** for each, never the provider's own
+         *     words or body. It uses the saved settings and changes nothing, so it
+         *     needs no password (as listing needs none); the body is empty. A failure
+         *     is a `200` whose result says which permission failed and in what
+         *     category, so a screen can show all three.
+         *
+         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        post: operations["testOffsiteSettings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offsite/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Backups the Household's off-site storage holds.
+         * @description The destination's own Backups, listed beside the local ones: pages of the
+         *     destination are read, names that parse and carry this Household's id are
+         *     kept, and there is **one row for each Backup, at the highest key
+         *     generation present**. Newest first (`taken_at`, then `name`). It needs
+         *     no password: a list hands over no Expense. A pick is restored with
+         *     `POST /restore/inspect/offsite`.
+         *
+         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`; when the
+         *     destination cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         *
+         *     **Not yet built:** until its slice lands this answers a bare `501`.
+         */
+        get: operations["listOffsiteBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/onboarding/options": {
         parameters: {
             query?: never;
@@ -2769,6 +3233,246 @@ export interface components {
          */
         Appearance: "system" | "light" | "dark";
         /**
+         * @description A Backup's name, which the app makes and a request only ever quotes:
+         *     `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+         *     The Household's id (so listing and retention need no file read), the UTC
+         *     date and time the Backup was taken, its kind (`scheduled`, `manual` or
+         *     `pre-restore`, hyphenated here as in the file name), its
+         *     `format_version`, and the first 12 hex digits of its change hash
+         *     (`contract/backup-format.md`). A request's `name` selects among the
+         *     Household's own listed Backups by exact match and is never joined into a
+         *     path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+         *     well-formed one the Household does not hold, or that another Household
+         *     holds, is `404 NOT_FOUND`.
+         * @example afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+         */
+        BackupName: string;
+        /**
+         * @description `scheduled` (the app wrote it in the background, the Household having
+         *     changed and the last scheduled one being a day old), `manual` (a User
+         *     took it) or `pre_restore` (the app wrote it before a Restore: it is never
+         *     uploaded off-site). In a Backup's file name the last is spelled
+         *     `pre-restore`.
+         * @enum {string}
+         */
+        BackupKind: "scheduled" | "manual" | "pre_restore";
+        /**
+         * @description Where a Backup lives: `server` (on this server only) or
+         *     `server_and_offsite` (on this server and in off-site storage). A
+         *     `pre_restore` Backup is always `server`.
+         * @enum {string}
+         */
+        BackupLocation: "server" | "server_and_offsite";
+        /**
+         * @description One Backup as the list shows it: read from its file name and the file's
+         *     size, never from its contents.
+         */
+        Backup: {
+            name: components["schemas"]["BackupName"];
+            kind: components["schemas"]["BackupKind"];
+            /**
+             * Format: date-time
+             * @description When it was taken, UTC, to the whole second: the instant in its name.
+             *     (The file's own `taken_at` carries the millisecond too.)
+             */
+            taken_at: string;
+            /** @description The `format_version` in its name, 1 until v1.0. */
+            format_version: number;
+            /** @description The file's size on the volume. */
+            size_bytes: number;
+            location: components["schemas"]["BackupLocation"];
+        };
+        /**
+         * @description What the status line says about off-site storage: `not_set`; `set` (set,
+         *     and no upload has failed since the server started); `failing` (the last
+         *     upload run failed); `needs_attention` (the settings file is there but
+         *     cannot be read, so off-site is off until someone looks).
+         * @enum {string}
+         */
+        OffsiteState: "not_set" | "set" | "failing" | "needs_attention";
+        /**
+         * @description The Household's Backups, newest first, and the two instants of the status
+         *     line. An object rather than a bare array so it can grow without breaking
+         *     a client.
+         */
+        BackupList: {
+            items: components["schemas"]["Backup"][];
+            /**
+             * Format: date-time
+             * @description When the newest Backup, of any kind, was taken. Omitted when the
+             *     Household has none.
+             */
+            last_backup_at?: string;
+            /**
+             * Format: date-time
+             * @description When the last upload to the Household's off-site storage succeeded.
+             *     Kept in memory, so it is omitted after a restart until the next
+             *     upload, and when off-site storage is not set.
+             */
+            last_offsite_at?: string;
+            offsite_state: components["schemas"]["OffsiteState"];
+        };
+        DownloadBackupRequest: {
+            name: components["schemas"]["BackupName"];
+            /** Format: password */
+            current_password: string;
+        };
+        CurrentPasswordRequest: {
+            /** Format: password */
+            current_password: string;
+        };
+        InspectStoredBackupRequest: {
+            name: components["schemas"]["BackupName"];
+        };
+        InspectOffsiteBackupRequest: {
+            name: components["schemas"]["BackupName"];
+            /**
+             * Format: password
+             * @description The passphrase an object written under an earlier one was encrypted
+             *     with. Used once and never stored. Left out, the stored passphrase is
+             *     tried.
+             */
+            passphrase?: string;
+        };
+        /**
+         * @description For one kind of row, matched by id (a Budget Period by its natural key):
+         *     how many rows the Household holds now that the Backup does not, which a
+         *     Restore removes for good, and how many the Backup holds that the
+         *     Household does not hold now, which a Restore brings back. Soft-deleted
+         *     rows count, so the Recycle Bin is in the figures.
+         */
+        RestoreRowCount: {
+            leave: number;
+            come_back: number;
+        };
+        /**
+         * @description The preview's counts, for each kind of row a Restore replaces. `budgets`
+         *     counts Budget Periods (a Period's Monthly Budget and allocations go with
+         *     it). Users and the Household are not here: a Restore never removes them.
+         */
+        RestoreRows: {
+            pockets: components["schemas"]["RestoreRowCount"];
+            categories: components["schemas"]["RestoreRowCount"];
+            budgets: components["schemas"]["RestoreRowCount"];
+            expenses: components["schemas"]["RestoreRowCount"];
+        };
+        /**
+         * @description What a Restore would change, and the handle that runs it. It informs and
+         *     gates nothing.
+         */
+        RestorePreview: {
+            /**
+             * @description An opaque staging handle that `POST /restore` takes. Held per Member:
+             *     a later inspect by the same Member replaces it. A secret in effect
+             *     (it names a staged file), so never logged.
+             */
+            handle: string;
+            /**
+             * Format: date-time
+             * @description When the handle stops working, 15 minutes after the inspect.
+             */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description The Backup's own `taken_at`, UTC, to the millisecond.
+             */
+            taken_at: string;
+            rows: components["schemas"]["RestoreRows"];
+        };
+        RestoreRequest: {
+            handle: string;
+            /** Format: password */
+            current_password: string;
+        };
+        RestoreResult: {
+            pre_restore_backup: components["schemas"]["Backup"];
+        };
+        /**
+         * @description The Household's off-site storage settings. The three secrets are never
+         *     returned, only whether each is set. `bucket_name` is S3's own word for the
+         *     container the Backups go in, kept because the storage's API and an
+         *     operator's console both say it; the Household's screens call it the
+         *     storage's name.
+         */
+        OffsiteSettings: {
+            /** @description Whether this Household has saved off-site storage settings. */
+            configured: boolean;
+            /** @description Omitted when not configured. */
+            endpoint?: string;
+            /** @description Omitted when not configured. */
+            bucket_name?: string;
+            /** @description Omitted when not configured. */
+            region?: string;
+            /** @description Omitted when not configured. */
+            path_style?: boolean;
+            access_key_id_set: boolean;
+            secret_access_key_set: boolean;
+            passphrase_set: boolean;
+        };
+        SaveOffsiteRequest: {
+            /**
+             * @description The storage's S3-compatible endpoint, `https://...`, or plain
+             *     `http://` for a loopback or private address only.
+             */
+            endpoint: string;
+            bucket_name: string;
+            region: string;
+            /** @description Path-style addressing, which most self-hosted storage needs. */
+            path_style: boolean;
+            /** @description Left out, the stored one is kept. */
+            access_key_id?: string;
+            /**
+             * Format: password
+             * @description Left out, the stored one is kept.
+             */
+            secret_access_key?: string;
+            /**
+             * Format: password
+             * @description At least 12 characters, used exactly as typed. Left out, the stored
+             *     one is kept. A new one starts a new key generation.
+             */
+            passphrase?: string;
+            /** Format: password */
+            current_password: string;
+        };
+        /**
+         * @description What one of the connection test's three checks found, as a category and
+         *     never the provider's own words: `passed`; `unreachable` (no connection,
+         *     or the connection timed out); `address_refused` (the address is one the
+         *     server never connects to); `denied` (the destination refused the keys or
+         *     the permission); `missing` (no such storage name); `failed` (anything
+         *     else). Named so that no value spells another enum's (the generated Go
+         *     constants would otherwise be prefixed with their type, `ok` and
+         *     `not_found` being the ones taken).
+         * @enum {string}
+         */
+        OffsiteCheck: "passed" | "unreachable" | "address_refused" | "denied" | "missing" | "failed";
+        OffsiteTestResult: {
+            put: components["schemas"]["OffsiteCheck"];
+            get: components["schemas"]["OffsiteCheck"];
+            list: components["schemas"]["OffsiteCheck"];
+        };
+        /** @description One Backup at the destination, read from its object's name and size. */
+        OffsiteBackup: {
+            name: components["schemas"]["BackupName"];
+            kind: components["schemas"]["BackupKind"];
+            /**
+             * Format: date-time
+             * @description The instant in its name, UTC, to the whole second.
+             */
+            taken_at: string;
+            size_bytes: number;
+            /**
+             * @description Whether it was written under the passphrase now saved. When `false`
+             *     the stored passphrase will not open it, and the caller supplies the
+             *     passphrase of that time.
+             */
+            current_passphrase: boolean;
+        };
+        OffsiteBackupList: {
+            items: components["schemas"]["OffsiteBackup"][];
+        };
+        /**
          * @description The one error envelope the API emits (PRD N7), identical in shape
          *     to Balances ADR-0027. It carries **codes, not messages** — the frontend
          *     looks `code` up in its i18n catalogue and interpolates `args`. There is
@@ -2833,9 +3537,31 @@ export interface components {
          *     byte for byte, with no `args`, and so does a join whose Invitation was
          *     consumed or revoked while it ran. A path that matches no route at all is
          *     not this: it answers a bare `404`.
+         *
+         *     **Backups** (docs/adr/go/0007-backups.md; every code but the first is
+         *     prefixed `BACKUP_`, and none carries a row's content or another
+         *     Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+         *     operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
+         *     `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
+         *     (`422`) carries `{format_version, supported_format_version}`, integers.
+         *     `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
+         *     `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
+         *     User this instance lacks, which only the operator's `afloat restore`
+         *     loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+         *     (`422`, no `args`; the second is an `.age` file asking for a scrypt work
+         *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+         *     for Take now on a Household over the writer's caps)
+         *     carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
+         *     `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
+         *     `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
+         *     Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
+         *     (`404`, no `args`) is a Restore handle that no longer works.
+         *     `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+         *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+         *     of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "INTERNAL";
     };
     responses: {
         /**
@@ -2880,7 +3606,11 @@ export interface components {
          *     and so is the commit at the onboarding gate for a handshake opened
          *     before the flag was set. Joining by an Invitation is never refused.
          *     `INVALID_CURRENT_PASSWORD`: the current password sent with
-         *     a password or email change is not the User's.
+         *     a password or email change, a Backup download, a Restore or a change to
+         *     the off-site storage settings is not the User's.
+         *     `NOT_AVAILABLE_IN_DEMO`: the instance is the held public demo
+         *     (`AFLOAT_DEMO`), where off-site storage, Restore and a Backup's upload
+         *     and download are refused, because every visitor shares one login.
          */
         Forbidden: {
             headers: {
@@ -2896,7 +3626,11 @@ export interface components {
          *     the same bytes. The two operations that can see a deleted row (delete
          *     and put-back) answer it for an unknown or another Household's id only.
          *     Revoking an Invitation answers it for an unknown, another Household's
-         *     and an already-joined id alike.
+         *     and an already-joined id alike. A Backup's `name` answers it for an
+         *     unknown name and another Household's alike, and an object the
+         *     off-site storage does not hold answers it too.
+         *     `BACKUP_HANDLE_GONE` is the one other code on a `404`: a Restore's
+         *     staging handle that is unknown, expired, replaced or another Member's.
          *     A path that matches no route is a bare `404` with no body, not this.
          */
         NotFound: {
@@ -2922,7 +3656,11 @@ export interface components {
          *     Expense references. `CURRENCY_LOCKED`: a change of
          *     `reporting_currency` once the Household holds an Expense.
          *     `LAST_POCKET`: a delete, or a deactivation, of the Household's last
-         *     active Pocket.
+         *     active Pocket. `BACKUP_ID_CLASH`: a Restore's file holds an id that
+         *     another Household's row holds (no `args`). `BACKUP_EMAIL_TAKEN`: it holds
+         *     an email a different live User holds. `BACKUP_RETRY`: a write landed
+         *     while the Restore was starting, or its deadline passed, and nothing was
+         *     changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
          */
         Conflict: {
             headers: {
@@ -2935,8 +3673,9 @@ export interface components {
         /**
          * @description Login backoff (per-IP and per-email), registration's per-IP backoff (a
          *     join shares it, because it reaches the same hash), or
-         *     the current-password backoff of a password or email change (per User,
-         *     shared by both). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
+         *     the current-password backoff of a password or email change, a Backup
+         *     download, a Restore or a change to the off-site storage settings (the
+         *     same `TOO_MANY_ATTEMPTS` as elsewhere). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
          *     footgun.
          */
         TooManyRequests: {
@@ -2957,6 +3696,71 @@ export interface components {
             content: {
                 "application/json": components["schemas"]["Error"];
             };
+        };
+        /**
+         * @description `BACKUP_TOO_LARGE`: a file is over a cap. `args.limit` says which and
+         *     `args.max` the cap in force: `upload_bytes` (the 32 MiB a request body,
+         *     framing included, or an off-site object may hold), `expanded_bytes` (the
+         *     64 MiB a file may expand to, counted from the bytes actually read) or
+         *     `rows` (200,000 rows in one table). This is the `413` of an upload and of
+         *     an off-site inspect. `POST /backups` answers the same code as `422`, for a
+         *     Household whose own rows are over the writer's caps.
+         */
+        PayloadTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The file was read and refused. Each is its own code: `BACKUP_UNREADABLE`
+         *     (not a gzip, not JSON, a field the format does not have or lacks, a row
+         *     that breaks its rules, or a `format_version` older than this build's),
+         *     `BACKUP_FORMAT_TOO_NEW` (`args.format_version` and
+         *     `args.supported_format_version`), `BACKUP_WRONG_HOUSEHOLD` (the file's
+         *     `household_id` is not the caller's), `BACKUP_TOTALS_MISMATCH` (the file's
+         *     totals do not add up from its own rows), `BACKUP_UNKNOWN_MEMBER` (it
+         *     holds a User this instance lacks, which only the operator's
+         *     `afloat restore` can load), `BACKUP_WRONG_PASSPHRASE` (an `.age` file the
+         *     passphrase does not open, or none was given) and
+         *     `BACKUP_WORK_FACTOR_TOO_HIGH` (an `.age` file asking for a scrypt work
+         *     factor above 17, which `age -d` decrypts). None carries a row's content.
+         */
+        UnprocessableBackup: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description `BACKUP_OFFSITE_UNREACHABLE`: the Household's off-site storage could not
+         *     be reached or refused the request. `args.reason` is a category, never the
+         *     provider's own words or body: `unreachable`, `address_refused`, `denied`,
+         *     `missing` or `failed`.
+         */
+        BadGateway: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description **Temporary.** The operation is in the contract before it is built, so
+         *     that no later slice edits the contract for it (#321). Until its slice
+         *     lands it answers a bare `501`: no body, no code. The slice that builds it
+         *     deletes this response from it, and #330's tests assert that none remain.
+         */
+        NotImplemented: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
         };
     };
     parameters: {
@@ -4102,6 +4906,384 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    listBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Household's Backups. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    takeBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /**
+             * @description Nothing is new: the Household's rows are those of the newest Backup,
+             *     which is the one in the answer. Nothing was written.
+             */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"];
+                };
+            };
+            /** @description A new manual Backup was written. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /**
+             * @description `BACKUP_TOO_LARGE`: the Household's own rows are over the writer's
+             *     caps (see above), so no Backup can be written. Nothing was written.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    downloadBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description The Backup file. */
+            200: {
+                headers: {
+                    /** @description `attachment; filename="<name>"`, the Backup's own name. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    inspectUploadedBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: password
+                     * @description The passphrase an `.age` file was encrypted with. Sent
+                     *     before `file`. Used exactly as typed.
+                     */
+                    passphrase?: string;
+                    /**
+                     * Format: binary
+                     * @description The Backup, plain or `age`-encrypted. Sent last.
+                     */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The file is a Backup this Household may restore, staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestorePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["UnprocessableBackup"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    inspectStoredBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectStoredBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description The Backup may be restored, staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestorePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["UnprocessableBackup"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    inspectOffsiteBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectOffsiteBackupRequest"];
+            };
+        };
+        responses: {
+            /** @description The Backup may be restored, staged. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestorePreview"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            422: components["responses"]["UnprocessableBackup"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    restoreBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description The Household is restored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableBackup"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    getOffsiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings, or `configured: false` when there are none. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffsiteSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    saveOffsiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveOffsiteRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings as they now stand, without a secret. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffsiteSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+            502: components["responses"]["BadGateway"];
+        };
+    };
+    removeOffsiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The settings are removed, or there were none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    testOffsiteSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The three checks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffsiteTestResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+        };
+    };
+    listOffsiteBackups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Backups at the destination. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffsiteBackupList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+            501: components["responses"]["NotImplemented"];
+            502: components["responses"]["BadGateway"];
         };
     };
     getOnboardingOptions: {

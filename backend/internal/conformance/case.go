@@ -86,6 +86,11 @@ type Request struct {
 	// Pad expands the one `{pad}` in Body, for a body too large to write
 	// out: the 1 MiB cap's cases send one and a half.
 	Pad *Pad `yaml:"pad"`
+	// BodyFile is Body's alternative for bytes a YAML string cannot hold: a
+	// gzip, a multipart upload with a binary part. Its value is a path under
+	// the fixtures directory (FixturesDir), slash-separated, and the file is
+	// sent verbatim. Exclusive with Body and Pad.
+	BodyFile string `yaml:"body_file"`
 }
 
 type Pad struct {
@@ -101,6 +106,46 @@ func (r Request) SentBody() string {
 		return r.Body
 	}
 	return strings.Replace(r.Body, padToken, strings.Repeat(r.Pad.With, r.Pad.Count), 1)
+}
+
+// SentBytes is the body as it goes on the wire, a BodyFile read from
+// fixturesDir included. SentBody is the same for a request with no file.
+func (r Request) SentBytes(fixturesDir string) ([]byte, error) {
+	if r.BodyFile == "" {
+		return []byte(r.SentBody()), nil
+	}
+	b, err := readFixture(fixturesDir, r.BodyFile)
+	if err != nil {
+		return nil, fmt.Errorf("body_file %s: %w", r.BodyFile, err)
+	}
+	return b, nil
+}
+
+// FixturesDir is where the files a case names live: the directory beside the
+// cases directory, which also holds seed.sql.
+func FixturesDir(casesDir string) string {
+	return filepath.Join(filepath.Dir(filepath.Clean(casesDir)), "fixtures")
+}
+
+// fixturePathOK is whether name stays inside the fixtures directory: relative,
+// slash-separated, and no step upward.
+func fixturePathOK(name string) bool {
+	if name == "" || strings.Contains(name, "\\") || strings.HasPrefix(name, "/") || filepath.IsAbs(name) {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func readFixture(fixturesDir, name string) ([]byte, error) {
+	if !fixturePathOK(name) {
+		return nil, fmt.Errorf("must stay inside the fixtures directory (a relative, slash-separated path with no .. in it)")
+	}
+	return os.ReadFile(filepath.Join(fixturesDir, filepath.FromSlash(name))) //nolint:gosec // checked by fixturePathOK
 }
 
 // Step is one thing Given does: a request whose status must match, or SQL run
@@ -143,6 +188,16 @@ type Expect struct {
 	// BodyJSON and do not loosen it.
 	BodyJSONAt map[string]any `yaml:"body_json_at"`
 	BodyAbsent []string       `yaml:"body_absent"`
+
+	// BodyFile and BodyPrefixHex assert an answer that is bytes and not text,
+	// a download. BodyFile is a path under the fixtures directory whose bytes
+	// the body must equal exactly; BodyPrefixHex is hex the body must begin
+	// with, for an answer whose remainder a case cannot know (a gzip's header
+	// carries no clock here, but the rest is not worth pinning). A failure
+	// names where the answer differs and never prints it: a Backup is not
+	// something to write into a log.
+	BodyFile      string `yaml:"body_file"`
+	BodyPrefixHex string `yaml:"body_prefix_hex"`
 
 	// BodyEmpty asserts a zero-length body, which is distinct from "no
 	// assertion" and is what every 204 in this contract requires.
@@ -213,6 +268,64 @@ const (
 	ProfileFoundingDisabled = "founding-disabled"
 )
 
+// validateBinary rejects the binary body assertions that could never be checked
+// or would check nothing.
+func (e Expect) validateBinary(fixturesDir, name string) error {
+	if e.BodyFile == "" && e.BodyPrefixHex == "" {
+		return nil
+	}
+	if e.BodyFile != "" && e.BodyPrefixHex != "" {
+		return fmt.Errorf("%s: expect.body_file and expect.body_prefix_hex are mutually exclusive", name)
+	}
+	if e.BodyJSON != nil || e.BodyRaw != "" {
+		return fmt.Errorf("%s: expect.body_file and expect.body_prefix_hex are mutually exclusive with body_json and body_raw", name)
+	}
+	if len(e.BodyJSONAt) > 0 || len(e.BodyAbsent) > 0 {
+		return fmt.Errorf("%s: expect.body_json_at and expect.body_absent assert a JSON body, so they cannot be combined with body_file or body_prefix_hex", name)
+	}
+	if e.BodyFile != "" {
+		if _, err := readFixture(fixturesDir, e.BodyFile); err != nil {
+			return fmt.Errorf("%s: expect.body_file %s: %w", name, e.BodyFile, err)
+		}
+	}
+	if e.BodyPrefixHex != "" {
+		if _, err := hex.DecodeString(e.BodyPrefixHex); err != nil {
+			return fmt.Errorf("%s: expect.body_prefix_hex is not valid hex: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// MatchBinary checks an answer against BodyFile or BodyPrefixHex; with neither
+// it asserts nothing. The error says where the answer differs, never what it
+// holds.
+func (e Expect) MatchBinary(fixturesDir string, got []byte) error {
+	switch {
+	case e.BodyFile != "":
+		want, err := readFixture(fixturesDir, e.BodyFile)
+		if err != nil {
+			return fmt.Errorf("body_file %s: %w", e.BodyFile, err)
+		}
+		if len(got) != len(want) {
+			return fmt.Errorf("body is %d bytes, want %d (%s)", len(got), len(want), e.BodyFile)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				return fmt.Errorf("body first differs at byte %d (%s)", i, e.BodyFile)
+			}
+		}
+	case e.BodyPrefixHex != "":
+		want, err := hex.DecodeString(e.BodyPrefixHex)
+		if err != nil {
+			return fmt.Errorf("body_prefix_hex is not valid hex: %w", err)
+		}
+		if !bytes.HasPrefix(got, want) {
+			return fmt.Errorf("body does not begin with %s", strings.ToLower(e.BodyPrefixHex))
+		}
+	}
+	return nil
+}
+
 // Profiles is every configuration the suite builds a server for.
 var Profiles = []string{ProfileDefault, ProfileLocalDisabled, ProfileFoundingDisabled}
 
@@ -254,7 +367,7 @@ func Load(dir string) ([]Case, error) {
 		for i := range cases {
 			c := &cases[i]
 			c.SourceFile = filepath.Base(p)
-			if err := c.validate(); err != nil {
+			if err := c.validate(FixturesDir(dir)); err != nil {
 				return nil, fmt.Errorf("%s: %w", p, err)
 			}
 			if prev, dup := seen[c.Name]; dup {
@@ -270,11 +383,11 @@ func Load(dir string) ([]Case, error) {
 // validate rejects a case that would silently assert nothing. A case file is
 // hand-written, and the failure it is most likely to have is an empty expect
 // block that passes against any answer at all.
-func (c *Case) validate() error {
+func (c *Case) validate(fixturesDir string) error {
 	if strings.TrimSpace(c.Name) == "" {
 		return fmt.Errorf("a case has no name")
 	}
-	if err := c.Request.validate(c.Name, "request"); err != nil {
+	if err := c.Request.validate(fixturesDir, c.Name, "request"); err != nil {
 		return err
 	}
 	if c.Expect.Status == 0 {
@@ -302,14 +415,17 @@ func (c *Case) validate() error {
 	if (len(c.Expect.BodyJSONAt) > 0 || len(c.Expect.BodyAbsent) > 0) && (c.Expect.BodyRaw != "" || c.Expect.BodyEmpty) {
 		return fmt.Errorf("%s: expect.body_json_at and expect.body_absent assert a JSON body, so they cannot be combined with body_raw or body_empty", c.Name)
 	}
-	if c.Expect.BodyEmpty && (c.Expect.BodyJSON != nil || c.Expect.BodyRaw != "") {
+	if c.Expect.BodyEmpty && (c.Expect.BodyJSON != nil || c.Expect.BodyRaw != "" || c.Expect.BodyFile != "" || c.Expect.BodyPrefixHex != "") {
 		return fmt.Errorf("%s: expect.body_empty cannot be combined with a body assertion", c.Name)
+	}
+	if err := c.Expect.validateBinary(fixturesDir, c.Name); err != nil {
+		return err
 	}
 	if !slices.Contains(Profiles, c.ProfileOf()) {
 		return fmt.Errorf("%s: unknown profile %q, want one of %v", c.Name, c.Profile, Profiles)
 	}
 	if s := c.Expect.SameAs; s != nil {
-		if err := s.validate(c.Name, "expect.same_as"); err != nil {
+		if err := s.validate(fixturesDir, c.Name, "expect.same_as"); err != nil {
 			return err
 		}
 		if reflect.DeepEqual(*s, c.Request) {
@@ -324,7 +440,7 @@ func (c *Case) validate() error {
 		}
 		switch {
 		case g.Request != nil:
-			if err := g.Request.validate(c.Name, at+".request"); err != nil {
+			if err := g.Request.validate(fixturesDir, c.Name, at+".request"); err != nil {
 				return err
 			}
 			if g.Status == 0 {
@@ -458,7 +574,7 @@ func validateBodyPlaceholders(v any) error {
 	return nil
 }
 
-func (r *Request) validate(caseName, at string) error {
+func (r *Request) validate(fixturesDir, caseName, at string) error {
 	if r.Method == "" {
 		return fmt.Errorf("%s: %s.method is required", caseName, at)
 	}
@@ -491,6 +607,17 @@ func (r *Request) validate(caseName, at string) error {
 		}
 		if _, err := hex.DecodeString(hexValue); err != nil {
 			return fmt.Errorf("%s: %s.headers_hex.%s is not valid hex: %w", caseName, at, name, err)
+		}
+	}
+	if r.BodyFile != "" {
+		if r.Body != "" {
+			return fmt.Errorf("%s: %s.body_file and %s.body are mutually exclusive", caseName, at, at)
+		}
+		if r.Pad != nil {
+			return fmt.Errorf("%s: %s.body_file and %s.pad are mutually exclusive", caseName, at, at)
+		}
+		if _, err := readFixture(fixturesDir, r.BodyFile); err != nil {
+			return fmt.Errorf("%s: %s.body_file %s: %w", caseName, at, r.BodyFile, err)
 		}
 	}
 	if r.Pad != nil {

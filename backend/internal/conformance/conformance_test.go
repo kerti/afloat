@@ -1,6 +1,7 @@
 package conformance_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +31,16 @@ type server struct {
 	profile string
 	baseURL string
 	db      *conformance.DB
+	// fixtures is where body_file names are read from; empty is the committed
+	// fixtures directory. Only the harness's own test sets it.
+	fixtures string
+}
+
+func (b server) fixturesDir() string {
+	if b.fixtures != "" {
+		return b.fixtures
+	}
+	return conformance.FixturesDir(casesDir)
 }
 
 // perResponseHeaders carry a value minted per response, so two answers from
@@ -245,11 +256,14 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 
 func do(client *http.Client, b server, r conformance.Request) (response, error) {
 	var body io.Reader
-	if sent := r.SentBody(); sent != "" {
-		body = strings.NewReader(sent)
+	sent, err := r.SentBytes(b.fixturesDir())
+	if err != nil {
+		return response{}, err
+	}
+	if len(sent) > 0 {
+		body = bytes.NewReader(sent)
 	}
 	var req *http.Request
-	var err error
 	switch {
 	case strings.HasPrefix(r.RawTarget, "*") || strings.Contains(r.RawTarget, "://"):
 		// The asterisk-form (RFC 9110 §7.1's "*", or a ruling #70 shape such
@@ -339,6 +353,10 @@ func assertExpected(t *testing.T, c conformance.Case, got response) {
 	case c.Expect.BodyEmpty:
 		if len(got.body) != 0 {
 			t.Errorf("body: want empty, got %s", truncate(got.body))
+		}
+	case c.Expect.BodyFile != "" || c.Expect.BodyPrefixHex != "":
+		if err := c.Expect.MatchBinary(conformance.FixturesDir(casesDir), got.body); err != nil {
+			t.Errorf("body: %v", err)
 		}
 	case c.Expect.BodyRaw != "":
 		if string(got.body) != c.Expect.BodyRaw {

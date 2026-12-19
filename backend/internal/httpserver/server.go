@@ -12,6 +12,7 @@ import (
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/category"
 	"github.com/kerti/afloat/backend/internal/dashboard"
@@ -38,6 +39,7 @@ type Server struct {
 	category   *category.Handlers
 	expense    *expense.Handlers
 	dashboard  *dashboard.Handlers
+	backup     *backup.Handlers
 }
 
 type Deps struct {
@@ -50,6 +52,7 @@ type Deps struct {
 	Category   *category.Handlers
 	Expense    *expense.Handlers
 	Dashboard  *dashboard.Handlers
+	Backup     *backup.Handlers
 
 	// Web serves the built frontend (web.Handler, BOOTSTRAP.md §8) on every
 	// GET and HEAD outside the API. Nil in a binary built without one: the
@@ -211,13 +214,25 @@ func (s *Server) PutBackExpense(ctx context.Context, r api.PutBackExpenseRequest
 	return s.expense.PutBackExpense(ctx, r)
 }
 
+func (s *Server) ListBackups(ctx context.Context, r api.ListBackupsRequestObject) (api.ListBackupsResponseObject, error) {
+	return s.backup.ListBackups(ctx, r)
+}
+
+func (s *Server) TakeBackup(ctx context.Context, r api.TakeBackupRequestObject) (api.TakeBackupResponseObject, error) {
+	return s.backup.TakeBackup(ctx, r)
+}
+
+func (s *Server) DownloadBackup(ctx context.Context, r api.DownloadBackupRequestObject) (api.DownloadBackupResponseObject, error) {
+	return s.backup.DownloadBackup(ctx, r)
+}
+
 // New builds the router: the API under the contract's base path (basePath,
 // /api today), with the middleware every request passes through.
 //
 // Middleware is written as func(http.Handler) http.Handler and stays free of
 // chi types, so the stdlib exit ADR-0001 describes remains cheap.
 func New(d Deps) http.Handler {
-	srv := &Server{system: d.System, auth: d.Auth, household: d.Household, invitation: d.Invitation, pocket: d.Pocket, budget: d.Budget, category: d.Category, expense: d.Expense, dashboard: d.Dashboard}
+	srv := &Server{system: d.System, auth: d.Auth, household: d.Household, invitation: d.Invitation, pocket: d.Pocket, budget: d.Budget, category: d.Category, expense: d.Expense, dashboard: d.Dashboard, backup: d.Backup}
 
 	r := chi.NewRouter()
 	// First, so every response this router produces carries the id and the

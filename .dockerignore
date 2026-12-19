@@ -9,6 +9,9 @@ backend/coverage.out
 backend/internal/web/dist/*
 !backend/internal/web/dist/.gitkeep
 tmp/
+# Development Backups (AFLOAT_BACKUP_DIR): every Expense and Member's email.
+backups/
+backend/backups/
 **/.env*
 !**/.env.example
 .pii-patterns

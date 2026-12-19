@@ -32,6 +32,14 @@ afloat.db
 afloat.db-wal
 afloat.db-shm
 
+# A development Backup directory: what AFLOAT_BACKUP_DIR names in .env.example
+# (backend/backups, since a relative path is from backend/) and what `make
+# backend-dev` falls back to (./backups). A Backup holds every Expense and every
+# Member's email, so none of it is ever committed. Anchored, so a source folder
+# named backups (a frontend feature, say) is never silently skipped.
+/backups/
+/backend/backups/
+
 # ---------------------------------------------------------------------------
 # Obsidian
 # ---------------------------------------------------------------------------

@@ -688,6 +688,14 @@ That is a `.env` that still has blanks. Run Compose from the directory that hold
 app-1  | {"time":"2026-12-10T17:04:28.352600364Z","level":"ERROR","msg":"fatal","err":"the database directory /data is not writable by this process: open /data/.afloat-write-check-2000702240: permission denied"}
 ```
 
+**The app cannot write its Backups** (*from `v0.1.0`*: the `backups` volume is missing or not owned by uid 65532). The app refuses to start and names the setting and the directory, before it opens the database. With the volume left out of your compose file the read-only root filesystem leaves nothing writable at `/backups`; a volume made by hand, or a bind mount of a directory you made, gives the same refusal. The line has the shape below (the reason after the last colon is the system's: `permission denied` for a directory the app's user does not own, `read-only file system` for none mounted, `no such file or directory` for a path that does not exist):
+
+```text
+app-1  | {"time":"2026-12-19T09:54:29.972531961Z","level":"ERROR","msg":"fatal","err":"AFLOAT_BACKUP_DIR: the backup directory /backups is not writable by this process: open /backups/.afloat-write-check-2496992201: read-only file system"}
+```
+
+The fix is the same as for `/data`: a named volume that Docker seeds from the image, which is owned by uid 65532. Do not make `/backups` writable by everyone.
+
 If the directory is writable but the **file** is not (a restored `afloat.db` owned by someone else), the app starts, answers, and cannot record anything: every sign-in attempt logs a warning like this one, and changes fail:
 
 ```text

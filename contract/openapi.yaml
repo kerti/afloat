@@ -2201,8 +2201,6 @@ paths:
         omitted when there is none. There is no backup field on `GET /health`:
         that route is unauthenticated, and a per-Household instant would say
         which Households exist.
-
-        **Not yet built:** until its slice lands this answers a bare `501`.
       responses:
         '200':
           description: The Household's Backups.
@@ -2214,8 +2212,6 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
     post:
       tags: [backup]
       operationId: takeBackup
@@ -2230,10 +2226,11 @@ paths:
         and the change hash (`backup-format.md`).
 
         What makes a repeat safe is the change hash. When the Household's rows
-        are the same as in the newest Backup **of any kind**, nothing is written:
-        the answer is `200` and carries that newest Backup, so a `200` says
-        nothing is new. A first write is `201` and carries the new one. When
-        off-site storage is set, the Backup is uploaded like a scheduled one, and
+        are the same as in the newest Backup **that is not pre-restore** (a
+        pre-restore Backup never leaves the server, so it cannot stand for the
+        Household's current state, ADR 0007, N1), nothing is written: the answer
+        is `200` and carries that newest Backup, so a `200` says nothing is new.
+        A first write is `201` and carries the new one. When off-site storage is set, the Backup is uploaded like a scheduled one, and
         a `200` also uploads the newest Backup if the destination lacks it; the
         answer does not wait for the upload.
 
@@ -2244,8 +2241,6 @@ paths:
         `upload_bytes` for the compressed one, and `max` the cap), and nothing is
         written. It is a `422` and not the `413` an upload answers, because this
         request carries no body to be too large.
-
-        **Not yet built:** until its slice lands this answers a bare `501`.
       responses:
         '201':
           description: A new manual Backup was written.
@@ -2273,8 +2268,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
   /backups/download:
     post:
@@ -2310,8 +2303,6 @@ paths:
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
-
-        **Not yet built:** until its slice lands this answers a bare `501`.
       requestBody:
         required: true
         content:
@@ -2343,8 +2334,6 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
   /restore/inspect/upload:
     post:
@@ -4741,8 +4730,8 @@ components:
           type: string
           format: date-time
           description: |
-            When the newest Backup, of any kind, was taken. Omitted when the
-            Household has none.
+            When the newest Backup that is not pre-restore was taken (ADR 0007,
+            N1). Omitted when the Household has none.
         last_offsite_at:
           type: string
           format: date-time

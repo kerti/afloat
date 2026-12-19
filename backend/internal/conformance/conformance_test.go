@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -31,6 +32,9 @@ type server struct {
 	profile string
 	baseURL string
 	db      *conformance.DB
+	// backupDir is AFLOAT_BACKUP_DIR: the test's own, emptied with the database
+	// before every case, so no case sees another's Backups.
+	backupDir string
 	// fixtures is where body_file names are read from; empty is the committed
 	// fixtures directory. Only the harness's own test sets it.
 	fixtures string
@@ -83,6 +87,11 @@ var commonEnv = map[string]string{
 	"AFLOAT_VERSION": "dev",
 }
 
+// backupClock is the instant the Backup service runs on, in every profile: a
+// Backup's name carries the second it was taken, so a case that downloads one
+// must be able to say the name. The rest of the server runs on the real clock.
+var backupClock = time.Date(2026, 12, 19, 3, 4, 5, 0, time.UTC)
+
 // profileEnv is what differs per profile. Only the default one migrates the
 // database. Google is on in local-disabled because a backend refuses to boot
 // with no identity provider at all; founding-disabled keeps local auth on so a
@@ -113,12 +122,14 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	harnessDB := conformance.NewDB(sqlDB)
+	backupDir := t.TempDir()
 	servers := map[string]server{}
 	// The default profile first: it is the one that migrates.
 	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled} {
 		environ := maps.Clone(commonEnv)
 		maps.Copy(environ, profileEnv[profile])
 		environ["AFLOAT_DATABASE_PATH"] = dbPath
+		environ["AFLOAT_BACKUP_DIR"] = backupDir
 		cfg, err := config.LoadFrom(environ)
 		if err != nil {
 			t.Fatalf("%s: config: %v", profile, err)
@@ -129,11 +140,12 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		srv := httptest.NewUnstartedServer(nil)
 		// The real http.Server settings (header cap, timeouts, OPTIONS *),
 		// with the listener httptest owns.
-		hs := app.NewHTTPServer(cfg, app.NewHandler(cfg, sqlDB))
+		backups := app.NewBackups(cfg, sqlDB, func() time.Time { return backupClock })
+		hs := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 		srv.Config = hs
 		srv.Start()
 		t.Cleanup(srv.Close)
-		servers[profile] = server{profile: profile, baseURL: srv.URL + "/api", db: harnessDB}
+		servers[profile] = server{profile: profile, baseURL: srv.URL + "/api", db: harnessDB, backupDir: backupDir}
 	}
 	return servers, harnessDB
 }
@@ -203,6 +215,9 @@ type run struct {
 func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 	if err := b.db.Reset(ctx, seedFile); err != nil {
 		return run{}, fmt.Errorf("resetting the database: %w", err)
+	}
+	if err := emptyDir(b.backupDir); err != nil {
+		return run{}, fmt.Errorf("emptying the Backup directory: %w", err)
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -503,4 +518,22 @@ func truncate(b []byte) string {
 		return string(b)
 	}
 	return string(b[:limit]) + fmt.Sprintf("... (%d bytes)", len(b))
+}
+
+// emptyDir removes everything in dir and leaves dir. A server that was never
+// given one (the harness's own tests) has none to empty.
+func emptyDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, de := range des {
+		if err := os.RemoveAll(filepath.Join(dir, de.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }

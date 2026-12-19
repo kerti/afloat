@@ -1,9 +1,14 @@
-# The Backup surface that is in the contract before it is built (#321, slice 1
-# of #243). Every operation answers a bare 501 until its slice replaces it, and
-# is still held to everything a route is held to: a session (#114), the
-# cross-site guard, and a body that is the declared type. The cases here are the
-# ones a conformance case is for - bytes on the wire, none of them JSON - and the
-# full table of twelve is backend/internal/httpserver/backup_stubs_test.go.
+# The Backup surface (#321 wrote the contract; #322 built the list, Take now and
+# the download, and the other nine operations still answer a bare 501 until
+# their slices land). Every operation is held to everything a route is held to: a
+# session (#114), the cross-site guard, and a body that is the declared type.
+#
+# The Backup service runs on a clock of its own here, fixed at 2026-12-19 03:04:05
+# UTC (conformance_test.go, backupClock), so a Backup's name, which carries the
+# second it was taken, can be said in a case. Its last segment is the first
+# twelve digits of the hash of the Household's rows, which the seed fixes: it
+# changes when seed.sql does, and a case that fails on it prints the name it
+# got. The directory is emptied with the database before every case.
 #
 # fixtures/backup/upload-multipart.bin is a multipart/form-data body with a
 # `passphrase` part and then a `file` part holding a gzip's first bytes and a
@@ -76,9 +81,9 @@
     body_json: {code: UNAUTHORIZED}
     cookies: {}
 
-- name: backups - the list answers a bare 501 until it is built
-  issue: "321"
-  given:
+- name: backups - the list of a Household with no Backup is empty, and off-site is not set
+  issue: "322"
+  given: &signed-in
     - request:
         method: POST
         path: /auth/local/login
@@ -90,10 +95,356 @@
     method: GET
     path: /backups
   expect:
-    status: 501
-    body_empty: true
+    status: 200
+    body_json: {items: [], offsite_state: not_set}
     cookies: {}
 
+- name: backups - take now writes a manual Backup, named by the app from its clock
+  issue: "322"
+  given: *signed-in
+  request:
+    method: POST
+    path: /backups
+  expect:
+    status: 201
+    body_json_at:
+      name: "<re:afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-[0-9a-f]{12}\\.json\\.gz>"
+      kind: manual
+      taken_at: "2026-12-19T03:04:05Z"
+      format_version: 1
+      location: server
+    cookies: {}
+
+- name: backups - take now on a Household nothing has changed in is a 200 with the Backup it already has
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: POST
+    path: /backups
+  expect:
+    status: 200
+    body_json_at:
+      name: "<re:afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-[0-9a-f]{12}\\.json\\.gz>"
+      kind: manual
+    cookies: {}
+
+- name: backups - take now after a change is a new Backup
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+  request:
+    method: POST
+    path: /backups
+  expect:
+    status: 201
+    body_json_at:
+      kind: manual
+    cookies: {}
+
+- name: backups - the list names the Backup and the instant of the status line
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json_at:
+      last_backup_at: "2026-12-19T03:04:05Z"
+    body_absent: [last_offsite_at]
+    cookies: {}
+
+- name: backups - take now with no session is refused
+  issue: "322"
+  request:
+    method: POST
+    path: /backups
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: backups - take now from another origin is blocked before anything else
+  issue: "322"
+  given: *signed-in
+  request:
+    method: POST
+    path: /backups
+    headers:
+      Sec-Fetch-Site: cross-site
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+- name: backups - a download with no session is refused
+  issue: "322"
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: backups - a download from another origin is blocked before the password is looked at
+  issue: "322"
+  given: *signed-in
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"not the password"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+# The password is asked first (D2): a wrong one is 403 whatever the name, here
+# one that no Household holds, and arms the User's current-password key.
+- name: backups - a download with a wrong password is 403 INVALID_CURRENT_PASSWORD and counts one failure
+  issue: "322"
+  given: *signed-in
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+    rows:
+      - sql: SELECT key, failure_count FROM login_attempts
+        rows: [{key: "current-password:0192f0a0-0000-7000-8000-0000000000a1", failure_count: 1}]
+
+- name: backups - a download inside the backoff window is 429 with Retry-After, even with the right password
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups/download
+        headers:
+          Content-Type: application/json
+        body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "1"
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+# One key for every operation that asks the password (O9): a failure at the
+# download throttles a password change, so the routes cannot double the guesses.
+- name: backups - a failed download throttles a password change
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups/download
+        headers:
+          Content-Type: application/json
+        body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: POST
+    path: /auth/local/change-password
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse","new_password":"kucing oranye di atap"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "1"
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: backups - a download with the right password is the stored file, gzip, as an attachment
+  issue: "322"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-9436d64d2afb.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    headers:
+      Content-Type: application/gzip
+      Content-Disposition: 'attachment; filename="afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-9436d64d2afb.json.gz"'
+    body_prefix_hex: 1f8b
+    cookies: {}
+    rows:
+      # A success clears the key it would have armed.
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+# A name another Household holds and a name nobody holds are one answer, byte for
+# byte (BOOTSTRAP.md section 4): erin's Household takes a Backup, alice asks for it.
+- name: backups - another Household's Backup and an unknown name are the same 404
+  issue: "322"
+  given:
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000e1', '0192f0a0-0000-7000-8000-000000000002', 'erin@example.com', 'Erin', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO credentials (user_id, password_hash, created_at, updated_at) SELECT '0192f0a0-0000-7000-8000-0000000000e1', password_hash, created_at, updated_at FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"erin@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000002-20261219-030405-manual-fv1-906bcd40e7fa.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+    same_as:
+      method: POST
+      path: /backups/download
+      headers:
+        Content-Type: application/json
+      body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-9436d64d2afb.json.gz","current_password":"conformance-correct-horse"}'
+
+- name: backups - alice's list holds none of the other Household's Backups
+  issue: "322"
+  given:
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-000000000002', 'Other Household', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000e1', '0192f0a0-0000-7000-8000-000000000002', 'erin@example.com', 'Erin', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO credentials (user_id, password_hash, created_at, updated_at) SELECT '0192f0a0-0000-7000-8000-0000000000e1', password_hash, created_at, updated_at FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"erin@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json: {items: [], offsite_state: not_set}
+    cookies: {}
+
+- name: backups - a download of a name of another shape is a validation error, before the password
+  issue: "322"
+  given: *signed-in
+  request:
+    method: POST
+    path: /backups/download
+    headers:
+      Content-Type: application/json
+    body: '{"name":"../../etc/passwd","current_password":"not the current password"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: name, rule: pattern}}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
 - name: backups - a Restore from another origin is blocked before anything else
   issue: "321"
   given:

@@ -228,9 +228,13 @@ frontend-dev:
 # The development Go server, behind Vite's forwarding (ADR-052 role 1). It sets
 # its own port: PORT is the instance's port, so it is never taken from .env.
 # Everything else comes from .env, which the binary does not read itself.
+# AFLOAT_BACKUP_DIR must exist or `serve` refuses to boot, so the target makes it:
+# from .env (a relative path is from backend/, where the server runs), or, with
+# none set, ./backups at the repository root (gitignored). It never deletes it.
 backend-dev:
 	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
-	cd backend && PORT=16731 go run ./cmd/afloat
+	cd backend && mkdir -p "$${AFLOAT_BACKUP_DIR:=$(CURDIR)/backups}" && export AFLOAT_BACKUP_DIR && \
+	PORT=16731 go run ./cmd/afloat
 
 # The Go binary embeds the built frontend (BOOTSTRAP.md §8), and //go:embed
 # cannot reach a parent directory, so the build is copied into the package
@@ -250,7 +254,8 @@ frontend-build:
 # tag. The same `go build` as the Dockerfile, minus the container.
 #
 # It has its own data under .run/preview/ (gitignored): the binary, afloat.db
-# with its -wal and -shm, the pid file and the log. It never reads .env and never
+# with its -wal and -shm, its backups/ directory (AFLOAT_BACKUP_DIR), the pid file
+# and the log. It never reads .env and never
 # opens the development database. The data persists between runs; clear it by
 # hand (delete the .run/preview directory). After an in-place baseline migration
 # edit (BOOTSTRAP.md 7.1) the boot-time schema check refuses to start against the
@@ -279,8 +284,9 @@ preview: preview-stop frontend-build
 	fi
 	@mkdir -p "$(PREVIEW_DIR)"
 	@cd backend && go build -trimpath -ldflags "-s -w" -o "$(PREVIEW_BIN)" ./cmd/afloat
+	@mkdir -p "$(PREVIEW_DIR)/backups"
 	@( cd "$(PREVIEW_DIR)" && exec env -i PATH="$$PATH" PORT=$(PREVIEW_PORT) AFLOAT_DATABASE_PATH="$(PREVIEW_DIR)/afloat.db" \
-	   AFLOAT_AUTO_MIGRATE=true AFLOAT_FOUNDING_DISABLED=false AFLOAT_COOKIE_SECURE=false \
+	   AFLOAT_BACKUP_DIR="$(PREVIEW_DIR)/backups" AFLOAT_AUTO_MIGRATE=true AFLOAT_FOUNDING_DISABLED=false AFLOAT_COOKIE_SECURE=false \
 	   nohup "$(PREVIEW_BIN)" ) > "$(PREVIEW_LOG)" 2>&1 < /dev/null & echo $$! > "$(PREVIEW_PID)"
 	@$(SHELL_PID_FUNCS); \
 	for i in $$(seq 1 100); do \

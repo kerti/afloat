@@ -45,7 +45,11 @@ connection of ADR 0006 is the harness's too.
 
 **It empties nothing of yours.** The file is the test's own, never the one a
 developer's `AFLOAT_DATABASE_PATH` names; every case empties every Afloat table in it
-and applies the seed.
+and applies the seed. The Backup directory (`AFLOAT_BACKUP_DIR`) is a temporary one
+of the test's own as well, emptied before every case, and the Backup service runs on a
+fixed clock (2026-12-19 03:04:05 UTC, `backupClock` in `conformance_test.go`) so a
+Backup's name, which carries the second it was taken, can be written in a case; the
+rest of the server runs on the real one.
 
 `make check-go` runs it with every other package, under `-race`.
 

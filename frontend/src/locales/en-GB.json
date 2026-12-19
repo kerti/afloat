@@ -268,7 +268,9 @@
       "title": "Pockets"
     },
     "user": {
-      "title": "You",
+      "signIn": {
+        "title": "Sign-in"
+      },
       "profile": {
         "heading": "Profile",
         "name": "Your name",
@@ -307,6 +309,20 @@
         "submitting": "Changing…",
         "saved": "Password changed."
       }
+    },
+    "index": {
+      "you": {
+        "heading": "You",
+        "body": "Your profile, language, email and password."
+      },
+      "household": {
+        "heading": "Household",
+        "body": "What everyone in your Household shares: its details, its Members and its Pockets."
+      },
+      "members_one": "{{count}} Member",
+      "members_other": "{{count}} Members",
+      "pockets_one": "{{count}} Pocket",
+      "pockets_other": "{{count}} Pockets"
     }
   },
   "toast": {
@@ -390,7 +406,7 @@
     "ownerUnusable": "That person is no longer in your Household. Choose another.",
     "dateInvalid": "That isn't a real date. Choose another.",
     "noPocket": "Add a Pocket first. Every Expense is recorded in one.",
-    "noPocketLink": "Go to Settings"
+    "noPocketLink": "Go to Pockets"
   },
   "expenses": {
     "title": "Expenses",

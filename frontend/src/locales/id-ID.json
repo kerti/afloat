@@ -265,7 +265,9 @@
       "title": "Kantong"
     },
     "user": {
-      "title": "Anda",
+      "signIn": {
+        "title": "Cara masuk"
+      },
       "profile": {
         "heading": "Profil",
         "name": "Nama Anda",
@@ -304,6 +306,18 @@
         "submitting": "Mengubah…",
         "saved": "Kata sandi diubah."
       }
+    },
+    "index": {
+      "you": {
+        "heading": "Anda",
+        "body": "Profil, bahasa, email, dan kata sandi Anda."
+      },
+      "household": {
+        "heading": "Rumah tangga",
+        "body": "Yang dipakai bersama seisi rumah tangga Anda: detailnya, anggotanya, dan kantongnya."
+      },
+      "members_other": "{{count}} anggota",
+      "pockets_other": "{{count}} kantong"
     }
   },
   "toast": {
@@ -387,7 +401,7 @@
     "ownerUnusable": "Orang itu sudah tidak ada di rumah tangga Anda. Pilih yang lain.",
     "dateInvalid": "Itu bukan tanggal yang valid. Pilih yang lain.",
     "noPocket": "Tambahkan kantong dulu. Setiap pengeluaran dicatat di salah satunya.",
-    "noPocketLink": "Buka Pengaturan"
+    "noPocketLink": "Buka Kantong"
   },
   "expenses": {
     "title": "Pengeluaran",

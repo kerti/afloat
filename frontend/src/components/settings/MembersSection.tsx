@@ -206,7 +206,7 @@ export function MembersSection({ meId }: { meId: string }) {
       ? link
       : null;
   return (
-    <Section id="members" title={t("members.title")}>
+    <Section id="members" labelledBy="members-heading">
       {shownLink && (
         <LinkCard
           key={shownLink.id}

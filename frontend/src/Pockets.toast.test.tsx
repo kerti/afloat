@@ -33,7 +33,7 @@ describe("the Undo toast, for real", () => {
     const s = state();
     server.use(...defaultHandlers(s));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     await deactivateCash(user);
     expect(await screen.findByText("Deactivated Cash.")).toBeInTheDocument();
@@ -50,7 +50,7 @@ describe("the Undo toast, for real", () => {
     server.use(...defaultHandlers(state()));
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    renderApp("/settings");
+    renderApp("/settings/pockets");
 
     await deactivateCash(user);
     expect(await screen.findByText("Deactivated Cash.")).toBeInTheDocument();

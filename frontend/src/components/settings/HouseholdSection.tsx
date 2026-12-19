@@ -38,7 +38,7 @@ export function HouseholdSection({ me }: { me: Me }) {
   }, [h.reporting_currency, i18n.language]);
 
   return (
-    <Section id="household" title={t("settings.household.title")}>
+    <Section id="household" labelledBy="household-heading">
       <TextSetting
         id="household-display-name"
         label={t("fields.householdDisplayName")}

@@ -39,22 +39,23 @@ function timeZoneNames(stored: string): string[] {
 // language and time zone are choices that save on change). Email and password
 // are typed forms with an explicit submit, each with its own error, so a failed
 // password change never reads as a failed profile save (PRD N14).
-export function YouSection({ me }: { me: Me }) {
-  const { t } = useTranslation();
+//
+// The You group's two pages (#339): Profile, and Sign-in. Sign-in's forms
+// exist only where local sign-in is on.
+export function SignInSection({ me }: { me: Me }) {
   const methods = useAuthMethods();
-  // Shown only on a positive answer, so the sections never flash and vanish.
-  const local = methods.data?.local === true;
+  // Shown only on a positive answer, so the forms never flash and vanish.
+  if (methods.data?.local !== true) return null;
 
   return (
-    <Section id="you" title={t("settings.user.title")}>
-      <ProfileSubsection me={me} />
-      {local && <EmailForm email={me.email} />}
-      {local && <PasswordForm />}
+    <Section id="sign-in" labelledBy="sign-in-heading">
+      <EmailForm email={me.email} />
+      <PasswordForm />
     </Section>
   );
 }
 
-function ProfileSubsection({ me }: { me: Me }) {
+export function ProfileSection({ me }: { me: Me }) {
   const { t } = useTranslation();
   const rename = useUpdateMe();
   const patch = useUpdateMe();
@@ -81,7 +82,7 @@ function ProfileSubsection({ me }: { me: Me }) {
   const [zone, chooseZone] = useChoice(me.time_zone, (v) => patch.mutateAsync({ time_zone: v }));
 
   return (
-    <Section subsection id="profile" title={t("settings.user.profile.heading")}>
+    <Section id="profile" labelledBy="profile-heading">
       <TextSetting
         id="user-name"
         label={t("settings.user.profile.name")}
@@ -160,7 +161,7 @@ function EmailForm({ email: stored }: { email: string }) {
   }
 
   return (
-    <Section subsection id="email" title={t("settings.user.email.heading")}>
+    <Section id="email" title={t("settings.user.email.heading")}>
       <MutedText className="break-all">
         {t("settings.user.email.current", { email: stored })}
       </MutedText>
@@ -236,7 +237,6 @@ function PasswordForm() {
 
   return (
     <Section
-      subsection
       id="password"
       title={t("settings.user.password.heading")}
       description={t("settings.user.password.hint")}

@@ -4,8 +4,7 @@ import { AppearanceProvider } from "@/lib/appearance";
 import { RequireSession } from "@/components/RequireSession";
 import { Toaster } from "@/components/ui/sonner";
 import { UpdatePrompt } from "@/components/UpdatePrompt";
-import { LegacyRedirect } from "@/components/LegacyRedirect";
-import { legacyRedirects, routes } from "@/lib/routes";
+import { routes } from "@/lib/routes";
 import { HomePage } from "@/pages/HomePage";
 import { AuthCard } from "@/components/AuthCard";
 import { Loading } from "@/components/states";
@@ -39,6 +38,21 @@ const RegisterPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
+const SettingsProfilePage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsProfilePage })),
+);
+const SettingsSignInPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsSignInPage })),
+);
+const SettingsHouseholdPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsHouseholdPage })),
+);
+const SettingsMembersPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsMembersPage })),
+);
+const SettingsPocketsPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPocketsPage })),
+);
 
 export function App() {
   return (
@@ -63,9 +77,26 @@ export function App() {
             path={routes.settings}
             element={<RequireSession>{(me) => <SettingsPage me={me} />}</RequireSession>}
           />
-          {Object.values(legacyRedirects).map((path) => (
-            <Route key={path} path={path} element={<LegacyRedirect to={routes.settings} />} />
-          ))}
+          <Route
+            path={routes.settingsProfile}
+            element={<RequireSession>{(me) => <SettingsProfilePage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsSignIn}
+            element={<RequireSession>{(me) => <SettingsSignInPage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsHousehold}
+            element={<RequireSession>{(me) => <SettingsHouseholdPage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsMembers}
+            element={<RequireSession>{(me) => <SettingsMembersPage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsPockets}
+            element={<RequireSession>{() => <SettingsPocketsPage />}</RequireSession>}
+          />
           <Route
             path={routes.budget}
             element={<RequireSession>{(me) => <BudgetPage me={me} />}</RequireSession>}

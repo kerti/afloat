@@ -292,7 +292,7 @@ export function PocketsSection() {
   }, [staleEdit, clearEdit]);
 
   return (
-    <Section id="pockets" title={t("settings.pockets.title")}>
+    <Section id="pockets" labelledBy="pockets-heading">
       {pockets.error ? (
         <ErrorState error={pockets.error} onRetry={() => void pockets.refetch()} />
       ) : !items ? (

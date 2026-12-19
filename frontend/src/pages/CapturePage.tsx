@@ -72,7 +72,7 @@ export function CapturePage({ me }: { me: Me }) {
       <>
         <PageTitle>{t("capture.title")}</PageTitle>
         <EmptyState>{t("capture.noPocket")}</EmptyState>
-        <TextLink to={routes.settings}>{t("capture.noPocketLink")}</TextLink>
+        <TextLink to={routes.settingsPockets}>{t("capture.noPocketLink")}</TextLink>
       </>
     );
   }

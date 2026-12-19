@@ -54,8 +54,8 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   `--primary`, `aria-hidden`, `gap-2`): Afloat's take on Uruni's `SectionLabel` dot, tied to the
   marine theme (ruled by the maintainer on the phone preview, 18 Dec 2026, over an outline `Compass`
   and Uruni's plain dot). The title's text stays foreground.
-- `SubsectionLabel`: the `h3` that labels a stretch inside a section (Settings' You section: Profile,
-  Email, Password). One step under `SectionTitle`: small, semibold, muted. `Section` renders it for
+- `SubsectionLabel`: the `h3` that labels a stretch inside a section (Settings' Members page: "Pending
+  invitations"). One step under `SectionTitle`: small, semibold, muted. `Section` renders it for
   its `subsection` prop. Confirmed on the phone preview, 24 Nov 2026. (Uruni `SubsectionLabel.tsx`;
   ruled 24 Nov 2026, #140 PR 1.)
 - `SectionDescription`: the sentence under a section title saying what it is for.
@@ -109,8 +109,8 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 - `Form`, `Field`, `Section` (`components/Form.tsx`): a `noValidate` form with its fields stacked
   (`gap-4`); one field with its label, control, hint and error stacked (`gap-2`); a screen section
   with an optional title and description, its content at `gap-4`; `subsection` makes its title an h3
-  `SubsectionLabel` for a stretch inside another section. Sections stack at the Shell's
-  `gap-6`.
+  `SubsectionLabel` for a stretch inside another section; `labelledBy` names it by a heading
+  elsewhere instead (a Settings page's `PageTitle`, #339). Sections stack at the Shell's `gap-6`.
 - `TextSetting` (`components/TextSetting.tsx`): a typed setting with its own Save and inline error.
 - `CheckboxRow` (`components/CheckboxRow.tsx`): a 20px checkbox in a 44px label ("Show inactive …").
   It takes a `className` for layout only: `justify-start` puts it left under a field (Capture's "This
@@ -408,6 +408,11 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   beside the label, and `muted` sets the words that stand where an amount would in the muted colour at
   regular weight. (Confirmed by the maintainer, 23 Nov 2026, for #130.) More options, `detail`,
   `labelMuted`, `bar` and `small`, belong to Home's D6 and D7 rows below.
+- `IndexGroup`, `IndexRow` (`components/IndexGroup.tsx`): Settings' index (§ Layout and navigation):
+  a group is a `SectionTitle`, a `MutedText` sentence and one `listSurface` card with `divide-y`; a row
+  is an `li` holding one link, 44px, hover, press and inset focus fills, a name that never wraps, a
+  muted state cut with an ellipsis, and a `RowChevron`. **Proposed, pending the maintainer's phone
+  check** (Uruni `web/src/screens/Settings/index.tsx`, ADR-054; #339).
 - `ShareBar` (`components/ShareBar.tsx`): how much of an allocation has gone, drawn under a
   `FigureRow` through its `bar` option, full row width under both lines. An 8px `bg-muted` track
   that runs to 125%, a thin tick at 100%, the fill in `--primary`, the share past 100% in
@@ -549,8 +554,9 @@ appearance, not the OS. (Confirmed by the maintainer, 23 Nov 2026, for #124.)
 Precedents: Balances' Settings > Members (`invite.copyLink`, `members.revoke*`), `NoticeCard` and the
 no-confirm rule (§ Feedback); Uruni has no members screen.
 
-- **Settings sections** (ruling D15): Household, **Members**, Pockets, You. Members is an `h2`; its
-  "Pending invitations" is an `h3` `SubsectionLabel`.
+- **Members is a Settings page** (ruling D15, since #339 its own page at `/settings/members`, a row of
+  the index's Household group): its title is the page's `PageTitle`; its "Pending invitations" is an
+  `h3` `SubsectionLabel`.
 - **A member row is not a control** (P7): `StaticRow` (`components/List.tsx`), a plain `li` at least
   44px, with nothing to open, no chevron and no hover. A User is listed by `user_display_name`; the
   caller is marked "(you)" as muted **text** beside the name, not a `Badge` (P3).
@@ -565,7 +571,7 @@ no-confirm rule (§ Feedback); Uruni has no members screen.
   `VALIDATION` on `invited_email` show under the field. **No client id**: see the exemption in
   § Forms.
 - **The one-time link card** (P1): on `201` the dialog closes and a `NoticeCard` opens in the Members
-  section holding the address it is for, the link `<origin>` + `routes.join` + `#<token>` in a
+  page holding the address it is for, the link `<origin>` + `routes.join` + `#<token>` in a
   read-only selectable `Input` (the fallback when the clipboard is refused), a **Copy** outline
   `Button` that reads "Copied" once it has worked, and one `MutedText` sentence: shown once, works
   once, lasts 72 hours. It is component state only: gone when dismissed, on leaving Settings and on
@@ -582,8 +588,8 @@ no-confirm rule (§ Feedback); Uruni has no members screen.
   Pocket" is below Pockets (§ Editing surfaces, the create action).
 - **Each list is named** for assistive technology: the Users list "Members", the pending list
   "Pending invitations" (`ListCard`'s `label`).
-- **A failed list** shows the section's `ErrorState` with Retry and never blocks the rest of
-  Settings. A one-User Household still shows the section.
+- **A failed list** shows the section's `ErrorState` with Retry and never blocks the page's title
+  and way back. A one-User Household still shows the section.
 
 ## Typography and spacing
 
@@ -639,17 +645,46 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   - **The app opens on Home** (PRD Q-11, reversed 24 Nov 2026). **Capture is a full screen**, never
     a dialog, and returns to Home after a save. It is the only create without its noun's list; every
     other create lives on its own list. No floating button. (Uruni ADR-032, ADR-046.)
-  - **Settings is one screen in sections**: Household, Members, Pockets, You (Uruni Pengaturan,
-    ADR-047: configuration in Settings, operations where the money is; Members ruled 3 Dec 2026,
-    #206, § Settings > Members). Budget and its Categories are an
-    operation and keep their own tab. This sets aside #119's "no settings hub": one sectioned
-    screen, not a list of links. Household, Members, Pockets and You are `h2`s; You's Profile, Email and
-    Password are `h3` `SubsectionLabel`s (ruled 24 Nov 2026, #140 PR 1). The Email subsection opens
-    with a `MutedText` naming the address in use ("Signed in as a@example.com"), above the change
-    form (Uruni `Settings/User.tsx`; ruled 27 Nov 2026). The Pocket dialogs stay
-    URL-driven on `/settings` (`?new=pocket`, `?edit=pocket:<id>`); the old `/settings/household`,
-    `/settings/user` and `/pockets` redirect there, keeping the query string
-    (`legacyRedirects` in `lib/routes.ts`).
+  - **Settings is an index of sub-pages** (the shape ruled by the maintainer, 19 Dec 2026, #339;
+    Uruni ADR-054, which set aside its single stacked screen of ADR-032, kerti/uruni#966; the joined
+    card, kerti/uruni#969; a page that edits one thing is its own form, ADR-055, kerti/uruni#973,
+    which is why the You pages keep their forms inline). `/settings` is the index: **groups** in the
+    order **You**, then **Household**, each a `SectionTitle` (h2), one `MutedText` sentence and
+    **one card** (`listSurface`, `divide-y`) of rows. A **row** (`IndexRow`,
+    `components/IndexGroup.tsx`) is an `li` holding one link, at least 44px, with a hover and press
+    fill, an inset focus ring, the name on the left that **never wraps**, a short **state** on the
+    right (muted, one line, cut with an ellipsis) and the `RowChevron`. The You group has two rows:
+    **Profile** (name, language, appearance, time zone) and **Sign-in** (email and password; id
+    *Profil*, *Cara masuk*; the second only where local sign-in is on, shown on a positive answer as
+    its forms were; Google sign-in's settings, if it brings any, join it there). The states: Profile
+    your name, Sign-in the email signed in with, Household the Household's name, Members `n
+    Members`, Pockets `n Pockets` (the active ones, as the Pockets page lists them by default;
+    plural-aware, id-ID `n anggota`, `n kantong`). **A state whose read is loading or has failed is
+    simply absent**: the row stays, and the index never blocks or shows an error for it. It reuses
+    the sections' own queries, with no endpoint of its own. **One page for each thing** at
+    `/settings/<thing>`: `/settings/profile`, `/settings/sign-in`, `/settings/household`,
+    `/settings/members`, `/settings/pockets`, each today's section unchanged, its title the page's
+    `PageTitle` (the section's old h2), a `BackLink` "← Settings" above it as the Recycle Bin's, and
+    the Settings tab lit (`NavLink`, no `end`). Sign-in's two forms, Email and Password, are its
+    `SectionTitle`s (h2) under the page's h1; Members' "Pending invitations" stays a
+    `SubsectionLabel`. **Old paths are not kept**: the maintainer ruled, 19 Dec 2026, that no
+    redirect is carried for an address from before the index (`/settings/user`, `/pockets`,
+    `/settings?new=pocket`), and an unknown path goes Home as any other does. A later group
+    (Backups, #326; off-site storage, #329) adds its row and its page to this pattern, and **no
+    group or row stands in for one not built yet**. The group order and headings, the two group
+    sentences, the row anatomy (`IndexRow`) and Members and Pockets as their own rows were confirmed
+    on the phone preview, 19 Dec 2026. **Proposed, pending the maintainer's phone check:** the You
+    group's split into Profile and Sign-in (asked for by the maintainer on that preview, over one
+    "You" row; "Sign-in" over "Login" because CONTEXT and the UI say sign in), their names and
+    states. Capture's empty state links to the Pockets page, "Go to Pockets" (ruled 19 Dec 2026).
+    Budget and its Categories are an operation and keep their own tab (Uruni ADR-047: configuration
+    in Settings, operations where the money is; Members ruled 3 Dec 2026, #206, § Settings >
+    Members). The Email section opens with a `MutedText` naming the address in use ("Signed in as
+    a@example.com"), above the change form (Uruni `Settings/User.tsx`; ruled 27 Nov 2026). The
+    Pocket dialogs (`?new=pocket`, `?edit=pocket:<id>`) are URL-driven on `/settings/pockets`, and
+    the invite dialog (`?new=invitation`) on `/settings/members`. This replaces the 24 Nov 2026 rule
+    "one screen in sections, not a list of links" (which itself set aside #119's "no settings hub").
+    Sign out is in the top bar, below.
   - **The Recycle Bin** is a sub-screen of Expenses (`/expenses/recycle-bin`, "← Expenses", Expenses
     lit). Neither Uruni nor Balances has one; the shape is Afloat's own. **Its entry point** is a
     `TextLink` on the right of the `/expenses` title row, with no count, so Load more never moves

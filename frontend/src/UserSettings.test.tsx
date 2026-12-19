@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
@@ -25,9 +25,14 @@ async function chooseLanguage(user: ReturnType<typeof userEvent.setup>, name: st
   await user.click(await screen.findByRole("option", { name }));
 }
 
+// Either page: Profile, or Sign-in (#339).
 async function open() {
-  await screen.findByRole("region", { name: "Profile" });
-  await screen.findByRole("region", { name: "Password" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("region", { name: "Profile" }) ??
+        screen.queryByRole("region", { name: "Password" }),
+    ).not.toBeNull(),
+  );
 }
 
 describe("user settings", () => {
@@ -37,19 +42,25 @@ describe("user settings", () => {
     renderApp("/");
 
     await user.click(await screen.findByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("link", { name: /^Profile/ }));
     await open();
 
     expect(profile().getByLabelText("Your name")).toHaveValue("Alice");
     expect(profile().getByRole("combobox", { name: "Language" })).toHaveTextContent("English (UK)");
     expect(profile().getByRole("button", { name: "Time zone" })).toHaveTextContent("Asia/Jakarta");
     expect(profile().getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await user.click(screen.getByRole("link", { name: "Settings", current: false }));
+    await user.click(await screen.findByRole("link", { name: /^Sign-in/ }));
+    // The page loads lazily and its forms wait on /auth/methods.
+    await screen.findByRole("region", { name: "Password" });
     expect(password().getByText(/signs you out everywhere else/)).toBeInTheDocument();
   });
 
   it("offers the browser's zones plus the stored one when the browser lacks it", async () => {
     const odd = { ...alice, time_zone: "Mars/Base" };
     server.use(...defaultHandlers(signedIn({ me: odd })));
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     const select = profile().getByRole("button", { name: "Time zone" });
@@ -63,7 +74,7 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     const field = profile().getByLabelText("Your name");
@@ -80,6 +91,7 @@ describe("user settings", () => {
     await user.click(nav().getByRole("link", { name: "Home" }));
     expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
     await user.click(nav().getByRole("link", { name: "Settings" }));
+    await user.click(await screen.findByRole("link", { name: /^Profile/ }));
     await open();
     expect(profile().getByLabelText("Your name")).toHaveValue("Alicia");
   });
@@ -88,7 +100,7 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     await searchPick(
@@ -108,14 +120,12 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     await chooseLanguage(user, "Bahasa Indonesia");
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Pengaturan" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Profil" })).toBeInTheDocument();
     expect(state.mePatches).toEqual([{ locale: "id-ID" }]);
     expect(screen.getByRole("region", { name: "Profil" })).toBeInTheDocument();
     await waitFor(() =>
@@ -139,7 +149,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     await user.type(profile().getByLabelText("Your name"), "x");
@@ -153,7 +163,7 @@ describe("user settings", () => {
   it("reverts the name on Esc", async () => {
     server.use(...defaultHandlers(signedIn()));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     await user.type(profile().getByLabelText("Your name"), "x");
@@ -173,7 +183,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     if (field === "time_zone") {
@@ -206,7 +216,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn({ me: { ...alice, locale } })),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     const [nameLabel, saveLabel, region] =
       locale === "id-ID" ? ["Nama Anda", "Simpan", "Profil"] : ["Your name", "Save", "Profile"];
     await screen.findByLabelText(nameLabel);
@@ -222,7 +232,7 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/sign-in");
     await open();
 
     await user.type(email().getByLabelText("New email"), "alice@new.example");
@@ -251,7 +261,7 @@ describe("user settings", () => {
 
   it("names the address signed in with above the email form", async () => {
     server.use(...defaultHandlers(signedIn()));
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
     expect(email().getByText(`Signed in as ${alice.email}`)).toBeInTheDocument();
   });
@@ -259,7 +269,7 @@ describe("user settings", () => {
   it("keeps a wrong current password on the email form and does not end the session", async () => {
     server.use(...defaultHandlers(signedIn()));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/sign-in");
     await open();
 
     await user.type(email().getByLabelText("New email"), "alice@new.example");
@@ -271,7 +281,7 @@ describe("user settings", () => {
     );
     expect(email().getByLabelText("Current password")).toHaveAttribute("aria-invalid", "true");
     expect(email().getByLabelText("Current password")).toHaveValue("");
-    expect(profile().queryByRole("alert")).not.toBeInTheDocument();
+    expect(password().queryByRole("alert")).not.toBeInTheDocument();
     expect(client.getQueryData(["me"])).not.toBeNull();
   });
 
@@ -283,7 +293,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/sign-in");
     await open();
 
     await user.type(email().getByLabelText("New email"), "bob@example.com");
@@ -308,7 +318,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
 
     await user.type(email().getByLabelText("New email"), "bob@example.com");
@@ -324,7 +334,7 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
 
     await user.type(password().getByLabelText("Current password"), "correct-horse");
@@ -348,7 +358,7 @@ describe("user settings", () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
 
     await user.type(password().getByLabelText("Current password"), "correct-horse");
@@ -369,7 +379,7 @@ describe("user settings", () => {
   it("keeps a wrong current password on the password form and does not end the session", async () => {
     server.use(...defaultHandlers(signedIn()));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/sign-in");
     await open();
 
     await user.type(password().getByLabelText("Current password"), "wrong");
@@ -395,7 +405,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
 
     await user.type(password().getByLabelText("Current password"), "correct-horse");
@@ -423,7 +433,7 @@ describe("user settings", () => {
       ...defaultHandlers(state),
     );
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/sign-in");
     await open();
 
     void client.invalidateQueries({ queryKey: ["me"] });
@@ -445,14 +455,14 @@ describe("user settings", () => {
 
     expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
     expect(client.getQueryData(["me"])).toEqual(state.me);
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Sign-in" })).toBeInTheDocument();
   });
 
   it("sends a person whose session ended elsewhere to sign in", async () => {
     const state = signedIn();
     server.use(...defaultHandlers(state));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/profile");
     await open();
 
     // Another device changed the password: this cookie is dead, so the next
@@ -473,7 +483,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/sign-in");
     await open();
 
     await user.type(password().getByLabelText("Current password"), "correct-horse");
@@ -490,7 +500,7 @@ describe("user settings", () => {
       ...defaultHandlers(signedIn()),
     );
     const user = userEvent.setup();
-    renderApp("/settings");
+    renderApp("/settings/profile");
     await open();
 
     await user.type(profile().getByLabelText("Your name"), "x");
@@ -499,16 +509,21 @@ describe("user settings", () => {
     expect(await profile().findByRole("alert")).toHaveTextContent("Can't reach Afloat.");
   });
 
-  it("leaves out the email and password forms when local sign-in is off", async () => {
+  it("leaves out the sign-in row and forms when local sign-in is off", async () => {
     server.use(
       http.get("/api/auth/methods", () =>
         HttpResponse.json({ local: false, google: true, founding_open: true }),
       ),
       ...defaultHandlers(signedIn()),
     );
-    renderApp("/settings");
+    const view = renderApp("/settings");
 
-    await screen.findByRole("region", { name: "Profile" });
+    expect(await screen.findByRole("link", { name: /^Profile/ })).toBeVisible();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole("link", { name: /^Sign-in/ })).not.toBeInTheDocument();
+
+    act(() => void view.navigate("/settings/sign-in"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Sign-in" })).toBeVisible();
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByRole("region", { name: "Email" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Password" })).not.toBeInTheDocument();
@@ -516,7 +531,7 @@ describe("user settings", () => {
 
   it("sends a signed-out visitor to sign in", async () => {
     server.use(...defaultHandlers());
-    renderApp("/settings");
+    renderApp("/settings/profile");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   });
 });

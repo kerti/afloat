@@ -42,7 +42,7 @@ describe("a Pocket's Undo refetches the dashboard", () => {
   it("the Undo of a deactivate does", async () => {
     server.use(...defaultHandlers(state()));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/pockets");
     const dialog = await openEdit(user, "OVO");
     await user.click(within(dialog).getByRole("button", { name: p.deactivate }));
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
@@ -57,7 +57,7 @@ describe("a Pocket's Undo refetches the dashboard", () => {
   it("the Undo of a delete does", async () => {
     server.use(...defaultHandlers(state()));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/pockets");
     const dialog = await openEdit(user, "OVO");
     await user.click(within(dialog).getByRole("button", { name: p.delete }));
     await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
@@ -73,7 +73,7 @@ describe("a Pocket's own writes refetch the dashboard", () => {
   it("a deactivate marks it stale, before any Undo", async () => {
     server.use(...defaultHandlers(state()));
     const user = userEvent.setup();
-    const { client } = renderApp("/settings");
+    const { client } = renderApp("/settings/pockets");
     const dialog = await openEdit(user, "OVO");
     client.setQueryData(dashboardKey, { currency: "IDR" });
 

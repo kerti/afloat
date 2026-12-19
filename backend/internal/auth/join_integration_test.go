@@ -1170,7 +1170,7 @@ func TestJoinWithAnUnsupportedLocaleFallsBackToEnGB(t *testing.T) {
 	}
 }
 
-// FOUNDING_DISABLED refuses registration and founding, never joining (#204, D7):
+// AFLOAT_FOUNDING_DISABLED refuses registration and founding, never joining (#204, D7):
 // with it set, an Invitation is the only way to a new account.
 func TestJoinStillSucceedsWithFoundingDisabled(t *testing.T) {
 	f := newInviteFixture(t)

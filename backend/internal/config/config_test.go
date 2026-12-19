@@ -14,20 +14,28 @@ func setEnv(t *testing.T, kv map[string]string) {
 	// Genuinely unset, not set-to-empty: the two are different to env parsing,
 	// and a variable left in the developer's shell must not change a result.
 	for _, k := range []string{
-		"DATABASE_PATH", "PORT", "LOG_FORMAT", "LOG_LEVEL", "AUTO_MIGRATE",
-		"AUTH_LOCAL_ENABLED", "AUTH_GOOGLE_ENABLED", "COOKIE_SECURE", "VERSION",
-		"HTTP_WRITE_TIMEOUT", "LOGIN_FIRST_BACKOFF", "LOGIN_MAX_BACKOFF", "FOUNDING_DISABLED",
-		"TRUSTED_PROXIES",
+		"AFLOAT_DATABASE_PATH", "PORT", "AFLOAT_LOG_FORMAT", "AFLOAT_LOG_LEVEL", "AFLOAT_AUTO_MIGRATE",
+		"AFLOAT_AUTH_LOCAL_ENABLED", "AFLOAT_AUTH_GOOGLE_ENABLED", "AFLOAT_COOKIE_SECURE", "AFLOAT_VERSION",
+		"AFLOAT_HTTP_WRITE_TIMEOUT", "AFLOAT_LOGIN_FIRST_BACKOFF", "AFLOAT_LOGIN_MAX_BACKOFF", "AFLOAT_FOUNDING_DISABLED",
+		"AFLOAT_TRUSTED_PROXIES",
 	} {
-		if old, ok := os.LookupEnv(k); ok {
-			t.Cleanup(func() { _ = os.Setenv(k, old) })
-		}
-		if err := os.Unsetenv(k); err != nil {
-			t.Fatalf("unset %s: %v", k, err)
-		}
+		unsetForTest(t, k)
+	}
+	for _, k := range renamedSettings {
+		unsetForTest(t, k)
 	}
 	for k, v := range kv {
 		t.Setenv(k, v)
+	}
+}
+
+func unsetForTest(t *testing.T, k string) {
+	t.Helper()
+	if old, ok := os.LookupEnv(k); ok {
+		t.Cleanup(func() { _ = os.Setenv(k, old) })
+	}
+	if err := os.Unsetenv(k); err != nil {
+		t.Fatalf("unset %s: %v", k, err)
 	}
 }
 
@@ -64,14 +72,14 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadReadsFoundingDisabled(t *testing.T) {
-	setEnv(t, map[string]string{"FOUNDING_DISABLED": "true"})
+	setEnv(t, map[string]string{"AFLOAT_FOUNDING_DISABLED": "true"})
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if !cfg.FoundingDisabled {
-		t.Error("FoundingDisabled = false with FOUNDING_DISABLED=true")
+		t.Error("FoundingDisabled = false with AFLOAT_FOUNDING_DISABLED=true")
 	}
 }
 
@@ -88,7 +96,7 @@ func TestLoadDatabasePath(t *testing.T) {
 	})
 
 	t.Run("set is used as given", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_PATH": "/var/lib/afloat/a.db"})
+		setEnv(t, map[string]string{"AFLOAT_DATABASE_PATH": "/var/lib/afloat/a.db"})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -100,7 +108,7 @@ func TestLoadDatabasePath(t *testing.T) {
 
 	// Set-but-empty is unset to env's defaults (#69), so it is the default.
 	t.Run("empty is the default", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_PATH": ""})
+		setEnv(t, map[string]string{"AFLOAT_DATABASE_PATH": ""})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -111,17 +119,17 @@ func TestLoadDatabasePath(t *testing.T) {
 	})
 
 	t.Run("blank", func(t *testing.T) {
-		setEnv(t, map[string]string{"DATABASE_PATH": "  "})
+		setEnv(t, map[string]string{"AFLOAT_DATABASE_PATH": "  "})
 		if _, err := Load(); err == nil {
-			t.Fatal("Load accepted a blank DATABASE_PATH")
+			t.Fatal("Load accepted a blank AFLOAT_DATABASE_PATH")
 		}
 	})
 }
 
 func TestLoadRejectsNoIdentityProvider(t *testing.T) {
 	setEnv(t, map[string]string{
-		"AUTH_LOCAL_ENABLED":  "false",
-		"AUTH_GOOGLE_ENABLED": "false",
+		"AFLOAT_AUTH_LOCAL_ENABLED":  "false",
+		"AFLOAT_AUTH_GOOGLE_ENABLED": "false",
 	})
 
 	_, err := Load()
@@ -135,26 +143,26 @@ func TestLoadRejectsNoIdentityProvider(t *testing.T) {
 
 func TestLoadRejectsBadEnums(t *testing.T) {
 	for _, tc := range []struct{ name, key, value string }{
-		{"log format", "LOG_FORMAT", "xml"},
-		{"log level", "LOG_LEVEL", "verbose"},
+		{"log format", "AFLOAT_LOG_FORMAT", "xml"},
+		{"log level", "AFLOAT_LOG_LEVEL", "verbose"},
 		{"port", "PORT", "70000"},
 		// 0 would cancel every request on arrival (#30), not disable the bound.
-		{"zero write timeout", "HTTP_WRITE_TIMEOUT", "0s"},
-		{"negative write timeout", "HTTP_WRITE_TIMEOUT", "-1s"},
+		{"zero write timeout", "AFLOAT_HTTP_WRITE_TIMEOUT", "0s"},
+		{"negative write timeout", "AFLOAT_HTTP_WRITE_TIMEOUT", "-1s"},
 		// No backoff at all is not a backoff, and below 1ms is not one a
 		// caller could ever observe either (#69).
-		{"zero first backoff", "LOGIN_FIRST_BACKOFF", "0s"},
-		{"negative first backoff", "LOGIN_FIRST_BACKOFF", "-1s"},
-		{"first backoff below 1ms", "LOGIN_FIRST_BACKOFF", "999us"},
+		{"zero first backoff", "AFLOAT_LOGIN_FIRST_BACKOFF", "0s"},
+		{"negative first backoff", "AFLOAT_LOGIN_FIRST_BACKOFF", "-1s"},
+		{"first backoff below 1ms", "AFLOAT_LOGIN_FIRST_BACKOFF", "999us"},
 		// #69 second review: whitespace-only is not the same as unset (#69's empty-string
 		// rule) - caarlos0/env's getOr only special-cases `value == ""`, so
 		// this reaches time.ParseDuration and is refused like any other
 		// unparseable spelling.
-		{"first backoff is whitespace", "LOGIN_FIRST_BACKOFF", "   "},
-		{"first backoff is a tab", "LOGIN_FIRST_BACKOFF", "\t"},
+		{"first backoff is whitespace", "AFLOAT_LOGIN_FIRST_BACKOFF", "   "},
+		{"first backoff is a tab", "AFLOAT_LOGIN_FIRST_BACKOFF", "\t"},
 		// A cap below the first window: the second failure would wait less
 		// than the first.
-		{"max backoff below the first", "LOGIN_MAX_BACKOFF", "500ms"},
+		{"max backoff below the first", "AFLOAT_LOGIN_MAX_BACKOFF", "500ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setEnv(t, map[string]string{tc.key: tc.value})
@@ -204,7 +212,7 @@ func TestBackoffDefaultsMatchTheSharedFixture(t *testing.T) {
 
 // #69: 1ms is the floor, not a value just under it.
 func TestLoadAcceptsLoginFirstBackoffAtTheFloor(t *testing.T) {
-	setEnv(t, map[string]string{"LOGIN_FIRST_BACKOFF": "1ms"})
+	setEnv(t, map[string]string{"AFLOAT_LOGIN_FIRST_BACKOFF": "1ms"})
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -222,14 +230,14 @@ func TestBlankDurationVarsFallBackToTheirDefault(t *testing.T) {
 		key  string
 		want time.Duration
 	}{
-		{"HTTP_READ_TIMEOUT", 30 * time.Second},
-		{"HTTP_WRITE_TIMEOUT", 60 * time.Second},
-		{"HTTP_IDLE_TIMEOUT", 120 * time.Second},
-		{"SHUTDOWN_TIMEOUT", 10 * time.Second},
-		{"SESSION_TTL", 720 * time.Hour},
-		{"SESSION_MAX_LIFETIME", 2160 * time.Hour},
-		{"LOGIN_FIRST_BACKOFF", time.Second},
-		{"LOGIN_MAX_BACKOFF", 5 * time.Minute},
+		{"AFLOAT_HTTP_READ_TIMEOUT", 30 * time.Second},
+		{"AFLOAT_HTTP_WRITE_TIMEOUT", 60 * time.Second},
+		{"AFLOAT_HTTP_IDLE_TIMEOUT", 120 * time.Second},
+		{"AFLOAT_SHUTDOWN_TIMEOUT", 10 * time.Second},
+		{"AFLOAT_SESSION_TTL", 720 * time.Hour},
+		{"AFLOAT_SESSION_MAX_LIFETIME", 2160 * time.Hour},
+		{"AFLOAT_LOGIN_FIRST_BACKOFF", time.Second},
+		{"AFLOAT_LOGIN_MAX_BACKOFF", 5 * time.Minute},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			setEnv(t, map[string]string{tc.key: ""})
@@ -259,7 +267,7 @@ func durationFieldByEnvName(cfg Config, envName string) time.Duration {
 	panic("no Config field tagged env:" + envName)
 }
 
-// TRUSTED_PROXIES has no default and trusts nothing when empty (#110): the
+// AFLOAT_TRUSTED_PROXIES has no default and trusts nothing when empty (#110): the
 // connection's own address is the client, which is also right with no proxy.
 func TestLoadTrustedProxies(t *testing.T) {
 	t.Run("unset trusts nothing", func(t *testing.T) {
@@ -273,7 +281,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 		}
 	})
 	t.Run("set but empty is accepted", func(t *testing.T) {
-		setEnv(t, map[string]string{"TRUSTED_PROXIES": ""})
+		setEnv(t, map[string]string{"AFLOAT_TRUSTED_PROXIES": ""})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -283,7 +291,7 @@ func TestLoadTrustedProxies(t *testing.T) {
 		}
 	})
 	t.Run("a valid list is parsed", func(t *testing.T) {
-		setEnv(t, map[string]string{"TRUSTED_PROXIES": "172.16.0.0/12, 192.168.0.0/16,fd00::2"})
+		setEnv(t, map[string]string{"AFLOAT_TRUSTED_PROXIES": "172.16.0.0/12, 192.168.0.0/16,fd00::2"})
 		cfg, err := Load()
 		if err != nil {
 			t.Fatalf("Load: %v", err)
@@ -301,10 +309,10 @@ func TestLoadTrustedProxies(t *testing.T) {
 		{"a prefix too long", "10.0.0.0/33", "10.0.0.0/33"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setEnv(t, map[string]string{"TRUSTED_PROXIES": tc.value})
+			setEnv(t, map[string]string{"AFLOAT_TRUSTED_PROXIES": tc.value})
 			_, err := Load()
 			if err == nil {
-				t.Fatalf("Load accepted TRUSTED_PROXIES=%q", tc.value)
+				t.Fatalf("Load accepted AFLOAT_TRUSTED_PROXIES=%q", tc.value)
 			}
 			if !strings.Contains(err.Error(), tc.names) {
 				t.Errorf("error %q does not name %q", err, tc.names)
@@ -316,9 +324,9 @@ func TestLoadTrustedProxies(t *testing.T) {
 // LoadFrom with a map must not read the process environment (the conformance
 // profiles rely on it), and Load (a nil map) must still read it.
 func TestLoadFromIgnoresTheProcessEnvironmentAndLoadReadsIt(t *testing.T) {
-	setEnv(t, map[string]string{"DATABASE_PATH": "/from/process.db", "PORT": "1"})
+	setEnv(t, map[string]string{"AFLOAT_DATABASE_PATH": "/from/process.db", "PORT": "1"})
 
-	cfg, err := LoadFrom(map[string]string{"DATABASE_PATH": "/from/map.db"})
+	cfg, err := LoadFrom(map[string]string{"AFLOAT_DATABASE_PATH": "/from/map.db"})
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
@@ -336,4 +344,56 @@ func TestLoadFromIgnoresTheProcessEnvironmentAndLoadReadsIt(t *testing.T) {
 	if cfg.DatabasePath != "/from/process.db" || cfg.Port != 1 {
 		t.Errorf("Load = %q, %d; want the process environment's", cfg.DatabasePath, cfg.Port)
 	}
+}
+
+func TestOldNamesRefuseBoot(t *testing.T) {
+	setEnv(t, nil)
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("DATABASE_PATH", "/x.db")
+
+	for name, load := range map[string]func() error{
+		"Load":     func() error { _, err := Load(); return err },
+		"LoadPort": func() error { _, err := LoadPort(); return err },
+	} {
+		err := load()
+		want := "renamed settings are set: DATABASE_PATH (now AFLOAT_DATABASE_PATH), COOKIE_SECURE (now AFLOAT_COOKIE_SECURE)"
+		if err == nil || err.Error() != want {
+			t.Errorf("%s error = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestOldNamesRefuseBootEveryOne(t *testing.T) {
+	for _, old := range renamedSettings {
+		_, err := LoadFrom(map[string]string{old: ""})
+		want := "renamed settings are set: " + old + " (now AFLOAT_" + old + ")"
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want %q", old, err, want)
+		}
+	}
+}
+
+func TestRenamedListCoversEveryPrefixedTag(t *testing.T) {
+	cfg := reflect.TypeOf(Config{})
+	n := 0
+	for i := 0; i < cfg.NumField(); i++ {
+		if tag := cfg.Field(i).Tag.Get("env"); strings.HasPrefix(tag, "AFLOAT_") {
+			n++
+			if !contains(renamedSettings, strings.TrimPrefix(tag, "AFLOAT_")) {
+				t.Errorf("%s has no old name in renamedSettings", tag)
+			}
+		}
+	}
+	if n != len(renamedSettings) {
+		t.Errorf("%d prefixed tags, %d old names", n, len(renamedSettings))
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

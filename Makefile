@@ -29,7 +29,7 @@ help:
 	@echo "  doctor                  report what's installed and what's missing"
 	@echo ""
 	@echo "Database:"
-	@echo "  db-reset                delete the development database file (DATABASE_PATH); the next start recreates it"
+	@echo "  db-reset                delete the development database file (AFLOAT_DATABASE_PATH); the next start recreates it"
 	@echo ""
 	@echo "Workflow:"
 	@echo "  start-task              before new work: clean tree + GitHub access, then main fast-forwarded"
@@ -153,19 +153,19 @@ test-migrations:
 
 # ---- database --------------------------------------------------------------
 # The database is one SQLite file the app owns (docs/adr/go/0006), at
-# DATABASE_PATH. There is nothing to start.
+# AFLOAT_DATABASE_PATH. There is nothing to start.
 #
 # The other half of the in-place migration policy (BOOTSTRAP.md §7.1). Editing
 # an applied migration in place leaves goose silently skipping it, so the edit
 # is only safe paired with throwing the database away; the boot-time schema check
 # refuses to start against one that differs. This is that command. It deletes
 # the file and its -wal and -shm, and the next start migrates a fresh one.
-# DATABASE_PATH is read from the environment or, failing that, from .env, and
+# AFLOAT_DATABASE_PATH is read from the environment or, failing that, from .env, and
 # there is no default: the image's /data/afloat.db is not a path to guess at.
 # A relative path is the server's, which runs from backend/ (README).
 db-reset:
-	@path="$${DATABASE_PATH:-$$(sed -n 's/^DATABASE_PATH=//p' .env 2>/dev/null | tail -1)}"; \
-	if [ -z "$$path" ]; then echo 'FAIL DATABASE_PATH is not set - export it or put it in .env (see .env.example)'; exit 1; fi; \
+	@path="$${AFLOAT_DATABASE_PATH:-$$(sed -n 's/^AFLOAT_DATABASE_PATH=//p' .env 2>/dev/null | tail -1)}"; \
+	if [ -z "$$path" ]; then echo 'FAIL AFLOAT_DATABASE_PATH is not set - export it or put it in .env (see .env.example)'; exit 1; fi; \
 	case "$$path" in /*) ;; *) path="backend/$$path" ;; esac; \
 	rm -f -- "$$path" "$$path-wal" "$$path-shm"; \
 	echo "ok removed $$path - the next start creates and migrates a fresh one"
@@ -255,7 +255,7 @@ frontend-build:
 # hand (delete the .run/preview directory). After an in-place baseline migration
 # edit (BOOTSTRAP.md 7.1) the boot-time schema check refuses to start against the
 # old file, so clear that directory then. A fresh database needs founding to
-# sign in, hence FOUNDING_DISABLED=false; COOKIE_SECURE=false because it is
+# sign in, hence AFLOAT_FOUNDING_DISABLED=false; AFLOAT_COOKIE_SECURE=false because it is
 # plain-http localhost. The environment is cleared, so nothing else in the shell
 # leaks in.
 PREVIEW_PORT := 16734
@@ -279,8 +279,8 @@ preview: preview-stop frontend-build
 	fi
 	@mkdir -p "$(PREVIEW_DIR)"
 	@cd backend && go build -trimpath -ldflags "-s -w" -o "$(PREVIEW_BIN)" ./cmd/afloat
-	@( cd "$(PREVIEW_DIR)" && exec env -i PATH="$$PATH" PORT=$(PREVIEW_PORT) DATABASE_PATH="$(PREVIEW_DIR)/afloat.db" \
-	   AUTO_MIGRATE=true FOUNDING_DISABLED=false COOKIE_SECURE=false \
+	@( cd "$(PREVIEW_DIR)" && exec env -i PATH="$$PATH" PORT=$(PREVIEW_PORT) AFLOAT_DATABASE_PATH="$(PREVIEW_DIR)/afloat.db" \
+	   AFLOAT_AUTO_MIGRATE=true AFLOAT_FOUNDING_DISABLED=false AFLOAT_COOKIE_SECURE=false \
 	   nohup "$(PREVIEW_BIN)" ) > "$(PREVIEW_LOG)" 2>&1 < /dev/null & echo $$! > "$(PREVIEW_PID)"
 	@$(SHELL_PID_FUNCS); \
 	for i in $$(seq 1 100); do \

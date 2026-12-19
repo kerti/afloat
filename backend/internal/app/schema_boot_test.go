@@ -43,7 +43,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 		if strings.Contains(out, "assuming the schema is already current") {
 			t.Errorf("the old warning is still there: %s", out)
 		}
-		for _, frag := range []string{"level=WARN", "AUTO_MIGRATE is off", "schema is still checked", "schema matches"} {
+		for _, frag := range []string{"level=WARN", "AFLOAT_AUTO_MIGRATE is off", "schema is still checked", "schema matches"} {
 			if !strings.Contains(out, frag) {
 				t.Errorf("log lacks %q: %s", frag, out)
 			}
@@ -72,7 +72,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 			t.Fatalf("got %v, want the schema refusal", err)
 		}
 		if tableExists(t, d, "households") {
-			t.Error("AUTO_MIGRATE=false migrated")
+			t.Error("AFLOAT_AUTO_MIGRATE=false migrated")
 		}
 	})
 }
@@ -85,7 +85,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !tableExists(t, d, "households") {
-			t.Error("AUTO_MIGRATE=true did not migrate")
+			t.Error("AFLOAT_AUTO_MIGRATE=true did not migrate")
 		}
 	})
 

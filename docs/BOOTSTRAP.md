@@ -55,7 +55,7 @@ Afloat's ports are on the sibling port grid, ruled in Uruni's
 
 `PORT` defaults to `16730`, the release front door. The conformance suite binds no port of its own: it serves from `httptest` on one the OS picks (#276).
 
-The database is a file (`DATABASE_PATH`, default `/data/afloat.db`), not a server, so it takes no port: the
+The database is a file (`AFLOAT_DATABASE_PATH`, default `/data/afloat.db`), not a server, so it takes no port: the
 Ports table has no row for one, and no variable moves one.
 
 **No vanity import path.** Go's convention is the repository path; a vanity path
@@ -127,7 +127,7 @@ copy, so a `scratch` or distroless image, which has none, still accepts every va
 with zoneinfo answers from it, so a case-insensitive filesystem (a Mac) also accepts `asia/jakarta`;
 `contract/testdata/time_zones.json` pins only the rows every host agrees on.
 
-**Database** — **SQLite**, one file the app owns (`DATABASE_PATH`, default `/data/afloat.db`), through
+**Database** — **SQLite**, one file the app owns (`AFLOAT_DATABASE_PATH`, default `/data/afloat.db`), through
 the pure-Go `modernc.org/sqlite` so the image still builds with `CGO_ENABLED=0` (§14.4). Decided by the
 maintainer on 8 Dec 2026, `docs/adr/go/0006` (`draft`, for ratification); a single container is a
 deployment shape only, and several Households may share one instance. The handle, its pragmas and its one
@@ -696,12 +696,12 @@ whole constant-work design (previous paragraph) is built to hide exactly that ki
 adds latency that is a function of load, not of the account being checked, so the enumeration-
 resistance property survives it. The wait is bounded by the timeout the request already has, not a
 second one invented for this step: the request context's deadline, set by chi's `Timeout`
-middleware from `HTTP_WRITE_TIMEOUT`. A login still queued when the wait runs out answers `500 INTERNAL` and records **no** backoff failure, because its password was never checked.
+middleware from `AFLOAT_HTTP_WRITE_TIMEOUT`. A login still queued when the wait runs out answers `500 INTERNAL` and records **no** backoff failure, because its password was never checked.
 
 **The deadline bounds the wait, not the login.** A login that took its permit in time finishes: the
 second backoff read, the hash, the failure write and, on success, the session. That work runs on a
 context detached from the request, bounded by the handler timeout again, counted from the permit. So
-a login can run longer than `HTTP_WRITE_TIMEOUT` end to end, and its answer can then miss the connection's write deadline (`HTTP_WRITE_TIMEOUT` plus the 5s grace, §12),
+a login can run longer than `AFLOAT_HTTP_WRITE_TIMEOUT` end to end, and its answer can then miss the connection's write deadline (`AFLOAT_HTTP_WRITE_TIMEOUT` plus the 5s grace, §12),
 but its failure is still recorded, and that is the part that matters.
 Bounding it by the request deadline instead lets a flood switch the backoff off: behind a queue
 filled faster than the cap clears, the login that gets a permit is the one about to run out of time,
@@ -730,13 +730,13 @@ The queue moves what a login flood costs; it does not remove it. What runs ahead
 capped: the first backoff read and the two credential lookups share the database's one connection with every
 endpoint, so a flood fast enough to saturate it slows everything, as it did before the cap. A
 queued login is a parked goroutine, so the queue itself slows logins and no other endpoint. But nothing bounds how many wait: each holds its goroutine and client connection, a few
-tens of KiB rather than a hash's 19 MiB, for up to `HTTP_WRITE_TIMEOUT`, so a flood faster than the cap
+tens of KiB rather than a hash's 19 MiB, for up to `AFLOAT_HTTP_WRITE_TIMEOUT`, so a flood faster than the cap
 clears (about 80 logins a second) grows memory with its rate for as long as it lasts. It holds no
 database connection while it waits: a statement takes the one connection only while it runs. A client that leaves
 ends its wait, and no hash runs for it. Whether the wait needs a bound is open: #54.
 
 **The rate-limit key is the connection's own address, unless the operator names the proxy in front
-(`TRUSTED_PROXIES`, §12, #110).** Self-hosting means there may be no proxy in front, so nothing strips
+(`AFLOAT_TRUSTED_PROXIES`, §12, #110).** Self-hosting means there may be no proxy in front, so nothing strips
 `X-Forwarded-For` and it is attacker-controlled — using it unconditionally means an attacker picks a
 fresh key per request and the per-IP backoff stops existing. So `X-Forwarded-For` is read **only from a
 peer in the operator's list**, from the right, and the client is the first address in it that is not
@@ -757,8 +757,8 @@ not N-1 (each runs after the one before it, on the one connection or behind `BEG
 count that one wrote), held to
 `contract/testdata/login_backoff.json`.
 
-The curve is `LOGIN_FIRST_BACKOFF` (default `1s`) after the first failure, doubling per failure,
-capped at `LOGIN_MAX_BACKOFF` (default `5m`) — §12. The doubling stops once it passes the cap, however
+The curve is `AFLOAT_LOGIN_FIRST_BACKOFF` (default `1s`) after the first failure, doubling per failure,
+capped at `AFLOAT_LOGIN_MAX_BACKOFF` (default `5m`) — §12. The doubling stops once it passes the cap, however
 many failures follow: unclamped, the doubling overflowed at the 45th (the version that did this in SQL
 overflowed PostgreSQL's interval there; a Go duration overflows past 2^63 ns, so it is capped before it
 can), the write failed, and from then on the key was never throttled again. What those defaults produce, and which keys a
@@ -799,7 +799,7 @@ boundary (#25; #190 was the same fault). An embedded database has one clock, the
 application's can be faked in a test where SQLite's own cannot (`budget.Deps.Now`, `auth`'s `h.now()`). What
 survives of the old rule is its principle: when a boundary is checked, compute anything derived from it in the
 same place as the comparison, and never re-derive it against a different clock. A live session is
-`expires_at > :now` and `created_at > :now` less `SESSION_MAX_LIFETIME`, both instants the request's; interval
+`expires_at > :now` and `created_at > :now` less `AFLOAT_SESSION_MAX_LIFETIME`, both instants the request's; interval
 arithmetic (an Invitation's 72 hours, the Handshake's 15 minutes, a backoff's remainder) is Go's.
 
 **Revoke every session on a password reset.** The reset is the "assume it was compromised" lever;
@@ -825,8 +825,8 @@ address, and what stops a stolen cookie from swapping the sign-in handle is the 
 password, change email) verify the current password, and the holder of a stolen cookie is exactly who
 can guess at it from inside a session, so a wrong one is `403 INVALID_CURRENT_PASSWORD` and arms a
 window under the key **`current-password:<user id>`** in `login_attempts`. **One key for both
-operations**, so the two routes cannot double the guesses; login's curve (`LOGIN_FIRST_BACKOFF`,
-doubling, `LOGIN_MAX_BACKOFF`); read before queueing and again under the Argon2 permit, and recorded
+operations**, so the two routes cannot double the guesses; login's curve (`AFLOAT_LOGIN_FIRST_BACKOFF`,
+doubling, `AFLOAT_LOGIN_MAX_BACKOFF`); read before queueing and again under the Argon2 permit, and recorded
 before the permit passes on, on a context detached from the request (§5.1.1's register discipline);
 **cleared on success**. A request inside the window is `429 TOO_MANY_ATTEMPTS` with `Retry-After`. It is
 not login's keys, and the reasons are the point: `email:<address>` would let a stolen session throttle
@@ -841,7 +841,7 @@ key is the ADR's O9.
 **The operator's reset is that recipe from the command line (#118).** `afloat reset-password <email>`, run
 on the instance (`docker compose exec app /afloat reset-password <email>`), is a third subcommand of
 the one binary (§14.4) with no network surface. It loads the server's configuration, opens the same
-`DATABASE_PATH`, runs the boot-time schema check (§7.1) and **never migrates**, so a database the server
+`AFLOAT_DATABASE_PATH`, runs the boot-time schema check (§7.1) and **never migrates**, so a database the server
 would refuse to start against is refused with the server's own message and nothing is written; a path that
 is not an existing SQLite database (absent, empty or foreign) is refused before it is opened, so no file, `-wal`
 or `-shm` is created and no byte changes. The address is looked at before the operator is asked for
@@ -851,7 +851,7 @@ a password changed, since that lookup is a refusal),
 runs `DeleteSessionsForUser`, and deletes the User's `current-password:<user id>` key and login's
 `email:<lowercased address>` key (ruled 14 Dec 2026: the person's own earlier attempts no longer hold them). It never
 deletes an `ip:` key, which belongs to everyone behind that address, so a person still inside an `ip:`
-window waits it out (at most `LOGIN_MAX_BACKOFF`), and never another User's key. **No session is minted**:
+window waits it out (at most `AFLOAT_LOGIN_MAX_BACKOFF`), and never another User's key. **No session is minted**:
 the person signs in. It may run while the server has the file open: the driver's busy timeout makes it
 queue behind a server transaction, and a lock held past the timeout is a refusal with nothing written
 (the data-directory lock, #266, is separate and not built). **The password is never an argument or a
@@ -886,7 +886,7 @@ the same way, so a leaked row is not a presentable cookie), `email`, `user_displ
 **15 minutes**, fixed, not a §12 variable. There is no `household_id`: nothing exists yet to point at.
 It is instance-local auth state, so it hard-deletes like `sessions` (§4); liveness is `expires_at > :now`,
 the application's instant (§5.1), and registration sweeps expired rows on the way in. The handshake cookie
-is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `COOKIE_SECURE`,
+is `afloat_onboarding`: host-only, `HttpOnly`, `SameSite=Lax`, `Secure` per `AFLOAT_COOKIE_SECURE`,
 expiring with the handshake. No session is issued until the commit.
 
 **The gate offers "found" only, for good.** `GET /onboarding/options` answers `{email, user_display_name,
@@ -899,7 +899,7 @@ the function the Pocket handlers call), checked after the Household's and before
 No live handshake is `401 UNAUTHORIZED`, and a stale cookie is cleared; `FOUNDING_DISABLED` is `403`,
 checked after the handshake. That ordering hides nothing: `GET /auth/methods` is public and reports
 `founding_open`, so anyone can read the instance's posture without a handshake. The server enforces
-`FOUNDING_DISABLED` itself, at register (§5.1.2, §12) and again at the commit; `founding_open` only tells the
+`AFLOAT_FOUNDING_DISABLED` itself, at register (§5.1.2, §12) and again at the commit; `founding_open` only tells the
 client what to show.
 
 **The commit is one transaction, and Balances' is not — a departure.** The handshake is claimed with
@@ -978,11 +978,11 @@ login's `ip:<addr>`, so a run of registrations cannot lock an address out of sig
 failed logins out of registering. Per IP only: an address key would let anyone throttle a known
 address's registration, and what is limited is hashing work, which the address does not change. It
 counts every request that reaches the hash (a registration is an attempt whether or not it ends in an
-account), with the same curve (`LOGIN_FIRST_BACKOFF`, doubling, `LOGIN_MAX_BACKOFF`), and nothing clears
+account), with the same curve (`AFLOAT_LOGIN_FIRST_BACKOFF`, doubling, `AFLOAT_LOGIN_MAX_BACKOFF`), and nothing clears
 it, though it decays: a person who registered several accounts from one address waits up to the cap
 between them until a quiet gap forgets them (below).
 Requests refused before the hash (policy, `EMAIL_TAKEN`, validation) record nothing. With
-`FOUNDING_DISABLED` set, registration answers `403` before the limiter (§5.1.2, §12): nothing is hashed and
+`AFLOAT_FOUNDING_DISABLED` set, registration answers `403` before the limiter (§5.1.2, §12): nothing is hashed and
 nothing is recorded.
 
 **The limiter forgets, and keys on the visitor (ruled 3 and 4 Dec 2026, built by #110).** Three limitations
@@ -990,11 +990,11 @@ this section once documented are reduced, not abolished, and the reasons are kep
 the design is what it is.
 
 - **The key is the visitor's, not the proxy's.** Behind a reverse proxy every visitor used to share one
-  `register-ip:` key, and one `ip:` key for login. The address is now the client `TRUSTED_PROXIES` names
+  `register-ip:` key, and one `ip:` key for login. The address is now the client `AFLOAT_TRUSTED_PROXIES` names
   (§5.1, §12), the canonical `netip.Addr.String()` of it, so every spelling of one address is one key.
   Login shared the problem but a successful login clears its keys; registration never did.
 - **A count decays.** Every failure-write deletes the `login_attempts` rows whose backoff ended more than
-  **twice `LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`,
+  **twice `AFLOAT_LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`,
   `current-password:`), in a bounded batch (a plain `DELETE`: nothing else can hold those rows), after the
   failure is recorded and the Argon2 permit is given back, so a delete never lengthens the permit's window. It
   is opportunistic on the write path: there is no scheduler (PRD Q-09). The key being written is **not left
@@ -1007,14 +1007,14 @@ the design is what it is.
   serves.
   **"Consecutive failures"**, in `contract/testdata/login_backoff.json` and in this section, means
   failures with **no quiet gap of that length between them**. Without it, after about ten lifetime
-  registrations through one address every registration was followed by a `LOGIN_MAX_BACKOFF` window, and
+  registrations through one address every registration was followed by a `AFLOAT_LOGIN_MAX_BACKOFF` window, and
   one party registering every five minutes could keep registration closed to everyone else on that key,
   the instance's own operator included. Now a visitor who stays away for the retention starts
   again at the first window, and **a party registering every five minutes no longer closes registration to
   every other visitor** behind a correctly configured proxy. It does not close it to the party's own
   key: someone who shares it (the same IPv4 address, or the same /64) and registers just under the cap
   keeps it armed for everyone on that key. It denied registration, never sign-in (login's keys are
-  separate), and `FOUNDING_DISABLED` still makes it moot once the operator has founded their Household.
+  separate), and `AFLOAT_FOUNDING_DISABLED` still makes it moot once the operator has founded their Household.
 - **An IPv6 client is keyed by its /64**, spelled `<prefix>/64` (`2001:db8:1:2::/64`), so a host that owns
   a block cannot mint a fresh key per request, and a key can never be mistaken for a bare address. An IPv4
   address is its canonical string, and an IPv4-mapped IPv6 address is its IPv4. One helper builds the
@@ -1028,12 +1028,12 @@ What remains:
 - **Decay raises the rate of a patient guesser on one email**, to about 25 guesses an hour from about 12
   (a long wait at the cap, then a restart from the short windows). Accepted.
 - **A client inside a trusted range can name itself.** Reading `X-Forwarded-For` from the right skips every
-  trusted hop, so a peer in `TRUSTED_PROXIES` that sends `X-Forwarded-For: <forged>, <its own address>`
+  trusted hop, so a peer in `AFLOAT_TRUSTED_PROXIES` that sends `X-Forwarded-For: <forged>, <its own address>`
   is keyed on `<forged>`. That is inherent to the walk and is kept. It is why the trust list carries a
   **third condition**, beyond the two in §12 and §14.5: **the proxy overwrites, never appends to, an
   incoming `X-Forwarded-For` from untrusted clients**, so that what reaches the app is what the proxy
   itself saw. The `Caddyfile` guarantees it (§14.5). `backend/internal/clientip` pins the behaviour.
-- No minimum prefix length is enforced on `TRUSTED_PROXIES`: only `/0` is refused.
+- No minimum prefix length is enforced on `AFLOAT_TRUSTED_PROXIES`: only `/0` is refused.
 
 **With the local provider off, register is a path that does not exist.** So are change password and
 change email (#119): everything that needs the local credential lives under `/auth/local/*` and is behind
@@ -1125,7 +1125,7 @@ person has just read the Household's name on the page they register on, so there
 Balances' local accept (its ADR-0039) is the model: one request, one transaction. PRD S1 is reworded to say
 so, and the gate offers founding only, for good (§5.1.1).
 
-**`FOUNDING_DISABLED`.** With it set, `POST /auth/local/register` is refused `403 FOUNDING_DISABLED` (§12),
+**`AFLOAT_FOUNDING_DISABLED`.** With it set, `POST /auth/local/register` is refused `403 FOUNDING_DISABLED` (§12),
 so an Invitation is the only way to a new account. The lookup and the join are unaffected. An operator
 founds their Household, sets the flag, **then invites**.
 
@@ -1491,14 +1491,14 @@ section fails rather than quietly becoming wrong.
 later `v0.x` may edit in place, so the operator upgrade contract does not apply below v1.0: an upgrade
 across a baseline edit means dropping the database and starting again, and an operator who runs a
 `v0.x` release accepts that. `SELF-HOSTING.md` says so before it says anything else about upgrading.
-What a release changes is that the hazard stops being silent. After migrating (or, with `AUTO_MIGRATE`
+What a release changes is that the hazard stops being silent. After migrating (or, with `AFLOAT_AUTO_MIGRATE`
 off, instead of migrating), the binary builds the schema its embedded migration creates, compares it
 with the live one, and **refuses to start on any difference**, with one line that counts the differences,
 names the first few as *missing*, *changed* or *unexpected*, and points at the upgrade notes. goose is
 not asked, since it tracks version numbers and nothing else. This is the second option of #116, built in
 step 10 (slice 03 of milestone v0.1.0) on the model of Uruni's #497 (its ADR-025 is this section's
 precedent); the mechanism is `docs/adr/go/0005`. It meets every database the binary starts against, a
-development one included, and runs whatever `AUTO_MIGRATE` says.
+development one included, and runs whatever `AFLOAT_AUTO_MIGRATE` says.
 
 - **The expected schema is built in memory, on the same driver.** The embedded baseline's Up section (cut at
   `-- +goose Down`, and run as plain statements: a test fails on a baseline that uses a goose statement block)
@@ -1626,7 +1626,7 @@ conversation from a self-hosted app.
 2. `contract/openapi.yaml` — health check plus auth only. Enough to prove the generator chain.
 3. The baseline migration — households, users, credentials, sessions, invitations.
 4. A development database and green migrations (first `docker-compose.dev.yml` and Postgres, since slice 5 a
-   SQLite file at `DATABASE_PATH`; there is no development compose).
+   SQLite file at `AFLOAT_DATABASE_PATH`; there is no development compose).
 5. Backend: module init, config, DB, embedded migrations, generated server interfaces, health,
    auth, session cookie.
 6. *Retired.*
@@ -1636,7 +1636,7 @@ conversation from a self-hosted app.
    endpoints exist**. Red tests first.
 9. Domain: households, pockets, categories, budgets, expenses. Then trajectory. Then the dashboard.
 10. Self-hosting (milestone v0.1.0 "Self-hosted MVP", ruled 3 Dec 2026; the design is §14). In
-    dependency order: `TRUSTED_PROXIES` (#110, built) and the CSP and Referrer-Policy the backend sends (#99),
+    dependency order: `AFLOAT_TRUSTED_PROXIES` (#110, built) and the CSP and Referrer-Policy the backend sends (#99),
     which stand alone; the image (`Dockerfile`, the `afloat serve` and `afloat healthcheck`
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
     `Caddyfile` (the development compose that was renamed `docker-compose.dev.yml` is gone since slice 5); the release workflow;
@@ -1669,32 +1669,32 @@ it: a name read but not documented, documented but not read, or a default that d
 
 | Variable | Default | Notes |
 |---|---|---|
-| `DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
+| `AFLOAT_DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
 | `PORT` | `16730` | §1. |
-| `LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
-| `LOG_LEVEL` | `info` | |
-| `AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. The schema check (§7.1) runs either way. |
-| `HTTP_READ_TIMEOUT` | `30s` | |
-| `HTTP_WRITE_TIMEOUT` | `60s` | The handler-timeout middleware (`middleware.Timeout`, issue #30) uses the value itself; `http.Server.WriteTimeout` is the value plus a fixed 5s grace, because with the two equal the connection's write deadline passes first and the cut-off handler's 503 never reaches the client. The same deadline bounds a login's wait for an Argon2 permit (§5.1, #33). Must be positive: the backend refuses to boot on `0` or a negative value, since `0` does not mean "no timeout" to the handler timeout but a deadline already passed. |
-| `HTTP_IDLE_TIMEOUT` | `120s` | |
-| `SHUTDOWN_TIMEOUT` | `10s` | |
-| `AUTH_LOCAL_ENABLED` | `true` | |
-| `AUTH_GOOGLE_ENABLED` | `false` | Planned, not built (PRD §4.1). |
-| `FOUNDING_DISABLED` | `false` | Refuses to found a new Household, and with it registration: `POST /auth/local/register` answers `403 FOUNDING_DISABLED` first (nothing hashed, nothing recorded), and the commit at the onboarding gate keeps its own `403 FOUNDING_DISABLED` for a handshake opened before the flag was set. `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding and registration, not sign-in, and **joining by an Invitation is unaffected**: once it is set the only way to a new account is an Invitation (§5.1.2). **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, set this to `true`, **then invite**. An operator who skips that step has handed their instance to whoever finds it first. Balances does not refuse registration once founding is closed; this is a departure. Registration's per-IP backoff keys on the visitor (`TRUSTED_PROXIES`) and decays after a quiet gap (§5.1.1, #110), so one party registering no longer closes registration to every other visitor behind a correctly configured proxy. A party that shares the key (the same IPv4 address, or the same /64) and registers just under the cap can still keep it armed for that key; registration is still an unauthenticated, hashing endpoint, and setting this is what closes it. §5.1. |
-| `SESSION_TTL` | `720h` | The sliding window (§5.1). |
-| `SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
-| `LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |
-| `LOGIN_MAX_BACKOFF` | `5m` | The backoff's cap. Not shorter than `LOGIN_FIRST_BACKOFF`. The backend refuses to boot on either violation. |
-| `TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16730` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
-| `COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
-| `VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
+| `AFLOAT_LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
+| `AFLOAT_LOG_LEVEL` | `info` | |
+| `AFLOAT_AUTO_MIGRATE` | `true` | Apply migrations on boot. Off only to run against a database migrated by something else. The schema check (§7.1) runs either way. |
+| `AFLOAT_HTTP_READ_TIMEOUT` | `30s` | |
+| `AFLOAT_HTTP_WRITE_TIMEOUT` | `60s` | The handler-timeout middleware (`middleware.Timeout`, issue #30) uses the value itself; `http.Server.WriteTimeout` is the value plus a fixed 5s grace, because with the two equal the connection's write deadline passes first and the cut-off handler's 503 never reaches the client. The same deadline bounds a login's wait for an Argon2 permit (§5.1, #33). Must be positive: the backend refuses to boot on `0` or a negative value, since `0` does not mean "no timeout" to the handler timeout but a deadline already passed. |
+| `AFLOAT_HTTP_IDLE_TIMEOUT` | `120s` | |
+| `AFLOAT_SHUTDOWN_TIMEOUT` | `10s` | |
+| `AFLOAT_AUTH_LOCAL_ENABLED` | `true` | |
+| `AFLOAT_AUTH_GOOGLE_ENABLED` | `false` | Planned, not built (PRD §4.1). |
+| `AFLOAT_FOUNDING_DISABLED` | `false` | Refuses to found a new Household, and with it registration: `POST /auth/local/register` answers `403 FOUNDING_DISABLED` first (nothing hashed, nothing recorded), and the commit at the onboarding gate keeps its own `403 FOUNDING_DISABLED` for a handshake opened before the flag was set. `GET /api/auth/methods` reports `founding_open: false` so the sign-in screen hides "Create account". It stops founding and registration, not sign-in, and **joining by an Invitation is unaffected**: once it is set the only way to a new account is an Invitation (§5.1.2). **Registration is open to anyone who reaches the instance until this is set**, and the first person through the gate founds a Household, so found your own before exposing the instance, set this to `true`, **then invite**. An operator who skips that step has handed their instance to whoever finds it first. Balances does not refuse registration once founding is closed; this is a departure. Registration's per-IP backoff keys on the visitor (`AFLOAT_TRUSTED_PROXIES`) and decays after a quiet gap (§5.1.1, #110), so one party registering no longer closes registration to every other visitor behind a correctly configured proxy. A party that shares the key (the same IPv4 address, or the same /64) and registers just under the cap can still keep it armed for that key; registration is still an unauthenticated, hashing endpoint, and setting this is what closes it. §5.1. |
+| `AFLOAT_SESSION_TTL` | `720h` | The sliding window (§5.1). |
+| `AFLOAT_SESSION_MAX_LIFETIME` | `2160h` | The absolute cap from `created_at` (§5.1). |
+| `AFLOAT_LOGIN_FIRST_BACKOFF` | `1s` | The login backoff after the first failure; doubles per failure (§5.1). Must be at least 1ms (#69) — a boundary `validate()` names in its startup error. |
+| `AFLOAT_LOGIN_MAX_BACKOFF` | `5m` | The backoff's cap. Not shorter than `AFLOAT_LOGIN_FIRST_BACKOFF`. The backend refuses to boot on either violation. |
+| `AFLOAT_TRUSTED_PROXIES` | | Comma-separated CIDRs or bare addresses of the reverse proxies whose forwarded client address is believed (#110, ruled 3 Dec 2026, on the model of Balances' `internal/clientip`; `backend/internal/clientip`). **Empty trusts nothing**: the connection's own address is the client and no header is read, which is also right with no proxy in front, since `X-Forwarded-For` is attacker-controlled unless the peer vouches for it (§5.1). Only a request whose peer is in the list has its `X-Forwarded-For` read, from the right, and the client is the first address that is not itself trusted. **Two rules:** an unparseable hop falls back to the peer, and when every hop is trusted the rightmost is used, never the leftmost, which a client on a trusted network could forge into a key per request. An entry that does not parse fails boot and names itself, and **a `/0` prefix in either family is refused too**, `::ffff:0:0/96` included, because it would trust the whole internet (a deliberate departure from Balances, which accepts it). The address is the canonical `netip.Addr.String()`, so every spelling of one address is one key, and boot logs one `info` line with the number of trusted entries, never the entries. It keys login's `ip:` and register's `register-ip:` backoff, an IPv6 client by its /64 (§5.1.1). `Forwarded` (RFC 7239) is not read: Caddy sends `X-Forwarded-For`. **A trust list is a statement about the network, and the operator `docker-compose.yml` makes it true by two conditions of its own:** the app's port `16730` is never published, and nothing but Caddy joins the `web` network. The two ranges it names, `172.16.0.0/12` and `192.168.0.0/16`, are Docker's default address pools; while those conditions hold, a peer in them is on a network the app joins, or the host (§14.5, which also records the fail-safe failure mode under custom pools or Podman). **A third condition is the proxy's:** it overwrites, never appends to, an `X-Forwarded-For` that arrives from an untrusted client. A trusted peer is otherwise free to name itself, because the right-to-left walk skips its own address (`X-Forwarded-For: <forged>, <its own address>` keys on `<forged>`). The `Caddyfile` guarantees it. Only `/0` is refused; there is no minimum prefix length. |
+| `AFLOAT_COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
+| `AFLOAT_VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
-**`BACKUP_DIR`, ahead of the code (#243, G5; `docs/adr/go/0007`; not a table row yet).** The directory the Backups
+**`AFLOAT_BACKUP_DIR`, ahead of the code (#243, G5; `docs/adr/go/0007`; not a table row yet).** The directory the Backups
 and the database copies are written to: **`/backups` in the image** (a named volume, `backups`, owned by
 `65532:65532` the way `/data` is, §14.4), the default the table will document. **A directory the process cannot
-write refuses boot**, with a message that names it, as `DATABASE_PATH`'s directory does. It is described here and
+write refuses boot**, with a message that names it, as `AFLOAT_DATABASE_PATH`'s directory does. It is described here and
 not in the table because `scripts/check-env-docs.sh` reads the table as the source of truth and fails on a variable
-it documents that the backend does not read: the row, with its default, arrives in the PR that adds `BACKUP_DIR` to
+it documents that the backend does not read: the row, with its default, arrives in the PR that adds `AFLOAT_BACKUP_DIR` to
 `config.go` (slice 2 of the ADR), and this paragraph goes with it. Off-site settings are not variables at all: they
 are a per-Household file beside the database that the app writes and `config.Load` never reads.
 
@@ -1702,7 +1702,7 @@ are a per-Household file beside the database that the app writes and `config.Loa
 
 **A set-but-empty duration variable is treated as unset, for every duration variable (#69).** `FOO=`
 in a `.env` file boots with `FOO`'s documented default, not a parse failure. "Empty" is exactly the
-empty string, never whitespace-only (#69's second review): `LOGIN_FIRST_BACKOFF="   "` is refused, the
+empty string, never whitespace-only (#69's second review): `AFLOAT_LOGIN_FIRST_BACKOFF="   "` is refused, the
 same as any other unparseable spelling, because `caarlos0/env` only special-cases `value == ""`
 (`getOr`'s `exists && value == "" && defExists` case, true for any field carrying an `envDefault` tag,
 duration or not).
@@ -1716,9 +1716,9 @@ backend at boot. `check-env-docs.sh` rejects a `d` suffix on any duration variab
 There is no development compose file, so no database variable is read by a compose file. The operator
 `docker-compose.yml` reads a set templated in `selfhost.env.example`: `AFLOAT_DOMAIN` and `AFLOAT_TAG` (both
 required; an unset one fails `docker compose config` naming it), and optionally `AFLOAT_IMAGE` and
-`FOUNDING_DISABLED`, the one backend variable it passes through (§12). They configure the *containers*, not
+`AFLOAT_FOUNDING_DISABLED`, the one backend variable it passes through (§12). They configure the *containers*, not
 the backend, and are out of the table above. Nothing else in §12 is set by it: the rest take their defaults,
-`DATABASE_PATH` (`/data/afloat.db`, on the named volume mounted at `/data`), `AUTO_MIGRATE` and `VERSION`
+`AFLOAT_DATABASE_PATH` (`/data/afloat.db`, on the named volume mounted at `/data`), `AFLOAT_AUTO_MIGRATE` and `AFLOAT_VERSION`
 included.
 
 ## 13. Agent operating model
@@ -1849,23 +1849,23 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
   Dockerfile declares no `VOLUME`. There is no `sqlite3` in the image, nor a shell, so an operator reads the
   database from outside it (`SELF-HOSTING.md`).
-- **The version is stamped at build**: `VERSION` (§12), the release tag, is what `GET /api/health`
+- **The version is stamped at build**: `AFLOAT_VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
 - **Three subcommands today, a fourth ahead of the code (#243, G1):** `afloat serve`, the image's default command and what a bare `afloat` runs;
   `afloat healthcheck`, which probes `GET http://127.0.0.1:<PORT>/api/health` (3 s, no redirect followed)
   and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
   body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
-  nothing else to call, and it reads `PORT` alone, so it works whatever `DATABASE_PATH` says); and
+  nothing else to call, and it reads `PORT` alone, so it works whatever `AFLOAT_DATABASE_PATH` says); and
   `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec app
   /afloat reset-password <email>` (§5.1 has what it does; `exec` allocates a terminal by default, which is the
   prompt, and `-T` with a pipe on standard input is the non-interactive form; the password is never an argument). Only
   `reset-password` takes an argument: `serve` and `healthcheck` refuse any with exit 2, as does an unknown
   subcommand, with usage on stderr. **The fourth, `afloat restore <file>` (`docs/adr/go/0007`, not built),** is
-  the operator's way to put a Household back on an instance that lost it: it opens `DATABASE_PATH` as
+  the operator's way to put a Household back on an instance that lost it: it opens `AFLOAT_DATABASE_PATH` as
   `reset-password` does, loads the Backup with the file's ids, asks for a password for each Member who has
   none, and **refuses an instance that already holds the Household**, saying to use the in-app Restore (ruled 17 Dec 2026). It takes an argument too, so the sentence above reads "only `reset-password` and `restore`" once it
   lands.
-- **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AUTO_MIGRATE` is
+- **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AFLOAT_AUTO_MIGRATE` is
   off, and before the server listens. A difference is a refusal to start, with a non-zero exit and one log
   line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,
   11 Dec 2026, parked as #263): the check reads, and SQLite opens a read-only file for reading, so such a
@@ -1897,14 +1897,14 @@ them from the release they pin, not from `main`, which may be ahead of the image
   and a `tmpfs` at `/tmp`), no capabilities, no new privileges. **`/data` must stay on a local filesystem**:
   WAL needs shared memory, which a network share does not give. *Ahead of the code (#243):* the app gains a
   second named volume, `backups`, mounted at `/backups`, the app's second writable path
-  (`docs/adr/go/0007`'s `BACKUP_DIR`, §12); Caddy still has none of it.
+  (`docs/adr/go/0007`'s `AFLOAT_BACKUP_DIR`, §12); Caddy still has none of it.
 - **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
   is the only service with published ports; the app is `expose`-only. This departs from Balances
   ADR-0037, where Caddy is an optional profile and the app's port is published by default for a
   bring-your-own proxy; Uruni's ADR-009 and 010 are always-on, as here. An operator whose proxy is not
   Caddy adapts the file themselves, and that topology is not one this document supports.
 - **The proxy owns HSTS**, in the `Caddyfile`, as §5.2 already says: the backend never sends it.
-- **`TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, Docker's
+- **`AFLOAT_TRUSTED_PROXIES`** (§12) is set by the compose file to `172.16.0.0/12` and `192.168.0.0/16`, Docker's
   **default** address pools (172.17 to 172.31 in /16s, then 192.168.0.0/16 in /20s), so that login's and
   register's backoff key on the visitor and not on Caddy. That is safe **on four conditions**, and only
   while all hold: the app's port is never published; nothing but Caddy joins the `web` network;
@@ -1917,8 +1917,8 @@ them from the release they pin, not from `main`, which may be ahead of the image
   container a trusted proxy. **The failure mode of the fourth is fail-safe but silent:** with custom
   `default-address-pools` in `10.0.0.0/8`, or under Podman (netavark's 10.89.x), Caddy's address is not
   in the list, the header is not read, and no visitor can forge a key; but every visitor then shares one
-  `ip:<caddy>` and one `register-ip:<caddy>` backoff bucket, up to `LOGIN_MAX_BACKOFF`, and nothing in the
-  logs says so. The remedy is to add your pool to `TRUSTED_PROXIES`. The first two conditions are the
+  `ip:<caddy>` and one `register-ip:<caddy>` backoff bucket, up to `AFLOAT_LOGIN_MAX_BACKOFF`, and nothing in the
+  logs says so. The remedy is to add your pool to `AFLOAT_TRUSTED_PROXIES`. The first two conditions are the
   compose file's to guarantee, the third is the `Caddyfile`'s, which sets no `trusted_proxies`, so Caddy
   overwrites an inbound `X-Forwarded-For` with the address it saw and passes `Host` unchanged, which the
   cross-site guard compares with `Origin`. `image.yml`'s `operator-stack` job tests it: no published
@@ -1929,7 +1929,7 @@ them from the release they pin, not from `main`, which may be ahead of the image
   are strict, `script-src 'self'`; `style-src` also allows `'unsafe-inline'`, because the built bundle
   injects two stylesheets at runtime (Sonner's and Radix's scroll lock) and no policy that blocks them
   is worth a broken toast (ruled 4 Dec 2026). Both are in §5.2.
-- **There is no development compose** (slice 5): a developer's database is a file at `DATABASE_PATH` and
+- **There is no development compose** (slice 5): a developer's database is a file at `AFLOAT_DATABASE_PATH` and
   `make db-reset` removes it. A bare `docker compose up` in a checkout therefore reads the operator file
   and fails fast, naming the missing variable.
 - **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back

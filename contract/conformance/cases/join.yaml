@@ -232,7 +232,7 @@
         path: /
         max_age: 2592000
         http_only: true
-        secure: false   # COOKIE_SECURE=false in the harness, which speaks plain HTTP
+        secure: false   # AFLOAT_COOKIE_SECURE=false in the harness, which speaks plain HTTP
         same_site: Lax
         expires: max-age
     rows:
@@ -562,7 +562,7 @@
   expect:
     status: 405
 
-# FOUNDING_DISABLED refuses registration and founding, never joining (BOOTSTRAP.md
+# AFLOAT_FOUNDING_DISABLED refuses registration and founding, never joining (BOOTSTRAP.md
 # §5.1.2, §12): with it set, an Invitation is the only way to a new account.
 - name: founding disabled - a seeded Invitation still looks up
   issue: "203"

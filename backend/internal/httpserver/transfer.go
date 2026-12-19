@@ -21,7 +21,7 @@ import (
 
 // The transfer routes: the operations that move a Backup, which break four
 // limits every other route lives under (#321, G8, docs/adr/go/0007-backups.md):
-// the 1 MiB body cap, HTTP_READ_TIMEOUT, HTTP_WRITE_TIMEOUT with the handler
+// the 1 MiB body cap, AFLOAT_HTTP_READ_TIMEOUT, AFLOAT_HTTP_WRITE_TIMEOUT with the handler
 // Timeout at the same value, and the validator's habit of reading a body whole.
 //
 // Which operations they are is the contract's to say, not this file's: an
@@ -61,11 +61,11 @@ type routeLimits struct {
 	// cap as the validator reads it, as it always was.
 	refuseOversizeAtOnce bool
 	// readDeadline and writeDeadline move the connection's own deadlines, which
-	// http.Server sets from HTTP_READ_TIMEOUT and HTTP_WRITE_TIMEOUT; zero
+	// http.Server sets from AFLOAT_HTTP_READ_TIMEOUT and AFLOAT_HTTP_WRITE_TIMEOUT; zero
 	// leaves them.
 	readDeadline, writeDeadline time.Duration
 	// handlerBound cuts the handler off, as the ordinary Timeout does at
-	// HTTP_WRITE_TIMEOUT.
+	// AFLOAT_HTTP_WRITE_TIMEOUT.
 	handlerBound time.Duration
 	// streamsBody keeps the spec validator off the body: the handler streams it.
 	streamsBody bool

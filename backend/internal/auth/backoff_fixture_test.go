@@ -137,7 +137,7 @@ func TestBackoffCurveMatchesTheSharedFixture(t *testing.T) {
 func TestBackoffRetentionMatchesTheSharedFixture(t *testing.T) {
 	fx, _, maxBackoff := loadBackoffFixture(t)
 	if got := auth.LoginRetentionMultipleForTest(); got != fx.Retention.Multiple {
-		t.Fatalf("auth retains for %d x LOGIN_MAX_BACKOFF, the fixture pins %d", got, fx.Retention.Multiple)
+		t.Fatalf("auth retains for %d x AFLOAT_LOGIN_MAX_BACKOFF, the fixture pins %d", got, fx.Retention.Multiple)
 	}
 	retention := time.Duration(fx.Retention.Multiple) * maxBackoff
 

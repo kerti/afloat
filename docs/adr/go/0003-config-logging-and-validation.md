@@ -69,3 +69,5 @@ handlers stay free of hand-written `if x == "" ` chains that drift from the spec
   boot-time refusal is of a whitespace-only value and, in `main`, of a database directory the process
   cannot write (`sqlite.CheckWritableDir`). The decision itself is unchanged: a bad configuration fails at
   boot, never at the first request.
+
+- **2026-12-19** — settings renamed to the `AFLOAT_` prefix (#337); the names above are the old ones.

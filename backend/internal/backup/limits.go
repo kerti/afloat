@@ -22,16 +22,16 @@ var (
 	UploadMaxBytes int64 = 32 << 20
 
 	// UploadReadDeadline is how long an upload's body may take to arrive. It
-	// replaces HTTP_READ_TIMEOUT on that route alone.
+	// replaces AFLOAT_HTTP_READ_TIMEOUT on that route alone.
 	UploadReadDeadline = 5 * time.Minute
 
 	// DownloadWriteDeadline is how long a download's answer may take to be
-	// written. It replaces HTTP_WRITE_TIMEOUT on that route alone.
+	// written. It replaces AFLOAT_HTTP_WRITE_TIMEOUT on that route alone.
 	DownloadWriteDeadline = 5 * time.Minute
 
 	// TransferHandlerBound is how long the handler of a transfer route may run:
 	// a deadline and a minute to work in. It replaces the handler Timeout
-	// (HTTP_WRITE_TIMEOUT) on those routes alone.
+	// (AFLOAT_HTTP_WRITE_TIMEOUT) on those routes alone.
 	TransferHandlerBound = 6 * time.Minute
 
 	// ExpandedMaxBytes is what a file may expand to, counted from the bytes

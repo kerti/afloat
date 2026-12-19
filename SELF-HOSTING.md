@@ -41,7 +41,7 @@ What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing pas
 
 Below v1.0 an upgrade is not promised to keep your data. Until then a release may change the database schema by editing its one baseline migration in place, and nothing carries the old schema to the new one ([`docs/BOOTSTRAP.md` §7.1](docs/BOOTSTRAP.md#71-migrations-are-edited-in-place-until-v10), [§14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Upgrading across such a change means **starting the database again**, and what it held is gone. Run a `0.x` release only with data you are willing to enter again, and copy the database files before every upgrade ([Data and backups](#data-and-backups)).
 
-Afloat does not let that happen silently. At every boot, after it has migrated, the binary builds the schema it expects and compares it with the database file it opened. If they differ in any way it **refuses to start**: it logs one line and exits before it listens. Docker restarts it and it refuses again, indefinitely. The line, as `docker compose logs app` shows it (the compose file sets `LOG_FORMAT=json`), for a file in which one column had been added to `households`:
+Afloat does not let that happen silently. At every boot, after it has migrated, the binary builds the schema it expects and compares it with the database file it opened. If they differ in any way it **refuses to start**: it logs one line and exits before it listens. Docker restarts it and it refuses again, indefinitely. The line, as `docker compose logs app` shows it (the compose file sets `AFLOAT_LOG_FORMAT=json`), for a file in which one column had been added to `households`:
 
 ```text
 app-1  | {"time":"2026-12-10T17:02:10.095781562Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 1 difference (changed table households). Operators: see SELF-HOSTING.md, Upgrading. Developers: delete the database file and its -wal and -shm files"}
@@ -131,7 +131,7 @@ If you would rather not wait for its next attempt after fixing DNS or a firewall
 
 ### 4. Found your Household before anyone else can
 
-The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABLED=true`, anyone who registers founds a Household on it** ([`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables)). Caddy answers only for `AFLOAT_DOMAIN`, so while no DNS record names this server, nobody who does not already know the name can reach the app. That is why the stack is started first and the name published last, and then these go quickly, in this order, without stopping in the middle (if the record already exists, you are already exposed: do 2 and 3 now):
+The stack is reachable the moment it is up, and **until you set `AFLOAT_FOUNDING_DISABLED=true`, anyone who registers founds a Household on it** ([`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables)). Caddy answers only for `AFLOAT_DOMAIN`, so while no DNS record names this server, nobody who does not already know the name can reach the app. That is why the stack is started first and the name published last, and then these go quickly, in this order, without stopping in the middle (if the record already exists, you are already exposed: do 2 and 3 now):
 
 1. **Create the DNS record** (`A`, and `AAAA` if you have IPv6) for `AFLOAT_DOMAIN`, pointing at the server. Wait until it answers over HTTPS, which means Caddy has its certificate:
 
@@ -162,7 +162,7 @@ The stack is reachable the moment it is up, and **until you set `FOUNDING_DISABL
 
    - `0` means your founding did not finish: the registration was opened but the Household was never created, and the instance is still open to whoever gets there first. Go back to the browser and finish it as in item 2 (**Try again**, or **Create account** again), then run this again.
    - `2` or more means someone else founded a Household first. The instance is theirs and holds nothing of yours: remove everything with `docker compose down -v` and start again from [step 3](#3-start-the-stack). (`-v` also deletes Caddy's certificate, which it fetches again; the certificate authority limits how often it will, so do not do this in a loop.)
-4. **Close founding.** In `.env`, change the commented line `# FOUNDING_DISABLED=false` to `FOUNDING_DISABLED=true`, and recreate the app (Compose recreates only the app, since only its settings changed):
+4. **Close founding.** In `.env`, change the commented line `# AFLOAT_FOUNDING_DISABLED=false` to `AFLOAT_FOUNDING_DISABLED=true`, and recreate the app (Compose recreates only the app, since only its settings changed):
 
    ```sh
    docker compose up -d
@@ -202,7 +202,7 @@ ip:192.168.117.1                       1
 register-ip:192.168.117.1              1
 ```
 
-When the app does not trust Caddy (here, `TRUSTED_PROXIES` set to a range that does not hold Caddy), the `ip:` row of a new attempt is Caddy's own address, the same for every visitor (`ip:192.168.117.3`, below, beside the gateway row of the earlier attempt):
+When the app does not trust Caddy (here, `AFLOAT_TRUSTED_PROXIES` set to a range that does not hold Caddy), the `ip:` row of a new attempt is Caddy's own address, the same for every visitor (`ip:192.168.117.3`, below, beside the gateway row of the earlier attempt):
 
 ```text
            key             failure_count
@@ -228,12 +228,12 @@ afloat-selfhost-caddy-1 192.168.117.3/24
 192.168.117.0/24
 ```
 
-If Caddy's address is what you see, the app's trust list (`TRUSTED_PROXIES`) is not reaching Caddy. The compose file sets it to Docker's default address pools, `172.16.0.0/12` and `192.168.0.0/16`, and that is safe only while four conditions hold ([`docs/BOOTSTRAP.md` §14.5](docs/BOOTSTRAP.md#145-the-operator-stack)). Check them in order:
+If Caddy's address is what you see, the app's trust list (`AFLOAT_TRUSTED_PROXIES`) is not reaching Caddy. The compose file sets it to Docker's default address pools, `172.16.0.0/12` and `192.168.0.0/16`, and that is safe only while four conditions hold ([`docs/BOOTSTRAP.md` §14.5](docs/BOOTSTRAP.md#145-the-operator-stack)). Check them in order:
 
 1. The app's port `16730` is not published (the compose file only `expose`s it). If you added a `ports:` entry for `app`, remove it.
 2. Nothing but Caddy joined the `web` network. Anything else on it is a trusted proxy.
 3. Your `Caddyfile` sets no `trusted_proxies`, so that Caddy overwrites an incoming `X-Forwarded-For` with the address it saw instead of passing it on.
-4. The Docker daemon uses its **default** address pools. If the subnet printed above is outside `172.16.0.0/12` and `192.168.0.0/16` (custom `default-address-pools` in `10.0.0.0/8`, or Podman's `10.89.x`), add your pool to `TRUSTED_PROXIES` in `docker-compose.yml`, comma-separated, and `docker compose up -d`.
+4. The Docker daemon uses its **default** address pools. If the subnet printed above is outside `172.16.0.0/12` and `192.168.0.0/16` (custom `default-address-pools` in `10.0.0.0/8`, or Podman's `10.89.x`), add your pool to `AFLOAT_TRUSTED_PROXIES` in `docker-compose.yml`, comma-separated, and `docker compose up -d`.
 
 The failure is safe (nobody can forge a key) but silent, which is why this check is here.
 
@@ -257,7 +257,7 @@ The Member then signs in with the new password. What it did, and what it left al
 
 - **The password follows the same rules as everywhere else**: at least 10 characters, and not one on the list of commonly breached passwords. A password that breaks them is refused and nothing changes.
 - **It signs that Member out everywhere**, on every device, and nobody else. It does not sign them back in.
-- **It clears the wait after wrong passwords** that Member's account had built up, so that their own earlier attempts no longer hold them. It does not clear the wait that is tied to the visitor's own network address, so a person who had been guessing from one place can still wait out the last of it: up to `LOGIN_MAX_BACKOFF` (5 minutes by default).
+- **It clears the wait after wrong passwords** that Member's account had built up, so that their own earlier attempts no longer hold them. It does not clear the wait that is tied to the visitor's own network address, so a person who had been guessing from one place can still wait out the last of it: up to `AFLOAT_LOGIN_MAX_BACKOFF` (5 minutes by default).
 - **The password is never part of the command.** The command takes the address and nothing else, so it is not left in your shell history or visible in the process list. To give it from a script instead, pipe the password in as the first line and tell Docker not to open a terminal: `docker compose exec -T app /afloat reset-password sari@example.test < password.txt`. The password is then in that file, so delete it.
 - **The app keeps running.** The command writes to the same database file the app has open and waits its turn if the app is writing. If something holds the file for more than a few seconds it gives up and changes nothing, and you run it again. Run it as the image's own user, which `docker compose exec` does by default, and never with `-u root`: files the command creates beside the database (`afloat.db-wal`, `afloat.db-shm`) would then be owned by root, and the app, which is not root, could not write them.
 
@@ -280,16 +280,16 @@ You set these in `.env`, next to `docker-compose.yml`:
 | `AFLOAT_DOMAIN` | yes | The host name Caddy serves and gets a certificate for. |
 | `AFLOAT_TAG` | yes | The release to run, an exact tag. |
 | `AFLOAT_IMAGE` | no | The image to run. Defaults to `ghcr.io/kerti/afloat`. Change it only to pull from a registry of your own. |
-| `FOUNDING_DISABLED` | no | Defaults to `false`. Set it to `true` once you have founded your Household: registration and founding are then refused (`403 FOUNDING_DISABLED`) and the only way to a new account is an Invitation. It never stops sign-in or joining by an Invitation. |
+| `AFLOAT_FOUNDING_DISABLED` | no | Defaults to `false`. Set it to `true` once you have founded your Household: registration and founding are then refused (`403 FOUNDING_DISABLED`) and the only way to a new account is an Invitation. It never stops sign-in or joining by an Invitation. |
 
 The compose file fixes the rest, deliberately:
 
-- **`COOKIE_SECURE=true`.** The session cookie is `Secure`, so a browser sends it only over HTTPS, which Caddy provides. It is not a choice here.
-- **`TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`.** The ranges Afloat believes a forwarded client address from, so that the rate limit keys on the visitor and not on Caddy. The four conditions that make it safe, and what to do if the daemon uses other address pools, are in [step 5 of First run](#5-check-that-afloat-sees-your-visitors-not-caddy).
-- **`LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
+- **`AFLOAT_COOKIE_SECURE=true`.** The session cookie is `Secure`, so a browser sends it only over HTTPS, which Caddy provides. It is not a choice here.
+- **`AFLOAT_TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`.** The ranges Afloat believes a forwarded client address from, so that the rate limit keys on the visitor and not on Caddy. The four conditions that make it safe, and what to do if the daemon uses other address pools, are in [step 5 of First run](#5-check-that-afloat-sees-your-visitors-not-caddy).
+- **`AFLOAT_LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
 - **`PORT=16730`, never published.** Only Caddy, on the `web` network, can reach the app.
-- **`BACKUP_DIR`** (from `v0.1.0`), left at its default, `/backups`: the `backups` volume, owned by the app's user (uid 65532) like `/data`. A directory the app cannot write refuses boot.
-- **`DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
+- **`AFLOAT_BACKUP_DIR`** (from `v0.1.0`), left at its default, `/backups`: the `backups` volume, owned by the app's user (uid 65532) like `/data`. A directory the app cannot write refuses boot.
+- **`AFLOAT_DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
 - **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
 
@@ -330,7 +330,7 @@ If the host already runs a reverse proxy that holds ports 80 and 443 (Caddy, ngi
 4. Point your proxy at `afloat-selfhost-app-1:16730`, the app's container name and port. Your proxy must terminate HTTPS, because the session cookie is `Secure`. It must also **set** `X-Forwarded-For` to the address it saw, not pass on one it received: that is condition 3 below, applied to your proxy. Caddy's `reverse_proxy` does this by default. For any other proxy, check its documentation.
 5. Found your Household ([First run](#first-run) step 4), then run the check in step 5.
 
-**What the trust list means on a shared network.** `TRUSTED_PROXIES` trusts every address in `172.16.0.0/12` and `192.168.0.0/16`. Your proxy's network almost certainly falls inside those ranges, so the app believes `X-Forwarded-For` from **every** container on that network, not just your proxy. Condition 2 of [step 5](#5-check-that-afloat-sees-your-visitors-not-caddy) no longer holds. Any of those containers could then send requests under a forged visitor address and dodge the sign-in rate limit. That is acceptable if you trust everything on that network. If you do not, give your proxy a fixed address on the network and set `TRUSTED_PROXIES` in `docker-compose.yml` to that address alone, carrying the edit to every release you upgrade to.
+**What the trust list means on a shared network.** `AFLOAT_TRUSTED_PROXIES` trusts every address in `172.16.0.0/12` and `192.168.0.0/16`. Your proxy's network almost certainly falls inside those ranges, so the app believes `X-Forwarded-For` from **every** container on that network, not just your proxy. Condition 2 of [step 5](#5-check-that-afloat-sees-your-visitors-not-caddy) no longer holds. Any of those containers could then send requests under a forged visitor address and dodge the sign-in rate limit. That is acceptable if you trust everything on that network. If you do not, give your proxy a fixed address on the network and set `AFLOAT_TRUSTED_PROXIES` in `docker-compose.yml` to that address alone, carrying the edit to every release you upgrade to.
 
 ## Data and backups
 
@@ -387,7 +387,7 @@ Each Household can name its own off-site storage in Settings. It is **S3-compati
 
 A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup, and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
 
-1. Take the release's files and fill in `.env` as in [First run](#first-run) steps 1 and 2, and **set `FOUNDING_DISABLED=true` before you start**: a restored Household does not close founding by itself, and until it is set anyone who reaches the site can found a second Household. Start the stack ([step 3](#3-start-the-stack)) and do **not** found a Household.
+1. Take the release's files and fill in `.env` as in [First run](#first-run) steps 1 and 2, and **set `AFLOAT_FOUNDING_DISABLED=true` before you start**: a restored Household does not close founding by itself, and until it is set anyone who reaches the site can found a second Household. Start the stack ([step 3](#3-start-the-stack)) and do **not** found a Household.
 2. If the Backup is an off-site object, decrypt it with `age -d` as above. Put the file where the app can read it, in the `backups` volume: `docker compose cp household.json.gz app:/backups/`.
 3. Run `docker compose exec app /afloat restore /backups/household.json.gz`. It loads the Household with the ids the file holds and asks for each Member's new password, twice, without showing it, as [Getting back in](#getting-back-in) does. The password is never part of the command.
 4. Each Member signs in with the password you set, and the file in `/backups` can be deleted.
@@ -469,7 +469,7 @@ docker compose up -d
 
 Afterwards the app finds its schema as expected, and signed-in devices stay signed in, because the sessions are in the file. The app logs the same three lines as on a first start. A `docker compose logs app` that shows no error is not the end of the check: sign in, and look at your Expenses.
 
-If you had set `FOUNDING_DISABLED=true`, it is still in `.env`, which is what you want for a restored Household. On a new machine, put `FOUNDING_DISABLED=true` in the new `.env` before the last line starts the app. A restored Household does not close founding by itself: until that is set, anyone who reaches the site can found a second Household.
+If you had set `AFLOAT_FOUNDING_DISABLED=true`, it is still in `.env`, which is what you want for a restored Household. On a new machine, put `AFLOAT_FOUNDING_DISABLED=true` in the new `.env` before the last line starts the app. A restored Household does not close founding by itself: until that is set, anyone who reaches the site can found a second Household.
 
 If the files went in with the wrong owner, the app cannot write its database: see [Troubleshooting](#troubleshooting).
 
@@ -480,6 +480,8 @@ If the files went in with the wrong owner, the app cannot write its database: se
 Below v1.0 an upgrade is a gamble you can lose cheaply if you prepare for it.
 
 **From `v0.1.0-alpha.1` there is no upgrade: it is a new install.** That alpha stored its data in PostgreSQL, and this release does not read it. There is no path from the one to the other in this repository, and below v1.0 nothing promises one ([`docs/BOOTSTRAP.md` §14.2](docs/BOOTSTRAP.md#142-versions-and-tags)). Install this release in a new directory, with its own `.env`, as in [First run](#first-run), and found your Household again; this stack has no PostgreSQL service. The two stacks share the project name `afloat-selfhost`, so take the old one down first (`docker compose down` in its directory, which keeps its volume; `down -v` deletes it, so only once you no longer want what it held).
+
+**Settings renamed after `v0.1.0-alpha.5`.** Every setting now starts with `AFLOAT_` except `PORT` (`FOUNDING_DISABLED` is `AFLOAT_FOUNDING_DISABLED`, `TRUSTED_PROXIES` is `AFLOAT_TRUSTED_PROXIES`, and so on; [Configuration](#configuration) lists them). Rename any you set in `.env` when you carry it across in step 3. An old name is refused, not ignored: `docker compose` refuses `FOUNDING_DISABLED`, and the app refuses to start with any other, naming the new one. The refusals go at v1.0.
 
 From a release that is already SQLite, do it in this order:
 
@@ -525,7 +527,7 @@ docker compose down
 docker volume rm afloat-selfhost_data
 ```
 
-If you had set `FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a copy of it cannot be loaded into the new schema.
+If you had set `AFLOAT_FOUNDING_DISABLED=true`, set it back to `false` in `.env` now: the new, empty database has no Household, and with founding closed nobody can create one. Then `docker compose up -d`, and found your Household again as in [First run](#4-found-your-household-before-anyone-else-can), including closing founding afterwards. Everything the old database held is gone, and a copy of it cannot be loaded into the new schema.
 
 If the refusal names an *unexpected* table or index you added yourself, the app has no statement for you to run: the image has no `sqlite3`. Copy the database files, remove the object from the copy with `sqlite3`, and put that copy back ([Put a copy back into a fresh stack](#data-and-backups)); or start again.
 
@@ -708,7 +710,7 @@ Behind this stack the wait is **per visitor**, not per instance, as long as [the
 - The session cookie is `Secure`: a browser keeps it only for an `https://` address. Reach Afloat only through `https://` and the exact name in `AFLOAT_DOMAIN`. Plain HTTP is redirected (`308`); the cookie is `HttpOnly; Secure; SameSite=Lax`.
 - Afloat refuses a change request whose `Origin` is another site than the one it was sent to, with `403 CROSS_SITE_REQUEST_BLOCKED`. Another proxy in front of Caddy that changes the `Host` header does this. The compose stack passes `Host` through unchanged; do not rewrite it.
 
-**"This instance isn't accepting new accounts".** `FOUNDING_DISABLED=true` is set. That is the intended state once you have founded your Household; a new Member needs an Invitation ([First run](#4-found-your-household-before-anyone-else-can), item 5).
+**"This instance isn't accepting new accounts".** `AFLOAT_FOUNDING_DISABLED=true` is set. That is the intended state once you have founded your Household; a new Member needs an Invitation ([First run](#4-found-your-household-before-anyone-else-can), item 5).
 
 **The app refuses to start with a schema line.** [Upgrading](#if-the-app-refuses-to-start).
 

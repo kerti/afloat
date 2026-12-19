@@ -17,7 +17,7 @@ import (
 )
 
 // slowQuerier's Ping blocks until its context is cancelled, standing in for a
-// handler that overruns HTTP_WRITE_TIMEOUT.
+// handler that overruns AFLOAT_HTTP_WRITE_TIMEOUT.
 type slowQuerier struct{ db.Querier }
 
 func (slowQuerier) Ping(ctx context.Context) (int64, error) {
@@ -25,7 +25,7 @@ func (slowQuerier) Ping(ctx context.Context) (int64, error) {
 	return 0, ctx.Err()
 }
 
-// A handler cut off by HTTP_WRITE_TIMEOUT must still answer. With the write
+// A handler cut off by AFLOAT_HTTP_WRITE_TIMEOUT must still answer. With the write
 // deadline equal to the handler timeout, the deadline passed first and the
 // client saw EOF instead of the 503 (#30); httptest.NewRecorder has no write
 // deadline, so only a real server and connection can catch that.

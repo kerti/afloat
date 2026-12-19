@@ -1,4 +1,4 @@
-# AUTH_LOCAL_ENABLED=false (#24): the local login route answers exactly like a
+# AFLOAT_AUTH_LOCAL_ENABLED=false (#24): the local login route answers exactly like a
 # path that was never registered, on every method, so a prober cannot tell it
 # exists. Run against the local-disabled server the suite builds.
 #

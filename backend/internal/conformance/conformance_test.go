@@ -60,27 +60,27 @@ const (
 
 // commonEnv is what every profile's server reads (BOOTSTRAP.md section 12),
 // spelled out and handed to config.LoadFrom, so a run means the same thing on
-// every machine and the real defaults and validation apply. LOG_FORMAT and
-// LOG_LEVEL are validated but do nothing here: the logger is cmd/afloat's, and
+// every machine and the real defaults and validation apply. AFLOAT_LOG_FORMAT and
+// AFLOAT_LOG_LEVEL are validated but do nothing here: the logger is cmd/afloat's, and
 // logging never changes what the server answers.
 var commonEnv = map[string]string{
-	"LOG_FORMAT":           "text",
-	"LOG_LEVEL":            "error",
-	"HTTP_READ_TIMEOUT":    "30s",
-	"HTTP_WRITE_TIMEOUT":   "60s",
-	"HTTP_IDLE_TIMEOUT":    "120s",
-	"SHUTDOWN_TIMEOUT":     "10s",
-	"SESSION_TTL":          "720h",
-	"SESSION_MAX_LIFETIME": "2160h",
+	"AFLOAT_LOG_FORMAT":           "text",
+	"AFLOAT_LOG_LEVEL":            "error",
+	"AFLOAT_HTTP_READ_TIMEOUT":    "30s",
+	"AFLOAT_HTTP_WRITE_TIMEOUT":   "60s",
+	"AFLOAT_HTTP_IDLE_TIMEOUT":    "120s",
+	"AFLOAT_SHUTDOWN_TIMEOUT":     "10s",
+	"AFLOAT_SESSION_TTL":          "720h",
+	"AFLOAT_SESSION_MAX_LIFETIME": "2160h",
 	// What cases/login.yaml's windows assume: 1s, then 2s.
-	"LOGIN_FIRST_BACKOFF": "1s",
-	"LOGIN_MAX_BACKOFF":   "5m",
+	"AFLOAT_LOGIN_FIRST_BACKOFF": "1s",
+	"AFLOAT_LOGIN_MAX_BACKOFF":   "5m",
 	// Off because the harness speaks plain HTTP. A Secure cookie is never sent
 	// back over http://, so leaving it on would make every session case fail
 	// for a reason that is not a divergence.
-	"COOKIE_SECURE": "false",
+	"AFLOAT_COOKIE_SECURE": "false",
 	// The documented default, and what cases/health.yaml asserts.
-	"VERSION": "dev",
+	"AFLOAT_VERSION": "dev",
 }
 
 // profileEnv is what differs per profile. Only the default one migrates the
@@ -89,13 +89,13 @@ var commonEnv = map[string]string{
 // person can register and reach the gate, which is what refuses to found.
 var profileEnv = map[string]map[string]string{
 	conformance.ProfileDefault: {
-		"AUTO_MIGRATE": "true", "AUTH_LOCAL_ENABLED": "true", "AUTH_GOOGLE_ENABLED": "false", "FOUNDING_DISABLED": "false",
+		"AFLOAT_AUTO_MIGRATE": "true", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "false",
 	},
 	conformance.ProfileLocalDisabled: {
-		"AUTO_MIGRATE": "false", "AUTH_LOCAL_ENABLED": "false", "AUTH_GOOGLE_ENABLED": "true", "FOUNDING_DISABLED": "false",
+		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "false", "AFLOAT_AUTH_GOOGLE_ENABLED": "true", "AFLOAT_FOUNDING_DISABLED": "false",
 	},
 	conformance.ProfileFoundingDisabled: {
-		"AUTO_MIGRATE": "false", "AUTH_LOCAL_ENABLED": "true", "AUTH_GOOGLE_ENABLED": "false", "FOUNDING_DISABLED": "true",
+		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "true",
 	},
 }
 
@@ -118,7 +118,7 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled} {
 		environ := maps.Clone(commonEnv)
 		maps.Copy(environ, profileEnv[profile])
-		environ["DATABASE_PATH"] = dbPath
+		environ["AFLOAT_DATABASE_PATH"] = dbPath
 		cfg, err := config.LoadFrom(environ)
 		if err != nil {
 			t.Fatalf("%s: config: %v", profile, err)

@@ -4,7 +4,7 @@
 # be made to pass, nothing harder is worth writing yet.
 #
 # `version` is asserted as `dev` because that is the documented default of the
-# VERSION variable (BOOTSTRAP.md §12) and the test's environment does not
+# AFLOAT_VERSION variable (BOOTSTRAP.md §12) and the test's environment does not
 # override it. A run that stamps a real version must override the case too -
 # which is the correct coupling, since the value is part of the answer.
 

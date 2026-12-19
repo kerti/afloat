@@ -32,7 +32,7 @@ const localeFallback = "en-GB"
 // when the person commits at the gate (CommitOnboardingChoice), so a
 // registration nobody finishes leaves nothing behind but a row that expires.
 //
-// Order, and why: FOUNDING_DISABLED is judged first, before anything reads or
+// Order, and why: AFLOAT_FOUNDING_DISABLED is judged first, before anything reads or
 // writes, because registration exists only to found a Household and a closed
 // instance has nothing a stranger can usefully do after it: a refusal at the
 // door costs no hash, records no backoff and parks no handshake. (The

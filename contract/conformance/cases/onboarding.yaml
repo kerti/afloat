@@ -531,7 +531,7 @@
     cookies: {}
     rows: *handshake-kept
 
-# FOUNDING_DISABLED: registration is refused at the door; a handshake opened
+# AFLOAT_FOUNDING_DISABLED: registration is refused at the door; a handshake opened
 # before the flag was set still reaches the gate, and the commit refuses it.
 - name: founding disabled - auth methods reports founding closed
   issue: "108"

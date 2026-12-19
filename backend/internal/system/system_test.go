@@ -83,7 +83,7 @@ func TestGetAuthMethodsReportsConfiguredProviders(t *testing.T) {
 	}
 }
 
-// founding_open is !FOUNDING_DISABLED, and independent of which providers are
+// founding_open is !AFLOAT_FOUNDING_DISABLED, and independent of which providers are
 // on. It controls display only: the commit at the gate enforces it.
 func TestGetAuthMethodsReportsWhetherFoundingIsOpen(t *testing.T) {
 	for _, disabled := range []bool{false, true} {
@@ -94,7 +94,7 @@ func TestGetAuthMethodsReportsWhetherFoundingIsOpen(t *testing.T) {
 			t.Fatalf("GetAuthMethods: %v", err)
 		}
 		if got := resp.(api.GetAuthMethods200JSONResponse); got.FoundingOpen == disabled {
-			t.Errorf("FOUNDING_DISABLED=%v: founding_open = %v, want %v", disabled, got.FoundingOpen, !disabled)
+			t.Errorf("AFLOAT_FOUNDING_DISABLED=%v: founding_open = %v, want %v", disabled, got.FoundingOpen, !disabled)
 		}
 	}
 }

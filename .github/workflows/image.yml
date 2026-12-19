@@ -131,7 +131,7 @@ jobs:
           docker volume rm afloat-ci-data || true
 
   # The operator stack as an operator runs it, on the image just built. Its
-  # port and network assertions keep the TRUSTED_PROXIES conditions in
+  # port and network assertions keep the AFLOAT_TRUSTED_PROXIES conditions in
   # docker-compose.yml from being edited away.
   operator-stack:
     name: Operator compose validates and boots
@@ -155,7 +155,7 @@ jobs:
             [ "$rc" != 0 ] || { echo "config passed with $var unset"; exit 1; }
             grep -q "set $var" /tmp/err.txt || { cat /tmp/err.txt; echo "error did not name $var"; exit 1; }
           done
-      - name: The TRUSTED_PROXIES conditions hold
+      - name: The AFLOAT_TRUSTED_PROXIES conditions hold
         run: |
           docker compose -f docker-compose.yml config --format json > /tmp/compose.json
           jq -e '.services.app | has("ports") | not' /tmp/compose.json

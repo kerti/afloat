@@ -32,7 +32,7 @@ type harness struct {
 	foundingDisabled bool
 }
 
-// withFoundingDisabled is h with FOUNDING_DISABLED set, on the same database.
+// withFoundingDisabled is h with AFLOAT_FOUNDING_DISABLED set, on the same database.
 func (h harness) withFoundingDisabled() harness {
 	h.foundingDisabled = true
 	return h.withQuerier(h.tdb.Queries)
@@ -171,7 +171,7 @@ func TestSessionCookieMaxAgeIsTheFullTTL(t *testing.T) {
 	}
 
 	if want := int(testTTL.Seconds()); cookie.MaxAge != want {
-		t.Errorf("Max-Age = %d, want %d (the full SESSION_TTL)", cookie.MaxAge, want)
+		t.Errorf("Max-Age = %d, want %d (the full AFLOAT_SESSION_TTL)", cookie.MaxAge, want)
 	}
 	if !cookie.Expires.Equal(fixed.Add(testTTL)) {
 		t.Errorf("Expires = %v, want %v", cookie.Expires, fixed.Add(testTTL))

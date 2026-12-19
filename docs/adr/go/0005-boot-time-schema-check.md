@@ -40,3 +40,5 @@ On every boot, after migrating (or instead of migrating, with `AUTO_MIGRATE` off
 - An operator who adds an index of their own is refused until they drop it. That is the price of "any difference" below v1.0, and the refusal names the `DROP`.
 - The check costs one transaction of DDL on a temporary schema and one connection, once per boot.
 - Objects of a kind the comparison does not know (a sequence an operator created, a view, a function) are invisible to it, below v1.0 as after. Only the baseline is guarded against using such a kind.
+
+- **2026-12-19** — settings renamed to the `AFLOAT_` prefix (#337); the names above are the old ones.

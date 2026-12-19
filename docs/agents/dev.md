@@ -3,7 +3,7 @@
 The `Makefile` is a shell so far (`BOOTSTRAP.md` §11 step 1). `make help` is the current list; this
 file grows as real targets land.
 
-The database is one SQLite file the app owns (`docs/adr/go/0006`), at `DATABASE_PATH`: a developer sets it
+The database is one SQLite file the app owns (`docs/adr/go/0006`), at `AFLOAT_DATABASE_PATH`: a developer sets it
 (`.env.example`; the default, `/data/afloat.db`, is the image's), and there is nothing to start. `make check`,
 the integration tests, the conformance cases and `make test-migrations` need no docker. A query file with a byte
 above 0x7F fails a guard test.
@@ -29,7 +29,7 @@ above 0x7F fails a guard test.
   load fails the test. It runs under `-race` with every other package; the seed's hashes are at the cheapest
   Argon2 cost, so its ~700 sign-ins do not make it the slowest package. Read `contract/conformance/README.md` before adding a case — in particular, a case for a
   decision that has not landed pins today's accident. **It empties nothing of yours:** every case empties and
-  re-seeds the test's own file, never the one `DATABASE_PATH` names.
+  re-seeds the test's own file, never the one `AFLOAT_DATABASE_PATH` names.
 - **Frontend** (`frontend/`, React + Vite, BOOTSTRAP §3): `make frontend-install` (`npm ci`),
   `make frontend-dev` (Vite on 16730, `/api` proxied to the Go server on 16731, which `make backend-dev` runs), `make preview` (the release build: `frontend-build`, then the binary, on 16734 with its own database under `.run/preview/`; `make preview-stop` stops it; clear its data by deleting that directory), `make check-frontend`
   (typecheck, ESLint, Prettier check, Vitest with coverage; part of `make check`), `make gen-ts`
@@ -45,7 +45,7 @@ above 0x7F fails a guard test.
   are Go tests in `backend/internal/migrations/schema_test.go`, which `make check` runs on a migrated
   file of each test's own. No test skips for want of a database: a file that cannot be created fails
   the test.
-- `make db-reset` — deletes the development database file and its `-wal` and `-shm` (`DATABASE_PATH`, from
+- `make db-reset` — deletes the development database file and its `-wal` and `-shm` (`AFLOAT_DATABASE_PATH`, from
   the environment or `.env`; it refuses to guess). The next start creates and migrates a fresh one. It is
   the other half of the in-place migration policy: editing `00001_baseline.sql` leaves a development
   database the boot-time schema check refuses to start against, and this is the fix.
@@ -55,11 +55,11 @@ above 0x7F fails a guard test.
   migrated, reads best under.
 - **The binary's subcommands:** `afloat [serve|healthcheck|reset-password <email>]`; no argument is `serve`,
   anything else prints usage and exits 2, and only `reset-password` takes an argument. `healthcheck` probes
-  `/api/health` on `127.0.0.1:$PORT` and needs no `DATABASE_PATH`. `reset-password` (#118, `BOOTSTRAP.md`
-  §5.1) is the operator's way back in: it opens `DATABASE_PATH`, checks the schema and never migrates, then
+  `/api/health` on `127.0.0.1:$PORT` and needs no `AFLOAT_DATABASE_PATH`. `reset-password` (#118, `BOOTSTRAP.md`
+  §5.1) is the operator's way back in: it opens `AFLOAT_DATABASE_PATH`, checks the schema and never migrates, then
   in one transaction replaces the User's password hash, deletes their sessions and clears their backoff keys.
   The password is never an argument: a terminal is prompted twice without echo, a pipe is read for one line
-  (`go run ./cmd/afloat reset-password <email> < password-file` from `backend/`, with `DATABASE_PATH` set;
+  (`go run ./cmd/afloat reset-password <email> < password-file` from `backend/`, with `AFLOAT_DATABASE_PATH` set;
   against the stack, `docker compose exec app /afloat reset-password <email>`, with `-T` and a pipe). Exit
   `0` done, `1` a refusal (nothing written), `2` usage. Its tests run it in-process and, for the lock
   contention cases, as a second process (the test binary re-run as the CLI, `TestMain`).

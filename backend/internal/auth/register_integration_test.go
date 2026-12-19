@@ -505,7 +505,7 @@ func TestRegisterSweepsExpiredHandshakes(t *testing.T) {
 	}
 }
 
-// With FOUNDING_DISABLED set, registration is refused at the door (#204, D7):
+// With AFLOAT_FOUNDING_DISABLED set, registration is refused at the door (#204, D7):
 // before the policy, the name rule, the throttle, the EMAIL_TAKEN lookup, the
 // Argon2 permit and any backoff write, so it hashes nothing, records nothing and
 // parks nothing. There is no counter seam on the Argon2 permit, so "no permit

@@ -54,7 +54,7 @@ var (
 
 // acquireArgonPermit waits for a permit until ctx ends. The request's own
 // context bounds the wait: its deadline is the handler timeout
-// (HTTP_WRITE_TIMEOUT), not a second timeout for this one step.
+// (AFLOAT_HTTP_WRITE_TIMEOUT), not a second timeout for this one step.
 func acquireArgonPermit(ctx context.Context) error {
 	// With ctx already ended and a permit free, the select below picks either
 	// case at random, and would hash for a caller that is no longer there.

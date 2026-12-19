@@ -9,7 +9,7 @@
 	# about.
 	header Strict-Transport-Security "max-age=31536000"
 	# No trusted_proxies is set, so Caddy overwrites any inbound X-Forwarded-For
-	# with the connection's own address. TRUSTED_PROXIES in the compose file
+	# with the connection's own address. AFLOAT_TRUSTED_PROXIES in the compose file
 	# relies on that (BOOTSTRAP.md §14.5): do not add trusted_proxies here.
 	reverse_proxy app:16730
 }

@@ -225,7 +225,7 @@ func neverPrompted(t *testing.T) func(string) (string, error) {
 // server does.
 func (w *world) signIn(t *testing.T, email, password string) int {
 	t.Helper()
-	cfg, err := config.LoadFrom(map[string]string{"DATABASE_PATH": w.tdb.Path})
+	cfg, err := config.LoadFrom(map[string]string{"AFLOAT_DATABASE_PATH": w.tdb.Path})
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
@@ -446,11 +446,11 @@ func TestResetNeverMigrates(t *testing.T) {
 	}
 }
 
-// A wrong DATABASE_PATH is refused, and does not leave a database behind.
+// A wrong AFLOAT_DATABASE_PATH is refused, and does not leave a database behind.
 func TestResetDoesNotCreateADatabase(t *testing.T) {
 	path := t.TempDir() + "/afloat.db"
 	got := runAgainst(t, config.Config{DatabasePath: path}, []string{"a@example.test"}, lines(newPassword), nil)
-	if got.code != 1 || !strings.Contains(got.stderr, "there is no database at DATABASE_PATH") {
+	if got.code != 1 || !strings.Contains(got.stderr, "there is no database at AFLOAT_DATABASE_PATH") {
 		t.Errorf("exit %d, stderr %q; want 1 and no database", got.code, got.stderr)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -530,7 +530,7 @@ func TestReadPipedPassword(t *testing.T) {
 func childReset(t *testing.T, dbPath, email, password string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "reset-password", email)
-	cmd.Env = append(os.Environ(), asCLIEnv+"=1", "DATABASE_PATH="+dbPath)
+	cmd.Env = append(os.Environ(), asCLIEnv+"=1", "AFLOAT_DATABASE_PATH="+dbPath)
 	cmd.Stdin = strings.NewReader(lines(password))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

@@ -9,7 +9,7 @@
 #   AFLOAT_DOMAIN       the host name Caddy serves and gets a certificate for
 #   AFLOAT_TAG          the release to run, e.g. v0.1.0
 #   AFLOAT_IMAGE        optional, defaults to ghcr.io/kerti/afloat
-#   FOUNDING_DISABLED   optional, defaults to false (BOOTSTRAP.md §12)
+#   AFLOAT_FOUNDING_DISABLED   optional, defaults to false (BOOTSTRAP.md §12)
 #
 # The project name is fixed so the volumes are called the same whatever
 # directory the files live in.
@@ -26,7 +26,7 @@ services:
     image: ${AFLOAT_IMAGE:-ghcr.io/kerti/afloat}:${AFLOAT_TAG:?set AFLOAT_TAG to the release you pin}
     restart: unless-stopped
     logging: *logging
-    # Longer than SHUTDOWN_TIMEOUT (10s), so Docker's SIGKILL never cuts a drain.
+    # Longer than AFLOAT_SHUTDOWN_TIMEOUT (10s), so Docker's SIGKILL never cuts a drain.
     stop_grace_period: 20s
     read_only: true
     tmpfs:
@@ -42,9 +42,11 @@ services:
       - no-new-privileges:true
     environment:
       PORT: "16730"
-      LOG_FORMAT: json
-      COOKIE_SECURE: "true"
-      FOUNDING_DISABLED: ${FOUNDING_DISABLED:-false}
+      AFLOAT_LOG_FORMAT: json
+      AFLOAT_COOKIE_SECURE: "true"
+      # The old name never reaches the app from .env (only interpolation reads
+      # it), so the app's own refusal cannot see it: refuse it here (#337).
+      AFLOAT_FOUNDING_DISABLED: ${AFLOAT_FOUNDING_DISABLED:-${FOUNDING_DISABLED:+${AFLOAT_RENAMED:?FOUNDING_DISABLED is now AFLOAT_FOUNDING_DISABLED - rename it in .env}}false}
       # Caddy's X-Forwarded-For names the visitor, so login's and register's
       # backoff key on them and not on Caddy. These ranges are Docker's DEFAULT
       # address pools, and trusting them is safe only on these conditions:
@@ -57,7 +59,7 @@ services:
       # 10.89.x), Caddy is not trusted: forging stays impossible, but every
       # visitor shares one login backoff bucket and nothing logs it. Add your
       # pool here (BOOTSTRAP.md §12, §14.5).
-      TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
+      AFLOAT_TRUSTED_PROXIES: 172.16.0.0/12,192.168.0.0/16
     # Never `ports`. The image's own HEALTHCHECK is the health Caddy waits for.
     expose:
       - "16730"
@@ -92,7 +94,7 @@ services:
       - web
 
 networks:
-  # Caddy and the app, and nothing else: see TRUSTED_PROXIES above.
+  # Caddy and the app, and nothing else: see AFLOAT_TRUSTED_PROXIES above.
   web:
 
 volumes:

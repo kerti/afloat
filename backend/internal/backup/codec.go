@@ -106,9 +106,9 @@ func checkVersion(raw []byte) error {
 	if err := json.Unmarshal(raw, &head); err != nil || head.FormatVersion == "" {
 		return ErrUnreadable
 	}
-	v, err := strconv.ParseInt(head.FormatVersion.String(), 10, 64)
+	v, err := strconv.Atoi(head.FormatVersion.String())
 	if err != nil {
-		// Too big for an int64, or not an integer at all.
+		// Too big for an int, or not an integer at all.
 		if strings.Trim(head.FormatVersion.String(), "0123456789") == "" {
 			return &FormatTooNewError{Version: math.MaxInt, Supported: FormatVersion}
 		}
@@ -116,7 +116,7 @@ func checkVersion(raw []byte) error {
 	}
 	switch {
 	case v > FormatVersion:
-		return &FormatTooNewError{Version: int(v), Supported: FormatVersion}
+		return &FormatTooNewError{Version: v, Supported: FormatVersion}
 	case v != FormatVersion:
 		return ErrUnreadable
 	}

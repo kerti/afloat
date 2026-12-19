@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/sqlite"
@@ -23,6 +24,13 @@ func captureLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
+// bootConfig is a migrating boot's configuration over the database at dbPath: that file
+// and a backup directory of its own, which a migrating boot requires.
+func bootConfig(t *testing.T, dbPath string) config.Config {
+	t.Helper()
+	return config.Config{AutoMigrate: true, DatabasePath: dbPath, BackupDir: t.TempDir(), Version: "v-test"}
+}
+
 func tableExists(t *testing.T, d *testutil.IsolatedDB, name string) bool {
 	t.Helper()
 	var n int
@@ -36,7 +44,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("a current database passes, and the warning says it is checked", func(t *testing.T) {
 		d := testutil.NewTestDB(t)
 		logs := captureLog(t)
-		if err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB); err != nil {
+		if err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB, time.Now); err != nil {
 			t.Fatal(err)
 		}
 		out := logs.String()
@@ -56,7 +64,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 			t.Fatal(err)
 		}
 		captureLog(t)
-		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB, time.Now)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
@@ -66,7 +74,7 @@ func TestAutoMigrateOffStillChecksTheSchema(t *testing.T) {
 	t.Run("an empty database is refused, not migrated", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB)
+		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: false}, d.DB, time.Now)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)
@@ -81,7 +89,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 	t.Run("an empty database is migrated and passes", func(t *testing.T) {
 		d := testutil.NewEmptyDB(t)
 		captureLog(t)
-		if err := PrepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB); err != nil {
+		if err := PrepareSchema(context.Background(), bootConfig(t, d.Path), d.DB, time.Now); err != nil {
 			t.Fatal(err)
 		}
 		if !tableExists(t, d, "households") {
@@ -97,7 +105,7 @@ func TestAutoMigrateOnMigratesThenChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		captureLog(t)
-		err := PrepareSchema(context.Background(), config.Config{AutoMigrate: true}, d.DB)
+		err := PrepareSchema(context.Background(), bootConfig(t, d.Path), d.DB, time.Now)
 		var mm *sqlite.MismatchError
 		if !errors.As(err, &mm) {
 			t.Fatalf("got %v, want the schema refusal", err)

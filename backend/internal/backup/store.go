@@ -156,8 +156,8 @@ func (s *Store) Retain(householdID uuid.UUID) error {
 }
 
 // SweepTemp removes the temporary files a crash left (the TempPrefix). `serve`
-// runs it at boot, before the scheduler and the listener start: nothing else
-// holds one then.
+// runs it at boot, before the database copy, the scheduler and the listener:
+// nothing else holds one then.
 func (s *Store) SweepTemp() {
 	des, err := os.ReadDir(s.dir)
 	if err != nil {

@@ -174,3 +174,67 @@ func (gooseLogger) Printf(format string, v ...any) {
 func (gooseLogger) Fatalf(format string, v ...any) {
 	slog.Error(fmt.Sprintf(format, v...), "source", "goose")
 }
+
+// HasSchema reports whether db holds any schema at all: a table, an index or
+// anything else of its own, SQLite's own objects aside. A database file that
+// has just been created has none, and a first run needs no copy of it before it
+// is migrated (ADR 0007, the database copy before an upgrade). It reads and
+// writes nothing else.
+func HasSchema(ctx context.Context, db *sql.DB) (bool, error) {
+	var n int
+	if err := db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'`).Scan(&n); err != nil {
+		return false, fmt.Errorf("look for a schema: %w", err)
+	}
+	return n > 0, nil
+}
+
+// MigrationPending reports whether Migrate would apply a migration: whether any
+// migration this binary embeds is not recorded as applied in goose's ledger. It
+// only reads: goose's own HasPending creates the ledger table when it is absent,
+// and a write is the one thing the caller (the copy made before an upgrade) must
+// not do before it has its copy.
+func MigrationPending(ctx context.Context, db *sql.DB) (bool, error) {
+	return pendingIn(ctx, db, migrations.FS)
+}
+
+func pendingIn(ctx context.Context, db *sql.DB, fsys fs.FS) (bool, error) {
+	p, err := provider(db, fsys)
+	if err != nil {
+		return false, err
+	}
+	applied := map[int64]bool{}
+	var n int
+	if err := db.QueryRowContext(ctx,
+		`SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = ?`, gooseTable).Scan(&n); err != nil {
+		return false, fmt.Errorf("look for the migration ledger: %w", err)
+	}
+	if n > 0 {
+		// A version's latest row says whether it is applied now: a rolled-back
+		// migration leaves its Up row and adds a Down one.
+		rows, err := db.QueryContext(ctx,
+			`SELECT g.version_id FROM `+gooseTable+` g
+			  WHERE g.is_applied = 1
+			    AND g.id = (SELECT max(id) FROM `+gooseTable+` WHERE version_id = g.version_id)`)
+		if err != nil {
+			return false, fmt.Errorf("read the migration ledger: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var v int64
+			if err := rows.Scan(&v); err != nil {
+				return false, fmt.Errorf("read the migration ledger: %w", err)
+			}
+			applied[v] = true
+		}
+		if err := rows.Err(); err != nil {
+			return false, fmt.Errorf("read the migration ledger: %w", err)
+		}
+	}
+	for _, s := range p.ListSources() {
+		if !applied[s.Version] {
+			return true, nil
+		}
+	}
+	return false, nil
+}

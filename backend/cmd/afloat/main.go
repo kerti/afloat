@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -102,6 +103,10 @@ func run() error {
 	if err := backup.CheckWritableDir(cfg.BackupDir); err != nil {
 		return fmt.Errorf("AFLOAT_BACKUP_DIR: %w", err)
 	}
+	// The temporary files a crash left go first: before the database copy, which
+	// a half-written one could crowd off a tight volume, and before the scheduler
+	// and the listener, so nothing is writing one while they are swept.
+	backup.NewStore(cfg.BackupDir).SweepTemp()
 	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return err
@@ -112,7 +117,7 @@ func run() error {
 		}
 	}()
 
-	if err := app.PrepareSchema(ctx, cfg, sqlDB); err != nil {
+	if err := app.PrepareSchema(ctx, cfg, sqlDB, time.Now); err != nil {
 		return err
 	}
 
@@ -121,9 +126,6 @@ func run() error {
 	// application's clock and an hourly tick, with one pass at boot, and is
 	// joined before the database closes (deferred after it, so it runs first).
 	backups := app.NewBackups(cfg, sqlDB, time.Now)
-	// The temporary files a crash left go before the scheduler and the listener
-	// start, so no Take now can be writing one while they are swept.
-	backups.Store().SweepTemp()
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	schedCtx, stopSched := context.WithCancel(ctx)
@@ -143,10 +145,20 @@ func run() error {
 
 	srv := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 
+	// Bound here and not inside ListenAndServe, so the boot marker advances only
+	// once the schema is ready and the port is taken: a boot that dies before
+	// then has not "got all the way through" (ADR 0007).
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	if cfg.AutoMigrate {
+		backup.MarkBooted(cfg.BackupDir, cfg.Version)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("listening", "port", cfg.Port, "version", cfg.Version)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()

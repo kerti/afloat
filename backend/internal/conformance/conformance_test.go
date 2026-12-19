@@ -134,7 +134,7 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		if err != nil {
 			t.Fatalf("%s: config: %v", profile, err)
 		}
-		if err := app.PrepareSchema(ctx, cfg, sqlDB); err != nil {
+		if err := app.PrepareSchema(ctx, cfg, sqlDB, func() time.Time { return backupClock }); err != nil {
 			t.Fatalf("%s: preparing the schema: %v", profile, err)
 		}
 		srv := httptest.NewUnstartedServer(nil)

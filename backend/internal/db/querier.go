@@ -12,6 +12,14 @@ import (
 )
 
 type Querier interface {
+	BackupAllocations(ctx context.Context, householdID uuid.UUID) ([]Allocation, error)
+	BackupBudgets(ctx context.Context, householdID uuid.UUID) ([]Budget, error)
+	BackupCategories(ctx context.Context, householdID uuid.UUID) ([]Category, error)
+	BackupExpenses(ctx context.Context, householdID uuid.UUID) ([]Expense, error)
+	BackupHousehold(ctx context.Context, householdID uuid.UUID) (Household, error)
+	BackupMonthlyBudgets(ctx context.Context, householdID uuid.UUID) ([]MonthlyBudget, error)
+	BackupPockets(ctx context.Context, householdID uuid.UUID) ([]Pocket, error)
+	BackupUsers(ctx context.Context, householdID uuid.UUID) ([]User, error)
 	// Budgets (PRD S9, S12, S13). Tenant-scoped in SQL: every statement filters on
 	// the authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md section 4). year_month is the Budget Period's label, derived by the
@@ -397,6 +405,18 @@ type Querier interface {
 	// names its Expenses. A NULL column makes INSTR NULL, which is no match and never
 	// an error.
 	ListExpenses(ctx context.Context, arg ListExpensesParams) ([]Expense, error)
+	// Backups (docs/adr/go/0007-backups.md). Every statement below but the first
+	// filters on household_id in SQL, as every Household-scoped query does
+	// (BOOTSTRAP.md section 4). A Backup holds every row a Household has,
+	// soft-deleted ones included, so none of them filters on deleted_at: the Recycle
+	// Bin is in the file. The rows come back in no promised order; the writer puts
+	// each section into the format's canonical order (contract/backup-format.md).
+	// The ONE named exception to the tenancy rule (ADR 0007, "Exceptions to the
+	// rules"): the scheduler's list of every Household takes no household_id, as the
+	// two Invitation token lookups are the exception in BOOTSTRAP.md section 5.1.2.
+	// It returns ids and nothing else, and every statement after it is scoped to one
+	// of them. A Household in the Recycle Bin is not backed up on a schedule.
+	ListHouseholdIDs(ctx context.Context) ([]uuid.UUID, error)
 	// What is pending: unjoined, unexpired, and for an address no live User holds
 	// now (a link whose address has since joined another way is not an offer any
 	// more). Sent by invited email: the caller sorts in Go (internal/namesort); id

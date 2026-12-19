@@ -22,6 +22,14 @@ type Config struct {
 	// environment alone.
 	DatabasePath string `env:"AFLOAT_DATABASE_PATH" envDefault:"/data/afloat.db"`
 
+	// The directory the Backups are written to (docs/adr/go/0007; BOOTSTRAP.md
+	// §12): /backups in the image, a named volume of its own beside /data, and a
+	// path a developer sets. Like the database's directory it must exist and be
+	// writable by the process, and is checked at boot (backup.CheckWritableDir,
+	// in `serve`), not here, so Load stays a function of the environment alone
+	// and `healthcheck` and `reset-password` never ask for the volume.
+	BackupDir string `env:"AFLOAT_BACKUP_DIR" envDefault:"/backups"`
+
 	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the
 	// port the binary serves everything on in release and in the image. The
 	// development Go server is 16731 behind Vite, which `make backend-dev`
@@ -126,6 +134,9 @@ func (c Config) validate() error {
 	// package exists to prevent.
 	if strings.TrimSpace(c.DatabasePath) == "" {
 		return fmt.Errorf("AFLOAT_DATABASE_PATH is empty")
+	}
+	if strings.TrimSpace(c.BackupDir) == "" {
+		return fmt.Errorf("AFLOAT_BACKUP_DIR is empty")
 	}
 	// A server nobody can sign in to is a misconfiguration, not a runtime
 	// surprise to discover at the login screen.

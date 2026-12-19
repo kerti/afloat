@@ -33,9 +33,6 @@ type stubRequest struct {
 // One request for each operation that declares a 501, valid for the contract,
 // so that only the 501 can be what answers it.
 var stubRequests = map[string]stubRequest{
-	"listBackups":    {http.MethodGet, "/backups", "", ""},
-	"takeBackup":     {http.MethodPost, "/backups", "", ""},
-	"downloadBackup": {http.MethodPost, "/backups/download", "application/json", `{"name":"` + stubBackupName + `","current_password":"x"}`},
 	"inspectUploadedBackup": {http.MethodPost, "/restore/inspect/upload",
 		"multipart/form-data; boundary=" + stubMultipartBoundary, stubMultipartBody},
 	"inspectStoredBackup":  {http.MethodPost, "/restore/inspect/stored", "application/json", `{"name":"` + stubBackupName + `"}`},
@@ -181,8 +178,7 @@ func TestAnUploadOfTheWrongMediaTypeIsAnUndecodableBody(t *testing.T) {
 // routes only.
 func TestABackupJSONRouteStillRefusesAWrongMediaType(t *testing.T) {
 	f := newHouseholdFixture(t)
-	r := stubRequests["downloadBackup"]
-	r.contentType = "text/plain"
+	r := stubRequest{http.MethodPost, "/backups/download", "text/plain", `{"name":"` + stubBackupName + `","current_password":"x"}`}
 	rec := r.send(f.srv, f.cookie)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (body %s)", rec.Code, rec.Body.String())

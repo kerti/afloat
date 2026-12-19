@@ -1,0 +1,175 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+)
+
+// PasswordVerifier is the current-password gate (auth.Handlers.VerifyCurrentPassword):
+// one function and one backoff key for every operation that asks for the
+// password, so the routes cannot multiply the guesses (ADR 0007, O9).
+type PasswordVerifier interface {
+	VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) auth.CurrentPasswordResult
+}
+
+// Handlers implements the local-Backup half of api.StrictServerInterface: the
+// list, Take now and the download. The Household is always the signed-in User's,
+// from the session and never from the request, and a request's Backup name is
+// only ever compared against that Household's own listed names.
+type Handlers struct {
+	svc      *Service
+	password PasswordVerifier
+}
+
+func NewHandlers(svc *Service, password PasswordVerifier) *Handlers {
+	return &Handlers{svc: svc, password: password}
+}
+
+// ListBackups answers the Household's Backups, newest first, and the status
+// line's instants. It is read from the files' names alone: no row, no open file,
+// no password, because a list hands over no Expense (ADR 0007, D2). Off-site
+// does not exist until its slice, so its state is not_set and its instant is
+// omitted.
+func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObject) (api.ListBackupsResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.ListBackups401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	entries, err := h.svc.List(user.HouseholdID)
+	if err != nil {
+		slog.Error("list backups", sqlite.ErrAttr(err))
+		return api.ListBackups500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}, nil
+	}
+	out := api.BackupList{Items: make([]api.Backup, 0, len(entries)), OffsiteState: api.NotSet}
+	for _, e := range entries {
+		out.Items = append(out.Items, wire(e))
+	}
+	if at, ok := Status(entries); ok {
+		out.LastBackupAt = &at
+	}
+	return api.ListBackups200JSONResponse(out), nil
+}
+
+// TakeBackup is Take a Backup now: a manual Backup, or, on a Household whose rows
+// are those of the newest Backup that is not pre-restore, no new file and that
+// Backup in a 200. A Household over the writer's caps cannot be backed up.
+func (h *Handlers) TakeBackup(ctx context.Context, _ api.TakeBackupRequestObject) (api.TakeBackupResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.TakeBackup401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	entry, created, err := h.svc.Take(ctx, user.HouseholdID)
+	var tooLarge *TooLargeError
+	switch {
+	case errors.As(err, &tooLarge):
+		args := map[string]any{"limit": tooLarge.Limit, "max": tooLarge.Max}
+		return api.TakeBackup422JSONResponse(api.Error{Code: api.BACKUPTOOLARGE, Args: &args}), nil
+	case err != nil:
+		slog.Error("take a backup", sqlite.ErrAttr(err))
+		return api.TakeBackup500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}, nil
+	case created:
+		return api.TakeBackup201JSONResponse(wire(entry)), nil
+	}
+	return api.TakeBackup200JSONResponse(wire(entry)), nil
+}
+
+// DownloadBackup answers one of the Household's Backups, byte for byte as it lies
+// on the volume. In this order, each reachable only if the earlier passed: the
+// body's shape (the validator's), the current password, then the name. The
+// password is checked before any file is opened, so a caller without it learns
+// nothing about which names exist, and a name only selects among the
+// Household's own listed Backups by exact match.
+func (h *Handlers) DownloadBackup(ctx context.Context, request api.DownloadBackupRequestObject) (api.DownloadBackupResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.DownloadBackup401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	body := request.Body
+	if body == nil {
+		return api.DownloadBackup400JSONResponse{
+			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+		}, nil
+	}
+
+	result := h.password.VerifyCurrentPassword(ctx, "download backup", user.ID, body.CurrentPassword)
+	switch result.Outcome {
+	case auth.CurrentPasswordThrottled:
+		retryAfter := result.RetryAfter
+		return api.DownloadBackup429JSONResponse{
+			TooManyRequestsJSONResponse: api.TooManyRequestsJSONResponse{
+				Body:    api.Error{Code: api.TOOMANYATTEMPTS},
+				Headers: api.TooManyRequestsResponseHeaders{RetryAfter: &retryAfter},
+			},
+		}, nil
+	case auth.CurrentPasswordWrong:
+		return api.DownloadBackup403JSONResponse{
+			ForbiddenJSONResponse: api.ForbiddenJSONResponse{Code: api.INVALIDCURRENTPASSWORD},
+		}, nil
+	case auth.CurrentPasswordUnavailable:
+		return downloadInternal(), nil
+	}
+
+	f, entry, err := h.svc.Open(user.HouseholdID, body.Name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return api.DownloadBackup404JSONResponse{
+			NotFoundJSONResponse: api.NotFoundJSONResponse{Code: api.NOTFOUND},
+		}, nil
+	case err != nil:
+		slog.Error("download a backup", sqlite.ErrAttr(err))
+		return downloadInternal(), nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		slog.Error("download a backup: stat", sqlite.ErrAttr(err))
+		return downloadInternal(), nil
+	}
+	// The name is the app's own, matched against the pattern the contract
+	// declares: nothing in it needs quoting.
+	disposition := `attachment; filename="` + entry.FileName() + `"`
+	return api.DownloadBackup200ApplicationgzipResponse{
+		// The response closes it once it has been streamed to the client.
+		Body:          f,
+		ContentLength: info.Size(),
+		Headers:       api.DownloadBackup200ResponseHeaders{ContentDisposition: &disposition},
+	}, nil
+}
+
+func downloadInternal() api.DownloadBackupResponseObject {
+	return api.DownloadBackup500JSONResponse{
+		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}
+}
+
+// wire is a Backup as the list shows it, read from its name and its size. The
+// only place a Backup lives until off-site exists is the server.
+func wire(e Entry) api.Backup {
+	kind := api.BackupKind(e.Name.Kind)
+	return api.Backup{
+		Name:          e.FileName(),
+		Kind:          kind,
+		TakenAt:       e.Name.TakenAt.Truncate(time.Second),
+		FormatVersion: e.Name.FormatVersion,
+		SizeBytes:     int(e.Size),
+		Location:      api.Server,
+	}
+}

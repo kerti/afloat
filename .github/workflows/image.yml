@@ -55,11 +55,13 @@ jobs:
       - name: Boot (hardened as the operator compose will be)
         run: |
           docker volume create afloat-ci-data
-          # The database is a file on a named volume, which the image seeds as
-          # 65532:65532; the flags are the operator compose's.
+          docker volume create afloat-ci-backups
+          # The database is a file on a named volume and the Backups are files on
+          # a second one, which the image seeds as 65532:65532; the flags are the
+          # operator compose's.
           docker run -d --name afloat-ci -p 127.0.0.1:16730:16730 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            -v afloat-ci-data:/data "$IMAGE"
+            -v afloat-ci-data:/data -v afloat-ci-backups:/backups "$IMAGE"
       - name: Container becomes healthy
         run: |
           for _ in $(seq 1 30); do
@@ -116,10 +118,23 @@ jobs:
           rc=0
           timeout 60 docker run --rm --name afloat-ci-stale \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            -v afloat-ci-data:/data "$IMAGE" >/tmp/stale.log 2>&1 || rc=$?
+            -v afloat-ci-data:/data -v afloat-ci-backups:/backups "$IMAGE" >/tmp/stale.log 2>&1 || rc=$?
           cat /tmp/stale.log
           [ "$rc" != 0 ] && [ "$rc" != 124 ] || { echo "stale-schema boot exited $rc, want a non-zero refusal"; exit 1; }
           grep -q 'the database schema does not match this version of afloat' /tmp/stale.log
+      # The rootfs is read-only, so with no volume on /backups the directory the
+      # image made is not writable: the app must refuse to boot and name the
+      # setting, and not start and fail every Backup at its first write (ADR 0007,
+      # G5). The data volume is mounted, so it is the backup check that refuses.
+      - name: An image with no Backup volume refuses to boot and names the setting
+        run: |
+          rc=0
+          timeout 60 docker run --rm --name afloat-ci-nobackups \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            -v afloat-ci-data:/data "$IMAGE" >/tmp/nobackups.log 2>&1 || rc=$?
+          cat /tmp/nobackups.log
+          [ "$rc" != 0 ] && [ "$rc" != 124 ] || { echo "boot with no Backup volume exited $rc, want a non-zero refusal"; exit 1; }
+          grep -q 'AFLOAT_BACKUP_DIR: the backup directory /backups' /tmp/nobackups.log
       - name: Container logs on failure
         if: failure()
         run: |
@@ -127,8 +142,8 @@ jobs:
       - name: Clean up
         if: always()
         run: |
-          docker rm -f afloat-ci afloat-ci-stale || true
-          docker volume rm afloat-ci-data || true
+          docker rm -f afloat-ci afloat-ci-stale afloat-ci-nobackups || true
+          docker volume rm afloat-ci-data afloat-ci-backups || true
 
   # The operator stack as an operator runs it, on the image just built. Its
   # port and network assertions keep the AFLOAT_TRUSTED_PROXIES conditions in
@@ -163,6 +178,10 @@ jobs:
           jq -e '[.services | to_entries[] | select(.value.networks | has("web")) | .key] | sort == ["app", "caddy"]' /tmp/compose.json
           jq -e '.networks | keys == ["web"]' /tmp/compose.json
           jq -e '[.services.app.volumes[] | select(.target == "/data") | .type] == ["volume"]' /tmp/compose.json
+          # The Backups are on a volume of their own, not under /data, so they do
+          # not die with the database they protect (ADR 0007).
+          jq -e '[.services.app.volumes[] | select(.target == "/backups") | .type] == ["volume"]' /tmp/compose.json
+          jq -e '[.services.app.volumes[] | select(.target == "/backups") | .source] != [.services.app.volumes[] | select(.target == "/data") | .source]' /tmp/compose.json
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

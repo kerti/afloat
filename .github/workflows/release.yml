@@ -159,7 +159,7 @@ jobs:
         run: |
           docker run -d --name afloat-smoke -p 127.0.0.1:16730:16730 \
             --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            -v afloat-smoke-data:/data "$IMAGE"
+            -v afloat-smoke-data:/data -v afloat-smoke-backups:/backups "$IMAGE"
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:16730/api/health -o health.json && break
             sleep 2

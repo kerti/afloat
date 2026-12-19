@@ -18,18 +18,6 @@ import (
 // server.go as every other operation has. #330's tests assert that none remain,
 // and this file is deleted with the last of them.
 
-func (s *Server) ListBackups(_ context.Context, _ api.ListBackupsRequestObject) (api.ListBackupsResponseObject, error) {
-	return api.ListBackups501Response{}, nil
-}
-
-func (s *Server) TakeBackup(_ context.Context, _ api.TakeBackupRequestObject) (api.TakeBackupResponseObject, error) {
-	return api.TakeBackup501Response{}, nil
-}
-
-func (s *Server) DownloadBackup(_ context.Context, _ api.DownloadBackupRequestObject) (api.DownloadBackupResponseObject, error) {
-	return api.DownloadBackup501Response{}, nil
-}
-
 func (s *Server) InspectUploadedBackup(_ context.Context, _ api.InspectUploadedBackupRequestObject) (api.InspectUploadedBackupResponseObject, error) {
 	return api.InspectUploadedBackup501Response{}, nil
 }

@@ -46,16 +46,19 @@ RUN mkdir /licenses && cp LICENSE /licenses/LICENSE \
       GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 scripts/third-party-notices.sh go backend; \
     } > /licenses/THIRD-PARTY-NOTICES
 
-# 3) The data directory, made where a shell exists.
+# 3) The data and backup directories, made where a shell exists.
 # golang:1.27.5-alpine again (already pulled for stage 2)
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS data
-RUN mkdir -p /stage/data
+RUN mkdir -p /stage/data /stage/backups
 
 # 4) Minimal runtime: distroless static, nonroot (uid/gid 65532). The one thing
-#    it writes is the SQLite database under /data. Distroless has no shell to
-#    mkdir or chown, and a named volume is seeded from the image path with its
-#    ownership, so /data is made here and COPYed in owned by 65532: without it
-#    the volume is root:root and SQLite opens read-only.
+#    it writes are the SQLite database under /data and the Backups under
+#    /backups (AFLOAT_BACKUP_DIR, ADR 0007). Distroless has no shell to mkdir or
+#    chown, and a named volume is seeded from the image path with its ownership,
+#    so both are made here and COPYed in owned by 65532: without it the volume is
+#    root:root and SQLite opens read-only, and every Backup fails to write. They
+#    are two volumes on purpose: a Backup in /data would die with the volume it
+#    protects.
 # gcr.io/distroless/static-debian13:nonroot
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/kerti/afloat" \
@@ -67,6 +70,7 @@ ENV AFLOAT_VERSION=${VERSION}
 COPY --from=build /out/afloat /afloat
 COPY --from=build /licenses /licenses
 COPY --from=data --chown=65532:65532 /stage/data /data
+COPY --from=data --chown=65532:65532 /stage/backups /backups
 EXPOSE 16730
 USER nonroot:nonroot
 # No shell and no curl in distroless, so the binary checks itself.

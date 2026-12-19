@@ -1,0 +1,93 @@
+package backup
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/kerti/afloat/backend/internal/sqlite"
+)
+
+// publishMu makes the check that a name is free and the rename that takes it one
+// step among this process's goroutines. A second process on the directory is
+// outside the design: one process per database file (ADR 0006).
+var publishMu sync.Mutex
+
+// WriteFileAtomic is how every file the app puts in AFLOAT_BACKUP_DIR is made:
+// it writes to a temporary file beside the target (the TempPrefix, which no
+// listing matches), fsyncs it, renames it to name, and fsyncs the directory, so
+// a crash leaves either no file or a whole one and never a half. It never
+// overwrites: a name already taken is ErrExists and nothing changes. fill writes
+// the file's bytes to the writer it is handed; if it fails, nothing is left
+// behind. The database copy before an upgrade (a later slice) is written with it
+// too.
+//
+// The file is created 0600: a Backup holds every Expense and every Member's
+// email.
+func WriteFileAtomic(dir, name string, fill func(w io.Writer) error) (err error) {
+	tmp, err := os.CreateTemp(dir, TempPrefix+"*")
+	if err != nil {
+		return fmt.Errorf("backup: create a temporary file: %w", err)
+	}
+	tmpName := tmp.Name()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = tmp.Close()
+		}
+		if err != nil {
+			_ = os.Remove(tmpName)
+		}
+	}()
+
+	if err = fill(tmp); err != nil {
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("backup: sync the file: %w", err)
+	}
+	closed = true
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("backup: close the file: %w", err)
+	}
+
+	final := filepath.Join(dir, name)
+	publishMu.Lock()
+	if _, statErr := os.Lstat(final); statErr == nil {
+		publishMu.Unlock()
+		return ErrExists
+	} else if !errors.Is(statErr, fs.ErrNotExist) {
+		publishMu.Unlock()
+		return fmt.Errorf("backup: look for %s: %w", name, statErr)
+	}
+	err = os.Rename(tmpName, final)
+	publishMu.Unlock()
+	if err != nil {
+		return fmt.Errorf("backup: rename into place: %w", err)
+	}
+	if err = syncDir(dir); err != nil {
+		// The file is in place, so the write happened: answering a failure would
+		// skip retention and tell the person no Backup was taken when one was. A
+		// sync that failed says only that the rename may not survive a crash.
+		slog.Warn("backup: sync the backup directory after a write", sqlite.ErrAttr(err))
+	}
+	return nil
+}
+
+// syncDir fsyncs a directory, so a rename in it is durable.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("backup: open the directory to sync it: %w", err)
+	}
+	defer func() { _ = d.Close() }()
+	if err := d.Sync(); err != nil {
+		return fmt.Errorf("backup: sync the directory: %w", err)
+	}
+	return nil
+}

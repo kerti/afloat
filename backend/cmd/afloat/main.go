@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	// Embeds the IANA zone database (about 450 KB) as a floor, not a pin:
 	// time.LoadLocation tries the host's zoneinfo first and falls back to this.
@@ -21,6 +22,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/kerti/afloat/backend/internal/app"
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
@@ -93,6 +95,13 @@ func run() error {
 	if err := sqlite.CheckWritableDir(cfg.DatabasePath); err != nil {
 		return err
 	}
+	// Here and not in config.Load, so `healthcheck` and `reset-password` never
+	// ask for a volume they do not use. An unwritable directory refuses boot and
+	// names itself: every Backup would otherwise fail at its first write, and the
+	// operator would learn it from a missing file (ADR 0007, G5).
+	if err := backup.CheckWritableDir(cfg.BackupDir); err != nil {
+		return fmt.Errorf("AFLOAT_BACKUP_DIR: %w", err)
+	}
 	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return err
@@ -107,7 +116,32 @@ func run() error {
 		return err
 	}
 
-	srv := app.NewHTTPServer(cfg, app.NewHandler(cfg, sqlDB))
+	// One Backup service for the routes and the scheduler, so a Take now racing
+	// a tick finds the other's file and writes nothing. The scheduler runs on the
+	// application's clock and an hourly tick, with one pass at boot, and is
+	// joined before the database closes (deferred after it, so it runs first).
+	backups := app.NewBackups(cfg, sqlDB, time.Now)
+	// The temporary files a crash left go before the scheduler and the listener
+	// start, so no Take now can be writing one while they are swept.
+	backups.Store().SweepTemp()
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	schedCtx, stopSched := context.WithCancel(ctx)
+	schedDone := make(chan struct{})
+	go func() {
+		defer close(schedDone)
+		backup.NewScheduler(backups, ticker.C).Run(schedCtx)
+	}()
+	defer func() {
+		stopSched()
+		select {
+		case <-schedDone:
+		case <-time.After(cfg.ShutdownTimeout):
+			slog.Warn("the backup scheduler did not stop in time", "timeout", cfg.ShutdownTimeout)
+		}
+	}()
+
+	srv := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 
 	errCh := make(chan error, 1)
 	go func() {

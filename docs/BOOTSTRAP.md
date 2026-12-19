@@ -1421,8 +1421,9 @@ figure, not against itself. **A baseline edit to a backed-up column regenerates 
 then the rows in the script, then `python3 scripts/backup-golden.py` rewrites the file (python3 is needed
 only for that), never a total or the hash edited by hand; `format_version` stays 1
 until v1.0 (ADR 0007, G6), so the file changes in place with the schema and the golden round-trip test
-(slice 2) fails the build until it does. The schema-coverage test fails on a table that is neither in the
-Backup nor on its exclusion list.
+(`backend/internal/backup`, #322) fails the build until it does. The schema-coverage test
+(`coverage_test.go`) fails on a table that is neither in the Backup nor on its exclusion list, and on a
+column of a backed-up table that has no key in the file.
 
 **`contract/testdata/periods.json`'s `days` rows pin a Period's day counts** (#155): D, the window's length,
 e, the days before Today inside it, and r = D - e, which counts Today (the last day reads 1), for start
@@ -1670,6 +1671,7 @@ it: a name read but not documented, documented but not read, or a default that d
 | Variable | Default | Notes |
 |---|---|---|
 | `AFLOAT_DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
+| `AFLOAT_BACKUP_DIR` | `/backups` | Where the Backups are written (`docs/adr/go/0007`, G5; #322): **`/backups` in the image**, a named volume of its own (`backups`, owned by `65532:65532` the way `/data` is, §14.4) so a Backup does not die with the database it protects. A set-but-empty value is the default (#69); whitespace only is refused by `config.Load`. **A directory the process cannot write refuses `serve`'s boot**, with a message that names the setting and the directory (`AFLOAT_BACKUP_DIR: the backup directory /backups ...`), as `AFLOAT_DATABASE_PATH`'s directory does. The check is `serve`'s and not `config.Load`'s, so `healthcheck` and `reset-password` never ask for a volume they do not use. A relative path is from the working directory. Only files the app itself named (`afloat-<household id>-...json.gz`, ADR 0007) are listed, served or pruned; anything else in the directory is left alone. |
 | `PORT` | `16730` | §1. |
 | `AFLOAT_LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `AFLOAT_LOG_LEVEL` | `info` | |
@@ -1689,14 +1691,8 @@ it: a name read but not documented, documented but not read, or a default that d
 | `AFLOAT_COOKIE_SECURE` | `true` | Off only for local development over plain HTTP. |
 | `AFLOAT_VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
-**`AFLOAT_BACKUP_DIR`, ahead of the code (#243, G5; `docs/adr/go/0007`; not a table row yet).** The directory the Backups
-and the database copies are written to: **`/backups` in the image** (a named volume, `backups`, owned by
-`65532:65532` the way `/data` is, §14.4), the default the table will document. **A directory the process cannot
-write refuses boot**, with a message that names it, as `AFLOAT_DATABASE_PATH`'s directory does. It is described here and
-not in the table because `scripts/check-env-docs.sh` reads the table as the source of truth and fails on a variable
-it documents that the backend does not read: the row, with its default, arrives in the PR that adds `AFLOAT_BACKUP_DIR` to
-`config.go` (slice 2 of the ADR), and this paragraph goes with it. Off-site settings are not variables at all: they
-are a per-Household file beside the database that the app writes and `config.Load` never reads.
+Off-site settings are not variables at all: they are a per-Household file beside the database that the app
+writes and `config.Load` never reads.
 
 ### Parsing rules
 
@@ -1843,8 +1839,8 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
 - **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
   IANA zone database (§3), so the image needs nothing else, and **the one thing it writes is the SQLite
-  database under `/data`** (*ahead of the code, #243:* and the Backups and database copies under `/backups`, a
-  second directory made the same way and owned by 65532:65532, `docs/adr/go/0007`). Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
+  database under `/data`**, and the Backups under `/backups` (`AFLOAT_BACKUP_DIR`, §12; `docs/adr/go/0007`), a
+  second directory made the same way and owned by 65532:65532. Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
   the image path **with that path's ownership**, so `/data` is made in a build stage and copied in owned by
   65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
   Dockerfile declares no `VOLUME`. There is no `sqlite3` in the image, nor a shell, so an operator reads the
@@ -1895,9 +1891,11 @@ them from the release they pin, not from `main`, which may be ahead of the image
   `AFLOAT_TAG`). The project name is fixed (`afloat-selfhost`), so the volume is `afloat-selfhost_data` whatever
   directory the files live in. It is hardened: the app's root filesystem read-only (what it writes is `/data`
   and a `tmpfs` at `/tmp`), no capabilities, no new privileges. **`/data` must stay on a local filesystem**:
-  WAL needs shared memory, which a network share does not give. *Ahead of the code (#243):* the app gains a
-  second named volume, `backups`, mounted at `/backups`, the app's second writable path
-  (`docs/adr/go/0007`'s `AFLOAT_BACKUP_DIR`, §12); Caddy still has none of it.
+  WAL needs shared memory, which a network share does not give. The app has a
+  second named volume, `backups`, mounted at `/backups`, its second writable path
+  (`docs/adr/go/0007`'s `AFLOAT_BACKUP_DIR`, §12; #322); Caddy has none of it. `image.yml` asserts the
+  volume is in the rendered compose, apart from `/data`, and that an image started with no volume on `/backups`
+  refuses to boot and names the setting.
 - **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
   is the only service with published ports; the app is `expose`-only. This departs from Balances
   ADR-0037, where Caddy is an optional profile and the app's port is published by default for a

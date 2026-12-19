@@ -476,8 +476,8 @@ type BackupKind string
 type BackupList struct {
 	Items []Backup `json:"items"`
 
-	// LastBackupAt When the newest Backup, of any kind, was taken. Omitted when the
-	// Household has none.
+	// LastBackupAt When the newest Backup that is not pre-restore was taken (ADR 0007,
+	// N1). Omitted when the Household has none.
 	LastBackupAt *time.Time `json:"last_backup_at,omitempty"`
 
 	// LastOffsiteAt When the last upload to the Household's off-site storage succeeded.
@@ -5282,13 +5282,6 @@ func (response ListBackups500JSONResponse) VisitListBackupsResponse(w http.Respo
 	return err
 }
 
-type ListBackups501Response = NotImplementedResponse
-
-func (response ListBackups501Response) VisitListBackupsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
-}
-
 type TakeBackupRequestObject struct {
 }
 
@@ -5364,13 +5357,6 @@ func (response TakeBackup500JSONResponse) VisitTakeBackupResponse(w http.Respons
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type TakeBackup501Response = NotImplementedResponse
-
-func (response TakeBackup501Response) VisitTakeBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type DownloadBackupRequestObject struct {
@@ -5506,13 +5492,6 @@ func (response DownloadBackup500JSONResponse) VisitDownloadBackupResponse(w http
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type DownloadBackup501Response = NotImplementedResponse
-
-func (response DownloadBackup501Response) VisitDownloadBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type GetBudgetRequestObject struct {

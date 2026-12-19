@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/budget"
 	"github.com/kerti/afloat/backend/internal/category"
 	"github.com/kerti/afloat/backend/internal/config"
@@ -55,9 +56,31 @@ const writeTimeoutGrace = 5 * time.Second
 // before any handler runs.
 const maxHeaderBytes = 8 << 10
 
+// NewBackups is the Backup service over sqlDB: what Take now and the scheduler
+// both go through, so it is built once and handed to both (the Household lock
+// that makes a Take now racing a tick write one file is its own). now is the
+// application's clock, and `serve` passes time.Now.
+func NewBackups(cfg config.Config, sqlDB *sql.DB, now func() time.Time) *backup.Service {
+	pool := txguard.Wrap(sqlDB)
+	return backup.NewService(backup.Deps{
+		Querier:    db.New(pool),
+		Beginner:   pool,
+		Dir:        cfg.BackupDir,
+		Now:        now,
+		AppVersion: cfg.Version,
+	})
+}
+
 // NewHandler is the whole HTTP stack over sqlDB, which must already be open and
-// prepared (PrepareSchema).
+// prepared (PrepareSchema), with a Backup service of its own. `serve` builds the
+// service itself (NewBackups) and uses NewHandlerWith, so the scheduler and the
+// routes share one.
 func NewHandler(cfg config.Config, sqlDB *sql.DB) http.Handler {
+	return NewHandlerWith(cfg, sqlDB, NewBackups(cfg, sqlDB, time.Now))
+}
+
+// NewHandlerWith is NewHandler over a Backup service the caller holds.
+func NewHandlerWith(cfg config.Config, sqlDB *sql.DB, backups *backup.Service) http.Handler {
 	// The one connection (internal/sqlite) means a call to the pool from inside
 	// a transaction would wait for the connection its own caller holds. The
 	// Querier is wrapped so such a call is an error, and the same wrapper is the
@@ -72,19 +95,22 @@ func NewHandler(cfg config.Config, sqlDB *sql.DB) http.Handler {
 		slog.Warn("no frontend embedded; serving the API only (run make frontend-build before go build)")
 	}
 
+	authHandlers := auth.New(auth.Deps{
+		Querier:            queries,
+		Beginner:           pool,
+		SessionTTL:         cfg.SessionTTL,
+		SessionMaxLifetime: cfg.SessionMaxLifetime,
+		CookieSecure:       cfg.CookieSecure,
+		Now:                time.Now,
+		FirstBackoff:       cfg.LoginFirstBackoff,
+		MaxBackoff:         cfg.LoginMaxBackoff,
+		FoundingDisabled:   cfg.FoundingDisabled,
+		TrustedProxies:     cfg.Trusted,
+	})
+
 	return httpserver.New(httpserver.Deps{
-		Auth: auth.New(auth.Deps{
-			Querier:            queries,
-			Beginner:           pool,
-			SessionTTL:         cfg.SessionTTL,
-			SessionMaxLifetime: cfg.SessionMaxLifetime,
-			CookieSecure:       cfg.CookieSecure,
-			Now:                time.Now,
-			FirstBackoff:       cfg.LoginFirstBackoff,
-			MaxBackoff:         cfg.LoginMaxBackoff,
-			FoundingDisabled:   cfg.FoundingDisabled,
-			TrustedProxies:     cfg.Trusted,
-		}),
+		Auth:       authHandlers,
+		Backup:     backup.NewHandlers(backups, authHandlers),
 		Household:  household.New(household.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
 		Invitation: invitation.New(invitation.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
 		Pocket:     pocket.New(pocket.Deps{Querier: queries, Beginner: pool, Now: time.Now}),

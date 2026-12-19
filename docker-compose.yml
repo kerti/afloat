@@ -1,5 +1,5 @@
 # Afloat operator stack: the app (its database is one SQLite file on a named
-# volume) and Caddy (automatic HTTPS), pulled from the published image and
+# volume, its Backups on a second) and Caddy (automatic HTTPS), pulled from the published image and
 # hardened (BOOTSTRAP.md §14.5). There is no development compose file.
 #
 # Take this file, the Caddyfile and selfhost.env.example from the RELEASE you
@@ -36,6 +36,11 @@ services:
       # new named volume copies. The database is /data/afloat.db and its -wal
       # and -shm; it must stay on a local filesystem (WAL needs shared memory).
       - data:/data
+      # Where the Backups are written (AFLOAT_BACKUP_DIR, default /backups; ADR
+      # 0007). A volume of its own, so it is not lost with the database it
+      # protects; the app refuses to boot without a writable one. Back it up or
+      # copy it off the host: a Backup on the host that dies is no Backup.
+      - backups:/backups
     cap_drop:
       - ALL
     security_opt:
@@ -99,5 +104,6 @@ networks:
 
 volumes:
   data:
+  backups:
   caddy-data:
   caddy-config:

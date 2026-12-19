@@ -1549,8 +1549,6 @@ export interface paths {
          *     omitted when there is none. There is no backup field on `GET /health`:
          *     that route is unauthenticated, and a per-Household instant would say
          *     which Households exist.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         get: operations["listBackups"];
         put?: never;
@@ -1565,10 +1563,11 @@ export interface paths {
          *     and the change hash (`backup-format.md`).
          *
          *     What makes a repeat safe is the change hash. When the Household's rows
-         *     are the same as in the newest Backup **of any kind**, nothing is written:
-         *     the answer is `200` and carries that newest Backup, so a `200` says
-         *     nothing is new. A first write is `201` and carries the new one. When
-         *     off-site storage is set, the Backup is uploaded like a scheduled one, and
+         *     are the same as in the newest Backup **that is not pre-restore** (a
+         *     pre-restore Backup never leaves the server, so it cannot stand for the
+         *     Household's current state, ADR 0007, N1), nothing is written: the answer
+         *     is `200` and carries that newest Backup, so a `200` says nothing is new.
+         *     A first write is `201` and carries the new one. When off-site storage is set, the Backup is uploaded like a scheduled one, and
          *     a `200` also uploads the newest Backup if the destination lacks it; the
          *     answer does not wait for the upload.
          *
@@ -1579,8 +1578,6 @@ export interface paths {
          *     `upload_bytes` for the compressed one, and `max` the cap), and nothing is
          *     written. It is a `422` and not the `413` an upload answers, because this
          *     request carries no body to be too large.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["takeBackup"];
         delete?: never;
@@ -1627,8 +1624,6 @@ export interface paths {
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["downloadBackup"];
         delete?: never;
@@ -3299,8 +3294,8 @@ export interface components {
             items: components["schemas"]["Backup"][];
             /**
              * Format: date-time
-             * @description When the newest Backup, of any kind, was taken. Omitted when the
-             *     Household has none.
+             * @description When the newest Backup that is not pre-restore was taken (ADR 0007,
+             *     N1). Omitted when the Household has none.
              */
             last_backup_at?: string;
             /**
@@ -4928,7 +4923,6 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     takeBackup: {
@@ -4975,7 +4969,6 @@ export interface operations {
                 };
             };
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     downloadBackup: {
@@ -5008,7 +5001,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     inspectUploadedBackup: {

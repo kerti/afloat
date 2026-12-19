@@ -126,6 +126,48 @@ func TestLoadDatabasePath(t *testing.T) {
 	})
 }
 
+func TestLoadBackupDir(t *testing.T) {
+	t.Run("absent is the container's path", func(t *testing.T) {
+		setEnv(t, nil)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.BackupDir != "/backups" {
+			t.Errorf("BackupDir = %q, want /backups", cfg.BackupDir)
+		}
+	})
+
+	// Load never looks at the directory: `healthcheck` and `reset-password` load
+	// the configuration too, and must not ask for a volume they do not use. The
+	// refusal is `serve`'s (backup.CheckWritableDir).
+	t.Run("set is used as given, and not looked at", func(t *testing.T) {
+		setEnv(t, map[string]string{"AFLOAT_BACKUP_DIR": "/no/such/directory/anywhere"})
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load refused a directory it should not look at: %v", err)
+		}
+		if cfg.BackupDir != "/no/such/directory/anywhere" {
+			t.Errorf("BackupDir = %q", cfg.BackupDir)
+		}
+	})
+
+	t.Run("empty is the default", func(t *testing.T) {
+		setEnv(t, map[string]string{"AFLOAT_BACKUP_DIR": ""})
+		cfg, err := Load()
+		if err != nil || cfg.BackupDir != "/backups" {
+			t.Fatalf("Load = %q, %v; want the default", cfg.BackupDir, err)
+		}
+	})
+
+	t.Run("blank", func(t *testing.T) {
+		setEnv(t, map[string]string{"AFLOAT_BACKUP_DIR": "  "})
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AFLOAT_BACKUP_DIR") {
+			t.Fatalf("Load = %v, want a refusal that names AFLOAT_BACKUP_DIR", err)
+		}
+	})
+}
+
 func TestLoadRejectsNoIdentityProvider(t *testing.T) {
 	setEnv(t, map[string]string{
 		"AFLOAT_AUTH_LOCAL_ENABLED":  "false",
@@ -373,19 +415,32 @@ func TestOldNamesRefuseBootEveryOne(t *testing.T) {
 	}
 }
 
+// bornPrefixed are the settings that never had an unprefixed name, so there is
+// nothing to refuse: a setting added after #337 is born with its AFLOAT_ prefix.
+// Naming each one here keeps the guard honest in both directions: a tag that is
+// neither a renamed one nor named here is a rename someone forgot to list.
+var bornPrefixed = []string{"BACKUP_DIR"}
+
 func TestRenamedListCoversEveryPrefixedTag(t *testing.T) {
 	cfg := reflect.TypeOf(Config{})
 	n := 0
 	for i := 0; i < cfg.NumField(); i++ {
 		if tag := cfg.Field(i).Tag.Get("env"); strings.HasPrefix(tag, "AFLOAT_") {
 			n++
-			if !contains(renamedSettings, strings.TrimPrefix(tag, "AFLOAT_")) {
+			name := strings.TrimPrefix(tag, "AFLOAT_")
+			if contains(bornPrefixed, name) {
+				if contains(renamedSettings, name) {
+					t.Errorf("%s is both born prefixed and in renamedSettings", tag)
+				}
+				continue
+			}
+			if !contains(renamedSettings, name) {
 				t.Errorf("%s has no old name in renamedSettings", tag)
 			}
 		}
 	}
-	if n != len(renamedSettings) {
-		t.Errorf("%d prefixed tags, %d old names", n, len(renamedSettings))
+	if want := len(renamedSettings) + len(bornPrefixed); n != want {
+		t.Errorf("%d prefixed tags, %d old names and %d born prefixed", n, len(renamedSettings), len(bornPrefixed))
 	}
 }
 

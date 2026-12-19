@@ -1,0 +1,210 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+)
+
+// ScheduledWindow is how old the newest scheduled Backup must be before another
+// is written (ADR 0007, D5). It runs on scheduled Backups only: a manual one
+// does not reset it, so the seven scheduled ones keep standing for seven days.
+const ScheduledWindow = 24 * time.Hour
+
+// Deps is what a Service is built from. Now is the application's clock, passed
+// in and never read from the system (ADR 0006 R2): every instant in a Backup,
+// its name and the 24 h window come from it, so a test steps it.
+type Deps struct {
+	Querier  db.Querier
+	Beginner Beginner
+	// Dir is AFLOAT_BACKUP_DIR, which must exist and be writable (CheckWritableDir).
+	Dir string
+	Now func() time.Time
+	// AppVersion is what the binary says it is. Informational: it is in the file
+	// and in no hash.
+	AppVersion string
+}
+
+// Service is Backups for the Household: what one Take now and one scheduler
+// pass both do, so that the two cannot disagree about what is new.
+type Service struct {
+	q       db.Querier
+	tx      Beginner
+	store   *Store
+	now     func() time.Time
+	version string
+
+	mu    sync.Mutex
+	locks map[uuid.UUID]*sync.Mutex
+}
+
+func NewService(d Deps) *Service {
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{
+		q: d.Querier, tx: d.Beginner, store: NewStore(d.Dir), now: now, version: d.AppVersion,
+		locks: map[uuid.UUID]*sync.Mutex{},
+	}
+}
+
+// Store is the directory the Service writes.
+func (s *Service) Store() *Store { return s.store }
+
+// lock serialises the work on one Household's Backups: the check that nothing
+// is new, the write and the retention are one step, so a Take now racing a tick
+// finds the other's file and writes nothing. A Household's lock is held only
+// for that step and never while a request waits on anything else.
+func (s *Service) lock(householdID uuid.UUID) func() {
+	s.mu.Lock()
+	l, ok := s.locks[householdID]
+	if !ok {
+		l = new(sync.Mutex)
+		s.locks[householdID] = l
+	}
+	s.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// Take is Take a Backup now (ADR 0007, D5): a manual Backup, unless the
+// Household's rows are those of the newest Backup that is not pre-restore (N1),
+// in which case nothing is written and that Backup is the answer (O6).
+// created says which.
+func (s *Service) Take(ctx context.Context, householdID uuid.UUID) (entry Entry, created bool, err error) {
+	defer s.lock(householdID)()
+	return s.backUp(ctx, householdID, KindManual, false)
+}
+
+// Scheduled is one Household's step of a scheduler pass: a scheduled Backup if
+// the newest scheduled one is at least a day old, or there is none, and the
+// Household has changed since the newest Backup that is not pre-restore.
+func (s *Service) Scheduled(ctx context.Context, householdID uuid.UUID) (entry Entry, wrote bool, err error) {
+	defer s.lock(householdID)()
+	return s.backUp(ctx, householdID, KindScheduled, true)
+}
+
+// backUp is the one step both callers make, under the Household's lock.
+//
+// The window is looked at first when it applies, because it is a question of
+// names and costs no read of the Household: the outcome is the same as asking
+// whether anything changed first, since a Backup is written only when both
+// answers say so.
+func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, windowed bool) (Entry, bool, error) {
+	now := s.now()
+	entries, err := s.store.List(householdID)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	if windowed {
+		if last, ok := NewestOfKind(entries, KindScheduled); ok && now.Sub(last.Name.TakenAt) < ScheduledWindow {
+			return last, false, nil
+		}
+	}
+
+	rows, err := ReadRows(ctx, s.tx, householdID)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	// From here on no connection is held: serialising, hashing, compressing and
+	// writing are file work (ADR 0007, G4).
+	sections, err := rows.Sections()
+	if err != nil {
+		return Entry{}, false, err
+	}
+	hash, err := sections.ChangeHash()
+	if err != nil {
+		return Entry{}, false, err
+	}
+	hash12 := hash[:12]
+	if newest, ok := Newest(entries); ok && newest.Name.Hash12 == hash12 {
+		return newest, false, nil
+	}
+
+	file, err := NewFile(householdID, now, s.version, sections)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	raw, err := file.Encode()
+	if err != nil {
+		return Entry{}, false, err
+	}
+	zipped, err := Gzip(raw)
+	if err != nil {
+		return Entry{}, false, err
+	}
+	name := Name{
+		HouseholdID: householdID, TakenAt: now.UTC().Truncate(time.Second), Kind: kind,
+		FormatVersion: FormatVersion, Hash12: hash12,
+	}
+	err = WriteFileAtomic(s.store.Dir(), name.String(), func(w io.Writer) error {
+		_, err := w.Write(zipped)
+		return err
+	})
+	switch {
+	case errors.Is(err, ErrExists):
+		// The same name is the same second, kind and rows: already there.
+		return Entry{Name: name, Size: int64(len(zipped))}, false, nil
+	case err != nil:
+		return Entry{}, false, err
+	}
+	written := Entry{Name: name, Size: int64(len(zipped))}
+	// Applied after the new file is in place, to names the app wrote. A failure
+	// leaves old files behind, which is the safe direction: the Backup is made,
+	// and the failure is a line in the log and not a failed request.
+	if err := s.store.Retain(householdID); err != nil {
+		slog.Warn("backup: retention", sqlite.ErrAttr(err))
+	}
+	return written, true, nil
+}
+
+// Status is what the list's status line reads: the instant of the newest Backup
+// that is not pre-restore (N1), taken from the names alone.
+func Status(entries []Entry) (lastBackupAt time.Time, ok bool) {
+	newest, ok := Newest(entries)
+	if !ok {
+		return time.Time{}, false
+	}
+	return newest.Name.TakenAt, true
+}
+
+// List is a Household's Backups from the files, newest first. It reads no row
+// and opens no file.
+func (s *Service) List(householdID uuid.UUID) ([]Entry, error) {
+	return s.store.List(householdID)
+}
+
+// Open selects one of the Household's own listed Backups by exact match and
+// opens it. An unknown name, another Household's and a traversal are ErrNotFound.
+func (s *Service) Open(householdID uuid.UUID, requested string) (*os.File, Entry, error) {
+	entry, err := s.store.Find(householdID, requested)
+	if err != nil {
+		return nil, Entry{}, err
+	}
+	f, err := s.store.Open(entry)
+	if err != nil {
+		return nil, Entry{}, err
+	}
+	return f, entry, nil
+}
+
+// HouseholdIDs is every Household the scheduler visits. It is the one query
+// without a household_id (ADR 0007, "Exceptions to the rules").
+func (s *Service) HouseholdIDs(ctx context.Context) ([]uuid.UUID, error) {
+	ids, err := s.q.ListHouseholdIDs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("backup: list households: %w", err)
+	}
+	return ids, nil
+}

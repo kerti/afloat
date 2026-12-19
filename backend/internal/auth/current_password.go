@@ -174,3 +174,52 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 	}
 	return proof, refusal{}
 }
+
+// CurrentPasswordOutcome is what VerifyCurrentPassword found.
+type CurrentPasswordOutcome int
+
+const (
+	// CurrentPasswordVerified: the password is the User's. The failed guesses
+	// are forgotten.
+	CurrentPasswordVerified CurrentPasswordOutcome = iota + 1
+	// CurrentPasswordWrong: it did not verify, and the backoff is armed:
+	// 403 INVALID_CURRENT_PASSWORD.
+	CurrentPasswordWrong
+	// CurrentPasswordThrottled: inside the backoff window: 429
+	// TOO_MANY_ATTEMPTS, with RetryAfter seconds in CurrentPasswordResult.
+	CurrentPasswordThrottled
+	// CurrentPasswordUnavailable: a failure that says nothing about the
+	// password (already logged, nothing recorded against the key): 500.
+	CurrentPasswordUnavailable
+)
+
+// CurrentPasswordResult is the outcome, and for a throttled one how long to wait.
+type CurrentPasswordResult struct {
+	Outcome    CurrentPasswordOutcome
+	RetryAfter int
+}
+
+// VerifyCurrentPassword is the current-password gate (BOOTSTRAP.md §5.1.1) for an
+// operation that needs the proof and nothing after it: the same steps, the same
+// key (`current-password:<user id>`) and the same backoff as a password change
+// and an email change, exported once so that a Backup's download, a Restore and
+// an off-site change cannot multiply the guesses a stolen session gets (ADR
+// 0007, O9). The password is checked before the caller opens anything.
+//
+// op names the caller in the log. The Argon2 permit is given back before it
+// returns, so a caller never holds it while it works.
+func (h *Handlers) VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) CurrentPasswordResult {
+	proof, refused := h.proveCurrentPassword(ctx, op, userID, password)
+	switch refused.kind {
+	case refusedThrottled:
+		return CurrentPasswordResult{Outcome: CurrentPasswordThrottled, RetryAfter: refused.retryAfter}
+	case refusedWrong:
+		return CurrentPasswordResult{Outcome: CurrentPasswordWrong}
+	case refusedInternal:
+		return CurrentPasswordResult{Outcome: CurrentPasswordUnavailable}
+	}
+	defer proof.close()
+	proof.release()
+	proof.clear()
+	return CurrentPasswordResult{Outcome: CurrentPasswordVerified}
+}

@@ -46,6 +46,15 @@ type Service struct {
 
 	mu    sync.Mutex
 	locks map[uuid.UUID]*sync.Mutex
+
+	stager *Stager
+
+	// The seams of the Restore's hammers (ADR 0007, "Tests"), set by a test in
+	// this package and nothing in production: a hook that runs in the gap between
+	// the pre-restore Backup and the transaction, a switch that turns the hash
+	// re-check off for the red proof that shows what it is for.
+	afterPreRestore func()
+	skipRecheck     bool
 }
 
 func NewService(d Deps) *Service {
@@ -55,7 +64,8 @@ func NewService(d Deps) *Service {
 	}
 	return &Service{
 		q: d.Querier, tx: d.Beginner, store: NewStore(d.Dir), now: now, version: d.AppVersion,
-		locks: map[uuid.UUID]*sync.Mutex{},
+		locks:  map[uuid.UUID]*sync.Mutex{},
+		stager: newStager(d.Dir, now),
 	}
 }
 
@@ -132,6 +142,14 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 		return newest, false, nil
 	}
 
+	return s.publish(householdID, kind, now, sections, hash12)
+}
+
+// publish writes sections as a Backup of the given kind, named by the injected
+// clock and the hash's first 12 digits, and applies retention. written says
+// whether a file was made: the same name is the same second, kind and rows, so
+// it is already there and nothing is written over it.
+func (s *Service) publish(householdID uuid.UUID, kind Kind, now time.Time, sections Sections, hash12 string) (entry Entry, written bool, err error) {
 	file, err := NewFile(householdID, now, s.version, sections)
 	if err != nil {
 		return Entry{}, false, err
@@ -159,14 +177,14 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 	case err != nil:
 		return Entry{}, false, err
 	}
-	written := Entry{Name: name, Size: int64(len(zipped))}
+	entry = Entry{Name: name, Size: int64(len(zipped))}
 	// Applied after the new file is in place, to names the app wrote. A failure
 	// leaves old files behind, which is the safe direction: the Backup is made,
 	// and the failure is a line in the log and not a failed request.
 	if err := s.store.Retain(householdID); err != nil {
 		slog.Warn("backup: retention", sqlite.ErrAttr(err))
 	}
-	return written, true, nil
+	return entry, true, nil
 }
 
 // Status is what the list's status line reads: the instant of the newest Backup

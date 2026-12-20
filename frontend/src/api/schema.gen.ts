@@ -1691,8 +1691,6 @@ export interface paths {
          *     (load it with the operator's `afloat restore` command).
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["inspectUploadedBackup"];
         delete?: never;
@@ -1722,8 +1720,6 @@ export interface paths {
          *     Household and needs no password, which `POST /restore` asks.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["inspectStoredBackup"];
         delete?: never;
@@ -1810,17 +1806,23 @@ export interface paths {
          *     between, or the deadline passes, nothing is changed and the answer is
          *     `409 BACKUP_RETRY`. An id the file holds that another Household's row
          *     holds is `409 BACKUP_ID_CLASH` (no `args`, so the answer cannot be used
-         *     to probe another Household's ids); an email the file holds that a
-         *     different live User holds is `409 BACKUP_EMAIL_TAKEN`; a totals proof
-         *     that fails is `422 BACKUP_TOTALS_MISMATCH`. Each of them changes nothing.
+         *     to probe another Household's ids); a totals proof that fails is `422
+         *     BACKUP_TOTALS_MISMATCH`; a Household whose own rows are over the writer's
+         *     caps cannot have its pre-restore Backup written, `422 BACKUP_TOO_LARGE`.
+         *     Each of them changes nothing.
+         *
+         *     **A Restore writes no column of a User** (ruled 19 Dec 2026, N2): it only
+         *     checks that every User in the file is one this Household has (else `422
+         *     BACKUP_UNKNOWN_MEMBER`, load it with the operator's `afloat restore`), so
+         *     the email, the name, the language, the time zone and the appearance of
+         *     every Member stay as they are now, and `BACKUP_EMAIL_TAKEN` is the
+         *     operator command's and never this operation's.
          *
          *     A mistaken Restore is undone by restoring the pre-restore Backup, which
          *     the answer names.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["restoreBackup"];
         delete?: never;
@@ -3331,14 +3333,20 @@ export interface components {
         };
         /**
          * @description For one kind of row, matched by id (a Budget Period by its natural key):
-         *     how many rows the Household holds now that the Backup does not, which a
-         *     Restore removes for good, and how many the Backup holds that the
-         *     Household does not hold now, which a Restore brings back. Soft-deleted
-         *     rows count, so the Recycle Bin is in the figures.
+         *     how many rows the Household holds now that the Backup does not (`leave`),
+         *     which a Restore removes for good, how many the Backup holds that the
+         *     Household does not hold now (`come_back`), which a Restore brings back,
+         *     and how many are in both with different content (`changed`), which a
+         *     Restore replaces with the Backup's: a Member's later edit is a number
+         *     here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+         *     changed when its Budget row, its Monthly Budget or any of its
+         *     allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+         *     the figures. The three never overlap: a row is in one of them or in none.
          */
         RestoreRowCount: {
             leave: number;
             come_back: number;
+            changed: number;
         };
         /**
          * @description The preview's counts, for each kind of row a Restore replaces. `budgets`
@@ -3721,7 +3729,10 @@ export interface components {
          *     `afloat restore` can load), `BACKUP_WRONG_PASSPHRASE` (an `.age` file the
          *     passphrase does not open, or none was given) and
          *     `BACKUP_WORK_FACTOR_TOO_HIGH` (an `.age` file asking for a scrypt work
-         *     factor above 17, which `age -d` decrypts). None carries a row's content.
+         *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` is here
+         *     too, with `args.limit` and `args.max`, for a stored Backup that is over a
+         *     cap and for a Restore whose pre-restore Backup cannot be written because
+         *     the Household's own rows are. None carries a row's content.
          */
         UnprocessableBackup: {
             headers: {
@@ -5043,7 +5054,6 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["UnprocessableBackup"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     inspectStoredBackup: {
@@ -5074,7 +5084,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
             422: components["responses"]["UnprocessableBackup"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     inspectOffsiteBackup: {
@@ -5141,7 +5150,6 @@ export interface operations {
             422: components["responses"]["UnprocessableBackup"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     getOffsiteSettings: {

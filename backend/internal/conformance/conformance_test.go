@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,7 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 
+	saved := map[string]string{}
 	for i, g := range c.Given {
 		if g.SQL != "" {
 			if err := b.db.Exec(ctx, g.SQL); err != nil {
@@ -238,7 +240,7 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 			}
 			continue
 		}
-		resp, err := do(client, b, *g.Request)
+		resp, err := do(client, b, g.Request.Expand(saved))
 		if err != nil {
 			return run{}, fmt.Errorf("given[%d] %s %s: %w", i, g.Request.Method, g.Request.Path, err)
 		}
@@ -246,10 +248,30 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 			return run{}, fmt.Errorf("given[%d] %s %s: status %d, want %d; body %s",
 				i, g.Request.Method, g.Request.Path, resp.status, g.Status, truncate(resp.body))
 		}
+		if len(g.Save) > 0 {
+			var answer any
+			if err := json.Unmarshal(resp.body, &answer); err != nil {
+				return run{}, fmt.Errorf("given[%d] save: the answer is not JSON: %w", i, err)
+			}
+			for name, path := range g.Save {
+				at, ok := conformance.LookupPath(answer, path)
+				if !ok {
+					return run{}, fmt.Errorf("given[%d] save %s: no %s in the answer", i, name, path)
+				}
+				switch v := at.(type) {
+				case string:
+					saved[name] = v
+				case float64:
+					saved[name] = strconv.FormatFloat(v, 'f', -1, 64)
+				default:
+					return run{}, fmt.Errorf("given[%d] save %s: %s is not a string or a number", i, name, path)
+				}
+			}
+		}
 	}
 
 	var r run
-	if r.resp, err = do(client, b, c.Request); err != nil {
+	if r.resp, err = do(client, b, c.Request.Expand(saved)); err != nil {
 		return run{}, err
 	}
 	for i, q := range c.Expect.Rows {

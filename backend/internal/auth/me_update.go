@@ -20,6 +20,13 @@ import (
 // host.
 const timeZoneRule = "timezone"
 
+// CheckTimeZone is the rule for a User's time_zone, called by the settings edit
+// and by a Restore's check of every User of a Backup (docs/adr/go/0007-backups.md,
+// G3): an IANA zone the host or the embedded copy knows.
+func CheckTimeZone(zone string) bool {
+	return httperr.Validator().Var(zone, timeZoneRule) == nil
+}
+
 // UpdateMe changes the caller's own settings: their name, language, time
 // zone and appearance. Merge semantics, one statement, last write wins per
 // field (BOOTSTRAP.md §4): a field left out is not touched, and two writers
@@ -79,7 +86,7 @@ func (h *Handlers) UpdateMe(ctx context.Context, request api.UpdateMeRequestObje
 		params.UserDisplayName = &name
 	}
 	if body.TimeZone != nil {
-		if err := httperr.Validator().Var(*body.TimeZone, timeZoneRule); err != nil {
+		if !CheckTimeZone(*body.TimeZone) {
 			failures = append(failures, fieldFailure{"time_zone", timeZoneRule})
 		}
 	}

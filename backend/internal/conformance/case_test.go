@@ -523,3 +523,24 @@ func TestMatchBinary(t *testing.T) {
 		})
 	}
 }
+
+func TestExpandReplacesSavedValuesInPathAndBody(t *testing.T) {
+	r := conformance.Request{Method: "POST", Path: "/x/{{id}}", Body: `{"handle":"{{handle}}","again":"{{handle}}","other":"{{nope}}"}`}
+	got := r.Expand(map[string]string{"id": "7", "handle": "abc"})
+	if got.Path != "/x/7" {
+		t.Errorf("path = %q", got.Path)
+	}
+	if want := `{"handle":"abc","again":"abc","other":"{{nope}}"}`; got.Body != want {
+		t.Errorf("body = %q, want %q", got.Body, want)
+	}
+	if r.Path != "/x/{{id}}" {
+		t.Error("Expand changed the request it was called on")
+	}
+}
+
+func TestLoadRejectsASaveOnASQLStep(t *testing.T) {
+	dir := writeCases(t, "- name: x\n  given:\n    - sql: SELECT 1\n      save: {a: b}\n  request: {method: GET, path: /health}\n  expect: {status: 200}\n")
+	if _, err := conformance.Load(dir); err == nil || !strings.Contains(err.Error(), "save") {
+		t.Fatalf("Load = %v, want a refusal that names save", err)
+	}
+}

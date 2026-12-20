@@ -275,40 +275,31 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 
 	// The contract's pattern admits only what parses. Zero is the one thing it
 	// cannot say it refuses: `"0"`, `"0.0000"` and `"-0"` all pass it.
-	amount, err := decimal.NewFromString(string(body.Amount))
-	switch {
-	case err != nil:
-		failures = append(failures, failure{"amount", "pattern"})
-	case amount.IsZero():
-		failures = append(failures, failure{"amount", ruleNonzero})
-	default:
+	if amount, rule := CheckAmount(string(body.Amount)); rule != "" {
+		failures = append(failures, failure{"amount", rule})
+	} else {
 		in.amount = amount
 	}
 
 	if body.OccurredOn != nil {
-		date, err := period.ParseDate(*body.OccurredOn)
-		// time.Parse reads year 0000; the wire refuses it (a date with no year),
-		// though the column could hold it.
-		if err != nil || date.Year < 1 {
+		if date, ok := CheckOccurredOn(*body.OccurredOn); !ok {
 			failures = append(failures, failure{"occurred_on", "invalid"})
 		} else {
-			in.occurredOn = date.String()
+			in.occurredOn = date
 		}
 	}
 
 	if body.OccurredTime != nil {
 		// HH:MM, so the same reader as a Household's day_starts_at.
-		d, err := period.ParseDayStartsAt(*body.OccurredTime)
-		if err != nil {
+		if t, ok := CheckOccurredTime(*body.OccurredTime); !ok {
 			failures = append(failures, failure{"occurred_time", "pattern"})
 		} else {
-			t := period.FormatHHMM(d)
 			in.occurredTime = &t
 		}
 	}
 
 	if body.Description != nil {
-		text, rule := auth.CheckBoundedName(*body.Description, maxDescriptionCodePoints)
+		text, rule := CheckDescription(*body.Description)
 		if rule != "" {
 			failures = append(failures, failure{"description", rule})
 		} else {
@@ -330,7 +321,7 @@ func checkBody(body *api.CreateExpenseRequest) (input, *failure) {
 	if body.OwnerUserId != nil {
 		in.owner = uuid.NullUUID{UUID: *body.OwnerUserId, Valid: true}
 	}
-	if soleOwner != (body.OwnerUserId != nil) {
+	if !OwnershipPairHolds(soleOwner, body.OwnerUserId != nil) {
 		failures = append(failures, failure{"owner_user_id", "invalid"})
 	}
 

@@ -160,6 +160,27 @@ type Step struct {
 	// SQL moves persisted state where no request can, such as a session's
 	// expiry into the past. Run as one statement batch, no results read.
 	SQL string `yaml:"sql"`
+
+	// Save names what a request step's JSON answer gives the steps and the
+	// request after it: each key is a name, each value a dotted path into the
+	// answer (as in expect.body_json_at, where an array is not indexed). A later
+	// request's path and body may say {{name}}, and it is replaced by the saved
+	// text. It exists for the one thing no case can know, a minted handle (the
+	// Restore's staging handle). Only a string or a number can be saved.
+	Save map[string]string `yaml:"save"`
+}
+
+// saveToken is how a request says a saved value goes here: {{name}}.
+func saveToken(name string) string { return "{{" + name + "}}" }
+
+// Expand is the request with each {{name}} in its path and body replaced by the
+// value saved under it. A request that names nothing saved is returned as it is.
+func (r Request) Expand(saved map[string]string) Request {
+	for name, value := range saved {
+		r.Path = strings.ReplaceAll(r.Path, saveToken(name), value)
+		r.Body = strings.ReplaceAll(r.Body, saveToken(name), value)
+	}
+	return r
 }
 
 // Expect is the asserted answer. Anything not named here is not checked, so a
@@ -446,9 +467,17 @@ func (c *Case) validate(fixturesDir string) error {
 			if g.Status == 0 {
 				return fmt.Errorf("%s: %s.status is required on a request step", c.Name, at)
 			}
+			for name, path := range g.Save {
+				if name == "" || strings.TrimSpace(path) == "" {
+					return fmt.Errorf("%s: %s.save needs a name and a path for each value", c.Name, at)
+				}
+			}
 		case strings.TrimSpace(g.SQL) != "":
 			if g.Status != 0 {
 				return fmt.Errorf("%s: %s.status belongs to a request step", c.Name, at)
+			}
+			if len(g.Save) > 0 {
+				return fmt.Errorf("%s: %s.save belongs to a request step", c.Name, at)
 			}
 		default:
 			return fmt.Errorf("%s: %s has neither request nor sql", c.Name, at)

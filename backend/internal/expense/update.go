@@ -7,14 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/kerti/afloat/backend/internal/sqlite"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/db"
-	"github.com/kerti/afloat/backend/internal/period"
 )
 
 // errNotFound is an Expense that is unknown, another Household's or deleted:
@@ -136,25 +133,17 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 	var failures []failure
 
 	if body.Amount != nil {
-		amount, err := decimal.NewFromString(string(*body.Amount))
-		switch {
-		case err != nil:
-			failures = append(failures, failure{"amount", "pattern"})
-		case amount.IsZero():
-			failures = append(failures, failure{"amount", ruleNonzero})
-		default:
+		if amount, rule := CheckAmount(string(*body.Amount)); rule != "" {
+			failures = append(failures, failure{"amount", rule})
+		} else {
 			e.params.Amount = sqlite.Money{Decimal: amount, Valid: true}
 		}
 	}
 
 	if body.OccurredOn != nil {
-		date, err := period.ParseDate(*body.OccurredOn)
-		// time.Parse reads year 0000; the wire refuses it (a date with no year),
-		// though the column could hold it.
-		if err != nil || date.Year < 1 {
+		if on, ok := CheckOccurredOn(*body.OccurredOn); !ok {
 			failures = append(failures, failure{"occurred_on", "invalid"})
 		} else {
-			on := date.String()
 			e.params.OccurredOn = &on
 		}
 	}
@@ -162,11 +151,9 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 	if body.OccurredTime.IsSpecified() {
 		e.params.SetOccurredTime = true
 		if !body.OccurredTime.IsNull() {
-			d, err := period.ParseDayStartsAt(body.OccurredTime.MustGet())
-			if err != nil {
+			if t, ok := CheckOccurredTime(body.OccurredTime.MustGet()); !ok {
 				failures = append(failures, failure{"occurred_time", "pattern"})
 			} else {
-				t := period.FormatHHMM(d)
 				e.params.OccurredTime = &t
 			}
 		}
@@ -188,7 +175,7 @@ func checkEdit(body *api.UpdateExpenseRequest) (edit, *failure) {
 	if body.Description.IsSpecified() {
 		e.params.SetDescription = true
 		if !body.Description.IsNull() {
-			text, rule := auth.CheckBoundedName(body.Description.MustGet(), maxDescriptionCodePoints)
+			text, rule := CheckDescription(body.Description.MustGet())
 			if rule != "" {
 				failures = append(failures, failure{"description", rule})
 			} else {

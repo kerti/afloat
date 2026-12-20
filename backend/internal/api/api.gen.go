@@ -2192,11 +2192,17 @@ type RestoreResult struct {
 }
 
 // RestoreRowCount For one kind of row, matched by id (a Budget Period by its natural key):
-// how many rows the Household holds now that the Backup does not, which a
-// Restore removes for good, and how many the Backup holds that the
-// Household does not hold now, which a Restore brings back. Soft-deleted
-// rows count, so the Recycle Bin is in the figures.
+// how many rows the Household holds now that the Backup does not (`leave`),
+// which a Restore removes for good, how many the Backup holds that the
+// Household does not hold now (`come_back`), which a Restore brings back,
+// and how many are in both with different content (`changed`), which a
+// Restore replaces with the Backup's: a Member's later edit is a number
+// here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+// changed when its Budget row, its Monthly Budget or any of its
+// allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+// the figures. The three never overlap: a row is in one of them or in none.
 type RestoreRowCount struct {
+	Changed  int `json:"changed"`
 	ComeBack int `json:"come_back"`
 	Leave    int `json:"leave"`
 }
@@ -2206,31 +2212,51 @@ type RestoreRowCount struct {
 // it). Users and the Household are not here: a Restore never removes them.
 type RestoreRows struct {
 	// Budgets For one kind of row, matched by id (a Budget Period by its natural key):
-	// how many rows the Household holds now that the Backup does not, which a
-	// Restore removes for good, and how many the Backup holds that the
-	// Household does not hold now, which a Restore brings back. Soft-deleted
-	// rows count, so the Recycle Bin is in the figures.
+	// how many rows the Household holds now that the Backup does not (`leave`),
+	// which a Restore removes for good, how many the Backup holds that the
+	// Household does not hold now (`come_back`), which a Restore brings back,
+	// and how many are in both with different content (`changed`), which a
+	// Restore replaces with the Backup's: a Member's later edit is a number
+	// here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+	// changed when its Budget row, its Monthly Budget or any of its
+	// allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+	// the figures. The three never overlap: a row is in one of them or in none.
 	Budgets RestoreRowCount `json:"budgets"`
 
 	// Categories For one kind of row, matched by id (a Budget Period by its natural key):
-	// how many rows the Household holds now that the Backup does not, which a
-	// Restore removes for good, and how many the Backup holds that the
-	// Household does not hold now, which a Restore brings back. Soft-deleted
-	// rows count, so the Recycle Bin is in the figures.
+	// how many rows the Household holds now that the Backup does not (`leave`),
+	// which a Restore removes for good, how many the Backup holds that the
+	// Household does not hold now (`come_back`), which a Restore brings back,
+	// and how many are in both with different content (`changed`), which a
+	// Restore replaces with the Backup's: a Member's later edit is a number
+	// here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+	// changed when its Budget row, its Monthly Budget or any of its
+	// allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+	// the figures. The three never overlap: a row is in one of them or in none.
 	Categories RestoreRowCount `json:"categories"`
 
 	// Expenses For one kind of row, matched by id (a Budget Period by its natural key):
-	// how many rows the Household holds now that the Backup does not, which a
-	// Restore removes for good, and how many the Backup holds that the
-	// Household does not hold now, which a Restore brings back. Soft-deleted
-	// rows count, so the Recycle Bin is in the figures.
+	// how many rows the Household holds now that the Backup does not (`leave`),
+	// which a Restore removes for good, how many the Backup holds that the
+	// Household does not hold now (`come_back`), which a Restore brings back,
+	// and how many are in both with different content (`changed`), which a
+	// Restore replaces with the Backup's: a Member's later edit is a number
+	// here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+	// changed when its Budget row, its Monthly Budget or any of its
+	// allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+	// the figures. The three never overlap: a row is in one of them or in none.
 	Expenses RestoreRowCount `json:"expenses"`
 
 	// Pockets For one kind of row, matched by id (a Budget Period by its natural key):
-	// how many rows the Household holds now that the Backup does not, which a
-	// Restore removes for good, and how many the Backup holds that the
-	// Household does not hold now, which a Restore brings back. Soft-deleted
-	// rows count, so the Recycle Bin is in the figures.
+	// how many rows the Household holds now that the Backup does not (`leave`),
+	// which a Restore removes for good, how many the Backup holds that the
+	// Household does not hold now (`come_back`), which a Restore brings back,
+	// and how many are in both with different content (`changed`), which a
+	// Restore replaces with the Backup's: a Member's later edit is a number
+	// here and not a silent loss (ruled 19 Dec 2026, N3). A Budget Period is
+	// changed when its Budget row, its Monthly Budget or any of its
+	// allocations differs. Soft-deleted rows count, so the Recycle Bin is in
+	// the figures. The three never overlap: a row is in one of them or in none.
 	Pockets RestoreRowCount `json:"pockets"`
 }
 
@@ -8255,13 +8281,6 @@ func (response RestoreBackup500JSONResponse) VisitRestoreBackupResponse(w http.R
 	return err
 }
 
-type RestoreBackup501Response = NotImplementedResponse
-
-func (response RestoreBackup501Response) VisitRestoreBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
-}
-
 type InspectOffsiteBackupRequestObject struct {
 	Body *InspectOffsiteBackupJSONRequestBody
 }
@@ -8527,13 +8546,6 @@ func (response InspectStoredBackup500JSONResponse) VisitInspectStoredBackupRespo
 	return err
 }
 
-type InspectStoredBackup501Response = NotImplementedResponse
-
-func (response InspectStoredBackup501Response) VisitInspectStoredBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
-}
-
 type InspectUploadedBackupRequestObject struct {
 	Body *multipart.Reader
 }
@@ -8640,13 +8652,6 @@ func (response InspectUploadedBackup500JSONResponse) VisitInspectUploadedBackupR
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type InspectUploadedBackup501Response = NotImplementedResponse
-
-func (response InspectUploadedBackup501Response) VisitInspectUploadedBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type ListUsersRequestObject struct {

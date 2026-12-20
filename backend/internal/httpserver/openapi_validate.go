@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 
 	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/httperr"
 )
 
@@ -53,23 +53,12 @@ import (
 // runs once via sync.OnceFunc rather than on every middleware build.
 var registerEmailFormat = sync.OnceFunc(func() {
 	openapi3.DefineStringFormatValidator("email", openapi3.NewCallbackValidator(func(v string) error {
-		if !isEmailAddress(v) {
+		if !auth.IsEmailAddress(v) {
 			return errors.New("not a valid email address")
 		}
 		return nil
 	}))
 })
-
-// emailAddress is the WHATWG rule for <input type=email>, so the server
-// accepts what a browser's email field does; contract/testdata/email.json pins
-// its answers. No part of it can match the same text two ways, so it stays
-// linear on a backtracking engine too.
-var emailAddress = regexp.MustCompile("^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+" +
-	`@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$`)
-
-func isEmailAddress(v string) bool {
-	return emailAddress.MatchString(strings.TrimSpace(v))
-}
 
 // registerStrictJSONDecoder replaces kin-openapi's application/json decoder,
 // which stops after the first JSON value and lets encoding/json swap invalid

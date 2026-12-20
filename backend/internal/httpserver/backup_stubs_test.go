@@ -33,11 +33,7 @@ type stubRequest struct {
 // One request for each operation that declares a 501, valid for the contract,
 // so that only the 501 can be what answers it.
 var stubRequests = map[string]stubRequest{
-	"inspectUploadedBackup": {http.MethodPost, "/restore/inspect/upload",
-		"multipart/form-data; boundary=" + stubMultipartBoundary, stubMultipartBody},
-	"inspectStoredBackup":  {http.MethodPost, "/restore/inspect/stored", "application/json", `{"name":"` + stubBackupName + `"}`},
 	"inspectOffsiteBackup": {http.MethodPost, "/restore/inspect/offsite", "application/json", `{"name":"` + stubBackupName + `"}`},
-	"restoreBackup":        {http.MethodPost, "/restore", "application/json", `{"handle":"h","current_password":"x"}`},
 	"getOffsiteSettings":   {http.MethodGet, "/offsite", "", ""},
 	"saveOffsiteSettings": {http.MethodPut, "/offsite", "application/json",
 		`{"endpoint":"https://s3.example.com","bucket_name":"afloat-backups","region":"auto","path_style":true,"current_password":"x"}`},
@@ -45,6 +41,14 @@ var stubRequests = map[string]stubRequest{
 	"testOffsiteSettings":   {http.MethodPost, "/offsite/test", "", ""},
 	"listOffsiteBackups":    {http.MethodGet, "/offsite/backups", "", ""},
 }
+
+// The two inspect requests that are built (the Restore slice, #324), kept here
+// as the requests the media-type and shape tests below send.
+var (
+	uploadRequest = stubRequest{http.MethodPost, "/restore/inspect/upload",
+		"multipart/form-data; boundary=" + stubMultipartBoundary, stubMultipartBody}
+	storedRequest = stubRequest{http.MethodPost, "/restore/inspect/stored", "application/json", `{"name":"` + stubBackupName + `"}`}
+)
 
 const stubBackupName = "afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz"
 
@@ -162,7 +166,7 @@ func TestAnUploadOfTheWrongMediaTypeIsAnUndecodableBody(t *testing.T) {
 		"upper case, no gap": "Multipart/Form-Data;boundary=",
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := stubRequests["inspectUploadedBackup"]
+			r := uploadRequest
 			r.contentType = contentType
 			rec := r.send(f.srv, f.cookie)
 			if rec.Code != http.StatusBadRequest {
@@ -191,7 +195,7 @@ func TestABackupJSONRouteStillRefusesAWrongMediaType(t *testing.T) {
 // validator reads (it is the JSON routes' own path: only the upload skips it).
 func TestABackupNameOfAnotherShapeIsAValidationError(t *testing.T) {
 	f := newHouseholdFixture(t)
-	r := stubRequests["inspectStoredBackup"]
+	r := storedRequest
 	r.body = `{"name":"../../etc/passwd"}`
 	rec := r.send(f.srv, f.cookie)
 	if rec.Code != http.StatusBadRequest {

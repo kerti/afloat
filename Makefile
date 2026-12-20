@@ -224,7 +224,10 @@ lint-install-prebuilt:
 # directly while working; check calls it.
 # golangci-lint covers gofmt, goimports, go vet and more (docs/adr/go/0004), so
 # it replaces the hand-rolled format check rather than sitting beside it. Tests
-# run with -race: this is a server with a pool and shared middleware.
+# run with -race: this is a server with a pool and shared middleware. The
+# restoretiming tests (the Restore's 160,000-row measurement, slow by design) sit
+# behind a build tag, so a test run never compiles them: `go vet -tags` does, so
+# a change that breaks them fails here and not the next time someone measures.
 check-go:
 	@cd backend && \
 	  if command -v golangci-lint >/dev/null 2>&1; then golangci-lint run; \
@@ -233,6 +236,7 @@ check-go:
 	       if [ -n "$$unformatted" ]; then echo 'FAIL gofmt:'; echo "$$unformatted"; exit 1; fi; \
 	       go vet ./...; fi
 	@cd backend && go build ./... && \
+	  go vet -tags restoretiming ./internal/backup/ && \
 	  go test -race -covermode=atomic -coverprofile=$(GO_COVERAGE) ./...
 
 # ---- frontend --------------------------------------------------------------

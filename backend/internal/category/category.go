@@ -35,6 +35,14 @@ import (
 // the trimmed name: the same 60 as a Pocket's and a Household's.
 const maxCategoryDisplayNameCodePoints = 60
 
+// CheckDisplayName is the one rule for a Category's name, called by the create,
+// the rename and a Restore's check of every row of a Backup
+// (docs/adr/go/0007-backups.md, G3). It is auth.CheckBoundedName at the
+// Category's cap: the trimmed name and the VALIDATION rule it breaks, or "".
+func CheckDisplayName(raw string) (name, rule string) {
+	return auth.CheckBoundedName(raw, maxCategoryDisplayNameCodePoints)
+}
+
 // Handlers implements the Category half of api.StrictServerInterface.
 type Handlers struct {
 	q   db.Querier
@@ -123,7 +131,7 @@ func (h *Handlers) CreateCategory(ctx context.Context, request api.CreateCategor
 		}, nil
 	}
 
-	name, rule := auth.CheckBoundedName(body.CategoryDisplayName, maxCategoryDisplayNameCodePoints)
+	name, rule := CheckDisplayName(body.CategoryDisplayName)
 	if rule != "" {
 		return validation("category_display_name", rule), nil
 	}
@@ -296,7 +304,7 @@ func (h *Handlers) UpdateCategory(ctx context.Context, request api.UpdateCategor
 		params.Bucket = &bucket
 	}
 	if body.CategoryDisplayName != nil {
-		name, rule := auth.CheckBoundedName(*body.CategoryDisplayName, maxCategoryDisplayNameCodePoints)
+		name, rule := CheckDisplayName(*body.CategoryDisplayName)
 		if rule != "" {
 			return api.UpdateCategory400JSONResponse{
 				BadRequestJSONResponse: api.BadRequestJSONResponse{

@@ -100,8 +100,9 @@ any row: the envelope has it, and a Restore takes the Household from the session
 `updated_at`, `deleted_at`.
 
 **A Backup carries a User's name and email** and never a credential: a recorded exception to #201's
-ruling D14 (`GET /users` omits emails on purpose), because a Restore updates Users by id and `afloat
-restore` must know whom to ask a password for (ADR 0007, D4).
+ruling D14 (`GET /users` omits emails on purpose), because a Restore checks each User by id and `afloat
+restore` must know whom to ask a password for (ADR 0007, D4). A Restore writes no column of an existing
+User (N2).
 
 ### `pockets`
 
@@ -273,8 +274,13 @@ is a bug to report, not a licence to pick one.
   `BACKUP_UNKNOWN_MEMBER`: a User the instance never had would come back with no credential, and nothing in
   the app could give them one. `afloat restore` is the one path that adds a User (ADR 0007, O5, G1).
 - **No id in the file is held by another Household's row** (`BACKUP_ID_CLASH`, no arguments, so the answer
-  cannot probe another Household's ids), and **no email is held by a different live User**
-  (`BACKUP_EMAIL_TAKEN`).
+  cannot probe another Household's ids). It is found when the transaction inserts the row, not by looking
+  at another Household's rows. A *User* of another Household is `BACKUP_UNKNOWN_MEMBER`, the same answer as
+  one nobody has.
+- **No email can clash in the app**: a Restore writes no User (N2, ruled 19 Dec 2026), so
+  `BACKUP_EMAIL_TAKEN` is `afloat restore`'s alone.
+- **The Household's `deleted_at` is not restored**: the rest of its row, `created_at` and `updated_at`
+  included, is.
 
 ### Caps (O2, ruled 18 Dec 2026)
 
@@ -349,7 +355,7 @@ them.
 and Expense, an inactive Pocket and Category, both Kinds, a refund, the largest and the smallest amount the
 schema holds, a `null` `occurred_time`, `category_id`, `description` and `allocation`, an allocation of zero,
 Users in two time zones, a sole-owner Expense, Expenses in two calendar months, and strings that the
-escaping rules must handle both ways. To recompute its `totals` and `change_hash` from the rows:
+escaping rules must handle both ways (a tab and U+2028 inside a description, an emoji, a combining mark, right-to-left text). **Every row in it passes the rules above**, so it is a file a Restore takes, and a test holds that (ruled 20 Dec 2026, R3: the golden changes, not the rule). To recompute its `totals` and `change_hash` from the rows:
 
 1. Sort each section into canonical order.
 2. Serialise the eight sections by *Serialisation*, join them as in *The change hash*, and take SHA-256.

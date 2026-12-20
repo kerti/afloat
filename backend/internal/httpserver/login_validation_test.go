@@ -407,12 +407,12 @@ func TestEmailFormatMatchesTheSharedFixture(t *testing.T) {
 		t.Fatal("fixture has an empty list")
 	}
 	for _, address := range fixture.Valid {
-		if !isEmailAddress(address) {
+		if !auth.IsEmailAddress(address) {
 			t.Errorf("%q rejected, fixture says valid", address)
 		}
 	}
 	for _, address := range fixture.Invalid {
-		if isEmailAddress(address) {
+		if auth.IsEmailAddress(address) {
 			t.Errorf("%q accepted, fixture says invalid", address)
 		}
 	}

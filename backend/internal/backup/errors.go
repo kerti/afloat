@@ -22,6 +22,21 @@ var (
 	// file's own rows.
 	ErrTotalsMismatch = errors.New("backup: the totals do not match the rows")
 
+	// ErrUnknownMember is BACKUP_UNKNOWN_MEMBER: the file holds a User this
+	// Household does not have. A Restore writes no column of a User (ruled 19
+	// Dec 2026, N2), and a User the instance never had would come back with no
+	// credential, so `afloat restore` is the one way to load such a file.
+	ErrUnknownMember = errors.New("backup: the file holds a Member this Household lacks")
+
+	// ErrIDClash is BACKUP_ID_CLASH: the file holds an id that another
+	// Household's row holds. It carries nothing, so it cannot be used to probe
+	// another Household's ids.
+	ErrIDClash = errors.New("backup: an id in the file is held by another Household")
+
+	// ErrRetry is BACKUP_RETRY: a write landed between the pre-restore Backup and
+	// the transaction, or the transaction passed its deadline. Nothing changed.
+	ErrRetry = errors.New("backup: the Household changed or the deadline passed, retry")
+
 	// ErrNotFound is a name that selects nothing among the Household's own
 	// listed Backups: unknown, another Household's, malformed. One answer for
 	// all of them, so a name cannot be used to probe another Household.

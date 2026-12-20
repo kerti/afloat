@@ -430,13 +430,13 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   - *The one other exception: a Restore (#243, G7; `docs/adr/go/0007`).* **One function** may hard-delete
     Household data, and **only the restoring Household's rows in six tables: `pockets`, `categories`,
     `budgets`, `monthly_budgets`, `allocations` and `expenses`.** It **never hard-deletes `users` or
-    `households`**: it upserts Users by id and updates the Household's own row, because `credentials`,
+    `households`**: it writes no column of an existing User (N2) and updates the Household's own row, because `credentials`,
     `sessions` and `invitations.created_by` cascade from `users`, and a delete-and-reinsert would delete every
     password and session. **The reason** is exact state: a Restore gives back precisely what the Backup holds,
     Recycle Bin included, so a row that exists now and not in the Backup must go. It writes a pre-restore
     Backup first and re-checks its hash inside the write transaction, so a mistaken Restore is undone by
     restoring that Backup. No other code path deletes a Household row for good, and no endpoint exists whose
-    job is to delete one. *Written ahead of the code (§13 of `PRD.md`, 17 Dec 2026).*
+    job is to delete one. *Built in #324; a test fails if `DELETE FROM` on the six tables is anywhere but the Restore's query file, `backend/queries/restore.sql`, or if one on `users` or `households` is anywhere.*
   - *A clarification, not a third exception (#321, ruled 18 Dec 2026):* a Household's **off-site settings**
     are **instance-local configuration, not Household data** (they sit in a file beside the Backups, never in
     a Backup and never in a table of the database), so **removing them is not a delete endpoint** in this

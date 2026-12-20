@@ -1,6 +1,7 @@
 # The Backup surface (#321 wrote the contract; #322 built the list, Take now and
-# the download, and the other nine operations still answer a bare 501 until
-# their slices land). Every operation is held to everything a route is held to: a
+# the download; #324 built the inspect of an upload and of a stored Backup, and
+# the Restore; the off-site operations still answer a bare 501 until their slices
+# land). Every operation is held to everything a route is held to: a
 # session (#114), the cross-site guard, and a body that is the declared type.
 #
 # The Backup service runs on a clock of its own here, fixed at 2026-12-19 03:04:05
@@ -13,11 +14,14 @@
 # fixtures/backup/upload-multipart.bin is a multipart/form-data body with a
 # `passphrase` part and then a `file` part holding a gzip's first bytes and a
 # NUL: bytes a YAML string cannot hold, which request.body_file sends verbatim.
-# Each slice that builds an operation replaces its 501 case here with the real
-# ones; #330 asserts no 501 is left.
+# fixtures/backup/restore-*.bin are multipart bodies of one `file` part each, a
+# Backup of the seed Household (its three Users, one Pocket, one Category, one
+# Budget Period, one Expense of 12500.0000), and the variants that each break one
+# rule. Each slice that builds an operation replaces its 501 case here with the
+# real ones; #330 asserts no 501 is left.
 
-- name: backups - an upload of a multipart body reaches the stub, past the 1 MiB JSON cap's route
-  issue: "321"
+- name: backups - an upload of a multipart body is read past the 1 MiB JSON cap's route, and refused as no Backup
+  issue: "324"
   given:
     - request:
         method: POST
@@ -33,8 +37,8 @@
       Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
     body_file: backup/upload-multipart.bin
   expect:
-    status: 501
-    body_empty: true
+    status: 422
+    body_json: {code: BACKUP_UNREADABLE}
     cookies: {}
 
 - name: backups - an upload that is JSON is a body that did not decode
@@ -466,3 +470,464 @@
     status: 403
     body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
     cookies: {}
+
+# ---- Restore (#324) ---------------------------------------------------------
+#
+# Inspect changes nothing; confirm asks the password first, then replaces the
+# Household's rows with the Backup's. A staged file is the Member's, under a
+# handle that a case cannot know, so a step saves it ({{handle}}, README "Given
+# steps").
+
+- name: restore - an upload of a valid Backup answers what a Restore would change, and changes nothing
+  issue: "324"
+  given: &restore-signed-in
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-valid.bin
+  expect:
+    status: 200
+    body_json_at:
+      handle: "<re:[A-Za-z0-9_-]{20,128}>"
+      taken_at: "2026-12-19T03:00:00Z"
+      expires_at: "<re:2026-12-19T03:19:05(\\.000)?Z>"
+      rows.pockets: {leave: 0, come_back: 1, changed: 0}
+      rows.categories: {leave: 0, come_back: 1, changed: 0}
+      rows.budgets: {leave: 0, come_back: 1, changed: 0}
+      rows.expenses: {leave: 0, come_back: 1, changed: 0}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses, (SELECT count(*) FROM budgets) AS budgets
+        rows: [{pockets: 0, expenses: 0, budgets: 0}]
+
+- name: restore - an upload for another Household is refused for it
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-other-household.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WRONG_HOUSEHOLD}
+    cookies: {}
+
+- name: restore - an upload whose totals are not its rows' is refused
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-totals-mismatch.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_TOTALS_MISMATCH}
+    cookies: {}
+
+- name: restore - an upload with a Member this Household lacks is refused, naming the operator command
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-unknown-member.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_UNKNOWN_MEMBER}
+    cookies: {}
+
+- name: restore - an upload with a row the app would not have written is unreadable
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-bad-row.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_UNREADABLE}
+    cookies: {}
+
+- name: restore - an upload of a newer format is refused with the versions
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-format-too-new.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_FORMAT_TOO_NEW, args: {format_version: 2, supported_format_version: 1}}
+    cookies: {}
+
+- name: restore - an upload past the cap is 413 BACKUP_TOO_LARGE
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body: "--afloat-conformance-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"backup.json.gz\"\r\nContent-Type: application/gzip\r\n\r\n{pad}\r\n--afloat-conformance-boundary--\r\n"
+    pad: {with: "0123456789abcdef", count: 2200000}
+  expect:
+    status: 413
+    body_json: {code: BACKUP_TOO_LARGE, args: {limit: upload_bytes, max: 33554432}}
+    cookies: {}
+
+- name: restore - a stored inspect with no session is refused
+  issue: "324"
+  request:
+    method: POST
+    path: /restore/inspect/stored
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: restore - a stored inspect of a name the Household does not hold is 404
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/stored
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-manual-fv1-aaaaaaaaaaaa.json.gz"}'
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+
+- name: restore - a stored inspect of a Backup counts what the Household has done since
+  issue: "324"
+  given: &restore-with-a-backup
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Later', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+  request:
+    method: POST
+    path: /restore/inspect/stored
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{name}}"}'
+  expect:
+    status: 200
+    body_json_at:
+      rows.pockets: {leave: 1, come_back: 0, changed: 0}
+      rows.expenses: {leave: 0, come_back: 0, changed: 0}
+    cookies: {}
+
+- name: restore - a confirm with no session is refused
+  issue: "324"
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"x","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: restore - a confirm from another origin is blocked before the password is looked at
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"handle":"x","current_password":"not the password"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+- name: restore - a confirm with no password is a body that did not validate
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"x"}'
+  expect:
+    status: 400
+    body_json_at:
+      code: VALIDATION
+    cookies: {}
+
+# The password is asked first, whatever the handle: a wrong one is 403 and arms
+# the User's current-password key, and nothing is written.
+- name: restore - a confirm with a wrong password is 403, counts one failure and writes nothing
+  issue: "324"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Later', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/stored
+        headers:
+          Content-Type: application/json
+        body: '{"name":"{{name}}"}'
+      status: 200
+      save: {handle: handle}
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"{{handle}}","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
+        rows: [{pocket_display_name: Cash}, {pocket_display_name: Later}]
+      - sql: SELECT key, failure_count FROM login_attempts
+        rows: [{key: "current-password:0192f0a0-0000-7000-8000-0000000000a1", failure_count: 1}]
+
+- name: restore - a wrong password is refused before the handle is looked at
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"a-handle-nobody-was-given","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: restore - a confirm with a handle nobody holds is 404 BACKUP_HANDLE_GONE
+  issue: "324"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"a-handle-nobody-was-given","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 404
+    body_json: {code: BACKUP_HANDLE_GONE}
+    cookies: {}
+
+- name: restore - a confirm of a stored Backup gives back its rows, writes a pre-restore Backup, and signs nobody out
+  issue: "324"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Later', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/stored
+        headers:
+          Content-Type: application/json
+        body: '{"name":"{{name}}"}'
+      status: 200
+      save: {handle: handle}
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json_at:
+      pre_restore_backup.kind: pre_restore
+      pre_restore_backup.location: server
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
+        rows: [{pocket_display_name: Cash}]
+      - sql: SELECT count(*) AS n FROM sessions
+        rows: [{n: 1}]
+      - sql: SELECT email FROM users ORDER BY email
+        rows: [{email: alice@example.com}, {email: bob@example.com}, {email: carol@example.com}]
+
+- name: restore - a confirm of an uploaded Backup replaces the Household's rows with the file's, money to the string
+  issue: "324"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Mine, not the file''s', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json_at:
+      pre_restore_backup.kind: pre_restore
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets
+        rows: [{pocket_display_name: Cash}]
+      - sql: SELECT moneystr(amount) AS amount, description, occurred_on FROM expenses
+        rows: [{amount: "12500.0000", description: Warung, occurred_on: "2026-12-01"}]
+      - sql: SELECT year_month, moneystr(monthly_budget) AS monthly_budget FROM monthly_budgets
+        rows: [{year_month: "2026-12", monthly_budget: "5000000.0000"}]
+
+- name: restore - a handle is used once
+  issue: "324"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 404
+    body_json: {code: BACKUP_HANDLE_GONE}
+    cookies: {}
+
+# An id another Household holds is one code with no arguments: the plain INSERT
+# finds it, no query looks at the other Household's rows, and the transaction
+# rolls back whole. The upload is restore-valid.bin, whose Pocket is
+# 0192f0a0-0000-7000-8001-000000000001.
+- name: restore - a confirm whose file holds an id another Household holds is 409 BACKUP_ID_CLASH and changes nothing
+  issue: "324"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000f1', 'Neighbours', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-000000000001', '0192f0a0-0000-7000-8000-0000000000f1', 'Neighbour cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Mine', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+  request:
+    method: POST
+    path: /restore
+    headers:
+      Content-Type: application/json
+    body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_ID_CLASH}
+    cookies: {}
+    rows:
+      - sql: SELECT household_id, pocket_display_name FROM pockets ORDER BY pocket_display_name
+        rows:
+          - {household_id: "0192f0a0-0000-7000-8000-000000000001", pocket_display_name: Mine}
+          - {household_id: "0192f0a0-0000-7000-8000-0000000000f1", pocket_display_name: Neighbour cash}
+      - sql: SELECT count(*) AS n FROM expenses
+        rows: [{n: 0}]
+      - sql: SELECT count(*) AS n FROM sessions
+        rows: [{n: 1}]

@@ -226,6 +226,18 @@ func (s *Server) DownloadBackup(ctx context.Context, r api.DownloadBackupRequest
 	return s.backup.DownloadBackup(ctx, r)
 }
 
+func (s *Server) InspectUploadedBackup(ctx context.Context, r api.InspectUploadedBackupRequestObject) (api.InspectUploadedBackupResponseObject, error) {
+	return s.backup.InspectUploadedBackup(ctx, r)
+}
+
+func (s *Server) InspectStoredBackup(ctx context.Context, r api.InspectStoredBackupRequestObject) (api.InspectStoredBackupResponseObject, error) {
+	return s.backup.InspectStoredBackup(ctx, r)
+}
+
+func (s *Server) RestoreBackup(ctx context.Context, r api.RestoreBackupRequestObject) (api.RestoreBackupResponseObject, error) {
+	return s.backup.RestoreBackup(ctx, r)
+}
+
 // New builds the router: the API under the contract's base path (basePath,
 // /api today), with the middleware every request passes through.
 //

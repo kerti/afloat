@@ -546,6 +546,63 @@ type Querier interface {
 	// put-backs into one name are serialised by the one writer, so the second finds
 	// the first's row, and the index is only the backstop).
 	PutBackPocket(ctx context.Context, arg PutBackPocketParams) (Pocket, error)
+	RestoreCountAllocations(ctx context.Context, householdID uuid.UUID) (int64, error)
+	RestoreCountBudgets(ctx context.Context, householdID uuid.UUID) (int64, error)
+	RestoreCountCategories(ctx context.Context, householdID uuid.UUID) (int64, error)
+	RestoreCountExpenses(ctx context.Context, householdID uuid.UUID) (int64, error)
+	RestoreCountMonthlyBudgets(ctx context.Context, householdID uuid.UUID) (int64, error)
+	// The totals proof (ADR 0007, D6): what the transaction inserted, summed by the
+	// database, to be compared with the file's own totals before the commit. A sum
+	// of money can pass 64 bits (200,000 rows of the widest amount), so each is
+	// taken in two exact halves, the whole units and the ten-thousandths, and the
+	// caller adds them in arbitrary precision. SQLite's integer division truncates
+	// toward zero and its remainder takes the dividend's sign, so for a refund
+	// amount = whole * 10000 + frac holds, and the halves add up.
+	RestoreCountPockets(ctx context.Context, householdID uuid.UUID) (int64, error)
+	// The Household's own row returns to the file's settings (ruled 17 Dec 2026,
+	// O12). deleted_at is not one of them and is not written: a Restore that
+	// deleted the Household its Member is signed in to would lock every Member out
+	// of it, and what a Household is is not a Backup's to decide, as a User's
+	// deleted_at is not (N2).
+	RestoreHouseholdSettings(ctx context.Context, arg RestoreHouseholdSettingsParams) (Household, error)
+	RestoreInsertAllocation(ctx context.Context, arg RestoreInsertAllocationParams) error
+	RestoreInsertBudget(ctx context.Context, arg RestoreInsertBudgetParams) error
+	RestoreInsertCategory(ctx context.Context, arg RestoreInsertCategoryParams) error
+	RestoreInsertExpense(ctx context.Context, arg RestoreInsertExpenseParams) error
+	RestoreInsertMonthlyBudget(ctx context.Context, arg RestoreInsertMonthlyBudgetParams) error
+	// The reload, parents first. Plain INSERT: a clash is an error, never a quiet
+	// overwrite. Every column is the file's, instants included, so that the rows a
+	// Restore leaves are byte for byte the rows the Backup holds.
+	RestoreInsertPocket(ctx context.Context, arg RestoreInsertPocketParams) error
+	RestoreSumAllocations(ctx context.Context, householdID uuid.UUID) (RestoreSumAllocationsRow, error)
+	RestoreSumExpenses(ctx context.Context, householdID uuid.UUID) (RestoreSumExpensesRow, error)
+	RestoreSumExpensesByMonth(ctx context.Context, householdID uuid.UUID) ([]RestoreSumExpensesByMonthRow, error)
+	RestoreSumMonthlyBudgets(ctx context.Context, householdID uuid.UUID) (RestoreSumMonthlyBudgetsRow, error)
+	RestoreWipeAllocations(ctx context.Context, householdID uuid.UUID) error
+	RestoreWipeBudgets(ctx context.Context, householdID uuid.UUID) error
+	RestoreWipeCategories(ctx context.Context, householdID uuid.UUID) error
+	// Restore (docs/adr/go/0007-backups.md, "Restore", "The exception to rule 4").
+	//
+	// THIS FILE IS THE ONLY PLACE a DELETE FROM may name pockets, categories,
+	// budgets, monthly_budgets, allocations or expenses, and no DELETE FROM anywhere
+	// may name users or households (the guard test in internal/backup fails the
+	// build otherwise). It is one function's: the Restore, in one BEGIN IMMEDIATE
+	// transaction, wipes the restoring Household's rows in these six tables, children
+	// first, and reloads them from the file with a plain INSERT, never REPLACE.
+	//
+	// Every statement filters on the SESSION's household_id in SQL, never the
+	// file's. A key another Household's row holds makes the plain INSERT fail with a
+	// primary key refusal, which the Restore answers as the one code with no
+	// arguments (BACKUP_ID_CLASH). Users are never written: a Restore only checks
+	// that each User of the file exists here (ruled 19 Dec 2026, N2).
+	//
+	// The wipe, children first. Foreign keys are on, and each table below is
+	// referenced only by the ones before it: expenses reference pockets, categories
+	// and users; allocations reference budgets and categories; monthly_budgets
+	// reference budgets.
+	RestoreWipeExpenses(ctx context.Context, householdID uuid.UUID) error
+	RestoreWipeMonthlyBudgets(ctx context.Context, householdID uuid.UUID) error
+	RestoreWipePockets(ctx context.Context, householdID uuid.UUID) error
 	// A real delete. Zero rows is the caller's NOT_FOUND, the same for an unknown
 	// id, another Household's and a joined one. An expired row that a stale list
 	// still showed is unjoined, so it is deleted too.

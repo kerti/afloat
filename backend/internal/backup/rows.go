@@ -13,9 +13,12 @@ import (
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
-// Beginner opens the read-only transaction a Backup's rows are read in.
+// Beginner opens the transactions the Backup service works in: a read-only one
+// for a Backup's rows, and the write one (BEGIN IMMEDIATE) a Restore replaces
+// them in.
 type Beginner interface {
 	BeginRead(ctx context.Context) (txguard.Tx, error)
+	Begin(ctx context.Context) (txguard.Tx, error)
 }
 
 // Rows is what one snapshot of a Household holds: every row of the nine places a
@@ -44,9 +47,14 @@ func ReadRows(ctx context.Context, tx Beginner, householdID uuid.UUID) (Rows, er
 	}
 	// Nothing was written, so ending it is the same either way.
 	defer func() { _ = conn.Rollback() }()
-	ctx = txguard.Mark(ctx)
-	q := db.New(conn)
+	return readRowsOn(txguard.Mark(ctx), db.New(conn), householdID)
+}
 
+// readRowsOn reads the same rows on a transaction the caller owns: the Restore
+// reads them again inside its write transaction, to hash them under the lock.
+// ctx must be marked.
+func readRowsOn(ctx context.Context, q *db.Queries, householdID uuid.UUID) (Rows, error) {
+	var err error
 	var rows Rows
 	if rows.Household, err = q.BackupHousehold(ctx, householdID); err != nil {
 		return Rows{}, fmt.Errorf("backup: read the household: %w", err)
@@ -89,6 +97,13 @@ func (r Rows) Sections() (Sections, error) {
 			return Sections{}, &TooLargeError{Limit: LimitRows, Max: int64(RowsMaxPerTable), Table: table}
 		}
 	}
+	return r.sections()
+}
+
+// sections is Sections without the writer's row cap: what a Restore's preview
+// and its hash re-check read, which must work on a Household the writer would
+// refuse to back up.
+func (r Rows) sections() (Sections, error) {
 	h := r.Household
 	dayStartsAt, err := hhmm(h.DayStartsAt)
 	if err != nil {

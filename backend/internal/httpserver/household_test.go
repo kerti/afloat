@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/household"
 	"github.com/kerti/afloat/backend/internal/system"
@@ -44,16 +45,19 @@ func newHouseholdFixture(t *testing.T) householdFixture {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
+	authHandlers := auth.New(auth.Deps{
+		Querier:            tdb.Queries,
+		Beginner:           tdb.Pool,
+		SessionTTL:         30 * 24 * time.Hour,
+		SessionMaxLifetime: 90 * 24 * time.Hour,
+		CookieSecure:       true,
+	})
+	backups := backup.NewService(backup.Deps{Querier: tdb.Queries, Beginner: tdb.Pool, Dir: t.TempDir()})
 	srv := New(Deps{
-		System: system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
-		Auth: auth.New(auth.Deps{
-			Querier:            tdb.Queries,
-			Beginner:           tdb.Pool,
-			SessionTTL:         30 * 24 * time.Hour,
-			SessionMaxLifetime: 90 * 24 * time.Hour,
-			CookieSecure:       true,
-		}),
+		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
+		Auth:           authHandlers,
 		Household:      household.New(household.Deps{Querier: tdb.Queries, Beginner: tdb.Pool}),
+		Backup:         backup.NewHandlers(backups, authHandlers),
 		HandlerTimeout: testHandlerTimeout,
 	})
 	return householdFixture{tdb: tdb, srv: srv, householdID: householdID, cookie: auth.SessionCookieName + "=" + token}

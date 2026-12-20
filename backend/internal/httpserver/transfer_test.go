@@ -213,7 +213,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 // ---- the size cap -------------------------------------------------------------
 
 func uploadWith(f householdFixture, body string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {
-	r := stubRequests["inspectUploadedBackup"]
+	r := uploadRequest
 	r.body = body
 	return r.send(f.srv, f.cookie, mutate...)
 }
@@ -266,9 +266,11 @@ func TestAnUploadAtTheCapIsNotRefused(t *testing.T) {
 
 	rec := uploadWith(f, multipartOfSize(t, 1024))
 
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501, the stub, not a 413 (body %s)", rec.Code, rec.Body.String())
+	// Read in full, and refused for what it is: padding is not a Backup.
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422, a file read and refused, not a 413 (body %s)", rec.Code, rec.Body.String())
 	}
+	assertEnvelope(t, rec, "BACKUP_UNREADABLE")
 }
 
 // The order of refusals: no session, then a cross-site request, are answered
@@ -278,7 +280,7 @@ func TestAnOverCapUploadIsRefusedForItsSessionAndOriginFirst(t *testing.T) {
 	f := newHouseholdFixture(t)
 	big := multipartOfSize(t, 4096)
 
-	r := stubRequests["inspectUploadedBackup"]
+	r := uploadRequest
 	r.body = big
 	if rec := r.send(f.srv, ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("no session: status = %d, want 401 (body %s)", rec.Code, rec.Body.String())
@@ -297,9 +299,10 @@ func TestAnUploadPastOneMiBIsAnUploadNotAnOversizeJSONBody(t *testing.T) {
 
 	rec := uploadWith(f, multipartOfSize(t, 2<<20))
 
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501 (body %s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422, read and refused as not a Backup (body %s)", rec.Code, rec.Body.String())
 	}
+	assertEnvelope(t, rec, "BACKUP_UNREADABLE")
 }
 
 // countingReader notes whether anyone read the body.
@@ -318,21 +321,25 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // An upload is streamed to disk, so the validator must not touch it: nothing
 // reads the body before the handler does.
 func TestTheValidatorDoesNotReadAnUploadsBody(t *testing.T) {
-	f := newHouseholdFixture(t)
 	body := &countingReader{r: strings.NewReader(multipartOfSize(t, 1<<20))}
+	var seenByHandler int
+	var reached bool
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		seenByHandler, reached = body.n, true
+		w.WriteHeader(http.StatusNoContent)
+	})
 
 	req := httptest.NewRequest(http.MethodPost, basePath+"/restore/inspect/upload", body)
 	req.Header.Set("Content-Type", "multipart/form-data; boundary="+stubMultipartBoundary)
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("Cookie", f.cookie)
 	rec := httptest.NewRecorder()
-	f.srv.ServeHTTP(rec, req)
+	// The validator that leaves the body alone, as the upload's route is given.
+	openapiStreamedBodyValidator()(next).ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusNotImplemented {
-		t.Fatalf("status = %d, want 501 (body %s)", rec.Code, rec.Body.String())
+	if !reached {
+		t.Fatalf("the validator stopped the request: status = %d (body %s)", rec.Code, rec.Body.String())
 	}
-	if body.n != 0 {
-		t.Errorf("%d bytes of the upload were read before the handler: it is not being streamed", body.n)
+	if seenByHandler != 0 {
+		t.Errorf("%d bytes of the upload were read before the handler: it is not being streamed", seenByHandler)
 	}
 }
 

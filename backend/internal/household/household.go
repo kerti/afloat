@@ -165,7 +165,7 @@ func (h *Handlers) UpdateHousehold(ctx context.Context, request api.UpdateHouseh
 		params.HouseholdDisplayName = &name
 	}
 	if body.ReportingCurrency != nil {
-		if err := httperr.Validator().Var(*body.ReportingCurrency, iso4217); err != nil {
+		if !CheckCurrency(*body.ReportingCurrency) {
 			failures = append(failures, failure{"reporting_currency", iso4217})
 		}
 	}
@@ -252,6 +252,13 @@ func (h *Handlers) updateGuardingTheCurrency(ctx context.Context, params db.Upda
 // iso4217 is go-playground/validator's tag for a currency code, and the rule
 // reported when one is not (BOOTSTRAP.md §4's vocabulary is the validator's).
 const iso4217 = "iso4217"
+
+// CheckCurrency is the rule for a Household's reporting_currency, called by the
+// settings edit and by a Restore's check of a Backup's Household and Expenses
+// (docs/adr/go/0007-backups.md, G3): an ISO 4217 code.
+func CheckCurrency(code string) bool {
+	return httperr.Validator().Var(code, iso4217) == nil
+}
 
 // failure is a field breaking a rule the contract cannot state.
 type failure struct{ field, rule string }

@@ -18,20 +18,8 @@ import (
 // server.go as every other operation has. #330's tests assert that none remain,
 // and this file is deleted with the last of them.
 
-func (s *Server) InspectUploadedBackup(_ context.Context, _ api.InspectUploadedBackupRequestObject) (api.InspectUploadedBackupResponseObject, error) {
-	return api.InspectUploadedBackup501Response{}, nil
-}
-
-func (s *Server) InspectStoredBackup(_ context.Context, _ api.InspectStoredBackupRequestObject) (api.InspectStoredBackupResponseObject, error) {
-	return api.InspectStoredBackup501Response{}, nil
-}
-
 func (s *Server) InspectOffsiteBackup(_ context.Context, _ api.InspectOffsiteBackupRequestObject) (api.InspectOffsiteBackupResponseObject, error) {
 	return api.InspectOffsiteBackup501Response{}, nil
-}
-
-func (s *Server) RestoreBackup(_ context.Context, _ api.RestoreBackupRequestObject) (api.RestoreBackupResponseObject, error) {
-	return api.RestoreBackup501Response{}, nil
 }
 
 func (s *Server) GetOffsiteSettings(_ context.Context, _ api.GetOffsiteSettingsRequestObject) (api.GetOffsiteSettingsResponseObject, error) {

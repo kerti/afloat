@@ -145,6 +145,13 @@ the case's cookie jar, so a login's cookie is presented by everything after it.
 A `sql` step runs against the database, for what no request can
 do — moving a session's `expires_at` into the past rather than waiting for it.
 
+A `request` step may `save` values of its JSON answer — `save: {handle: handle}`,
+a name and a dotted path — and every request after it (the case's own included)
+may say `{{handle}}` in its `path` or `body`. It is for the one thing no case can
+know, a minted value: the Restore's staging handle, which the inspect answers and
+the confirm must present. Only a string or a number can be saved, and a path the
+answer lacks is a setup failure, not a pass.
+
 ### SQL in a case: the rules
 
 A case's SQL is SQLite's, and it runs on the same connection the

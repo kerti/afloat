@@ -13,8 +13,9 @@ import (
 // The Backup surface is in the contract before it is built (#321), so each of
 // its operations answers a bare 501 until its slice lands. This file is the
 // stubs' test, and it shrinks with them: a slice that builds an operation
-// deletes its 501 from the contract, its row below, and its method from
-// backup_stubs.go. #330's tests assert that none remain.
+// deletes its 501 from the contract and its row below, and its method from the
+// stub file (deleted, now that none is left). #330's tests assert that none
+// remain.
 
 // A multipart body of one `file` part, as a browser sends an upload. The
 // passphrase part, when there is one, comes first (the contract says so).
@@ -32,10 +33,9 @@ type stubRequest struct {
 
 // One request for each operation that declares a 501, valid for the contract,
 // so that only the 501 can be what answers it.
-var stubRequests = map[string]stubRequest{
-	"inspectOffsiteBackup": {http.MethodPost, "/restore/inspect/offsite", "application/json", `{"name":"` + stubBackupName + `"}`},
-	"listOffsiteBackups":   {http.MethodGet, "/offsite/backups", "", ""},
-}
+// The off-site read path (#328) was the last two: none is left, the table is
+// empty, and #330 deletes this file with it.
+var stubRequests = map[string]stubRequest{}
 
 // The two inspect requests that are built (the Restore slice, #324), kept here
 // as the requests the media-type and shape tests below send.

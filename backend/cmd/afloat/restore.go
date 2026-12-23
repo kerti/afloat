@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,9 +23,12 @@ import (
 )
 
 const restoreUsage = "usage: afloat restore <file>\n" +
-	"<file> is a plain Backup (.json.gz). It is loaded into an instance that does not hold its Household,\n" +
-	"and a password is asked for each Member: on a terminal, twice each, without echo; or, when standard\n" +
-	"input is a pipe, one line each, in the order the command lists them. A password is never an argument.\n"
+	"<file> is a Backup, plain (.json.gz) or encrypted for off-site storage (.age). It is loaded into an\n" +
+	"instance that does not hold its Household, and a password is asked for each Member: on a terminal,\n" +
+	"twice each, without echo; or, when standard input is a pipe, one line each, in the order the command\n" +
+	"lists them. An encrypted file also asks for its passphrase, first: on a terminal, once, without echo;\n" +
+	"or, from a pipe, the first line, before the Members' lines. A password or a passphrase is never an\n" +
+	"argument.\n"
 
 // restoreEnv is everything restore touches outside the database, as resetEnv is
 // for reset-password.
@@ -78,6 +82,11 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 		return 2
 	}
 	path := args[0]
+	// One reader over standard input for the whole command, so that the passphrase
+	// line of an encrypted file and the Members' lines after it are read from one
+	// buffer and none is lost to a second reader's.
+	in := bufio.NewReader(env.stdin)
+	env.stdin = in
 
 	refuse := func(err error) int {
 		_, _ = fmt.Fprintf(env.stderr, "afloat restore: %s. Nothing was written.\n", oneLine(err.Error()))
@@ -105,7 +114,7 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 		return refuse(err)
 	}
 
-	loadable, err := readBackupFile(path)
+	loadable, encrypted, err := readBackupFile(ctx, env, cfg.BackupDir, path)
 	if err != nil {
 		return refuse(err)
 	}
@@ -115,7 +124,7 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 		return refuse(describeLoadRefusal(err))
 	}
 
-	passwords, err := askPasswords(env, loadable.Members())
+	passwords, err := askPasswords(env, loadable.Members(), encrypted)
 	if err != nil {
 		return refuse(err)
 	}
@@ -153,19 +162,113 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 	return 0
 }
 
-// readBackupFile opens path and judges it. The reader is the seam: an encrypted
-// file's decrypting reader stands here in slice 8 (#328).
-func readBackupFile(path string) (*backup.Loadable, error) {
+// readBackupFile opens path and judges it. A file that begins as an age file (told
+// by its first bytes, not its name) is an encrypted Backup: its passphrase is
+// asked first, as a password is (on a terminal, without echo; from a pipe, the
+// first line of standard input, before the Members' lines), the file is decrypted
+// into a 0600 staging file in the Backup directory and judged from there, and the
+// staging file is removed before this returns, whatever the outcome. The loader
+// takes the same io.Reader either way.
+func readBackupFile(ctx context.Context, env restoreEnv, backupDir, path string) (_ *backup.Loadable, encrypted bool, _ error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the file (%s): %w", path, innermost(err))
+		return nil, false, fmt.Errorf("cannot read the file (%s): %w", path, innermost(err))
 	}
 	defer func() { _ = f.Close() }()
-	loadable, err := backup.ReadLoadable(f)
-	if err != nil {
-		return nil, describeLoadRefusal(err)
+	br := bufio.NewReader(f)
+	head, err := br.Peek(backup.EncryptedHeadLen)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, fmt.Errorf("cannot read the file (%s): %w", path, innermost(err))
 	}
-	return loadable, nil
+	if !backup.IsEncrypted(head) {
+		loadable, err := backup.ReadLoadable(br)
+		if err != nil {
+			return nil, false, describeLoadRefusal(err)
+		}
+		return loadable, false, nil
+	}
+
+	if err := backup.CheckWritableDir(backupDir); err != nil {
+		return nil, true, fmt.Errorf("an encrypted file is decrypted into AFLOAT_BACKUP_DIR first, and %w", err)
+	}
+	passphrase, err := askPassphrase(env)
+	if err != nil {
+		return nil, true, err
+	}
+	staged, err := backup.DecryptToFile(ctx, backupDir, backup.TempPrefix+"restore-*", br, passphrase)
+	if err != nil {
+		return nil, true, describeDecryptRefusal(err)
+	}
+	defer func() { _ = os.Remove(staged) }()
+	sf, err := os.Open(staged)
+	if err != nil {
+		return nil, true, fmt.Errorf("cannot read the decrypted file: %w", innermost(err))
+	}
+	defer func() { _ = sf.Close() }()
+	loadable, err := backup.ReadLoadable(sf)
+	if err != nil {
+		return nil, true, describeLoadRefusal(err)
+	}
+	return loadable, true, nil
+}
+
+// describeDecryptRefusal is describeLoadRefusal for the step before the loader:
+// what is the file's, or the passphrase's, in words, and anything else (the
+// volume, a cancelled context) as a failure to decrypt, not to write a database.
+func describeDecryptRefusal(err error) error {
+	var tooLarge *backup.TooLargeError
+	var source *backup.SourceError
+	if errors.Is(err, backup.ErrWrongPassphrase) || errors.Is(err, backup.ErrWorkFactor) || errors.Is(err, backup.ErrDamaged) ||
+		errors.As(err, &tooLarge) || errors.As(err, &source) {
+		return describeLoadRefusal(err)
+	}
+	return fmt.Errorf("could not decrypt the file: %w", err)
+}
+
+var (
+	errNoPassphrase      = errors.New("standard input has no passphrase line for the encrypted file")
+	errPassphraseTooLong = errors.New("the passphrase line is longer than a passphrase can be")
+)
+
+// askPassphrase is the encrypted file's passphrase: asked once on a terminal,
+// without echo (it is not chosen, so there is nothing to repeat), or the first
+// line of standard input when it is a pipe, as typed. Never an argument, and
+// never in a message.
+func askPassphrase(env restoreEnv) (string, error) {
+	if env.prompt != nil {
+		p, err := env.prompt("Passphrase for the encrypted file: ")
+		if err != nil {
+			return "", noPasswordOr(err)
+		}
+		if p == "" {
+			return "", errNoPassphrase
+		}
+		return p, nil
+	}
+	br, ok := env.stdin.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReader(env.stdin)
+	}
+	var line []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > maxPasswordLineBytes {
+			return "", errPassphraseTooLong
+		}
+		if err == nil || errors.Is(err, io.EOF) {
+			break
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return "", fmt.Errorf("read the passphrase: %w", err)
+		}
+	}
+	line = bytes.TrimSuffix(line, []byte("\n"))
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	if len(line) == 0 {
+		return "", errNoPassphrase
+	}
+	return string(line), nil
 }
 
 // innermost is the error err wraps, so a path the message already names is not
@@ -187,6 +290,13 @@ func describeLoadRefusal(err error) error {
 	switch {
 	case errors.As(err, &source):
 		return fmt.Errorf("cannot read the file: %w", innermost(source.Err))
+	case errors.Is(err, backup.ErrWrongPassphrase):
+		return errors.New("the passphrase does not open the encrypted file")
+	case errors.Is(err, backup.ErrWorkFactor):
+		return errors.New("the encrypted file asks for more memory than Afloat will spend to open it (it was probably made with `age -p`); " +
+			"decrypt it with `age -d -o backup.json.gz <file>` and give this command that file")
+	case errors.Is(err, backup.ErrDamaged):
+		return errors.New("the encrypted file is damaged or incomplete")
 	case errors.Is(err, backup.ErrHouseholdHeld):
 		return errHeld
 	case errors.Is(err, backup.ErrNoMember):
@@ -212,10 +322,14 @@ func describeLoadRefusal(err error) error {
 // refused before the next Member is asked; on a pipe the list of Members is
 // printed first (so the operator can see the order the lines are read in), one
 // line is read for each, and all are judged once they are read.
-func askPasswords(env restoreEnv, members []backup.Member) (map[uuid.UUID]string, error) {
+func askPasswords(env restoreEnv, members []backup.Member, encrypted bool) (map[uuid.UUID]string, error) {
 	out := make(map[uuid.UUID]string, len(members))
 	if env.prompt == nil {
-		_, _ = io.WriteString(env.stderr, "afloat restore: one password per line on standard input, for these Members in this order:\n")
+		hint := "afloat restore: one password per line on standard input, for these Members in this order:\n"
+		if encrypted {
+			hint = "afloat restore: the passphrase on the first line of standard input, then one password per line, for these Members in this order:\n"
+		}
+		_, _ = io.WriteString(env.stderr, hint)
 		for i, m := range members {
 			_, _ = fmt.Fprintf(env.stderr, "  %d. %s\n", i+1, oneLine(m.Email))
 		}

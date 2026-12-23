@@ -141,6 +141,12 @@ func fixturePathOK(name string) bool {
 	return true
 }
 
+// ReadFixture is the bytes of a file under the fixtures directory, which the name
+// may not leave.
+func ReadFixture(fixturesDir, name string) ([]byte, error) {
+	return readFixture(fixturesDir, name)
+}
+
 func readFixture(fixturesDir, name string) ([]byte, error) {
 	if !fixturePathOK(name) {
 		return nil, fmt.Errorf("must stay inside the fixtures directory (a relative, slash-separated path with no .. in it)")
@@ -148,8 +154,24 @@ func readFixture(fixturesDir, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(fixturesDir, filepath.FromSlash(name))) //nolint:gosec // checked by fixturePathOK
 }
 
+// OffsiteObject is an object the fake off-site destination already holds: for the
+// state no request can reach (the uploader is not running in the suite), a Backup
+// somebody uploaded, or a file somebody else put in the bucket.
+type OffsiteObject struct {
+	// Key is the object's key at the destination, verbatim.
+	Key string `yaml:"key"`
+	// BodyFile is a path under the fixtures directory, as Request.BodyFile is. Its
+	// bytes are the object's, unless Passphrase is set.
+	BodyFile string `yaml:"body_file"`
+	// Passphrase, when set, has the runner encrypt BodyFile's bytes with it, as the
+	// uploader would (age, a passphrase recipient, work factor 17), so that a
+	// fixture is a plain Backup and not a ciphertext that differs on every run.
+	Passphrase string `yaml:"passphrase"`
+}
+
 // Step is one thing Given does: a request whose status must match, SQL run
-// against the backend's database, or the off-site settings file written. Exactly one.
+// against the backend's database, the off-site settings file written, or an
+// object put in the fake destination. Exactly one.
 type Step struct {
 	Request *Request `yaml:"request"`
 	// Status is required on a request step: a setup login that silently
@@ -165,6 +187,11 @@ type Step struct {
 	// file (mode 0600), for the state no request can reach: a file the server
 	// cannot read. The file is removed before every case.
 	OffsiteSettingsFile string `yaml:"offsite_settings_file"`
+
+	// OffsiteObject puts an object in the fake off-site destination, which is
+	// emptied before every case. Order matters: the key generation a save chooses
+	// is one past the highest the destination holds when it is saved.
+	OffsiteObject *OffsiteObject `yaml:"offsite_object"`
 
 	// Save names what a request step's JSON answer gives the steps and the
 	// request after it: each key is a name, each value a dotted path into the
@@ -462,13 +489,13 @@ func (c *Case) validate(fixturesDir string) error {
 	for i, g := range c.Given {
 		at := fmt.Sprintf("given[%d]", i)
 		kinds := 0
-		for _, set := range []bool{g.Request != nil, strings.TrimSpace(g.SQL) != "", g.OffsiteSettingsFile != ""} {
+		for _, set := range []bool{g.Request != nil, strings.TrimSpace(g.SQL) != "", g.OffsiteSettingsFile != "", g.OffsiteObject != nil} {
 			if set {
 				kinds++
 			}
 		}
 		if kinds > 1 {
-			return fmt.Errorf("%s: %s is one of request, sql or offsite_settings_file, not both", c.Name, at)
+			return fmt.Errorf("%s: %s is one of request, sql, offsite_settings_file or offsite_object, not both", c.Name, at)
 		}
 		switch {
 		case g.Request != nil:
@@ -494,8 +521,18 @@ func (c *Case) validate(fixturesDir string) error {
 			if g.Status != 0 || len(g.Save) > 0 {
 				return fmt.Errorf("%s: %s.status and save belong to a request step", c.Name, at)
 			}
+		case g.OffsiteObject != nil:
+			if g.Status != 0 || len(g.Save) > 0 {
+				return fmt.Errorf("%s: %s.status and save belong to a request step", c.Name, at)
+			}
+			if g.OffsiteObject.Key == "" {
+				return fmt.Errorf("%s: %s.offsite_object.key is required", c.Name, at)
+			}
+			if _, err := readFixture(fixturesDir, g.OffsiteObject.BodyFile); err != nil {
+				return fmt.Errorf("%s: %s.offsite_object.body_file: %w", c.Name, at, err)
+			}
 		default:
-			return fmt.Errorf("%s: %s has neither request nor sql (nor offsite_settings_file)", c.Name, at)
+			return fmt.Errorf("%s: %s has neither request nor sql (nor offsite_settings_file or offsite_object)", c.Name, at)
 		}
 	}
 	for name, ck := range c.Expect.Cookies {

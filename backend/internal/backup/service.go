@@ -64,6 +64,10 @@ type Service struct {
 	// re-check off for the red proof that shows what it is for.
 	afterPreRestore func()
 	skipRecheck     bool
+	// decode is the decoder a staged file is read with; nil is Decode. A test
+	// puts a spy here to show that nothing reaches it from a stream that did not
+	// end cleanly.
+	decode func(io.Reader) (*File, error)
 }
 
 func NewService(d Deps) *Service {

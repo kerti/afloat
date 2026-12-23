@@ -33,7 +33,9 @@ This file is for someone who can run `docker compose` and has not seen the repos
 
 What that says: the saving is the database server, about 45 MiB at idle (a third of the stack) and about 38 MiB after the burst (a sixth). The app itself is not smaller: it was no lower at idle and measured higher after the burst here (189 against 168 MiB), and this run does not say why. Caddy read 10 MiB lower in the second run; nothing was changed to cause that and no reason is claimed. These are figures from a VM on a laptop: a Linux host's will differ, so measure yours with `docker stats --no-stream`.
 
-What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing passwords holds about 76 MiB at its busiest (it runs at most four hashes at once), and Go's garbage collector lets the process reach about twice that before it hands the memory back. Caddy needs memory of its own, and the database file grows with every Expense you enter.
+What Afloat's own arithmetic gives is a floor, not a recommendation. Hashing passwords holds about 76 MiB at its busiest (it runs at most four hashes at once), and Go's garbage collector lets the process reach about twice that before it hands the memory back.
+
+**Off-site storage costs memory while it encrypts or decrypts.** Each upload, connection test, restore from off-site storage and `.age` upload derives one key with scrypt, which holds 128 MiB, and the app runs one derivation at a time. Measured on the same machine as above, with this release's image, reading the container's anonymous memory every 20 ms (two clean starts, the figures agreed within 2 MiB): signed in and idle, about 33 MiB; **one** restore from off-site storage, a peak of about 163 MiB; **two at once**, the second waiting for the first, a peak of about 290 MiB, because the first key's memory has not been collected when the second derivation starts ([#358](https://github.com/kerti/afloat/issues/358)). Plan for the second figure if Members may restore while a Backup uploads. Caddy needs memory of its own, and the database file grows with every Expense you enter.
 
 **Also needed:** `curl`, a browser, and `sqlite3` on the host (the `sqlite3` package on Debian and Ubuntu): the checks after founding and after publishing the name read a copy of the database with it, and so does proving a copy of the database files whole ([Data and backups](#data-and-backups)). The Afloat image has no shell and no `sqlite3`.
 
@@ -385,16 +387,18 @@ Each Household can name its own off-site storage in Settings. It is **S3-compati
 
 ### A Backup on a new server
 
-A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup (`.json.gz`), and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
+A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup (`.json.gz`) or an off-site object (`.age`) as it is, and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
 
 1. Take the release's files and fill in `.env` as in [First run](#first-run) steps 1 and 2, and **set `AFLOAT_FOUNDING_DISABLED=true` before you start**: a restored Household does not close founding by itself, and until it is set anyone who reaches the site can found a second Household. Start the stack ([step 3](#3-start-the-stack)) and do **not** found a Household.
-2. If the Backup is an off-site object (its name ends in `.age`), decrypt it first with `age -d`, as in **Opening an object without Afloat** above: `afloat restore` does not read `.age` files yet. Put the plain file in the `backups` volume, owned by the app's user. `docker compose cp` will not do: it keeps the file's owner on this machine, and the app, which runs as user 65532, cannot read it. The app's image has no shell to fix that from inside, so a throwaway [`busybox` container](#putting-files-into-a-volume) does it, from the directory that holds the file:
+2. Put the file in the `backups` volume, owned by the app's user. An off-site object (its name ends in `.age`) goes in as it was downloaded: `afloat restore` decrypts it itself, into a staging file in the same volume that it removes before it exits. Decrypting it first with `age -d`, as in **Opening an object without Afloat** above, still works, and is the way for a file the app refuses to open because it asks for more memory than the app spends (one made with `age -p`). `docker compose cp` will not do: it keeps the file's owner on this machine, and the app, which runs as user 65532, cannot read it. The app's image has no shell to fix that from inside, so a throwaway [`busybox` container](#putting-files-into-a-volume) does it, from the directory that holds the file:
 
    ```sh
    BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
    docker run --rm -v afloat-selfhost_backups:/backups -v "$PWD":/in:ro "$BUSYBOX" \
      install -o 65532 -g 65532 -m 600 /in/household.json.gz /backups/household.json.gz
    ```
+
+   For an off-site object, the same with its name: `/in/household.json.gz.age /backups/household.json.gz.age`.
 
 3. Run `afloat restore` in the app container, with the path as the app sees it. It never takes a password as an argument, so it is not left in your shell history or the process list. **On a terminal** it asks for each Member's password twice, without showing it, in the order of their email addresses:
 
@@ -422,12 +426,36 @@ A new server has no Household and no settings, so the app cannot restore into it
      2. bob@example.test
    ```
 
-   Delete `passwords.txt` afterwards: it holds the passwords in the clear. When founding is not closed (`AFLOAT_FOUNDING_DISABLED` is not `true`), it ends with one more line on standard error saying a restored Household does not close founding; the line is a reminder and changes nothing.
+   **An off-site object** asks for its passphrase first, once and without showing it, then the Members' passwords as above; from a script the passphrase is the **first line** of standard input, before the Members' lines. A wrong passphrase, a damaged file and a file made with `age -p` are each refused with their own message, and nothing is written:
+
+   ```sh
+   docker compose exec app /afloat restore /backups/household.json.gz.age
+   ```
+
+   ```text
+   Passphrase for the encrypted file: 
+   Password for alice@example.test: 
+   Repeat the password for alice@example.test: 
+   ...
+   ```
+
+   ```sh
+   docker compose exec -T app /afloat restore /backups/household.json.gz.age < lines.txt
+   ```
+
+   ```text
+   afloat restore: the passphrase on the first line of standard input, then one password per line, for these Members in this order:
+     1. alice@example.test
+     2. bob@example.test
+   ```
+
+   Delete `passwords.txt` (or `lines.txt`) afterwards: it holds the passwords, and the passphrase, in the clear. When founding is not closed (`AFLOAT_FOUNDING_DISABLED` is not `true`), it ends with one more line on standard error saying a restored Household does not close founding; the line is a reminder and changes nothing.
 4. Each Member signs in with the password you set. The file you put in the volume is not one of the app's own Backups (the app lists only files named the way it writes them), so it sits there unused; it is a full copy of the Household, so remove it the same way it went in:
 
    ```sh
    BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
    docker run --rm -v afloat-selfhost_backups:/backups "$BUSYBOX" rm /backups/household.json.gz
+   # or, for an off-site object: rm /backups/household.json.gz.age
    docker image rm "$BUSYBOX"
    ```
 

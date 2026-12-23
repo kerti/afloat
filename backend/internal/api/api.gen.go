@@ -1823,8 +1823,10 @@ type MoneyInputOrNull = string
 // OffsiteBackup One Backup at the destination, read from its object's name and size.
 type OffsiteBackup struct {
 	// CurrentPassphrase Whether it was written under the passphrase now saved. When `false`
-	// the stored passphrase will not open it, and the caller supplies the
-	// passphrase of that time.
+	// it was written under an earlier key generation, and the stored
+	// passphrase may not open it (the server tries it first, since a
+	// save after a removal raises the generation without changing the
+	// passphrase); the caller then supplies the passphrase of that time.
 	CurrentPassphrase bool `json:"current_passphrase"`
 
 	// Kind `scheduled` (the app wrote it in the background, the Household having
@@ -7355,13 +7357,6 @@ func (response ListOffsiteBackups500JSONResponse) VisitListOffsiteBackupsRespons
 	return err
 }
 
-type ListOffsiteBackups501Response = NotImplementedResponse
-
-func (response ListOffsiteBackups501Response) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
-}
-
 type ListOffsiteBackups502JSONResponse struct{ BadGatewayJSONResponse }
 
 func (response ListOffsiteBackups502JSONResponse) VisitListOffsiteBackupsResponse(w http.ResponseWriter) error {
@@ -8424,13 +8419,6 @@ func (response InspectOffsiteBackup500JSONResponse) VisitInspectOffsiteBackupRes
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type InspectOffsiteBackup501Response = NotImplementedResponse
-
-func (response InspectOffsiteBackup501Response) VisitInspectOffsiteBackupResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type InspectOffsiteBackup502JSONResponse struct{ BadGatewayJSONResponse }

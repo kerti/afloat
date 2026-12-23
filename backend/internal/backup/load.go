@@ -27,8 +27,9 @@ import (
 // loads a Household that is not there, with the file's ids, and writes its
 // Users, which is the one place that does.
 //
-// It takes an io.Reader, so that the decrypting reader of the encrypted forms
-// (slice 8, #328) can stand where a file does.
+// It takes an io.Reader, so that an encrypted file's decrypted staging file
+// (DecryptToFile, which `afloat restore` uses for an `.age` file) can stand where
+// a file does.
 
 // ErrHouseholdHeld is the refusal that says to use the in-app Restore: this
 // instance already holds the file's Household, so there is nothing to load and,

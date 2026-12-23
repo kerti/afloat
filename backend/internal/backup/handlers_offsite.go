@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -198,7 +201,7 @@ func (h *Handlers) TestOffsiteSettings(ctx context.Context, _ api.TestOffsiteSet
 	}
 	check, err := h.svc.Offsite().Test(ctx, user.HouseholdID)
 	switch {
-	case errors.Is(err, ErrOffsiteNotSet), errors.Is(err, ErrOffsiteNeedsAttention):
+	case IsOff(err):
 		// With the settings file unusable, off-site is off: there are none to try.
 		return api.TestOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
@@ -235,4 +238,56 @@ func checkWire(err error) api.OffsiteCheck {
 		return api.Missing
 	}
 	return api.Failed
+}
+
+// warnIfUnusable says in the log, for the operator, that a Member's call found the
+// settings file unusable: the Member is told only that off-site is not set, so
+// the log is where the difference is.
+func warnIfUnusable(err error, householdID uuid.UUID) {
+	if errors.Is(err, ErrOffsiteNeedsAttention) {
+		slog.Warn("backup: off-site is off, the settings file needs attention", "household_id", householdID, sqlite.ErrAttr(err))
+	}
+}
+
+// ListOffsiteBackups answers the Backups the Household's destination holds, one
+// row for each at the highest key generation present. It needs no password: a
+// list hands over no Expense. A destination that cannot be reached is a category
+// and never the provider's words.
+func (h *Handlers) ListOffsiteBackups(ctx context.Context, _ api.ListOffsiteBackupsRequestObject) (api.ListOffsiteBackupsResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.ListOffsiteBackups401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	found, err := h.svc.Offsite().ListBackups(ctx, user.HouseholdID)
+	var unreachable *UnreachableError
+	switch {
+	case IsOff(err):
+		warnIfUnusable(err, user.HouseholdID)
+		return api.ListOffsiteBackups409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
+		}, nil
+	case errors.As(err, &unreachable):
+		args := map[string]any{"reason": unreachable.Reason}
+		return api.ListOffsiteBackups502JSONResponse{
+			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.BACKUPOFFSITEUNREACHABLE, Args: &args},
+		}, nil
+	case err != nil:
+		logUnexpected("list the off-site backups", err, "household_id", user.HouseholdID)
+		return api.ListOffsiteBackups500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}, nil
+	}
+	out := api.OffsiteBackupList{Items: make([]api.OffsiteBackup, 0, len(found))}
+	for _, b := range found {
+		out.Items = append(out.Items, api.OffsiteBackup{
+			Name:              b.Name.String(),
+			Kind:              api.BackupKind(b.Name.Kind),
+			TakenAt:           b.Name.TakenAt.Truncate(time.Second),
+			SizeBytes:         int(b.Size),
+			CurrentPassphrase: b.CurrentPassphrase,
+		})
+	}
+	return api.ListOffsiteBackups200JSONResponse(out), nil
 }

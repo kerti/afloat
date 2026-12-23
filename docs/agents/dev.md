@@ -64,8 +64,9 @@ above 0x7F fails a guard test.
   `0` done, `1` a refusal (nothing written), `2` usage. Its tests run it in-process and, for the lock
   contention cases, as a second process (the test binary re-run as the CLI, `TestMain`).
   `restore <file>` (#325, `docs/adr/go/0007`) is the operator's way to put a Backup's Household on an instance that
-  lost it: same configuration, database checks and exit codes as `reset-password`, plus a plain `.json.gz` Backup
-  (an `.age` file arrives with #328). It loads the Household with the file's ids and sets a password for each live
+  lost it: same configuration, database checks and exit codes as `reset-password`, plus a Backup that is plain
+  (`.json.gz`) or `.age` (the passphrase is asked once on a terminal, or is the first stdin line, before the Members'
+  lines; #328). It loads the Household with the file's ids and sets a password for each live
   Member, in one transaction; it refuses an instance that already holds the Household, and an address another
   Household holds. From `backend/`, against a scratch database the server has already migrated (start
   `AFLOAT_DATABASE_PATH=/tmp/scratch.db AFLOAT_BACKUP_DIR=/tmp/scratch-backups go run ./cmd/afloat` once and stop it; the

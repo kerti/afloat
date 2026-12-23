@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -86,6 +87,12 @@ func (s *Stager) create(src io.Reader, limit int64) (path string, err error) {
 		return "", &TooLargeError{Limit: LimitUploadBytes, Max: limit}
 	}
 	return staged, nil
+}
+
+// createDecrypted is create for an age file: src is decrypted into a new staging
+// file, which exists only when the stream ended cleanly (DecryptToFile).
+func (s *Stager) createDecrypted(ctx context.Context, src io.Reader, passphrase string) (string, error) {
+	return DecryptToFile(ctx, s.dir, stagePrefix+"*", src, passphrase)
 }
 
 // SourceError is a failure of the bytes being staged as opposed to the volume

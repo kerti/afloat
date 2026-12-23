@@ -96,9 +96,24 @@ type ObjectInfo struct {
 // following continuation tokens. With MaxKeys > 0 exactly one request is made
 // with that max-keys and at most that many objects come back, which is what a
 // one-key connection test needs (it must not walk a whole bucket).
+//
+// Afloat: Accept and Limit are additions. A bucket is untrusted input to a reader
+// (a listing that ignores the prefix, or a writer who fills the bucket), so the
+// caller can say which objects it keeps, and List keeps only those as the pages
+// arrive instead of holding every key until the end; Limit bounds how many keys
+// one listing may even look at.
 type ListOptions struct {
 	Prefix  string
 	MaxKeys int
+	// Accept, when set, is asked of every listed object as its page arrives, and
+	// only an object it accepts is kept: what List returns, and what it holds in
+	// memory, is what Accept let through. It is called on one goroutine, in
+	// listing order, and must not keep or change the object's key.
+	Accept func(ObjectInfo) bool
+	// Limit, when > 0, is the most keys a listing with MaxKeys <= 0 may read, kept
+	// or not, before it fails as a listing too large; it replaces the default of
+	// one million and cannot raise it.
+	Limit int
 }
 
 // Config describes one bucket. The endpoint's scheme decides http or https.
@@ -420,6 +435,11 @@ func (c *Client) List(ctx context.Context, opts ListOptions) ([]ObjectInfo, erro
 	var out []ObjectInfo
 	token := ""
 	seen := map[string]bool{}
+	read := 0
+	limit := c.maxKeys
+	if opts.Limit > 0 && opts.Limit < limit {
+		limit = opts.Limit
+	}
 	for page := 0; page < maxListPages; page++ {
 		q := url.Values{"list-type": {"2"}}
 		if opts.Prefix != "" {
@@ -435,7 +455,10 @@ func (c *Client) List(ctx context.Context, opts ListOptions) ([]ObjectInfo, erro
 		if err != nil {
 			return nil, err
 		}
-		if len(out)+len(res.Contents) > c.maxKeys && opts.MaxKeys <= 0 {
+		// Afloat: the cap counts the keys read, not the keys kept, so a listing that
+		// is mostly rejected by opts.Accept still ends at the cap.
+		read += len(res.Contents)
+		if opts.MaxKeys <= 0 && read > limit {
 			return nil, &Error{Op: opList, Category: CategoryOther, Status: http.StatusOK}
 		}
 		for _, o := range res.Contents {
@@ -443,7 +466,11 @@ func (c *Client) List(ctx context.Context, opts ListOptions) ([]ObjectInfo, erro
 			if err != nil {
 				return nil, &Error{Op: opList, Category: CategoryOther, Status: http.StatusOK}
 			}
-			out = append(out, ObjectInfo{Key: o.Key, Size: o.Size, LastModified: mod})
+			info := ObjectInfo{Key: o.Key, Size: o.Size, LastModified: mod}
+			if opts.Accept != nil && !opts.Accept(info) {
+				continue
+			}
+			out = append(out, info)
 		}
 		if opts.MaxKeys > 0 {
 			if len(out) > opts.MaxKeys {

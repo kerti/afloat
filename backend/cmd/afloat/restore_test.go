@@ -253,7 +253,7 @@ func runRestoreCmd(t *testing.T, cfg config.Config, args []string, stdin string,
 		wrapBegin:  wrap,
 	})
 	for where, text := range map[string]string{"stdout": stdout.String(), "stderr": stderr.String(), "log": logs.String()} {
-		for _, secret := range []string{passAlice, passBob, passNew, "sembilan9", "password123", "$argon2id"} {
+		for _, secret := range []string{passAlice, passBob, passNew, agePassphrase, "sembilan9", "password123", "$argon2id"} {
 			if strings.Contains(text, secret) {
 				t.Errorf("%s holds %q: %q", where, secret, text)
 			}

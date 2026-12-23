@@ -1,0 +1,14 @@
+--afloat-conformance-boundary
+Content-Disposition: form-data; name="passphrase"
+
+golden vector passphrase
+--afloat-conformance-boundary
+Content-Disposition: form-data; name="file"; filename="backup.json.gz.age"
+Content-Type: application/octet-stream
+
+age-encryption.org/v1
+-> scrypt /g0/1fZNo0qUChIJ3zmKWw 18
+Zf6KglZt0M0dT9asrAA/T2RPXuZ1dAj3FPx4xQFN0Qk
+--- Gls2kHQYCITZjanYT1YSp1t1cLIWlnH1eq4GVhABAoU
+…þùÐîBS…³é3h¸ïÂ¶L”Æ©ÌÍêÜJQ£˜e½VúÓ³¦åš¦*YÔpfÚ„ö$Ær:9“NÃð L‘±Šÿ\—`{ ¿§ÿ§Z–!Q¯óE®Ï÷‰
+--afloat-conformance-boundary--

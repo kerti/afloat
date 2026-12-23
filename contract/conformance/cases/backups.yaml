@@ -1,7 +1,8 @@
 # The Backup surface (#321 wrote the contract; #322 built the list, Take now and
 # the download; #324 built the inspect of an upload and of a stored Backup, and
-# the Restore; the off-site settings routes are offsite.yaml's (#327), and the rest
-# of off-site still answers a bare 501 until its slice lands). Every operation is held to everything a route is held to: a
+# the Restore; the off-site settings routes are offsite.yaml's (#327), and the
+# off-site read path, with the `.age` half of the upload, is offsite-restore.yaml's
+# (#328)). Every operation is held to everything a route is held to: a
 # session (#114), the cross-site guard, and a body that is the declared type.
 #
 # The Backup service runs on a clock of its own here, fixed at 2026-12-19 03:04:05
@@ -17,8 +18,8 @@
 # fixtures/backup/restore-*.bin are multipart bodies of one `file` part each, a
 # Backup of the seed Household (its three Users, one Pocket, one Category, one
 # Budget Period, one Expense of 12500.0000), and the variants that each break one
-# rule. Each slice that builds an operation replaces its 501 case here with the
-# real ones; #330 asserts no 501 is left.
+# rule. Each slice that built an operation replaced its 501 case here with the
+# real ones; none is left, and #330 asserts it.
 
 - name: backups - an upload of a multipart body is read past the 1 MiB JSON cap's route, and refused as no Backup
   issue: "324"

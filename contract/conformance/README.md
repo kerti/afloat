@@ -160,6 +160,15 @@ An `offsite_settings_file` step writes its text verbatim as the off-site setting
 file, for the one state no request can reach: a file the server cannot read
 (the directory is removed before every case).
 
+An `offsite_object` step (`key`, `body_file`, and optionally `passphrase`) puts an
+object in the fake destination, which the uploader would otherwise have written
+(it is not running in the suite): the bytes of a file under `fixtures/`, or, when a
+`passphrase` is named, those bytes encrypted with it (age, a passphrase recipient,
+as the uploader writes), so a fixture stays a plain Backup and not a ciphertext
+that differs on every run. The destination is emptied before every case, and the
+key generation a save chooses is one past the highest the destination holds when it
+is saved, so the order of the steps is part of the case.
+
 A `request` step may `save` values of its JSON answer — `save: {handle: handle}`,
 a name and a dotted path — and every request after it (the case's own included)
 may say `{{handle}}` in its `path` or `body`. It is for the one thing no case can

@@ -282,7 +282,7 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 
 	tx, err := s.tx.Begin(ctx)
 	if err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	ctx = txguard.Mark(ctx)
@@ -295,7 +295,7 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 	// Restore now would lose it for good.
 	live, err := readRowsOn(ctx, q, household)
 	if err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	if !s.skipRecheck {
 		sections, err := live.sections()
@@ -315,17 +315,17 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 	}
 
 	if err := load.apply(ctx, q, household); err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	settings, err := q.RestoreHouseholdSettings(ctx, load.household)
 	if err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	if err := proveTotals(ctx, q, household, file.Totals, settings); err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	if err := tx.Commit(); err != nil {
-		return s.settle(ctx, err)
+		return settle(ctx, err)
 	}
 	return nil
 }
@@ -335,7 +335,7 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 // rolls back with the context. A primary key that another Household's row holds
 // is the one clash code. Any other refusal of the schema is a file the rules
 // missed, which the schema stopped (the net under them), and is refused as one.
-func (s *Service) settle(ctx context.Context, err error) error {
+func settle(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		return ErrRetry
@@ -515,6 +515,13 @@ func (ls loadSet) apply(ctx context.Context, q *db.Queries, household uuid.UUID)
 			return err
 		}
 	}
+	return ls.insert(ctx, q)
+}
+
+// insert reloads the six tables, parents first, with plain INSERT. It is the half
+// of apply that `afloat restore` shares: an instance with no Household has
+// nothing to wipe, and the command never deletes.
+func (ls loadSet) insert(ctx context.Context, q *db.Queries) error {
 	for _, p := range ls.pockets {
 		if err := q.RestoreInsertPocket(ctx, p); err != nil {
 			return err
@@ -552,7 +559,8 @@ func (ls loadSet) apply(ctx context.Context, q *db.Queries, household uuid.UUID)
 // it with the file's own totals before the commit (Q5, D6): the counts of the
 // six tables, the sums of the money columns, and the Expenses of each calendar
 // month. A difference is BACKUP_TOTALS_MISMATCH and the transaction rolls back.
-// The Users are not inserted and not counted.
+// The in-app Restore inserts no User and so counts none; `afloat restore`, which
+// inserts them, counts its own in the database after this proof (load.go).
 func proveTotals(ctx context.Context, q *db.Queries, household uuid.UUID, want Totals, settings db.Household) error {
 	for _, c := range []struct {
 		count func(context.Context, uuid.UUID) (int64, error)

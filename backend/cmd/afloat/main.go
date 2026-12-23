@@ -29,7 +29,7 @@ import (
 )
 
 func main() {
-	os.Exit(dispatch(os.Args[1:], os.Stderr, commands{serve: serve, healthcheck: healthcheck, resetPassword: resetPassword}))
+	os.Exit(dispatch(os.Args[1:], os.Stderr, commands{serve: serve, healthcheck: healthcheck, resetPassword: resetPassword, restore: restore}))
 }
 
 // commands are the subcommand bodies, passed in so the dispatcher can be tested
@@ -38,17 +38,19 @@ type commands struct {
 	serve       func() int
 	healthcheck func() int
 	// resetPassword is given the arguments after its name, and judges them
-	// itself: it is the one subcommand that takes any.
+	// itself, as restore does: they are the two subcommands that take any.
 	resetPassword func(args []string) int
+	// restore is `afloat restore <file>`.
+	restore func(args []string) int
 }
 
-const usage = "usage: afloat [serve|healthcheck|reset-password <email>]\n"
+const usage = "usage: afloat [serve|healthcheck|reset-password <email>|restore <file>]\n"
 
 // dispatch is the whole command line: a plain switch on the first argument, no
 // CLI library (BOOTSTRAP.md section 14.4). No argument means serve, so `go run
 // ./cmd/afloat` keeps working. Each subcommand is handed the arguments after
 // its name: serve and healthcheck take none and refuse any, and
-// reset-password reads its own. An unknown subcommand, or an argument a
+// reset-password and restore read their own. An unknown subcommand, or an argument a
 // subcommand does not take, prints usage and exits 2.
 func dispatch(args []string, stderr io.Writer, cmds commands) int {
 	cmd := "serve"
@@ -66,6 +68,8 @@ func dispatch(args []string, stderr io.Writer, cmds commands) int {
 		}
 	case "reset-password":
 		return cmds.resetPassword(args)
+	case "restore":
+		return cmds.restore(args)
 	}
 	_, _ = io.WriteString(stderr, usage)
 	return 2

@@ -360,8 +360,9 @@ there. _Avoid_: **Bucket** (it already means Daily and Commitment, §Money and b
 detail of the storage), Cloud, Sync.
 
 **Dormant**: A User with no credential: present, owns data, cannot sign in. `afloat reset-password` refuses a
-dormant User, because a reset only replaces a password that exists; `afloat restore` asks for one. _Avoid_:
-Inactive (a Pocket's or Category's state), Disabled, Deactivated.
+dormant User, because a reset only replaces a password that exists; `afloat restore` sets one for each live
+User of a Household it loads, and never loads a Household the instance already holds. _Avoid_: Inactive (a Pocket's or
+Category's state), Disabled, Deactivated.
 
 ### Indonesian (id-ID) terms
 

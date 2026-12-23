@@ -16,6 +16,10 @@ func fakeCommands(ran *[]string) commands {
 			*ran = append(*ran, "reset-password "+strings.Join(args, "|"))
 			return 9
 		},
+		restore: func(args []string) int {
+			*ran = append(*ran, "restore "+strings.Join(args, "|"))
+			return 8
+		},
 	}
 }
 
@@ -40,7 +44,7 @@ func TestSubcommandsRun(t *testing.T) {
 		arg  string
 		want string
 		code int
-	}{{"serve", "serve", 0}, {"healthcheck", "healthcheck", 7}, {"reset-password", "reset-password ", 9}} {
+	}{{"serve", "serve", 0}, {"healthcheck", "healthcheck", 7}, {"reset-password", "reset-password ", 9}, {"restore", "restore ", 8}} {
 		var ran []string
 		code := dispatch([]string{tc.arg}, &bytes.Buffer{}, fakeCommands(&ran))
 		if code != tc.code || len(ran) != 1 || ran[0] != tc.want {
@@ -76,6 +80,31 @@ func TestResetPasswordGetsItsRemainingArguments(t *testing.T) {
 	}
 }
 
+// restore is the other subcommand that takes arguments: it is handed all of
+// them, in order, and the dispatcher judges none.
+func TestRestoreGetsItsRemainingArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"restore", "/backups/household.json.gz"}, "restore /backups/household.json.gz"},
+		{[]string{"restore", "a", "b"}, "restore a|b"},
+		{[]string{"restore", "--flag", ""}, "restore --flag|"},
+	} {
+		var ran []string
+		var stderr bytes.Buffer
+		if code := dispatch(tc.args, &stderr, fakeCommands(&ran)); code != 8 {
+			t.Errorf("afloat %q: exit = %d, want the subcommand's own 8", tc.args, code)
+		}
+		if len(ran) != 1 || ran[0] != tc.want {
+			t.Errorf("afloat %q: ran %q, want [%q]", tc.args, ran, tc.want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("afloat %q: the dispatcher wrote %q, want nothing", tc.args, stderr.String())
+		}
+	}
+}
+
 func TestUnknownSubcommandPrintsUsageAndExits2(t *testing.T) {
 	for _, args := range [][]string{
 		{"migrate"},
@@ -87,6 +116,8 @@ func TestUnknownSubcommandPrintsUsageAndExits2(t *testing.T) {
 		{"unknown", "serve"},
 		{"reset_password", "a@example.test"},
 		{"Reset-Password", "a@example.test"},
+		{"Restore", "f.json.gz"},
+		{"restore_backup", "f.json.gz"},
 	} {
 		var ran []string
 		var stderr bytes.Buffer
@@ -97,7 +128,7 @@ func TestUnknownSubcommandPrintsUsageAndExits2(t *testing.T) {
 		if len(ran) != 0 {
 			t.Errorf("afloat %q ran %v, want nothing", args, ran)
 		}
-		if got := stderr.String(); got != "usage: afloat [serve|healthcheck|reset-password <email>]\n" {
+		if got := stderr.String(); got != "usage: afloat [serve|healthcheck|reset-password <email>|restore <file>]\n" {
 			t.Errorf("afloat %q: stderr = %q, want one usage line", args, got)
 		}
 	}

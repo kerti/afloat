@@ -376,9 +376,9 @@ func TestPendingNeverSticks(t *testing.T) {
 		}
 		wait()
 		release()
-		f.wantButton(ButtonFailed, offsite.CategoryOther)
-		// The run Remove asked for finds nothing set: the blank status.
-		f.pass()
+		// Remove drops the press at once, so the run it stopped has nothing to
+		// answer: the blank status, as Uruni (no failed button that a later
+		// setup would bring back).
 		f.wantBlank()
 	})
 	t.Run("a Remove before the run starts leaves nothing to answer", func(t *testing.T) {
@@ -914,4 +914,37 @@ func TestAPendingPressWhoseEntryIsGoneIsSettledByAPassOverEveryHousehold(t *test
 	f.offsite().KickAll()
 	f.pass()
 	f.wantBlank()
+}
+
+// An answered press belongs to the destination its run used: a change of
+// destination clears it (Uruni), while a Save that keeps the destination keeps it.
+func TestAChangeOfDestinationClearsAnAnsweredPress(t *testing.T) {
+	answered := func(t *testing.T) *fixture {
+		f := newFixture(t)
+		f.saveOffsite(f.goodSave())
+		f.runUploader()
+		f.change(f.hid)
+		f.clock.Advance(time.Minute)
+		f.take(f.hid)
+		f.pass()
+		f.wantButton(ButtonUploadedFresh, "")
+		return f
+	}
+	t.Run("another bucket clears it", func(t *testing.T) {
+		f := answered(t)
+		in := f.goodSave()
+		in.Bucket = "another-bucket"
+		f.saveOffsite(in)
+		if got := f.live().Button; got != nil {
+			t.Errorf("button after a change of destination = %+v, want none", got)
+		}
+	})
+	t.Run("a new secret key, the same destination, keeps it", func(t *testing.T) {
+		f := answered(t)
+		in := f.goodSave()
+		sk := "a-rotated-secret-key"
+		in.SecretKey, in.Passphrase = &sk, nil // blank keeps the passphrase
+		f.saveOffsite(in)
+		f.wantButton(ButtonUploadedFresh, "")
+	})
 }

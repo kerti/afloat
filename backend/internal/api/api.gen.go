@@ -1940,7 +1940,8 @@ type OffsiteBackupList struct {
 	Items []OffsiteBackup `json:"items"`
 }
 
-// OffsiteButton The answer to the last press, until the next press clears it.
+// OffsiteButton The answer to the last press, until the next press, a change of
+// destination or a removal of the settings clears it.
 type OffsiteButton struct {
 	// At When the answering run ended, on the application's clock.
 	At time.Time `json:"at"`
@@ -2070,7 +2071,8 @@ type OffsiteState string
 // OffsiteStatus The uploader's state for one Household. `running` and `pending` are
 // always present; the rest are omitted when there is none.
 type OffsiteStatus struct {
-	// Button The answer to the last press, until the next press clears it.
+	// Button The answer to the last press, until the next press, a change of
+	// destination or a removal of the settings clears it.
 	Button *OffsiteButton `json:"button,omitempty"`
 
 	// Failure The run of failures the destination is in, held in memory: dropped by

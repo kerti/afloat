@@ -295,6 +295,7 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		if fingerprint(stored) != fingerprint(next) {
 			o.forget(householdID)
+			o.clearAnswered(householdID)
 		}
 	}
 	o.cfg.Unlock()
@@ -360,8 +361,6 @@ func (o *Offsite) Remove(householdID uuid.UUID) error {
 		o.forgetPress(householdID)
 	}
 	o.cfg.Unlock()
-	// The run this asks for finds nothing set and drops what is left of the press.
-	o.Kick(householdID)
 	if err != nil {
 		if !errors.Is(err, offsite.ErrNotDurable) {
 			return fmt.Errorf("backup: remove the off-site settings: %w", err)

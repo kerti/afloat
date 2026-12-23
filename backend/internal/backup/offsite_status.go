@@ -177,19 +177,25 @@ func (o *Offsite) answerUnstarted(householdID uuid.UUID, unreadable bool) {
 	}
 }
 
-// forgetPress drops the Household's press for a removal: a Household with nothing
-// set has the blank status. A press a run in flight still has to answer is kept,
-// so that run's finaliser answers it failed (G5); the run Remove asks for next
-// finds nothing set and drops it then. The caller holds cfg.
+// forgetPress drops the Household's press for a removal, pending or answered: a
+// Household with nothing set has the blank status, and a run Remove stopped finds
+// no press to answer, so no failed button waits for a later setup (Uruni). The
+// caller holds cfg.
 func (o *Offsite) forgetPress(householdID uuid.UUID) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if _, inFlight := o.running[householdID]; inFlight {
-		if p := o.presses[householdID]; p != nil && p.pending {
-			return
-		}
-	}
 	delete(o.presses, householdID)
+}
+
+// clearAnswered drops an answered press on a change of destination: its button
+// spoke of the old destination. A pending press is kept; the run that answers it
+// sees the destination replaced and answers failed (Uruni). The caller holds cfg.
+func (o *Offsite) clearAnswered(householdID uuid.UUID) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if p := o.presses[householdID]; p != nil && !p.pending {
+		delete(o.presses, householdID)
+	}
 }
 
 // failPresses answers every pending press failed, for a pass that could not read

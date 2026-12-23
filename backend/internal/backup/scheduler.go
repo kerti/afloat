@@ -52,6 +52,11 @@ func (s *Scheduler) Run(ctx context.Context) {
 // Backups. A panic is the same, because a panic in this goroutine would end the
 // process, and every request with it.
 func (s *Scheduler) Pass(ctx context.Context) {
+	// The uploader looks at every Household that has off-site settings: a
+	// Backup written just now goes up, and a run that failed is retried on this
+	// tick (ADR 0007). It needs no database, so a tick whose household list
+	// failed still asks, and it never waits for the answer.
+	defer s.svc.offsite.KickAll()
 	ids, err := s.svc.HouseholdIDs(ctx)
 	if err != nil {
 		slog.Error("backup: list households", sqlite.ErrAttr(err))

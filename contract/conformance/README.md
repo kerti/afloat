@@ -51,6 +51,17 @@ fixed clock (2026-12-19 03:04:05 UTC, `backupClock` in `conformance_test.go`) so
 Backup's name, which carries the second it was taken, can be written in a case; the
 rest of the server runs on the real one.
 
+The off-site settings routes run against a fake destination, never a real one
+(`backend/internal/testutil/fakes3`, handed to the server through the same seam
+`serve` fills with the S3 client). A host name picks how it answers
+(`unreachable.example.test`, `denied.example.test`, `missing.example.test`,
+`refused.example.test`, `broken.example.test`, `readonly.example.test`; any other
+host is a working one), so a case says "an unreachable destination" by writing
+that name, and nothing in a run opens a connection. The off-site settings
+directory (beside the database) and the fake are emptied with the database
+before every case. The uploader goroutine is not started: its behaviour, and
+what the Backups list says of it, is `backend/internal/backup`'s own suite.
+
 `make check-go` runs it with every other package, under `-race`.
 
 There is no skip and no `-short` escape: a run that did not happen is not green.
@@ -144,6 +155,10 @@ signed in, throttled, a session near its expiry. A `request` step goes through
 the case's cookie jar, so a login's cookie is presented by everything after it.
 A `sql` step runs against the database, for what no request can
 do — moving a session's `expires_at` into the past rather than waiting for it.
+
+An `offsite_settings_file` step writes its text verbatim as the off-site settings
+file, for the one state no request can reach: a file the server cannot read
+(the directory is removed before every case).
 
 A `request` step may `save` values of its JSON answer — `save: {handle: handle}`,
 a name and a dotted path — and every request after it (the case's own included)

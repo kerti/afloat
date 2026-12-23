@@ -25,6 +25,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/household"
 	"github.com/kerti/afloat/backend/internal/httpserver"
 	"github.com/kerti/afloat/backend/internal/invitation"
+	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/pocket"
 	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/system"
@@ -61,13 +62,24 @@ const maxHeaderBytes = 8 << 10
 // that makes a Take now racing a tick write one file is its own). now is the
 // application's clock, and `serve` passes time.Now.
 func NewBackups(cfg config.Config, sqlDB *sql.DB, now func() time.Time) *backup.Service {
+	return NewBackupsWith(cfg, sqlDB, now, nil)
+}
+
+// NewBackupsWith is NewBackups with the client for an off-site destination
+// handed in: nil is the real S3 client, and a test or the conformance suite
+// hands a fake behind the same seam, so nothing in either ever connects. The
+// off-site settings file is beside the database, in its own directory
+// (ADR 0007, S1), never in AFLOAT_BACKUP_DIR.
+func NewBackupsWith(cfg config.Config, sqlDB *sql.DB, now func() time.Time, dial backup.Dialer) *backup.Service {
 	pool := txguard.Wrap(sqlDB)
 	return backup.NewService(backup.Deps{
-		Querier:    db.New(pool),
-		Beginner:   pool,
-		Dir:        cfg.BackupDir,
-		Now:        now,
-		AppVersion: cfg.Version,
+		Querier:     db.New(pool),
+		Beginner:    pool,
+		Dir:         cfg.BackupDir,
+		Now:         now,
+		AppVersion:  cfg.Version,
+		OffsiteDir:  offsite.DirFor(cfg.DatabasePath),
+		OffsiteDial: dial,
 	})
 }
 

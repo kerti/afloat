@@ -234,6 +234,22 @@ func (s *Server) InspectStoredBackup(ctx context.Context, r api.InspectStoredBac
 	return s.backup.InspectStoredBackup(ctx, r)
 }
 
+func (s *Server) GetOffsiteSettings(ctx context.Context, r api.GetOffsiteSettingsRequestObject) (api.GetOffsiteSettingsResponseObject, error) {
+	return s.backup.GetOffsiteSettings(ctx, r)
+}
+
+func (s *Server) SaveOffsiteSettings(ctx context.Context, r api.SaveOffsiteSettingsRequestObject) (api.SaveOffsiteSettingsResponseObject, error) {
+	return s.backup.SaveOffsiteSettings(ctx, r)
+}
+
+func (s *Server) RemoveOffsiteSettings(ctx context.Context, r api.RemoveOffsiteSettingsRequestObject) (api.RemoveOffsiteSettingsResponseObject, error) {
+	return s.backup.RemoveOffsiteSettings(ctx, r)
+}
+
+func (s *Server) TestOffsiteSettings(ctx context.Context, r api.TestOffsiteSettingsRequestObject) (api.TestOffsiteSettingsResponseObject, error) {
+	return s.backup.TestOffsiteSettings(ctx, r)
+}
+
 func (s *Server) RestoreBackup(ctx context.Context, r api.RestoreBackupRequestObject) (api.RestoreBackupResponseObject, error) {
 	return s.backup.RestoreBackup(ctx, r)
 }

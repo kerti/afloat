@@ -1,0 +1,448 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kerti/afloat/backend/internal/offsite"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
+)
+
+// The off-site settings routes, through the session check, the spec validator and
+// the generated binding, over a real database and the fake destination behind the
+// Store seam: nothing here connects anywhere.
+
+const (
+	offsiteAccessKey  = "AKIAROUTESFAKEKEY01"
+	offsiteSecretKey  = "routes/secret+key/not-real/0001"
+	offsitePassphrase = "routes passphrase for the tests"
+)
+
+func offsiteBody(extra map[string]any) string {
+	body := map[string]any{
+		"endpoint": "https://s3.fake.example.test", "bucket_name": "afloat-backups", "region": "auto", "path_style": true,
+		"access_key_id": offsiteAccessKey, "secret_access_key": offsiteSecretKey, "passphrase": offsitePassphrase,
+		"current_password": backupsPassword,
+	}
+	for k, v := range extra {
+		if v == nil {
+			delete(body, k)
+		} else {
+			body[k] = v
+		}
+	}
+	raw, _ := json.Marshal(body)
+	return string(raw)
+}
+
+func (f backupsFixture) settingsPath() string { return filepath.Join(f.offsite, "settings.json") }
+
+func (f backupsFixture) settingsBytes() string {
+	raw, err := os.ReadFile(f.settingsPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		panic(err)
+	}
+	return string(raw)
+}
+
+func (f backupsFixture) saved(t *testing.T) {
+	t.Helper()
+	if rec := f.send(http.MethodPut, "/offsite", offsiteBody(nil)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: save = %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func assertNoSecret(t *testing.T, what string, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	for _, secret := range []string{offsiteAccessKey, offsiteSecretKey, offsitePassphrase} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Errorf("%s answered %q: %s", what, secret, rec.Body.String())
+		}
+	}
+}
+
+type offsiteWireSettings struct {
+	Configured         bool    `json:"configured"`
+	Endpoint           *string `json:"endpoint"`
+	BucketName         *string `json:"bucket_name"`
+	Region             *string `json:"region"`
+	PathStyle          *bool   `json:"path_style"`
+	AccessKeyIDSet     bool    `json:"access_key_id_set"`
+	SecretAccessKeySet bool    `json:"secret_access_key_set"`
+	PassphraseSet      bool    `json:"passphrase_set"`
+}
+
+func TestTheOffsiteSettingsAreReadWithABooleanForEachSecretAndNeverASecret(t *testing.T) {
+	f := newBackupsFixture(t)
+	rec := f.send(http.MethodGet, "/offsite", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"access_key_id_set":false,"configured":false,"passphrase_set":false,"secret_access_key_set":false}` {
+		t.Fatalf("before any save = %d %s", rec.Code, rec.Body.String())
+	}
+
+	put := f.send(http.MethodPut, "/offsite", offsiteBody(nil))
+	if put.Code != http.StatusOK {
+		t.Fatalf("save = %d (%s)", put.Code, put.Body.String())
+	}
+	assertNoSecret(t, "the save", put)
+	get := f.send(http.MethodGet, "/offsite", "")
+	assertNoSecret(t, "the read", get)
+	readBody := get.Body.String()
+	got := decodeJSON[offsiteWireSettings](t, get)
+	if !got.Configured || *got.Endpoint != "https://s3.fake.example.test" || *got.BucketName != "afloat-backups" ||
+		*got.Region != "auto" || !*got.PathStyle || !got.AccessKeyIDSet || !got.SecretAccessKeySet || !got.PassphraseSet {
+		t.Errorf("settings = %+v", got)
+	}
+	if put.Body.String() != readBody {
+		t.Errorf("the save answered %s but the read %s", put.Body.String(), readBody)
+	}
+}
+
+func TestASaveLeavingASecretOutKeepsTheStoredOne(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.saved(t)
+	rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{
+		"region": "eu-west-1", "access_key_id": nil, "secret_access_key": nil, "passphrase": nil,
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save without secrets = %d (%s)", rec.Code, rec.Body.String())
+	}
+	got := decodeJSON[offsiteWireSettings](t, rec)
+	if *got.Region != "eu-west-1" || !got.AccessKeyIDSet || !got.SecretAccessKeySet || !got.PassphraseSet {
+		t.Errorf("settings after = %+v, want the new region and every secret still set", got)
+	}
+	// The stored secrets are what the next upload and test use.
+	if rec := f.send(http.MethodPost, "/offsite/test", ""); rec.Code != http.StatusOK ||
+		strings.TrimSpace(rec.Body.String()) != `{"get":"passed","list":"passed","put":"passed"}` {
+		t.Errorf("test after = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAFirstSaveMissingASecretIsRequiredAndStoresNothing(t *testing.T) {
+	f := newBackupsFixture(t)
+	for field, wire := range map[string]string{"access_key_id": "access_key_id", "secret_access_key": "secret_access_key", "passphrase": "passphrase"} {
+		rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{field: nil}))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s missing = %d (%s)", field, rec.Code, rec.Body.String())
+		}
+		assertEnvelope(t, rec, "VALIDATION")
+		var env struct{ Args map[string]string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		if env.Args["field"] != wire || env.Args["rule"] != "required" {
+			t.Errorf("%s missing: args = %v, want field %s rule required", field, env.Args, wire)
+		}
+	}
+	if f.settingsBytes() != "" {
+		t.Error("a refused save wrote the settings file")
+	}
+}
+
+func TestASaveIsRefusedByShapeBeforeAnythingIsListedOrStored(t *testing.T) {
+	f := newBackupsFixture(t)
+	for name, c := range map[string]struct {
+		extra       map[string]any
+		field, rule string
+	}{
+		"a passphrase of 11 characters":         {map[string]any{"passphrase": "elevenchars"}, "passphrase", "min"},
+		"a passphrase ending in a space":        {map[string]any{"passphrase": "a long passphrase "}, "passphrase", "pattern"},
+		"a link-local endpoint":                 {map[string]any{"endpoint": "https://169.254.169.254"}, "endpoint", "pattern"},
+		"plain http to a public address":        {map[string]any{"endpoint": "http://8.8.8.8"}, "endpoint", "pattern"},
+		"the EC2 metadata address over IPv6":    {map[string]any{"endpoint": "https://[fd00:ec2::254]"}, "endpoint", "pattern"},
+		"an endpoint that is not http or https": {map[string]any{"endpoint": "ftp://s3.example.com"}, "endpoint", "pattern"},
+		"a bucket name with capitals":           {map[string]any{"bucket_name": "Afloat-Backups"}, "bucket_name", "pattern"},
+	} {
+		rec := f.send(http.MethodPut, "/offsite", offsiteBody(c.extra))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d (%s)", name, rec.Code, rec.Body.String())
+			continue
+		}
+		assertEnvelope(t, rec, "VALIDATION")
+		var env struct{ Args map[string]string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		if env.Args["field"] != c.field || env.Args["rule"] != c.rule {
+			t.Errorf("%s: args = %v, want %s %s", name, env.Args, c.field, c.rule)
+		}
+	}
+	if len(f.s3.Calls()) != 0 || f.settingsBytes() != "" {
+		t.Errorf("a refused save reached the destination %v or the file", f.s3.Calls())
+	}
+}
+
+func TestAnUnreachableDestinationIsA502WithACategoryAndStoresNothing(t *testing.T) {
+	for host, reason := range map[string]string{
+		fakes3.HostUnreachable: "unreachable", fakes3.HostDenied: "denied", fakes3.HostMissing: "missing",
+		fakes3.HostRefused: "address_refused", fakes3.HostBroken: "failed",
+	} {
+		f := newBackupsFixture(t)
+		rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"endpoint": "https://" + host}))
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("%s = %d (%s)", host, rec.Code, rec.Body.String())
+		}
+		assertEnvelope(t, rec, "BACKUP_OFFSITE_UNREACHABLE")
+		var env struct{ Args map[string]string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &env)
+		if env.Args["reason"] != reason || len(env.Args) != 1 {
+			t.Errorf("%s: args = %v, want only reason %s", host, env.Args, reason)
+		}
+		if f.settingsBytes() != "" {
+			t.Errorf("%s: a refused save wrote the settings file", host)
+		}
+	}
+}
+
+// A wrong password changes nothing: not the file, not the destination, and the
+// answer names no setting (ADR 0007, D2).
+func TestAWrongPasswordChangesNothingAndTouchesNothing(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.saved(t)
+	before := f.settingsBytes()
+	calls := len(f.s3.Calls())
+
+	rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"bucket_name": "somewhere-else", "current_password": "not the password"}))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("save with a wrong password = %d (%s)", rec.Code, rec.Body.String())
+	}
+	assertEnvelope(t, rec, "INVALID_CURRENT_PASSWORD")
+	if f.settingsBytes() != before || len(f.s3.Calls()) != calls {
+		t.Error("a save with a wrong password changed the file or reached the destination")
+	}
+	// A bad setting beside a wrong password is the password's refusal: the password
+	// comes before the settings, so nothing is learned about them.
+	rec = f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"endpoint": "https://169.254.169.254", "current_password": "not the password"}))
+	if rec.Code != http.StatusTooManyRequests && rec.Code != http.StatusForbidden {
+		t.Errorf("bad setting + wrong password = %d, want the password's refusal", rec.Code)
+	}
+}
+
+func TestRemoveWithAWrongPasswordChangesNothingAndTheRightOneForgetsEverything(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.saved(t)
+	before := f.settingsBytes()
+
+	rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"not the password"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("remove with a wrong password = %d (%s)", rec.Code, rec.Body.String())
+	}
+	assertEnvelope(t, rec, "INVALID_CURRENT_PASSWORD")
+	if f.settingsBytes() != before {
+		t.Error("a remove with a wrong password changed the file")
+	}
+}
+
+func TestRemoveForgetsTheSettingsIsIdempotentAndTouchesNothingRemote(t *testing.T) {
+	f := newBackupsFixture(t)
+	// Not set: 204 too.
+	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove with nothing set = %d (%s)", rec.Code, rec.Body.String())
+	}
+	f.saved(t)
+	f.send(http.MethodPost, "/offsite/test", "")
+	calls := len(f.s3.Calls())
+	objects := f.s3.Objects()
+
+	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("remove = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if got := decodeJSON[offsiteWireSettings](t, f.send(http.MethodGet, "/offsite", "")); got.Configured || got.PassphraseSet {
+		t.Errorf("settings after a removal = %+v", got)
+	}
+	for _, secret := range []string{offsiteAccessKey, offsiteSecretKey, offsitePassphrase} {
+		if strings.Contains(f.settingsBytes(), secret) {
+			t.Errorf("the file still holds %q after a removal", secret)
+		}
+	}
+	if len(f.s3.Calls()) != calls || strings.Join(f.s3.Objects(), ",") != strings.Join(objects, ",") {
+		t.Error("a removal reached the destination")
+	}
+	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent {
+		t.Errorf("removing twice = %d", rec.Code)
+	}
+}
+
+// One key, one gate: the off-site routes arm and obey the same backoff as a
+// password change and a download (O9).
+func TestTheOffsiteRoutesShareTheCurrentPasswordBackoff(t *testing.T) {
+	f := newBackupsFixture(t)
+	if rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"current_password": "wrong wrong wrong"})); rec.Code != http.StatusForbidden {
+		t.Fatalf("setup: save with a wrong password = %d", rec.Code)
+	}
+	for name, r := range map[string]struct{ method, path, body string }{
+		"remove": {http.MethodPost, "/offsite/remove", `{"current_password":"` + backupsPassword + `"}`},
+		"save":   {http.MethodPut, "/offsite", offsiteBody(nil)},
+		"change": {http.MethodPost, "/auth/local/change-password", `{"current_password":"` + backupsPassword + `","new_password":"tikus putih di lumbung"}`},
+	} {
+		rec := f.send(r.method, r.path, r.body)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Errorf("%s inside the window = %d, want 429 from the shared key (%s)", name, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s: no Retry-After", name)
+		}
+	}
+	if f.settingsBytes() != "" {
+		t.Error("a throttled save wrote the settings file")
+	}
+}
+
+func TestTheConnectionTestAnswersACategoryForEachPermission(t *testing.T) {
+	f := newBackupsFixture(t)
+	rec := f.send(http.MethodPost, "/offsite/test", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("test with nothing set = %d (%s)", rec.Code, rec.Body.String())
+	}
+	assertEnvelope(t, rec, "BACKUP_OFFSITE_NOT_SET")
+
+	f.saved(t)
+	if rec := f.send(http.MethodPost, "/offsite/test", ""); rec.Code != http.StatusOK ||
+		strings.TrimSpace(rec.Body.String()) != `{"get":"passed","list":"passed","put":"passed"}` {
+		t.Errorf("test = %d %s", rec.Code, rec.Body.String())
+	}
+	f.s3.FailPut = &offsiteDenied
+	rec = f.send(http.MethodPost, "/offsite/test", "")
+	assertNoSecret(t, "the test", rec)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"get":"failed","list":"passed","put":"denied"}` {
+		t.Errorf("test with a refused put = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEveryOffsiteRouteNeedsASessionAndTheWritingOnesTheSameOrigin(t *testing.T) {
+	f := newBackupsFixture(t)
+	for name, r := range map[string]struct{ method, path, body string }{
+		"read":   {http.MethodGet, "/offsite", ""},
+		"save":   {http.MethodPut, "/offsite", offsiteBody(nil)},
+		"remove": {http.MethodPost, "/offsite/remove", `{"current_password":"x"}`},
+		"test":   {http.MethodPost, "/offsite/test", ""},
+	} {
+		t.Run(name+" without a session", func(t *testing.T) {
+			rec := f.send(r.method, r.path, r.body, func(req *http.Request) { req.Header.Del("Cookie") })
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401 (%s)", rec.Code, rec.Body.String())
+			}
+			assertEnvelope(t, rec, "UNAUTHORIZED")
+		})
+		if r.method == http.MethodGet {
+			continue
+		}
+		t.Run(name+" cross-site", func(t *testing.T) {
+			rec := f.send(r.method, r.path, r.body, func(req *http.Request) { req.Header.Set("Sec-Fetch-Site", "cross-site") })
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+			}
+			assertEnvelope(t, rec, "CROSS_SITE_REQUEST_BLOCKED")
+		})
+	}
+	if f.settingsBytes() != "" {
+		t.Error("a refused request wrote the settings file")
+	}
+}
+
+// The settings are the Household's own: another Household's are never read or
+// changed, and the id of neither is in a request.
+func TestEachHouseholdHasItsOwnSettings(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.saved(t)
+	rec := f.send(http.MethodGet, "/offsite", "")
+	if got := decodeJSON[offsiteWireSettings](t, rec); !got.Configured {
+		t.Fatal("the caller's own settings are not shown")
+	}
+	// A second Household's file entry is separate: the file holds one per id.
+	if raw := f.settingsBytes(); !strings.Contains(raw, f.mine.String()) || strings.Contains(raw, f.other.String()) {
+		t.Errorf("the file is not keyed by the caller's Household alone: %s", raw)
+	}
+}
+
+func TestTheBackupsListSaysWhereEachBackupLivesOnlyOnceTheDestinationHasBeenSeen(t *testing.T) {
+	f := newBackupsFixture(t)
+	created := f.take(t, http.StatusCreated)
+	f.saved(t)
+
+	list := func() (state string, loc string, last bool) {
+		rec := f.send(http.MethodGet, "/backups", "")
+		got := decodeJSON[struct {
+			Items         []wireBackup `json:"items"`
+			OffsiteState  string       `json:"offsite_state"`
+			LastBackupAt  *string      `json:"last_backup_at"`
+			LastOffsiteAt *string      `json:"last_offsite_at"`
+		}](t, rec)
+		if len(got.Items) != 1 || got.Items[0].Name != created.Name {
+			t.Fatalf("list = %s", rec.Body.String())
+		}
+		return got.OffsiteState, got.Items[0].Location, got.LastOffsiteAt != nil
+	}
+	if state, loc, last := list(); state != "set" || loc != "server" || last {
+		t.Errorf("before the uploader has run = %s, %s, instant %v; want set, server, none", state, loc, last)
+	}
+	f.svc.Offsite().Pass(t.Context())
+	if state, loc, last := list(); state != "set" || loc != "server_and_offsite" || !last {
+		t.Errorf("after the upload = %s, %s, instant %v; want set, server_and_offsite, an instant", state, loc, last)
+	}
+	f.s3.FailList = &offsiteUnreachable
+	f.svc.Offsite().KickAll()
+	f.svc.Offsite().Pass(t.Context())
+	if state, _, _ := list(); state != "failing" {
+		t.Errorf("after a failed run = %s, want failing", state)
+	}
+
+	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d", rec.Code)
+	}
+	if state, loc, last := list(); state != "not_set" || loc != "server" || last {
+		t.Errorf("after the removal = %s, %s, instant %v; want not_set, server, none", state, loc, last)
+	}
+}
+
+func TestAnUnreadableSettingsFileIsNeedsAttentionInTheListAndEverythingElseStillWorks(t *testing.T) {
+	f := newBackupsFixture(t)
+	if err := os.MkdirAll(f.offsite, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.settingsPath(), []byte("{{{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.take(t, http.StatusCreated)
+	rec := f.send(http.MethodGet, "/backups", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"offsite_state":"needs_attention"`) {
+		t.Errorf("list = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.send(http.MethodGet, "/offsite", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Errorf("read = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := f.send(http.MethodPost, "/offsite/test", ""); rec.Code != http.StatusConflict {
+		t.Errorf("test = %d, want 409: off-site is off", rec.Code)
+	}
+	// A save and a removal are the one code that says the operator must repair
+	// the file, and neither writes anything (S6).
+	rec = f.send(http.MethodPut, "/offsite", offsiteBody(nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("save over a file that cannot be read = %d (%s)", rec.Code, rec.Body.String())
+	}
+	assertEnvelope(t, rec, "BACKUP_OFFSITE_SETTINGS_UNREADABLE")
+	rec = f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("remove over a file that cannot be read = %d (%s)", rec.Code, rec.Body.String())
+	}
+	assertEnvelope(t, rec, "BACKUP_OFFSITE_SETTINGS_UNREADABLE")
+	if len(f.s3.Calls()) != 0 {
+		t.Errorf("a refused save reached the destination: %v", f.s3.Calls())
+	}
+	if raw, _ := os.ReadFile(f.settingsPath()); string(raw) != "{{{" { //nolint:gosec // the test's own temp file
+		t.Errorf("the unreadable file was overwritten: %q", raw)
+	}
+	// After the password, so a caller without it learns nothing of the server's files.
+	rec = f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"current_password": "wrong wrong wrong"}))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("save over a file that cannot be read, wrong password = %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+var (
+	offsiteDenied      = offsite.Error{Op: "PutObject", Category: offsite.CategoryAccessDenied, Status: 403, Code: "AccessDenied"}
+	offsiteUnreachable = offsite.Error{Op: "ListObjectsV2", Category: offsite.CategoryCannotConnect}
+)

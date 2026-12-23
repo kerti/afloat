@@ -1,0 +1,1 @@
+Uruni golden vector: these exact bytes must come back out.

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
 
@@ -53,6 +54,10 @@ type fixture struct {
 	svc   *Service
 	hid   uuid.UUID
 	n     int
+	// The off-site layer's: the settings directory (never the Backup directory)
+	// and the fake destination behind the Store seam.
+	offsiteDir string
+	s3         *fakes3.S3
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -60,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 	tdb := testutil.NewTestDB(t)
 	dir := t.TempDir()
 	clk := &clock{t: testNow}
-	f := &fixture{t: t, tdb: tdb, dir: dir, clock: clk}
+	f := &fixture{t: t, tdb: tdb, dir: dir, clock: clk, offsiteDir: filepath.Join(t.TempDir(), "offsite"), s3: fakes3.New()}
 	f.svc = f.service("test-version")
 	f.hid = tdb.CreateHousehold(t, "Home")
 	tdb.CreateUser(t, f.hid, "a@example.com", "A")
@@ -69,7 +74,10 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) service(version string) *Service {
-	return NewService(Deps{Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: version})
+	return NewService(Deps{
+		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: version,
+		OffsiteDir: f.offsiteDir, OffsiteDial: f.s3.Dial,
+	})
 }
 
 // change makes the Household's rows differ from what any Backup holds.

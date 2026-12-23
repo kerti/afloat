@@ -148,8 +148,8 @@ func readFixture(fixturesDir, name string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(fixturesDir, filepath.FromSlash(name))) //nolint:gosec // checked by fixturePathOK
 }
 
-// Step is one thing Given does: a request whose status must match, or SQL run
-// against the backend's database. Exactly one of the two.
+// Step is one thing Given does: a request whose status must match, SQL run
+// against the backend's database, or the off-site settings file written. Exactly one.
 type Step struct {
 	Request *Request `yaml:"request"`
 	// Status is required on a request step: a setup login that silently
@@ -160,6 +160,11 @@ type Step struct {
 	// SQL moves persisted state where no request can, such as a session's
 	// expiry into the past. Run as one statement batch, no results read.
 	SQL string `yaml:"sql"`
+
+	// OffsiteSettingsFile writes this text, verbatim, as the off-site settings
+	// file (mode 0600), for the state no request can reach: a file the server
+	// cannot read. The file is removed before every case.
+	OffsiteSettingsFile string `yaml:"offsite_settings_file"`
 
 	// Save names what a request step's JSON answer gives the steps and the
 	// request after it: each key is a name, each value a dotted path into the
@@ -456,8 +461,14 @@ func (c *Case) validate(fixturesDir string) error {
 	}
 	for i, g := range c.Given {
 		at := fmt.Sprintf("given[%d]", i)
-		if g.Request != nil && strings.TrimSpace(g.SQL) != "" {
-			return fmt.Errorf("%s: %s is one of request or sql, not both", c.Name, at)
+		kinds := 0
+		for _, set := range []bool{g.Request != nil, strings.TrimSpace(g.SQL) != "", g.OffsiteSettingsFile != ""} {
+			if set {
+				kinds++
+			}
+		}
+		if kinds > 1 {
+			return fmt.Errorf("%s: %s is one of request, sql or offsite_settings_file, not both", c.Name, at)
 		}
 		switch {
 		case g.Request != nil:
@@ -479,8 +490,12 @@ func (c *Case) validate(fixturesDir string) error {
 			if len(g.Save) > 0 {
 				return fmt.Errorf("%s: %s.save belongs to a request step", c.Name, at)
 			}
+		case g.OffsiteSettingsFile != "":
+			if g.Status != 0 || len(g.Save) > 0 {
+				return fmt.Errorf("%s: %s.status and save belong to a request step", c.Name, at)
+			}
 		default:
-			return fmt.Errorf("%s: %s has neither request nor sql", c.Name, at)
+			return fmt.Errorf("%s: %s has neither request nor sql (nor offsite_settings_file)", c.Name, at)
 		}
 	}
 	for name, ck := range c.Expect.Cookies {

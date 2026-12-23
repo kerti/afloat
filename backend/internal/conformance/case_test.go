@@ -128,6 +128,11 @@ func TestLoadRejectsUnusableCases(t *testing.T) {
 			want: "not both",
 		},
 		{
+			name: "given step that is both sql and a settings file",
+			yaml: "- name: x\n  given: [{sql: SELECT 1, offsite_settings_file: x}]\n  request: {method: GET, path: /me}\n  expect: {status: 200}\n",
+			want: "not both",
+		},
+		{
 			// A setup login that silently failed would make every assertion
 			// after it about the wrong state.
 			name: "given request with no status",

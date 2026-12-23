@@ -1692,7 +1692,11 @@ it: a name read but not documented, documented but not read, or a default that d
 | `AFLOAT_VERSION` | `dev` | Stamped at build time; reported by `GET /api/health`. |
 
 Off-site settings are not variables at all: they are a per-Household file beside the database that the app
-writes and `config.Load` never reads.
+writes and `config.Load` never reads: `offsite/settings.json` in the directory of `AFLOAT_DATABASE_PATH` (`/data/offsite/`
+in the image), mode 0600 in a 0700 directory, one entry per Household, never in `AFLOAT_BACKUP_DIR`, the database or a Backup
+(`docs/adr/go/0007`, S1; #327). **Setting one makes the first outbound connection the server makes on its own**:
+the uploader and the connection test reach the endpoint a Member names, over `https://`, or plain `http://` to a
+loopback, private or unique-local address only (§14.4). An operator who restricts egress allows that endpoint.
 
 ### Parsing rules
 
@@ -1839,12 +1843,20 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
 - **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
   IANA zone database (§3), so the image needs nothing else, and **the one thing it writes is the SQLite
-  database under `/data`**, and the Backups under `/backups` (`AFLOAT_BACKUP_DIR`, §12; `docs/adr/go/0007`), a
+  database under `/data`** (and, beside it, `/data/offsite/settings.json` when a Household sets off-site storage, §12), and the Backups under `/backups` (`AFLOAT_BACKUP_DIR`, §12; `docs/adr/go/0007`), a
   second directory made the same way and owned by 65532:65532. Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
   the image path **with that path's ownership**, so `/data` is made in a build stage and copied in owned by
   65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
   Dockerfile declares no `VOLUME`. There is no `sqlite3` in the image, nor a shell, so an operator reads the
   database from outside it (`SELF-HOSTING.md`).
+- **The first outbound connection (#327, `docs/adr/go/0007`).** `healthcheck` calls only localhost; `serve`
+  makes no outbound connection **until a Household sets off-site storage**, and then only to the endpoint
+  that Household named, with the standard library's HTTP client (no proxy variable is read, no redirect is
+  followed, certificates are always verified). Where it may connect is decided on the address actually dialled:
+  link-local (every cloud's metadata service), `fd00:ec2::254`, the unspecified address and multicast are always
+  refused, `https` may reach any other address, and plain `http` only a loopback, private or unique-local one.
+  A Member of one Household can therefore make the server reach a private address on a shared instance
+  (accepted and recorded, ADR 0007, G9). The image needs no new capability, port or volume for it.
 - **The version is stamped at build**: `AFLOAT_VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
 - **Four subcommands (#243, G1):** `afloat serve`, the image's default command and what a bare `afloat` runs;
@@ -1906,6 +1918,12 @@ them from the release they pin, not from `main`, which may be ahead of the image
   (`docs/adr/go/0007`'s `AFLOAT_BACKUP_DIR`, §12; #322); Caddy has none of it. `image.yml` asserts the
   volume is in the rendered compose, apart from `/data`, and that an image started with no volume on `/backups`
   refuses to boot and names the setting.
+- **Off-site storage is the app's one outbound connection** (§14.4, #327), and the stack needs nothing for
+  it: the app is `expose`-only and may still dial out, and no new volume is added, because the settings file
+  is `/data/offsite/settings.json` on the `data` volume. Two things follow for an operator. **A restricted
+  egress must allow the endpoint** a Household names. **A snapshot of the `data` volume carries the keys and
+  passphrases**, which sit in plain text in a 0600 file beside the database (ADR 0007, *Consequences*);
+  they are never in `/backups`, the folder most likely to be copied off the host.
 - **Caddy is always on, and the app is never published.** Caddy terminates TLS with automatic HTTPS and
   is the only service with published ports; the app is `expose`-only. This departs from Balances
   ADR-0037, where Caddy is an optional profile and the app's port is published by default for a

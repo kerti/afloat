@@ -22,22 +22,6 @@ func (s *Server) InspectOffsiteBackup(_ context.Context, _ api.InspectOffsiteBac
 	return api.InspectOffsiteBackup501Response{}, nil
 }
 
-func (s *Server) GetOffsiteSettings(_ context.Context, _ api.GetOffsiteSettingsRequestObject) (api.GetOffsiteSettingsResponseObject, error) {
-	return api.GetOffsiteSettings501Response{}, nil
-}
-
-func (s *Server) SaveOffsiteSettings(_ context.Context, _ api.SaveOffsiteSettingsRequestObject) (api.SaveOffsiteSettingsResponseObject, error) {
-	return api.SaveOffsiteSettings501Response{}, nil
-}
-
-func (s *Server) RemoveOffsiteSettings(_ context.Context, _ api.RemoveOffsiteSettingsRequestObject) (api.RemoveOffsiteSettingsResponseObject, error) {
-	return api.RemoveOffsiteSettings501Response{}, nil
-}
-
-func (s *Server) TestOffsiteSettings(_ context.Context, _ api.TestOffsiteSettingsRequestObject) (api.TestOffsiteSettingsResponseObject, error) {
-	return api.TestOffsiteSettings501Response{}, nil
-}
-
 func (s *Server) ListOffsiteBackups(_ context.Context, _ api.ListOffsiteBackupsRequestObject) (api.ListOffsiteBackupsResponseObject, error) {
 	return api.ListOffsiteBackups501Response{}, nil
 }

@@ -1849,8 +1849,6 @@ export interface paths {
          *     the keys never ride inside the Backups they protect.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         get: operations["getOffsiteSettings"];
         /**
@@ -1865,12 +1863,21 @@ export interface paths {
          *     sends none for a field the person did not touch), and a first save with
          *     one missing is `VALIDATION` with `rule: required`. The passphrase is at
          *     least 12 characters and used exactly as typed (the screen asks for it
-         *     twice; the server sees it once). **A lost passphrase is unrecoverable.**
+         *     twice; the server sees it once), except that one that starts or ends
+         *     with whitespace is refused, `VALIDATION` with `field: passphrase` and
+         *     `rule: pattern`: a stray space from a paste would leave every Backup
+         *     undecryptable later. **A lost passphrase is unrecoverable.**
          *     Changing it starts a new key generation, which the object names carry.
          *
+         *     **When the settings file cannot be read** (the status line says
+         *     `needs_attention`) a save is `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and
+         *     nothing is written: the file may hold other Households' entries, so it is
+         *     never written over, and the operator must repair it on the server. It is
+         *     looked at after the password and before the settings are judged.
+         *
          *     Saving checks shape and makes no network call except one listing of the
-         *     destination, on a first save or a changed endpoint, to choose the key
-         *     generation; the destination being unreachable then is
+         *     destination, on a first save, after a removal, or when the endpoint or the
+         *     bucket changes, to choose the key generation; the destination being unreachable then is
          *     `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored. Where the server
          *     may connect is decided on the address actually dialled: link-local
          *     addresses (every cloud's metadata service), the unspecified address and
@@ -1879,8 +1886,6 @@ export interface paths {
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         put: operations["saveOffsiteSettings"];
         post?: never;
@@ -1911,12 +1916,12 @@ export interface paths {
          *
          *     **The current password is required**, checked and throttled as
          *     `POST /auth/local/change-password` does. Idempotent:
-         *     removing settings that are not set is `204` too.
+         *     removing settings that are not set is `204` too. When the settings file
+         *     cannot be read it is `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` (after the
+         *     password) and nothing is written, as for a save.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["removeOffsiteSettings"];
         delete?: never;
@@ -1946,8 +1951,6 @@ export interface paths {
          *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["testOffsiteSettings"];
         delete?: never;
@@ -3431,8 +3434,10 @@ export interface components {
             secret_access_key?: string;
             /**
              * Format: password
-             * @description At least 12 characters, used exactly as typed. Left out, the stored
-             *     one is kept. A new one starts a new key generation.
+             * @description At least 12 characters, used exactly as typed, and not starting or
+             *     ending with whitespace (`VALIDATION`, `field: passphrase`,
+             *     `rule: pattern`). Left out, the stored one is kept. A new one starts
+             *     a new key generation.
              */
             passphrase?: string;
             /** Format: password */
@@ -3559,12 +3564,14 @@ export interface components {
          *     `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
          *     Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
          *     (`404`, no `args`) is a Restore handle that no longer works.
-         *     `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+         *     `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
+         *     no `args`; the second is a save or a removal that finds the Household's
+         *     settings file unreadable) and
          *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
          *     of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "INTERNAL";
     };
     responses: {
         /**
@@ -3664,6 +3671,9 @@ export interface components {
          *     an email a different live User holds. `BACKUP_RETRY`: a write landed
          *     while the Restore was starting, or its deadline passed, and nothing was
          *     changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
+         *     `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
+         *     settings that finds the settings file unreadable, which is never written
+         *     over (no `args`).
          */
         Conflict: {
             headers: {
@@ -5173,7 +5183,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     saveOffsiteSettings: {
@@ -5201,9 +5210,9 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
             502: components["responses"]["BadGateway"];
         };
     };
@@ -5230,9 +5239,9 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     testOffsiteSettings: {
@@ -5257,7 +5266,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
         };
     };
     listOffsiteBackups: {

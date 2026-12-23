@@ -3554,7 +3554,10 @@ export interface components {
          * @enum {string}
          */
         OffsiteButtonResult: "nothing_new" | "uploaded_existing" | "uploaded_fresh" | "failed";
-        /** @description The answer to the last press, until the next press clears it. */
+        /**
+         * @description The answer to the last press, until the next press, a change of
+         *     destination or a removal of the settings clears it.
+         */
         OffsiteButton: {
             result: components["schemas"]["OffsiteButtonResult"];
             category?: components["schemas"]["OffsiteCategory"];

@@ -60,7 +60,12 @@ host is a working one), so a case says "an unreachable destination" by writing
 that name, and nothing in a run opens a connection. The off-site settings
 directory (beside the database) and the fake are emptied with the database
 before every case. The uploader goroutine is not started: its behaviour, and
-what the Backups list says of it, is `backend/internal/backup`'s own suite.
+what the Backups list says of it, is `backend/internal/backup`'s own suite, so a
+press of Take a Backup now with off-site storage set leaves `pending: true` on
+`GET /offsite/status` for ever (#363). The uploader's memory outlives a case, as
+the settings file's removal would on a real instance, so the harness gives the
+uploader the one pass it would make (the seed Household, no settings: it forgets
+the press and the destination) before every case.
 
 `make check-go` runs it with every other package, under `-race`.
 

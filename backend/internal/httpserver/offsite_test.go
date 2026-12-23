@@ -177,8 +177,10 @@ func TestASaveIsRefusedByShapeBeforeAnythingIsListedOrStored(t *testing.T) {
 
 func TestAnUnreachableDestinationIsA502WithACategoryAndStoresNothing(t *testing.T) {
 	for host, reason := range map[string]string{
-		fakes3.HostUnreachable: "unreachable", fakes3.HostDenied: "denied", fakes3.HostMissing: "missing",
-		fakes3.HostRefused: "address_refused", fakes3.HostBroken: "failed",
+		fakes3.HostUnreachable: "cannot_connect", fakes3.HostDenied: "access_denied", fakes3.HostMissing: "bucket_missing",
+		fakes3.HostRefused: "address_refused", fakes3.HostBroken: "other", fakes3.HostUseHTTPS: "use_https",
+		fakes3.HostWrongRegion: "wrong_region", fakes3.HostClockSkew: "clock_skew", fakes3.HostNotFound: "not_found",
+		fakes3.HostBadPassphrase: "bad_passphrase",
 	} {
 		f := newBackupsFixture(t)
 		rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"endpoint": "https://" + host}))
@@ -307,8 +309,41 @@ func TestTheConnectionTestAnswersACategoryForEachPermission(t *testing.T) {
 	f.s3.FailPut = &offsiteDenied
 	rec = f.send(http.MethodPost, "/offsite/test", "")
 	assertNoSecret(t, "the test", rec)
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"get":"failed","list":"passed","put":"denied"}` {
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"get":"other","list":"passed","put":"access_denied"}` {
 		t.Errorf("test with a refused put = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Each of the ten categories is a step's answer. The fake hands the seam the error
+// internal/offsite's own suite proves the real client makes for each (the
+// classification from a status and an S3 code is not this test's), so what is
+// proved here is that none is collapsed on the way to the wire, and that the
+// category of each of the three steps is its own.
+func TestTheConnectionTestAnswersEachOfTheTenCategoriesPerStep(t *testing.T) {
+	for _, c := range []offsite.Category{
+		offsite.CategoryCannotConnect, offsite.CategoryAddressRefused, offsite.CategoryUseHTTPS, offsite.CategoryAccessDenied,
+		offsite.CategoryBucketMissing, offsite.CategoryWrongRegion, offsite.CategoryClockSkew, offsite.CategoryNotFound,
+		offsite.CategoryBadPassphrase, offsite.CategoryOther,
+	} {
+		t.Run(string(c), func(t *testing.T) {
+			f := newBackupsFixture(t)
+			f.saved(t)
+			f.s3.FailPut = &offsite.Error{Op: "PutObject", Category: c}
+			f.s3.FailList = &offsite.Error{Op: "ListObjectsV2", Category: c}
+			rec := f.send(http.MethodPost, "/offsite/test", "")
+			want := `{"get":"other","list":"` + string(c) + `","put":"` + string(c) + `"}`
+			if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+				t.Errorf("test = %d %s, want %s", rec.Code, rec.Body.String(), want)
+			}
+		})
+	}
+	// The read-back step is its own: a failing get, with put and list passing.
+	f := newBackupsFixture(t)
+	f.saved(t)
+	f.s3.FailGet = &offsite.Error{Op: "GetObject", Category: offsite.CategoryBadPassphrase}
+	rec := f.send(http.MethodPost, "/offsite/test", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"get":"bad_passphrase","list":"passed","put":"passed"}` {
+		t.Errorf("test with a failing read-back = %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -363,38 +398,41 @@ func TestTheBackupsListSaysWhereEachBackupLivesOnlyOnceTheDestinationHasBeenSeen
 	created := f.take(t, http.StatusCreated)
 	f.saved(t)
 
-	list := func() (state string, loc string, last bool) {
+	list := func() (state string, loc string) {
 		rec := f.send(http.MethodGet, "/backups", "")
 		got := decodeJSON[struct {
-			Items         []wireBackup `json:"items"`
-			OffsiteState  string       `json:"offsite_state"`
-			LastBackupAt  *string      `json:"last_backup_at"`
-			LastOffsiteAt *string      `json:"last_offsite_at"`
+			Items        []wireBackup `json:"items"`
+			OffsiteState string       `json:"offsite_state"`
+			LastBackupAt *string      `json:"last_backup_at"`
 		}](t, rec)
 		if len(got.Items) != 1 || got.Items[0].Name != created.Name {
 			t.Fatalf("list = %s", rec.Body.String())
 		}
-		return got.OffsiteState, got.Items[0].Location, got.LastOffsiteAt != nil
+		// The off-site instant is the status route's now, never the list's (#363).
+		if strings.Contains(rec.Body.String(), "last_offsite_at") {
+			t.Errorf("the list still carries last_offsite_at: %s", rec.Body.String())
+		}
+		return got.OffsiteState, got.Items[0].Location
 	}
-	if state, loc, last := list(); state != "set" || loc != "server" || last {
-		t.Errorf("before the uploader has run = %s, %s, instant %v; want set, server, none", state, loc, last)
+	if state, loc := list(); state != "set" || loc != "server" {
+		t.Errorf("before the uploader has run = %s, %s; want set, server", state, loc)
 	}
 	f.svc.Offsite().Pass(t.Context())
-	if state, loc, last := list(); state != "set" || loc != "server_and_offsite" || !last {
-		t.Errorf("after the upload = %s, %s, instant %v; want set, server_and_offsite, an instant", state, loc, last)
+	if state, loc := list(); state != "set" || loc != "server_and_offsite" {
+		t.Errorf("after the upload = %s, %s; want set, server_and_offsite", state, loc)
 	}
 	f.s3.FailList = &offsiteUnreachable
 	f.svc.Offsite().KickAll()
 	f.svc.Offsite().Pass(t.Context())
-	if state, _, _ := list(); state != "failing" {
+	if state, _ := list(); state != "failing" {
 		t.Errorf("after a failed run = %s, want failing", state)
 	}
 
 	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent {
 		t.Fatalf("remove = %d", rec.Code)
 	}
-	if state, loc, last := list(); state != "not_set" || loc != "server" || last {
-		t.Errorf("after the removal = %s, %s, instant %v; want not_set, server, none", state, loc, last)
+	if state, loc := list(); state != "not_set" || loc != "server" {
+		t.Errorf("after the removal = %s, %s; want not_set, server", state, loc)
 	}
 }
 

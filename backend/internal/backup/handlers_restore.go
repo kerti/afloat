@@ -330,7 +330,7 @@ func (h *Handlers) InspectOffsiteBackup(ctx context.Context, request api.Inspect
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
 		}, nil
 	case errors.As(err, &unreachable):
-		args := map[string]any{"reason": unreachable.Reason}
+		args := map[string]any{"reason": string(unreachable.Reason)}
 		return api.InspectOffsiteBackup502JSONResponse{
 			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.BACKUPOFFSITEUNREACHABLE, Args: &args},
 		}, nil

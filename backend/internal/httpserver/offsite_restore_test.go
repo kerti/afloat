@@ -21,6 +21,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
 // The off-site read path over HTTP (#328): the destination's listing, the pick
@@ -231,8 +232,10 @@ func TestAnUnreachableDestinationIsABadGatewayWithACategory(t *testing.T) {
 	// Settings that name each kind of broken destination, written as the file
 	// (a save would list, and be refused).
 	for host, reason := range map[string]string{
-		"unreachable.example.test": "unreachable", "denied.example.test": "denied", "missing.example.test": "missing",
-		"refused.example.test": "address_refused", "broken.example.test": "failed",
+		fakes3.HostUnreachable: "cannot_connect", fakes3.HostDenied: "access_denied", fakes3.HostMissing: "bucket_missing",
+		fakes3.HostRefused: "address_refused", fakes3.HostBroken: "other", fakes3.HostUseHTTPS: "use_https",
+		fakes3.HostWrongRegion: "wrong_region", fakes3.HostClockSkew: "clock_skew", fakes3.HostNotFound: "not_found",
+		fakes3.HostBadPassphrase: "bad_passphrase",
 	} {
 		set := offsite.Settings{
 			Endpoint: "https://" + host, Bucket: "afloat-backups", Region: "auto", PathStyle: true,

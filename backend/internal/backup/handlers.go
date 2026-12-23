@@ -65,10 +65,6 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 	if at, ok := Status(entries); ok {
 		out.LastBackupAt = &at
 	}
-	if !status.LastUploadAt.IsZero() {
-		at := status.LastUploadAt.UTC().Truncate(time.Second)
-		out.LastOffsiteAt = &at
-	}
 	return api.ListBackups200JSONResponse(out), nil
 }
 

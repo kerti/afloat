@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/offsite"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
 // The read side of off-site storage (#328; ADR 0007, Off-site storage, D9 and
@@ -412,7 +413,7 @@ func TestAPickOfAHostileListingThatIgnoresThePrefixIsBoundedAndHoldsNothing(t *t
 	before := f.lists()
 	_, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), nil)
 	var un *UnreachableError
-	if !errors.As(err, &un) || un.Reason != ReasonFailed {
+	if !errors.As(err, &un) || un.Reason != offsite.CategoryOther {
 		t.Fatalf("a pick among %d keys = %v, want unreachable (failed)", 301+fetchKeyLimit, err)
 	}
 	if pages := f.lists() - before; pages > fetchKeyLimit/100+2 {
@@ -855,9 +856,12 @@ func TestAnUnreachableDestinationAndAMissingObjectAreTheirOwnAnswers(t *testing.
 		t.Errorf("a read-only destination still reads: %v", err)
 	}
 
-	for host, reason := range map[string]string{
-		"unreachable.example.test": ReasonUnreachable, "denied.example.test": ReasonDenied,
-		"missing.example.test": ReasonMissing, "refused.example.test": ReasonAddressRefused, "broken.example.test": ReasonFailed,
+	for host, reason := range map[string]offsite.Category{
+		fakes3.HostUnreachable: offsite.CategoryCannotConnect, fakes3.HostDenied: offsite.CategoryAccessDenied,
+		fakes3.HostMissing: offsite.CategoryBucketMissing, fakes3.HostRefused: offsite.CategoryAddressRefused,
+		fakes3.HostBroken: offsite.CategoryOther, fakes3.HostUseHTTPS: offsite.CategoryUseHTTPS,
+		fakes3.HostWrongRegion: offsite.CategoryWrongRegion, fakes3.HostClockSkew: offsite.CategoryClockSkew,
+		fakes3.HostNotFound: offsite.CategoryNotFound, fakes3.HostBadPassphrase: offsite.CategoryBadPassphrase,
 	} {
 		set := offsite.Settings{
 			Endpoint: "https://" + host, Bucket: "afloat-backups", Region: "auto", PathStyle: true,

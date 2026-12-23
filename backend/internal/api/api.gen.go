@@ -268,30 +268,111 @@ func (e Locale) Valid() bool {
 	}
 }
 
+// Defines values for OffsiteButtonResult.
+const (
+	Failed           OffsiteButtonResult = "failed"
+	NothingNew       OffsiteButtonResult = "nothing_new"
+	UploadedExisting OffsiteButtonResult = "uploaded_existing"
+	UploadedFresh    OffsiteButtonResult = "uploaded_fresh"
+)
+
+// Valid indicates whether the value is a known member of the OffsiteButtonResult enum.
+func (e OffsiteButtonResult) Valid() bool {
+	switch e {
+	case Failed:
+		return true
+	case NothingNew:
+		return true
+	case UploadedExisting:
+		return true
+	case UploadedFresh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OffsiteCategory.
+const (
+	OffsiteCategoryAccessDenied   OffsiteCategory = "access_denied"
+	OffsiteCategoryAddressRefused OffsiteCategory = "address_refused"
+	OffsiteCategoryBadPassphrase  OffsiteCategory = "bad_passphrase"
+	OffsiteCategoryBucketMissing  OffsiteCategory = "bucket_missing"
+	OffsiteCategoryCannotConnect  OffsiteCategory = "cannot_connect"
+	OffsiteCategoryClockSkew      OffsiteCategory = "clock_skew"
+	OffsiteCategoryNotFound       OffsiteCategory = "not_found"
+	OffsiteCategoryOther          OffsiteCategory = "other"
+	OffsiteCategoryUseHttps       OffsiteCategory = "use_https"
+	OffsiteCategoryWrongRegion    OffsiteCategory = "wrong_region"
+)
+
+// Valid indicates whether the value is a known member of the OffsiteCategory enum.
+func (e OffsiteCategory) Valid() bool {
+	switch e {
+	case OffsiteCategoryAccessDenied:
+		return true
+	case OffsiteCategoryAddressRefused:
+		return true
+	case OffsiteCategoryBadPassphrase:
+		return true
+	case OffsiteCategoryBucketMissing:
+		return true
+	case OffsiteCategoryCannotConnect:
+		return true
+	case OffsiteCategoryClockSkew:
+		return true
+	case OffsiteCategoryNotFound:
+		return true
+	case OffsiteCategoryOther:
+		return true
+	case OffsiteCategoryUseHttps:
+		return true
+	case OffsiteCategoryWrongRegion:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OffsiteCheck.
 const (
-	AddressRefused OffsiteCheck = "address_refused"
-	Denied         OffsiteCheck = "denied"
-	Failed         OffsiteCheck = "failed"
-	Missing        OffsiteCheck = "missing"
-	Passed         OffsiteCheck = "passed"
-	Unreachable    OffsiteCheck = "unreachable"
+	OffsiteCheckAccessDenied   OffsiteCheck = "access_denied"
+	OffsiteCheckAddressRefused OffsiteCheck = "address_refused"
+	OffsiteCheckBadPassphrase  OffsiteCheck = "bad_passphrase"
+	OffsiteCheckBucketMissing  OffsiteCheck = "bucket_missing"
+	OffsiteCheckCannotConnect  OffsiteCheck = "cannot_connect"
+	OffsiteCheckClockSkew      OffsiteCheck = "clock_skew"
+	OffsiteCheckNotFound       OffsiteCheck = "not_found"
+	OffsiteCheckOther          OffsiteCheck = "other"
+	OffsiteCheckPassed         OffsiteCheck = "passed"
+	OffsiteCheckUseHttps       OffsiteCheck = "use_https"
+	OffsiteCheckWrongRegion    OffsiteCheck = "wrong_region"
 )
 
 // Valid indicates whether the value is a known member of the OffsiteCheck enum.
 func (e OffsiteCheck) Valid() bool {
 	switch e {
-	case AddressRefused:
+	case OffsiteCheckAccessDenied:
 		return true
-	case Denied:
+	case OffsiteCheckAddressRefused:
 		return true
-	case Failed:
+	case OffsiteCheckBadPassphrase:
 		return true
-	case Missing:
+	case OffsiteCheckBucketMissing:
 		return true
-	case Passed:
+	case OffsiteCheckCannotConnect:
 		return true
-	case Unreachable:
+	case OffsiteCheckClockSkew:
+		return true
+	case OffsiteCheckNotFound:
+		return true
+	case OffsiteCheckOther:
+		return true
+	case OffsiteCheckPassed:
+		return true
+	case OffsiteCheckUseHttps:
+		return true
+	case OffsiteCheckWrongRegion:
 		return true
 	default:
 		return false
@@ -473,9 +554,10 @@ type Backup struct {
 // `pre-restore`.
 type BackupKind string
 
-// BackupList The Household's Backups, newest first, and the two instants of the status
-// line. An object rather than a bare array so it can grow without breaking
-// a client.
+// BackupList The Household's Backups, newest first, the instant of the status line's
+// Backup half and what the labels need of off-site storage. The off-site
+// instant is `last_offsite_at` on `GET /offsite/status`. An object rather
+// than a bare array so it can grow without breaking a client.
 type BackupList struct {
 	Items []Backup `json:"items"`
 
@@ -483,15 +565,11 @@ type BackupList struct {
 	// N1). Omitted when the Household has none.
 	LastBackupAt *time.Time `json:"last_backup_at,omitempty"`
 
-	// LastOffsiteAt When the last upload to the Household's off-site storage succeeded.
-	// Kept in memory, so it is omitted after a restart until the next
-	// upload, and when off-site storage is not set.
-	LastOffsiteAt *time.Time `json:"last_offsite_at,omitempty"`
-
-	// OffsiteState What the status line says about off-site storage: `not_set`; `set` (set,
-	// and no upload has failed since the server started); `failing` (the last
-	// upload run failed); `needs_attention` (the settings file is there but
-	// cannot be read, so off-site is off until someone looks).
+	// OffsiteState What the list's labels say about off-site storage: `not_set`; `set` (set,
+	// and the last upload run did not fail, or none has run since the server
+	// started); `failing` (the last upload run failed; `GET /offsite/status`
+	// says in which category and since when); `needs_attention` (the settings
+	// file is there but cannot be read, so off-site is off until someone looks).
 	OffsiteState OffsiteState `json:"offsite_state"`
 }
 
@@ -1402,7 +1480,7 @@ type Error struct {
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
 	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-	// of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
+	// of the ten `OffsiteCategory` values.
 	Code ErrorCode `json:"code"`
 }
 
@@ -1475,7 +1553,7 @@ type Error struct {
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and
 // `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-// of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
+// of the ten `OffsiteCategory` values.
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -1862,15 +1940,99 @@ type OffsiteBackupList struct {
 	Items []OffsiteBackup `json:"items"`
 }
 
-// OffsiteCheck What one of the connection test's three checks found, as a category and
-// never the provider's own words: `passed`; `unreachable` (no connection,
-// or the connection timed out); `address_refused` (the address is one the
-// server never connects to); `denied` (the destination refused the keys or
-// the permission); `missing` (no such storage name); `failed` (anything
-// else). Named so that no value spells another enum's (the generated Go
-// constants would otherwise be prefixed with their type, `ok` and
-// `not_found` being the ones taken).
+// OffsiteButton The answer to the last press, until the next press clears it.
+type OffsiteButton struct {
+	// At When the answering run ended, on the application's clock.
+	At time.Time `json:"at"`
+
+	// Category Why a call to the off-site storage failed, as a category and never the
+	// provider's own words: `cannot_connect` (no route, DNS, TLS, a timeout or
+	// a stall); `address_refused` (the address is one the server never connects
+	// to); `use_https` (plain `http://` to an address that is not on a private
+	// network); `access_denied` (the keys, or a permission they lack, were
+	// refused); `bucket_missing` (no such storage name); `wrong_region` (the
+	// storage is in another region); `clock_skew` (the server's clock and the
+	// provider's disagree too much to sign a request); `not_found` (the object
+	// is not there); `bad_passphrase` (the object came back and the passphrase
+	// does not open it); `other` (anything else, including a failure on this
+	// server such as the disk or the encryption). The same ten words are the
+	// `reason` of `BACKUP_OFFSITE_UNREACHABLE`, the connection test's per-step
+	// answers and `failure.category` of `GET /offsite/status`. `OffsiteCheck`
+	// spells the same ten words, and `not_found` is also a response's name,
+	// so the generated Go constants of both enums carry their type's name
+	// (`OffsiteCategoryNotFound`).
+	Category *OffsiteCategory `json:"category,omitempty"`
+
+	// Result What the run that answered a press of Take a Backup now found:
+	// `nothing_new` (the Household had not changed and the destination
+	// already held everything); `uploaded_existing` (it uploaded Backups the
+	// destination lacked, none of them new from the press); `uploaded_fresh`
+	// (the new Backup the press wrote is now held by the destination);
+	// `failed` (the run failed, whatever it had uploaded first). A run that
+	// only put the newest Backup again, to keep it from expiring, is
+	// `nothing_new`.
+	Result OffsiteButtonResult `json:"result"`
+}
+
+// OffsiteButtonResult What the run that answered a press of Take a Backup now found:
+// `nothing_new` (the Household had not changed and the destination
+// already held everything); `uploaded_existing` (it uploaded Backups the
+// destination lacked, none of them new from the press); `uploaded_fresh`
+// (the new Backup the press wrote is now held by the destination);
+// `failed` (the run failed, whatever it had uploaded first). A run that
+// only put the newest Backup again, to keep it from expiring, is
+// `nothing_new`.
+type OffsiteButtonResult string
+
+// OffsiteCategory Why a call to the off-site storage failed, as a category and never the
+// provider's own words: `cannot_connect` (no route, DNS, TLS, a timeout or
+// a stall); `address_refused` (the address is one the server never connects
+// to); `use_https` (plain `http://` to an address that is not on a private
+// network); `access_denied` (the keys, or a permission they lack, were
+// refused); `bucket_missing` (no such storage name); `wrong_region` (the
+// storage is in another region); `clock_skew` (the server's clock and the
+// provider's disagree too much to sign a request); `not_found` (the object
+// is not there); `bad_passphrase` (the object came back and the passphrase
+// does not open it); `other` (anything else, including a failure on this
+// server such as the disk or the encryption). The same ten words are the
+// `reason` of `BACKUP_OFFSITE_UNREACHABLE`, the connection test's per-step
+// answers and `failure.category` of `GET /offsite/status`. `OffsiteCheck`
+// spells the same ten words, and `not_found` is also a response's name,
+// so the generated Go constants of both enums carry their type's name
+// (`OffsiteCategoryNotFound`).
+type OffsiteCategory string
+
+// OffsiteCheck What one of the connection test's three checks found: `passed`, or one of
+// the ten categories of `OffsiteCategory`, never the provider's own words.
 type OffsiteCheck string
+
+// OffsiteFailure The run of failures the destination is in, held in memory: dropped by
+// the next clean run, by a change of destination and by a restart.
+type OffsiteFailure struct {
+	// At When the latest failure ended its run.
+	At time.Time `json:"at"`
+
+	// Category Why a call to the off-site storage failed, as a category and never the
+	// provider's own words: `cannot_connect` (no route, DNS, TLS, a timeout or
+	// a stall); `address_refused` (the address is one the server never connects
+	// to); `use_https` (plain `http://` to an address that is not on a private
+	// network); `access_denied` (the keys, or a permission they lack, were
+	// refused); `bucket_missing` (no such storage name); `wrong_region` (the
+	// storage is in another region); `clock_skew` (the server's clock and the
+	// provider's disagree too much to sign a request); `not_found` (the object
+	// is not there); `bad_passphrase` (the object came back and the passphrase
+	// does not open it); `other` (anything else, including a failure on this
+	// server such as the disk or the encryption). The same ten words are the
+	// `reason` of `BACKUP_OFFSITE_UNREACHABLE`, the connection test's per-step
+	// answers and `failure.category` of `GET /offsite/status`. `OffsiteCheck`
+	// spells the same ten words, and `not_found` is also a response's name,
+	// so the generated Go constants of both enums carry their type's name
+	// (`OffsiteCategoryNotFound`).
+	Category OffsiteCategory `json:"category"`
+
+	// Since When the first failure of the streak ended its run.
+	Since time.Time `json:"since"`
+}
 
 // OffsiteSettings The Household's off-site storage settings. The three secrets are never
 // returned, only whether each is set. `bucket_name` is S3's own word for the
@@ -1898,42 +2060,50 @@ type OffsiteSettings struct {
 	SecretAccessKeySet bool    `json:"secret_access_key_set"`
 }
 
-// OffsiteState What the status line says about off-site storage: `not_set`; `set` (set,
-// and no upload has failed since the server started); `failing` (the last
-// upload run failed); `needs_attention` (the settings file is there but
-// cannot be read, so off-site is off until someone looks).
+// OffsiteState What the list's labels say about off-site storage: `not_set`; `set` (set,
+// and the last upload run did not fail, or none has run since the server
+// started); `failing` (the last upload run failed; `GET /offsite/status`
+// says in which category and since when); `needs_attention` (the settings
+// file is there but cannot be read, so off-site is off until someone looks).
 type OffsiteState string
+
+// OffsiteStatus The uploader's state for one Household. `running` and `pending` are
+// always present; the rest are omitted when there is none.
+type OffsiteStatus struct {
+	// Button The answer to the last press, until the next press clears it.
+	Button *OffsiteButton `json:"button,omitempty"`
+
+	// Failure The run of failures the destination is in, held in memory: dropped by
+	// the next clean run, by a change of destination and by a restart.
+	Failure *OffsiteFailure `json:"failure,omitempty"`
+
+	// LastOffsiteAt The `taken_at` of the newest Backup the destination is known to hold
+	// under the current key generation, whether this process uploaded it
+	// or found it in a listing: never a pre-restore Backup, and never one
+	// dated later than the server's clock. Omitted until the first run's
+	// listing has succeeded, and after a change of destination.
+	LastOffsiteAt *time.Time `json:"last_offsite_at,omitempty"`
+
+	// Pending A press of Take a Backup now is waiting for the run that answers it.
+	// Poll while this or `running` is true.
+	Pending bool `json:"pending"`
+
+	// Running An upload run for the Household is in progress.
+	Running bool `json:"running"`
+}
 
 // OffsiteTestResult defines model for OffsiteTestResult.
 type OffsiteTestResult struct {
-	// Get What one of the connection test's three checks found, as a category and
-	// never the provider's own words: `passed`; `unreachable` (no connection,
-	// or the connection timed out); `address_refused` (the address is one the
-	// server never connects to); `denied` (the destination refused the keys or
-	// the permission); `missing` (no such storage name); `failed` (anything
-	// else). Named so that no value spells another enum's (the generated Go
-	// constants would otherwise be prefixed with their type, `ok` and
-	// `not_found` being the ones taken).
+	// Get What one of the connection test's three checks found: `passed`, or one of
+	// the ten categories of `OffsiteCategory`, never the provider's own words.
 	Get OffsiteCheck `json:"get"`
 
-	// List What one of the connection test's three checks found, as a category and
-	// never the provider's own words: `passed`; `unreachable` (no connection,
-	// or the connection timed out); `address_refused` (the address is one the
-	// server never connects to); `denied` (the destination refused the keys or
-	// the permission); `missing` (no such storage name); `failed` (anything
-	// else). Named so that no value spells another enum's (the generated Go
-	// constants would otherwise be prefixed with their type, `ok` and
-	// `not_found` being the ones taken).
+	// List What one of the connection test's three checks found: `passed`, or one of
+	// the ten categories of `OffsiteCategory`, never the provider's own words.
 	List OffsiteCheck `json:"list"`
 
-	// Put What one of the connection test's three checks found, as a category and
-	// never the provider's own words: `passed`; `unreachable` (no connection,
-	// or the connection timed out); `address_refused` (the address is one the
-	// server never connects to); `denied` (the destination refused the keys or
-	// the permission); `missing` (no such storage name); `failed` (anything
-	// else). Named so that no value spells another enum's (the generated Go
-	// constants would otherwise be prefixed with their type, `ok` and
-	// `not_found` being the ones taken).
+	// Put What one of the connection test's three checks found: `passed`, or one of
+	// the ten categories of `OffsiteCategory`, never the provider's own words.
 	Put OffsiteCheck `json:"put"`
 }
 
@@ -3047,6 +3217,9 @@ type ServerInterface interface {
 	// RemoveOffsiteSettings Remove the Household's off-site storage settings.
 	// (POST /offsite/remove)
 	RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request)
+	// GetOffsiteStatus What the off-site uploader is doing for the Household, and how it last fared.
+	// (GET /offsite/status)
+	GetOffsiteStatus(w http.ResponseWriter, r *http.Request)
 	// TestOffsiteSettings Try the saved off-site storage settings.
 	// (POST /offsite/test)
 	TestOffsiteSettings(w http.ResponseWriter, r *http.Request)
@@ -3304,6 +3477,12 @@ func (_ Unimplemented) ListOffsiteBackups(w http.ResponseWriter, r *http.Request
 // RemoveOffsiteSettings Remove the Household's off-site storage settings.
 // (POST /offsite/remove)
 func (_ Unimplemented) RemoveOffsiteSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOffsiteStatus What the off-site uploader is doing for the Household, and how it last fared.
+// (GET /offsite/status)
+func (_ Unimplemented) GetOffsiteStatus(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4161,6 +4340,20 @@ func (siw *ServerInterfaceWrapper) RemoveOffsiteSettings(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// GetOffsiteStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetOffsiteStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOffsiteStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestOffsiteSettings operation middleware
 func (siw *ServerInterfaceWrapper) TestOffsiteSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -4633,6 +4826,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/offsite/backups", wrapper.ListOffsiteBackups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/offsite/status", wrapper.GetOffsiteStatus)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/onboarding/options", wrapper.GetOnboardingOptions)
@@ -7480,6 +7676,55 @@ func (response RemoveOffsiteSettings500JSONResponse) VisitRemoveOffsiteSettingsR
 	return err
 }
 
+type GetOffsiteStatusRequestObject struct {
+}
+
+type GetOffsiteStatusResponseObject interface {
+	VisitGetOffsiteStatusResponse(w http.ResponseWriter) error
+}
+
+type GetOffsiteStatus200JSONResponse OffsiteStatus
+
+func (response GetOffsiteStatus200JSONResponse) VisitGetOffsiteStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteStatus401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetOffsiteStatus401JSONResponse) VisitGetOffsiteStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOffsiteStatus500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetOffsiteStatus500JSONResponse) VisitGetOffsiteStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type TestOffsiteSettingsRequestObject struct {
 }
 
@@ -8810,6 +9055,9 @@ type StrictServerInterface interface {
 	// RemoveOffsiteSettings Remove the Household's off-site storage settings.
 	// (POST /offsite/remove)
 	RemoveOffsiteSettings(ctx context.Context, request RemoveOffsiteSettingsRequestObject) (RemoveOffsiteSettingsResponseObject, error)
+	// GetOffsiteStatus What the off-site uploader is doing for the Household, and how it last fared.
+	// (GET /offsite/status)
+	GetOffsiteStatus(ctx context.Context, request GetOffsiteStatusRequestObject) (GetOffsiteStatusResponseObject, error)
 	// TestOffsiteSettings Try the saved off-site storage settings.
 	// (POST /offsite/test)
 	TestOffsiteSettings(ctx context.Context, request TestOffsiteSettingsRequestObject) (TestOffsiteSettingsResponseObject, error)
@@ -9893,6 +10141,30 @@ func (sh *strictHandler) RemoveOffsiteSettings(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveOffsiteSettingsResponseObject); ok {
 		if err := validResponse.VisitRemoveOffsiteSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOffsiteStatus operation middleware
+func (sh *strictHandler) GetOffsiteStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetOffsiteStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetOffsiteStatus(ctx, request.(GetOffsiteStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOffsiteStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOffsiteStatusResponseObject); ok {
+		if err := validResponse.VisitGetOffsiteStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

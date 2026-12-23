@@ -250,6 +250,10 @@ func (s *Server) TestOffsiteSettings(ctx context.Context, r api.TestOffsiteSetti
 	return s.backup.TestOffsiteSettings(ctx, r)
 }
 
+func (s *Server) GetOffsiteStatus(ctx context.Context, r api.GetOffsiteStatusRequestObject) (api.GetOffsiteStatusResponseObject, error) {
+	return s.backup.GetOffsiteStatus(ctx, r)
+}
+
 func (s *Server) ListOffsiteBackups(ctx context.Context, r api.ListOffsiteBackupsRequestObject) (api.ListOffsiteBackupsResponseObject, error) {
 	return s.backup.ListOffsiteBackups(ctx, r)
 }

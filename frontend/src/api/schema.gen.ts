@@ -1544,11 +1544,13 @@ export interface paths {
          *     Expense. The Household is the caller's own, from the session; nothing in
          *     the request names one.
          *
-         *     `last_backup_at` and `last_offsite_at` are the two instants of the one
-         *     plain line Settings shows ("Last Backup: ..., off-site ..."), and each is
-         *     omitted when there is none. There is no backup field on `GET /health`:
-         *     that route is unauthenticated, and a per-Household instant would say
-         *     which Households exist.
+         *     `last_backup_at` is the first instant of the one plain line Settings shows
+         *     ("Last Backup: ..., off-site ..."), and is omitted when there is none. The
+         *     second, the off-site one, is `last_offsite_at` on `GET /offsite/status`,
+         *     which also says whether an upload is pending or running and what failed.
+         *     `offsite_state` stays here because each row's label needs it. There is no
+         *     backup field on `GET /health`: that route is unauthenticated, and a
+         *     per-Household instant would say which Households exist.
          */
         get: operations["listBackups"];
         put?: never;
@@ -1567,9 +1569,17 @@ export interface paths {
          *     pre-restore Backup never leaves the server, so it cannot stand for the
          *     Household's current state, ADR 0007, N1), nothing is written: the answer
          *     is `200` and carries that newest Backup, so a `200` says nothing is new.
-         *     A first write is `201` and carries the new one. When off-site storage is set, the Backup is uploaded like a scheduled one, and
-         *     a `200` also uploads the newest Backup if the destination lacks it; the
-         *     answer does not wait for the upload.
+         *     A first write is `201` and carries the new one. When off-site storage is
+         *     set, the Backup is uploaded like a scheduled one, and a `200` also uploads
+         *     the newest Backup if the destination lacks it; the answer does not wait for
+         *     the upload. **The press is recorded before the answer is written**: with
+         *     off-site storage set, `GET /offsite/status` says `pending: true` from
+         *     then until the run that starts after the press has ended, and its
+         *     `button` then carries what that run found. A second press while one is
+         *     pending re-arms it, and a press is never refused for one. With no
+         *     off-site storage set, or a settings file that cannot be read, nothing is
+         *     pending and there is no `button`. A request that fails (`422`, `500`)
+         *     presses nothing.
          *
          *     The writer refuses to write a file over its own caps, so a Household whose
          *     rows come to more than 200,000 rows in a table, or more than 64 MiB once
@@ -1985,6 +1995,45 @@ export interface paths {
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
          */
         get: operations["listOffsiteBackups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/offsite/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the off-site uploader is doing for the Household, and how it last fared.
+         * @description The uploader's own state for the caller's Household, **read from memory
+         *     only**: no settings file is read and the destination is not asked, so it
+         *     is cheap to poll while `pending` or `running` is true. It is the one
+         *     source of the off-site instant (`last_offsite_at`) and of the failure's
+         *     detail; `GET /backups` keeps `offsite_state`, which the list's labels
+         *     need. The Household is the caller's own, from the session.
+         *
+         *     With no off-site storage set, or a settings file that cannot be read, it
+         *     is the blank answer, `running: false, pending: false` and nothing else,
+         *     and a server that has just started answers the same until its first run.
+         *     The state is not persisted, so a restart forgets the `button` and where a
+         *     failure began (`since`); `last_offsite_at` comes back with the first
+         *     run's listing, which needs no upload. An operator's hand edit of the
+         *     settings file shows at the next run. There is no off-site field on
+         *     `GET /health`: that route is unauthenticated, and a per-Household
+         *     instant would say which Households exist.
+         *
+         *     **Not refused under `AFLOAT_DEMO`:** a demo cannot set off-site storage,
+         *     so the answer is always the blank one (the other off-site routes are
+         *     `403 NOT_AVAILABLE_IN_DEMO`).
+         */
+        get: operations["getOffsiteStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3285,17 +3334,19 @@ export interface components {
             location: components["schemas"]["BackupLocation"];
         };
         /**
-         * @description What the status line says about off-site storage: `not_set`; `set` (set,
-         *     and no upload has failed since the server started); `failing` (the last
-         *     upload run failed); `needs_attention` (the settings file is there but
-         *     cannot be read, so off-site is off until someone looks).
+         * @description What the list's labels say about off-site storage: `not_set`; `set` (set,
+         *     and the last upload run did not fail, or none has run since the server
+         *     started); `failing` (the last upload run failed; `GET /offsite/status`
+         *     says in which category and since when); `needs_attention` (the settings
+         *     file is there but cannot be read, so off-site is off until someone looks).
          * @enum {string}
          */
         OffsiteState: "not_set" | "set" | "failing" | "needs_attention";
         /**
-         * @description The Household's Backups, newest first, and the two instants of the status
-         *     line. An object rather than a bare array so it can grow without breaking
-         *     a client.
+         * @description The Household's Backups, newest first, the instant of the status line's
+         *     Backup half and what the labels need of off-site storage. The off-site
+         *     instant is `last_offsite_at` on `GET /offsite/status`. An object rather
+         *     than a bare array so it can grow without breaking a client.
          */
         BackupList: {
             items: components["schemas"]["Backup"][];
@@ -3305,13 +3356,6 @@ export interface components {
              *     N1). Omitted when the Household has none.
              */
             last_backup_at?: string;
-            /**
-             * Format: date-time
-             * @description When the last upload to the Household's off-site storage succeeded.
-             *     Kept in memory, so it is omitted after a restart until the next
-             *     upload, and when off-site storage is not set.
-             */
-            last_offsite_at?: string;
             offsite_state: components["schemas"]["OffsiteState"];
         };
         DownloadBackupRequest: {
@@ -3446,17 +3490,31 @@ export interface components {
             current_password: string;
         };
         /**
-         * @description What one of the connection test's three checks found, as a category and
-         *     never the provider's own words: `passed`; `unreachable` (no connection,
-         *     or the connection timed out); `address_refused` (the address is one the
-         *     server never connects to); `denied` (the destination refused the keys or
-         *     the permission); `missing` (no such storage name); `failed` (anything
-         *     else). Named so that no value spells another enum's (the generated Go
-         *     constants would otherwise be prefixed with their type, `ok` and
-         *     `not_found` being the ones taken).
+         * @description Why a call to the off-site storage failed, as a category and never the
+         *     provider's own words: `cannot_connect` (no route, DNS, TLS, a timeout or
+         *     a stall); `address_refused` (the address is one the server never connects
+         *     to); `use_https` (plain `http://` to an address that is not on a private
+         *     network); `access_denied` (the keys, or a permission they lack, were
+         *     refused); `bucket_missing` (no such storage name); `wrong_region` (the
+         *     storage is in another region); `clock_skew` (the server's clock and the
+         *     provider's disagree too much to sign a request); `not_found` (the object
+         *     is not there); `bad_passphrase` (the object came back and the passphrase
+         *     does not open it); `other` (anything else, including a failure on this
+         *     server such as the disk or the encryption). The same ten words are the
+         *     `reason` of `BACKUP_OFFSITE_UNREACHABLE`, the connection test's per-step
+         *     answers and `failure.category` of `GET /offsite/status`. `OffsiteCheck`
+         *     spells the same ten words, and `not_found` is also a response's name,
+         *     so the generated Go constants of both enums carry their type's name
+         *     (`OffsiteCategoryNotFound`).
          * @enum {string}
          */
-        OffsiteCheck: "passed" | "unreachable" | "address_refused" | "denied" | "missing" | "failed";
+        OffsiteCategory: "cannot_connect" | "address_refused" | "use_https" | "access_denied" | "bucket_missing" | "wrong_region" | "clock_skew" | "not_found" | "bad_passphrase" | "other";
+        /**
+         * @description What one of the connection test's three checks found: `passed`, or one of
+         *     the ten categories of `OffsiteCategory`, never the provider's own words.
+         * @enum {string}
+         */
+        OffsiteCheck: "passed" | "cannot_connect" | "address_refused" | "use_https" | "access_denied" | "bucket_missing" | "wrong_region" | "clock_skew" | "not_found" | "bad_passphrase" | "other";
         OffsiteTestResult: {
             put: components["schemas"]["OffsiteCheck"];
             get: components["schemas"]["OffsiteCheck"];
@@ -3483,6 +3541,69 @@ export interface components {
         };
         OffsiteBackupList: {
             items: components["schemas"]["OffsiteBackup"][];
+        };
+        /**
+         * @description What the run that answered a press of Take a Backup now found:
+         *     `nothing_new` (the Household had not changed and the destination
+         *     already held everything); `uploaded_existing` (it uploaded Backups the
+         *     destination lacked, none of them new from the press); `uploaded_fresh`
+         *     (the new Backup the press wrote is now held by the destination);
+         *     `failed` (the run failed, whatever it had uploaded first). A run that
+         *     only put the newest Backup again, to keep it from expiring, is
+         *     `nothing_new`.
+         * @enum {string}
+         */
+        OffsiteButtonResult: "nothing_new" | "uploaded_existing" | "uploaded_fresh" | "failed";
+        /** @description The answer to the last press, until the next press clears it. */
+        OffsiteButton: {
+            result: components["schemas"]["OffsiteButtonResult"];
+            category?: components["schemas"]["OffsiteCategory"];
+            /**
+             * Format: date-time
+             * @description When the answering run ended, on the application's clock.
+             */
+            at: string;
+        };
+        /**
+         * @description The run of failures the destination is in, held in memory: dropped by
+         *     the next clean run, by a change of destination and by a restart.
+         */
+        OffsiteFailure: {
+            category: components["schemas"]["OffsiteCategory"];
+            /**
+             * Format: date-time
+             * @description When the first failure of the streak ended its run.
+             */
+            since: string;
+            /**
+             * Format: date-time
+             * @description When the latest failure ended its run.
+             */
+            at: string;
+        };
+        /**
+         * @description The uploader's state for one Household. `running` and `pending` are
+         *     always present; the rest are omitted when there is none.
+         */
+        OffsiteStatus: {
+            /** @description An upload run for the Household is in progress. */
+            running: boolean;
+            /**
+             * @description A press of Take a Backup now is waiting for the run that answers it.
+             *     Poll while this or `running` is true.
+             */
+            pending: boolean;
+            button?: components["schemas"]["OffsiteButton"];
+            /**
+             * Format: date-time
+             * @description The `taken_at` of the newest Backup the destination is known to hold
+             *     under the current key generation, whether this process uploaded it
+             *     or found it in a listing: never a pre-restore Backup, and never one
+             *     dated later than the server's clock. Omitted until the first run's
+             *     listing has succeeded, and after a change of destination.
+             */
+            last_offsite_at?: string;
+            failure?: components["schemas"]["OffsiteFailure"];
         };
         /**
          * @description The one error envelope the API emits (PRD N7), identical in shape
@@ -3572,7 +3693,7 @@ export interface components {
          *     no `args`; the second is a save or a removal that finds the Household's
          *     settings file unreadable) and
          *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-         *     of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
+         *     of the ten `OffsiteCategory` values.
          * @enum {string}
          */
         ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "INTERNAL";
@@ -3759,8 +3880,7 @@ export interface components {
         /**
          * @description `BACKUP_OFFSITE_UNREACHABLE`: the Household's off-site storage could not
          *     be reached or refused the request. `args.reason` is a category, never the
-         *     provider's own words or body: `unreachable`, `address_refused`, `denied`,
-         *     `missing` or `failed`.
+         *     provider's own words or body: one of the ten `OffsiteCategory` values.
          */
         BadGateway: {
             headers: {
@@ -5294,6 +5414,28 @@ export interface operations {
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
             502: components["responses"]["BadGateway"];
+        };
+    };
+    getOffsiteStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The uploader's state for the Household. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OffsiteStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
         };
     };
     getOnboardingOptions: {

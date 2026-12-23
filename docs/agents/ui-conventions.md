@@ -609,9 +609,11 @@ O5, O6).
   sentence is the `Section` description.
 - **The status line** (D8) is one `MutedText` above the list, "Last Backup: <time>", never a banner
   or a nag.
-- **A Backup row** is a `ListRow`: the time as its text, a muted trailing "<kind> · <where it
-  lives>" ("Manual · On this server"; a pre-restore Backup reads "Before a Restore · Stays on this
-  server"), no chevron. It opens a URL-driven dialog (`?backup=`): kind, time, where it lives, then
+- **A Backup row** is a two-line `ListRow`, as an Expense row is: the time on line 1, then
+  "<kind> · <where it lives>" as its muted `listSmallText` `detail` line ("Manual · On this
+  server"; a pre-restore Backup reads "Before a Restore · Stays on this server"), both truncating,
+  no chevron. (A trailing "<kind> · <where>" crowded the time on a phone; two lines ruled on the
+  phone preview, 23 Dec 2026.) It opens a URL-driven dialog (`?backup=`): kind, time, where it lives, then
   `DetailActions` [Download | Restore].
 - **Download and Restore stack on the row's dialog** as their own URL params (`?download=`,
   `?restore=`): Back returns to the row's dialog, which is hidden while either is open. After a

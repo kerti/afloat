@@ -188,8 +188,7 @@ export function BackupsSection({ me }: { me: Me }) {
                     where: words.where(b),
                   })}
                   onClick={() => openDetail(b.name)}
-                  trailing={`${words.kind(b)} · ${words.where(b)}`}
-                  trailingMuted
+                  detail={`${words.kind(b)} · ${words.where(b)}`}
                 >
                   {at(b.taken_at)}
                 </ListRow>

@@ -177,17 +177,31 @@ func (o *Offsite) answerUnstarted(householdID uuid.UUID, unreadable bool) {
 	}
 }
 
-// forgetPress drops the Household's press for a removal: a Household with nothing
-// set has the blank status. A press a run in flight still has to answer is kept,
-// so that run's finaliser answers it failed (G5); the run Remove asks for next
-// finds nothing set and drops it then. The caller holds cfg.
+// forgetPress drops the Household's press for a removal, pending or answered: a
+// Household with nothing set has the blank status, and a run Remove stopped finds
+// no press to answer, so no failed button waits for a later setup (Uruni). The
+// caller holds cfg.
 func (o *Offsite) forgetPress(householdID uuid.UUID) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if _, inFlight := o.running[householdID]; inFlight {
-		if p := o.presses[householdID]; p != nil && p.pending {
-			return
-		}
+	delete(o.presses, householdID)
+}
+
+// settleOnNewDestination settles the press on a change of destination, as
+// Uruni's adopt does: an answered press is dropped, since its button spoke of the
+// old destination, and a pending one is answered failed with category other at
+// once, since nothing it waited for will reach the new destination. The run that
+// was to answer it then finds nothing pending. The caller holds cfg.
+func (o *Offsite) settleOnNewDestination(householdID uuid.UUID) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	p := o.presses[householdID]
+	if p == nil {
+		return
+	}
+	if p.pending {
+		o.answer(p, ButtonFailed, offsite.CategoryOther)
+		return
 	}
 	delete(o.presses, householdID)
 }

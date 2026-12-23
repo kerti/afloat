@@ -5129,7 +5129,9 @@ components:
 
     OffsiteButton:
       type: object
-      description: The answer to the last press, until the next press clears it.
+      description: |
+        The answer to the last press, until the next press, a change of
+        destination or a removal of the settings clears it.
       required: [result, at]
       properties:
         result:

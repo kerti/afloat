@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/kerti/afloat/backend/internal/app"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/conformance"
@@ -28,6 +30,10 @@ import (
 	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
+
+// seedHousehold is the Household the seed holds, the one the off-site state a
+// case leaves behind is kept for.
+var seedHousehold = uuid.MustParse("0192f0a0-0000-7000-8000-000000000001")
 
 // server is one running backend under test: the harness knows a base URL and
 // the database it writes to, and speaks to the first only over HTTP.
@@ -44,6 +50,12 @@ type server struct {
 	// is a host name the fake answers as one (fakes3.HostUnreachable).
 	offsiteDir string
 	s3         *fakes3.S3
+	// drain lets the uploader see that the off-site settings are gone: its memory
+	// (a pending press, a remembered failure) belongs to a case and outlives the
+	// settings file the harness removes, as it would on an instance whose file an
+	// operator emptied. The harness does not run the uploader, so it asks it for
+	// the one pass the next tick would make.
+	drain func(context.Context)
 	// fixtures is where body_file names are read from; empty is the committed
 	// fixtures directory. Only the harness's own test sets it.
 	fixtures string
@@ -151,13 +163,17 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		// The real http.Server settings (header cap, timeouts, OPTIONS *),
 		// with the listener httptest owns.
 		backups := app.NewBackupsWith(cfg, sqlDB, func() time.Time { return backupClock }, s3.Dial)
+		drain := func(ctx context.Context) {
+			backups.Offsite().Kick(seedHousehold)
+			backups.Offsite().Pass(ctx)
+		}
 		hs := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 		srv.Config = hs
 		srv.Start()
 		t.Cleanup(srv.Close)
 		servers[profile] = server{
 			profile: profile, baseURL: srv.URL + "/api", db: harnessDB, backupDir: backupDir,
-			offsiteDir: offsite.DirFor(dbPath), s3: s3,
+			offsiteDir: offsite.DirFor(dbPath), s3: s3, drain: drain,
 		}
 	}
 	return servers, harnessDB
@@ -237,6 +253,9 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 			return run{}, fmt.Errorf("removing the off-site settings: %w", err)
 		}
 		b.s3.Reset()
+		if b.drain != nil {
+			b.drain(ctx)
+		}
 	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {

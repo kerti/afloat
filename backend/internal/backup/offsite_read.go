@@ -40,7 +40,7 @@ func remoteFailure(ctx context.Context, what string, householdID uuid.UUID, name
 		return ctx.Err()
 	}
 	logRemoteFailure(what, householdID, name, err)
-	return &UnreachableError{Reason: ReasonOf(err)}
+	return &UnreachableError{Reason: offsite.CategoryOf(err)}
 }
 
 // reach is the Household's usable settings and a client for its destination. A
@@ -53,7 +53,7 @@ func (o *Offsite) reach(householdID uuid.UUID) (offsite.Settings, offsite.Store,
 	}
 	client, err := o.dial(s.Config())
 	if err != nil {
-		return offsite.Settings{}, nil, &UnreachableError{Reason: ReasonFailed}
+		return offsite.Settings{}, nil, &UnreachableError{Reason: offsite.CategoryOther}
 	}
 	return s, client, nil
 }

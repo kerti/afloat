@@ -192,6 +192,30 @@
     body_absent: [last_offsite_at]
     cookies: {}
 
+# The off-site instant is the status route's (#363), and with nothing set there is none.
+- name: backups - the off-site instant is the status route's, and is omitted with no off-site storage
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: false}
+    body_absent: [last_offsite_at]
+    cookies: {}
+
 - name: backups - take now with no session is refused
   issue: "322"
   request:

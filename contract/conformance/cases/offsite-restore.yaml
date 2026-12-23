@@ -136,7 +136,7 @@
 # The settings are written as the file (a save would list the destination, and be
 # refused). The answer is a category and never the provider's words.
 
-- name: offsite list - an unreachable destination is 502 with reason unreachable
+- name: offsite list - an unreachable destination is 502 with reason cannot_connect
   issue: "328"
   given:
     - *login
@@ -146,10 +146,10 @@
     path: /offsite/backups
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: cannot_connect}}
     cookies: {}
 
-- name: offsite list - a destination that refuses the keys is 502 with reason denied
+- name: offsite list - a destination that refuses the keys is 502 with reason access_denied
   issue: "328"
   given:
     - *login
@@ -159,10 +159,10 @@
     path: /offsite/backups
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: denied}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: access_denied}}
     cookies: {}
 
-- name: offsite list - a destination whose bucket is not there is 502 with reason missing
+- name: offsite list - a destination whose bucket is not there is 502 with reason bucket_missing
   issue: "328"
   given:
     - *login
@@ -172,10 +172,10 @@
     path: /offsite/backups
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: missing}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: bucket_missing}}
     cookies: {}
 
-- name: offsite pick - an unreachable destination is 502 with reason unreachable
+- name: offsite pick - an unreachable destination is 502 with reason cannot_connect
   issue: "328"
   given:
     - *login
@@ -188,7 +188,7 @@
     body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: cannot_connect}}
     cookies: {}
 
 - name: offsite pick - a destination that refuses the address is 502 with reason address_refused

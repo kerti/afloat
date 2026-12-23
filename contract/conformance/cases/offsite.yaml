@@ -9,7 +9,11 @@
 # makes the 502 reachable; the fake's hosts are unreachable.example.test,
 # denied.example.test, missing.example.test, refused.example.test (an address the
 # server never connects to), broken.example.test (anything else) and
-# readonly.example.test (lists, refuses writes).
+# readonly.example.test (lists, refuses writes). The five categories the
+# collapsed reasons of #327 did not have (#363, all ten are Uruni's) are
+# usehttps, wrongregion, clockskew, notfound and badpassphrase.example.test; each
+# hands the seam the error internal/offsite's own suite proves the real client
+# makes for it, so these cases prove the category reaches the wire un-collapsed.
 
 - name: "offsite - a Household with nothing set reads configured false and every secret unset"
   issue: "327"
@@ -292,7 +296,7 @@
     body_json: {code: INVALID_JSON_BODY}
     cookies: {}
 
-- name: "offsite - a destination that is unreachable is 502 BACKUP_OFFSITE_UNREACHABLE with reason unreachable"
+- name: "offsite - a destination that is unreachable is 502 BACKUP_OFFSITE_UNREACHABLE with reason cannot_connect"
   issue: "327"
   given:
     - request:
@@ -310,10 +314,10 @@
     body: '{"endpoint":"https://unreachable.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: cannot_connect}}
     cookies: {}
 
-- name: "offsite - a destination that is denied is 502 BACKUP_OFFSITE_UNREACHABLE with reason denied"
+- name: "offsite - a destination that is denied is 502 BACKUP_OFFSITE_UNREACHABLE with reason access_denied"
   issue: "327"
   given:
     - request:
@@ -331,10 +335,10 @@
     body: '{"endpoint":"https://denied.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: denied}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: access_denied}}
     cookies: {}
 
-- name: "offsite - a destination that is missing is 502 BACKUP_OFFSITE_UNREACHABLE with reason missing"
+- name: "offsite - a destination that is missing is 502 BACKUP_OFFSITE_UNREACHABLE with reason bucket_missing"
   issue: "327"
   given:
     - request:
@@ -352,7 +356,7 @@
     body: '{"endpoint":"https://missing.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: missing}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: bucket_missing}}
     cookies: {}
 
 - name: "offsite - a destination that is refused is 502 BACKUP_OFFSITE_UNREACHABLE with reason address_refused"
@@ -376,7 +380,7 @@
     body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: address_refused}}
     cookies: {}
 
-- name: "offsite - a destination that is broken is 502 BACKUP_OFFSITE_UNREACHABLE with reason failed"
+- name: "offsite - a destination that is broken is 502 BACKUP_OFFSITE_UNREACHABLE with reason other"
   issue: "327"
   given:
     - request:
@@ -394,7 +398,112 @@
     body: '{"endpoint":"https://broken.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
   expect:
     status: 502
-    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: failed}}
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: other}}
+    cookies: {}
+
+- name: "offsite - a destination the address of which wants https is 502 BACKUP_OFFSITE_UNREACHABLE with reason use_https"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://usehttps.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: use_https}}
+    cookies: {}
+
+- name: "offsite - a destination in another region is 502 BACKUP_OFFSITE_UNREACHABLE with reason wrong_region"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://wrongregion.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: wrong_region}}
+    cookies: {}
+
+- name: "offsite - a destination whose provider will not sign for the clock is 502 BACKUP_OFFSITE_UNREACHABLE with reason clock_skew"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://clockskew.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: clock_skew}}
+    cookies: {}
+
+- name: "offsite - a destination whose object is not found is 502 BACKUP_OFFSITE_UNREACHABLE with reason not_found"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://notfound.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: not_found}}
+    cookies: {}
+
+- name: "offsite - a destination whose object the passphrase does not open is 502 BACKUP_OFFSITE_UNREACHABLE with reason bad_passphrase"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://badpassphrase.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: bad_passphrase}}
     cookies: {}
 
 - name: "offsite - a save that is refused with 502 stores nothing"
@@ -760,7 +869,7 @@
     path: /offsite/test
   expect:
     status: 200
-    body_json: {put: denied, get: failed, list: passed}
+    body_json: {put: access_denied, get: other, list: passed}
     cookies: {}
 
 - name: "offsite - the Backups list says off-site is set once settings are saved"
@@ -787,6 +896,152 @@
     status: 200
     body_json: {items: [], offsite_state: set}
     body_absent: [last_offsite_at]
+    cookies: {}
+
+# ---- the status (#363) --------------------------------------------------------
+# The harness does not start the uploader, so what a press leaves is
+# deterministic: pending, until a run that never comes. What a run answers, the
+# category of a failure and its since are backend/internal/backup's own suite.
+
+- name: "offsite status - with nothing set it is the blank answer, and a press changes nothing"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: false}
+    cookies: {}
+
+- name: "offsite status - a press with off-site set is pending before Take answers"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: true}
+    body_absent: [button, failure, last_offsite_at]
+    cookies: {}
+
+- name: "offsite status - a press of an unchanged Household is pending too, and is never refused"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+    - request:
+        method: POST
+        path: /backups
+      status: 200
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: true}
+    cookies: {}
+
+- name: "offsite status - with the settings file unreadable a press is not pending"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{{{'
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: false}
+    cookies: {}
+
+- name: "offsite status - off-site set only for another Household says nothing of it"
+  issue: "363"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-0000000000ff":{"endpoint":"https://s3.fake.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 200
+    body_json: {running: false, pending: false}
+    cookies: {}
+
+- name: "offsite status - with no session is refused"
+  issue: "363"
+  request:
+    method: GET
+    path: /offsite/status
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
     cookies: {}
 
 - name: "offsite - read with no session is refused"

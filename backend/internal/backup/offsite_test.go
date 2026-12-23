@@ -209,7 +209,7 @@ func TestNothingIsClaimedOffsiteUntilTheDestinationHasBeenListed(t *testing.T) {
 	f.saveOffsite(f.goodSave())
 
 	st := f.offsite().Status(f.hid)
-	if st.State != OffsiteSet || !st.LastUploadAt.IsZero() || st.Holds(made[0]) || st.Holds(made[1]) {
+	if st.State != OffsiteSet || !f.live().LastOffsiteAt.IsZero() || st.Holds(made[0]) || st.Holds(made[1]) {
 		t.Fatalf("status before any run = %+v, want set, no instant, nothing held", st)
 	}
 
@@ -220,8 +220,9 @@ func TestNothingIsClaimedOffsiteUntilTheDestinationHasBeenListed(t *testing.T) {
 	if !st.Holds(made[0]) || !st.Holds(made[1]) {
 		t.Errorf("after the run: held = %v, %v; want both", st.Holds(made[0]), st.Holds(made[1]))
 	}
-	if !st.LastUploadAt.Equal(uploadedAt) {
-		t.Errorf("last upload = %v, want the injected clock's %v", st.LastUploadAt, uploadedAt)
+	// The instant is the newest held Backup's own (G7, #363), not when it went up.
+	if got := f.live().LastOffsiteAt; !got.Equal(made[1].Name.TakenAt) {
+		t.Errorf("last off-site instant = %v, want the newest Backup's taken_at %v (the upload was at %v)", got, made[1].Name.TakenAt, uploadedAt)
 	}
 }
 
@@ -235,7 +236,7 @@ func TestAfterARestartTheFirstRunListsBeforeClaimingAndUploadsNothingItAlreadyHa
 	// A new process: same volume, same settings file, same destination, no memory.
 	f.svc = f.service("test-version")
 	st := f.offsite().Status(f.hid)
-	if st.State != OffsiteSet || st.Holds(made[1]) || !st.LastUploadAt.IsZero() {
+	if st.State != OffsiteSet || st.Holds(made[1]) || !f.live().LastOffsiteAt.IsZero() {
 		t.Fatalf("status after a restart = %+v, want set and nothing claimed", st)
 	}
 
@@ -252,8 +253,10 @@ func TestAfterARestartTheFirstRunListsBeforeClaimingAndUploadsNothingItAlreadyHa
 	if !st.Holds(made[0]) || !st.Holds(made[1]) {
 		t.Error("the listing did not label what the destination holds")
 	}
-	if !st.LastUploadAt.IsZero() {
-		t.Errorf("a listing is not an upload: last upload = %v, want none", st.LastUploadAt)
+	// A listing is enough for the instant (G7, #363, replacing S3's "a listing is
+	// not an upload"): the newest Backup the destination holds, with no upload.
+	if got := f.live().LastOffsiteAt; !got.Equal(made[1].Name.TakenAt) {
+		t.Errorf("the instant after a listing = %v, want the newest held Backup's %v", got, made[1].Name.TakenAt)
 	}
 }
 
@@ -265,7 +268,7 @@ func TestAFailedListingIsAFailedRunThatClaimsAndUploadsNothingAndIsRetried(t *te
 
 	f.runUploader()
 	st := f.offsite().Status(f.hid)
-	if st.State != OffsiteFailing || st.Holds(made[0]) || !st.LastUploadAt.IsZero() {
+	if st.State != OffsiteFailing || st.Holds(made[0]) || !f.live().LastOffsiteAt.IsZero() {
 		t.Errorf("status after a failed listing = %+v, want failing and nothing claimed", st)
 	}
 	if len(f.puts()) != 0 {
@@ -411,7 +414,7 @@ func TestAChangedDestinationDropsWhatWasRememberedAndListsAgain(t *testing.T) {
 	in.Bucket = "another-bucket"
 	saved := f.saveOffsite(in)
 	st := f.offsite().Status(f.hid)
-	if st.Holds(made[0]) || !st.LastUploadAt.IsZero() || st.State != OffsiteSet {
+	if st.Holds(made[0]) || !f.live().LastOffsiteAt.IsZero() || st.State != OffsiteSet {
 		t.Errorf("status after the change = %+v, want the old destination's state dropped at once", st)
 	}
 	if saved.KeyGeneration != 2 {
@@ -594,12 +597,17 @@ func TestOnlyAChangedEndpointOrBucketListsAndOnlyAChangedPassphraseRaisesTheGene
 }
 
 func TestAListingThatFailsRefusesTheSaveWithACategoryAndStoresNothing(t *testing.T) {
-	for host, reason := range map[string]string{
-		fakes3.HostUnreachable: ReasonUnreachable,
-		fakes3.HostDenied:      ReasonDenied,
-		fakes3.HostMissing:     ReasonMissing,
-		fakes3.HostRefused:     ReasonAddressRefused,
-		fakes3.HostBroken:      ReasonFailed,
+	for host, reason := range map[string]offsite.Category{
+		fakes3.HostUnreachable:   offsite.CategoryCannotConnect,
+		fakes3.HostDenied:        offsite.CategoryAccessDenied,
+		fakes3.HostMissing:       offsite.CategoryBucketMissing,
+		fakes3.HostRefused:       offsite.CategoryAddressRefused,
+		fakes3.HostBroken:        offsite.CategoryOther,
+		fakes3.HostUseHTTPS:      offsite.CategoryUseHTTPS,
+		fakes3.HostWrongRegion:   offsite.CategoryWrongRegion,
+		fakes3.HostClockSkew:     offsite.CategoryClockSkew,
+		fakes3.HostNotFound:      offsite.CategoryNotFound,
+		fakes3.HostBadPassphrase: offsite.CategoryBadPassphrase,
 	} {
 		f := newFixture(t)
 		in := f.goodSave()
@@ -698,7 +706,7 @@ func TestTheConnectionTestProvesPutListAndGetOnAProbeNamedForTheHousehold(t *tes
 	// A failure is a category per permission, never a provider's words.
 	f.s3.FailPut = &offsite.Error{Category: offsite.CategoryAccessDenied, Status: 403, Code: "AccessDenied"}
 	check, _ = f.offsite().Test(context.Background(), f.hid)
-	if ReasonOf(check.Put) != ReasonDenied || check.List != nil || check.Get == nil {
+	if offsite.CategoryOf(check.Put) != offsite.CategoryAccessDenied || check.List != nil || check.Get == nil {
 		t.Errorf("check with a refused put = %+v", check)
 	}
 }
@@ -913,7 +921,7 @@ func TestNoLogOrErrorHoldsAKeyThePassphraseASignedHeaderOrAProvidersBody(t *test
 	in.Endpoint = srv.URL
 	_, err := f.offsite().Save(context.Background(), f.hid, in)
 	var un *UnreachableError
-	if !errors.As(err, &un) || un.Reason != ReasonDenied {
+	if !errors.As(err, &un) || un.Reason != offsite.CategoryAccessDenied {
 		t.Fatalf("Save against a provider that denies = %v, want unreachable (denied)", err)
 	}
 	seen := []string{err.Error()}
@@ -932,7 +940,7 @@ func TestNoLogOrErrorHoldsAKeyThePassphraseASignedHeaderOrAProvidersBody(t *test
 	}
 	for _, e := range []error{check.Put, check.List, check.Get} {
 		if e != nil {
-			seen = append(seen, e.Error(), ReasonOf(e))
+			seen = append(seen, e.Error(), string(offsite.CategoryOf(e)))
 		}
 	}
 	if check.Passed() {

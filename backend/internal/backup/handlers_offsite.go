@@ -98,7 +98,7 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.VALIDATION, Args: &args},
 		}, nil
 	case errors.As(err, &unreachable):
-		args := map[string]any{"reason": unreachable.Reason}
+		args := map[string]any{"reason": string(unreachable.Reason)}
 		return api.SaveOffsiteSettings502JSONResponse{
 			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.BACKUPOFFSITEUNREACHABLE, Args: &args},
 		}, nil
@@ -225,19 +225,9 @@ func (h *Handlers) TestOffsiteSettings(ctx context.Context, _ api.TestOffsiteSet
 // checkWire is one check's category as the contract's OffsiteCheck says it.
 func checkWire(err error) api.OffsiteCheck {
 	if err == nil {
-		return api.Passed
+		return api.OffsiteCheckPassed
 	}
-	switch ReasonOf(err) {
-	case ReasonUnreachable:
-		return api.Unreachable
-	case ReasonAddressRefused:
-		return api.AddressRefused
-	case ReasonDenied:
-		return api.Denied
-	case ReasonMissing:
-		return api.Missing
-	}
-	return api.Failed
+	return api.OffsiteCheck(offsite.CategoryOf(err))
 }
 
 // warnIfUnusable says in the log, for the operator, that a Member's call found the
@@ -269,7 +259,7 @@ func (h *Handlers) ListOffsiteBackups(ctx context.Context, _ api.ListOffsiteBack
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
 		}, nil
 	case errors.As(err, &unreachable):
-		args := map[string]any{"reason": unreachable.Reason}
+		args := map[string]any{"reason": string(unreachable.Reason)}
 		return api.ListOffsiteBackups502JSONResponse{
 			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.BACKUPOFFSITEUNREACHABLE, Args: &args},
 		}, nil
@@ -291,3 +281,38 @@ func (h *Handlers) ListOffsiteBackups(ctx context.Context, _ api.ListOffsiteBack
 	}
 	return api.ListOffsiteBackups200JSONResponse(out), nil
 }
+
+// GetOffsiteStatus answers what the uploader remembers of the caller's Household:
+// memory only, no settings file and no listing, so a page may poll it. A
+// Household with nothing to say, which includes one with no off-site storage set
+// and one whose settings file cannot be read, gets the blank answer.
+func (h *Handlers) GetOffsiteStatus(ctx context.Context, _ api.GetOffsiteStatusRequestObject) (api.GetOffsiteStatusResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.GetOffsiteStatus401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	live := h.svc.Offsite().Live(user.HouseholdID)
+	out := api.OffsiteStatus{Running: live.Running, Pending: live.Pending}
+	if b := live.Button; b != nil {
+		button := api.OffsiteButton{Result: api.OffsiteButtonResult(b.Result), At: wireInstant(b.At)}
+		if b.Result == ButtonFailed {
+			category := api.OffsiteCategory(b.Category)
+			button.Category = &category
+		}
+		out.Button = &button
+	}
+	if !live.LastOffsiteAt.IsZero() {
+		at := wireInstant(live.LastOffsiteAt)
+		out.LastOffsiteAt = &at
+	}
+	if f := live.Failure; f != nil {
+		out.Failure = &api.OffsiteFailure{Category: api.OffsiteCategory(f.Category), Since: wireInstant(f.Since), At: wireInstant(f.At)}
+	}
+	return api.GetOffsiteStatus200JSONResponse(out), nil
+}
+
+// wireInstant is an instant as the contract's date-time carries it: UTC, to the
+// whole second, like every other instant of the Backups' routes.
+func wireInstant(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }

@@ -117,8 +117,9 @@ func (s *Service) Take(ctx context.Context, householdID uuid.UUID) (entry Entry,
 	if err == nil {
 		// A new Backup is uploaded like a scheduled one, and an unchanged Household
 		// uploads its newest if the destination lacks it (ADR 0007, D5). Neither
-		// waits: the uploader is asked and the answer goes out.
-		s.offsite.Kick(householdID)
+		// waits: the press is recorded, the uploader is asked and the answer goes
+		// out, so the status the page reads next already says pending.
+		s.offsite.Press(householdID, created, entry)
 	}
 	return entry, created, err
 }

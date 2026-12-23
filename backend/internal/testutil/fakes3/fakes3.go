@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kerti/afloat/backend/internal/offsite"
 )
@@ -32,7 +33,15 @@ import (
 type S3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
-	calls   []string
+	// modified is when each object was last written, as a listing says it. It is
+	// the zero time for an object that was seeded without one, and while Clock is
+	// nil.
+	modified map[string]time.Time
+	calls    []string
+	// Clock stamps the objects a Put writes (their LastModified). A test hands it
+	// the injected clock so a lifecycle rule's age can be stepped; nil leaves the
+	// stamp zero.
+	Clock func() time.Time
 	// FailPut, FailList and FailGet, when set, answer the next calls of that kind
 	// with the error until cleared.
 	FailPut, FailList, FailGet error
@@ -54,7 +63,7 @@ type S3 struct {
 }
 
 // New is an empty destination.
-func New() *S3 { return &S3{objects: map[string][]byte{}} }
+func New() *S3 { return &S3{objects: map[string][]byte{}, modified: map[string]time.Time{}} }
 
 // The hosts Dial answers specially. Every other host is a working destination.
 const (
@@ -63,6 +72,16 @@ const (
 	HostMissing     = "missing.example.test"
 	HostRefused     = "refused.example.test"
 	HostBroken      = "broken.example.test"
+	// The other five categories of the ten, each a destination whose every call
+	// fails as the real client would have classified that answer. The
+	// classification itself, from an HTTP status and an S3 code, is
+	// internal/offsite's own suite: these hosts hand the seam the error that
+	// suite proves it makes.
+	HostUseHTTPS      = "usehttps.example.test"
+	HostWrongRegion   = "wrongregion.example.test"
+	HostClockSkew     = "clockskew.example.test"
+	HostNotFound      = "notfound.example.test"
+	HostBadPassphrase = "badpassphrase.example.test"
 	// HostReadOnly lists and reads but is refused every write: a destination a
 	// Household can save (the save only lists) whose connection test then says so.
 	HostReadOnly = "readonly.example.test"
@@ -88,6 +107,16 @@ func (f *S3) Dial(cfg offsite.Config) (offsite.Store, error) {
 		return readOnlyStore{f}, nil
 	case HostBroken:
 		return failingStore{&offsite.Error{Category: offsite.CategoryOther, Status: http.StatusInternalServerError}}, nil
+	case HostUseHTTPS:
+		return failingStore{&offsite.Error{Category: offsite.CategoryUseHTTPS}}, nil
+	case HostWrongRegion:
+		return failingStore{&offsite.Error{Category: offsite.CategoryWrongRegion, Status: http.StatusMovedPermanently, Code: "PermanentRedirect"}}, nil
+	case HostClockSkew:
+		return failingStore{&offsite.Error{Category: offsite.CategoryClockSkew, Status: http.StatusForbidden, Code: "RequestTimeTooSkewed"}}, nil
+	case HostNotFound:
+		return failingStore{&offsite.Error{Category: offsite.CategoryNotFound, Status: http.StatusNotFound, Code: "NoSuchKey"}}, nil
+	case HostBadPassphrase:
+		return failingStore{&offsite.Error{Category: offsite.CategoryBadPassphrase}}, nil
 	}
 	return f, nil
 }
@@ -124,6 +153,20 @@ func (f *S3) Seed(key string, body []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.objects[key] = slices.Clone(body)
+	delete(f.modified, key)
+}
+
+// SeedAt is Seed with the instant a listing says the object was last written.
+func (f *S3) SeedAt(key string, body []byte, at time.Time) {
+	f.Seed(key, body)
+	f.SetModified(key, at)
+}
+
+// SetModified changes the instant a listing says an object was last written.
+func (f *S3) SetModified(key string, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modified[key] = at
 }
 
 // Reset empties the destination and the record of calls.
@@ -131,6 +174,7 @@ func (f *S3) Reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.objects = map[string][]byte{}
+	f.modified = map[string]time.Time{}
 	f.calls = nil
 	f.FailPut, f.FailList, f.FailGet, f.PutHook, f.GetHook = nil, nil, nil, nil, nil
 }
@@ -156,6 +200,11 @@ func (f *S3) Put(ctx context.Context, key string, body io.ReaderAt, size int64, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.objects[key] = buf
+	if f.Clock != nil {
+		f.modified[key] = f.Clock()
+	} else {
+		delete(f.modified, key)
+	}
 	return nil
 }
 
@@ -205,7 +254,7 @@ func (f *S3) List(_ context.Context, opts offsite.ListOptions) ([]offsite.Object
 	}
 	out := make([]offsite.ObjectInfo, 0, len(keys))
 	for _, k := range keys {
-		info := offsite.ObjectInfo{Key: k, Size: int64(len(f.objects[k]))}
+		info := offsite.ObjectInfo{Key: k, Size: int64(len(f.objects[k])), LastModified: f.modified[k]}
 		if opts.Accept != nil && !opts.Accept(info) {
 			continue
 		}

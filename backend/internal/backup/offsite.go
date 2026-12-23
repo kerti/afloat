@@ -295,7 +295,7 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		if fingerprint(stored) != fingerprint(next) {
 			o.forget(householdID)
-			o.clearAnswered(householdID)
+			o.settleOnNewDestination(householdID)
 		}
 	}
 	o.cfg.Unlock()

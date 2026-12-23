@@ -187,15 +187,23 @@ func (o *Offsite) forgetPress(householdID uuid.UUID) {
 	delete(o.presses, householdID)
 }
 
-// clearAnswered drops an answered press on a change of destination: its button
-// spoke of the old destination. A pending press is kept; the run that answers it
-// sees the destination replaced and answers failed (Uruni). The caller holds cfg.
-func (o *Offsite) clearAnswered(householdID uuid.UUID) {
+// settleOnNewDestination settles the press on a change of destination, as
+// Uruni's adopt does: an answered press is dropped, since its button spoke of the
+// old destination, and a pending one is answered failed with category other at
+// once, since nothing it waited for will reach the new destination. The run that
+// was to answer it then finds nothing pending. The caller holds cfg.
+func (o *Offsite) settleOnNewDestination(householdID uuid.UUID) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if p := o.presses[householdID]; p != nil && !p.pending {
-		delete(o.presses, householdID)
+	p := o.presses[householdID]
+	if p == nil {
+		return
 	}
+	if p.pending {
+		o.answer(p, ButtonFailed, offsite.CategoryOther)
+		return
+	}
+	delete(o.presses, householdID)
 }
 
 // failPresses answers every pending press failed, for a pass that could not read

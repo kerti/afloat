@@ -361,6 +361,10 @@ func TestPendingNeverSticks(t *testing.T) {
 		in := f.goodSave()
 		in.Bucket = "another-bucket"
 		f.saveOffsite(in)
+		// Answered by the Save itself, as Uruni: never pending, then failed.
+		if got := f.live(); got.Pending {
+			t.Errorf("live straight after the Save = %+v, want the press answered", got)
+		}
 		wait()
 		release()
 		f.wantButton(ButtonFailed, offsite.CategoryOther)
@@ -947,4 +951,23 @@ func TestAChangeOfDestinationClearsAnAnsweredPress(t *testing.T) {
 		f.saveOffsite(in)
 		f.wantButton(ButtonUploadedFresh, "")
 	})
+}
+
+// A press still waiting when a Save replaces the destination is answered by the
+// Save, failed with category other, before any run (Uruni's adopt).
+func TestAChangeOfDestinationAnswersAPendingPressAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.makeBackups(1)
+	f.saveOffsite(f.goodSave())
+	f.take(f.hid)
+	if !f.live().Pending {
+		t.Fatal("the press did not register")
+	}
+	in := f.goodSave()
+	in.Bucket = "another-bucket"
+	f.saveOffsite(in)
+	f.wantButton(ButtonFailed, offsite.CategoryOther)
+	// The next run has no press left to answer: the button stays the Save's.
+	f.pass()
+	f.wantButton(ButtonFailed, offsite.CategoryOther)
 }

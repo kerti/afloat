@@ -26,10 +26,10 @@ describe("the Settings index", () => {
     renderApp("/settings");
 
     expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
-    // The Backups group is not here: #326 adds it.
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "You",
       "Household",
+      "Backups",
     ]);
     const you = within(screen.getByRole("region", { name: "You" }));
     expect(you.getByText(enGB.settings.index.you.body)).toBeVisible();
@@ -125,6 +125,7 @@ describe("the Settings index", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Anda",
       "Rumah tangga",
+      "Cadangan",
     ]);
     expect(await screen.findByRole("link", { name: /^Anggota 1 anggota$/ })).toBeVisible();
     expect(await screen.findByRole("link", { name: /^Kantong 1 kantong$/ })).toBeVisible();

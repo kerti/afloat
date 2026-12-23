@@ -42,7 +42,9 @@ export function ListCard({
  * regular weight (muted when the record is inactive); a badge sits inside it.
  * `trailing` is an amount at the row's end, as FigureRow shows one: tabular-nums
  * and medium, or, with `trailingMuted`, the words that stand where an amount
- * would, muted and regular. PROPOSAL pending the phone preview, #130 PR 3. */
+ * would, muted and regular. PROPOSAL pending the phone preview, #130 PR 3.
+ * `detail` is a muted `listSmallText` second line under the title, as
+ * ExpenseRow's (Backups, ruled 23 Dec 2026). */
 export function ListRow({
   label,
   onClick,
@@ -50,6 +52,7 @@ export function ListRow({
   badge,
   trailing,
   trailingMuted,
+  detail,
   children,
 }: {
   label: string;
@@ -58,6 +61,7 @@ export function ListRow({
   badge?: ReactNode;
   trailing?: ReactNode;
   trailingMuted?: boolean;
+  detail?: ReactNode;
   children: ReactNode;
 }) {
   const hasTrailing = trailing !== undefined;
@@ -69,11 +73,18 @@ export function ListRow({
         onClick={onClick}
         className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <span
-          className={cn(muted && "text-muted-foreground", !(hasTrailing && badge) && "mr-auto")}
-        >
-          {children}
-        </span>
+        {detail !== undefined ? (
+          <span className={cn("flex min-w-0 flex-col", !(hasTrailing && badge) && "mr-auto")}>
+            <span className={cn("truncate", muted && "text-muted-foreground")}>{children}</span>
+            <span className={cn(listSmallText, "truncate text-muted-foreground")}>{detail}</span>
+          </span>
+        ) : (
+          <span
+            className={cn(muted && "text-muted-foreground", !(hasTrailing && badge) && "mr-auto")}
+          >
+            {children}
+          </span>
+        )}
         {hasTrailing && badge ? <span className="mr-auto">{badge}</span> : badge}
         {hasTrailing && (
           <span className={trailingMuted ? "text-muted-foreground" : "font-medium tabular-nums"}>

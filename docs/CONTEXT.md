@@ -401,8 +401,10 @@ JSON. Blank means not yet in the UI.
 | `expected_monthly_income` (as a user reads it: **Expected monthly income**) | penghasilan bulanan yang diharapkan | Budget (#130 PR 5), provisional (R16) |
 | Recycle Bin | tempat sampah | Recycle Bin (#140 PR 5), provisional |
 | Put back | kembalikan | Recycle Bin (renamed from Restore / pulihkan, 17 Dec 2026, #243 Q11) |
-| Backup | cadangan | proposed 17 Dec 2026 (#243), provisional |
-| Restore (a Backup) | pulihkan | proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
+| Backup | cadangan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional |
+| Restore (a Backup) | pulihkan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
+| Take a Backup now | cadangkan sekarang | Backups page (#326), approved 23 Dec 2026; Uruni's word; the progress form is "mencadangkan" |
+| Restore from a file | pulihkan dari berkas | Backups page (#326), approved 23 Dec 2026 |
 | Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243), provisional |
 | `allowance_mode` (as a user reads it: **Allowance mode**) | mode jatah | approved 1 Dec 2026 (replaces "Allowance" / "jatah harian", 26 Nov, #155 PR 4): the label now also names a row on Home's figures face, beside the amounts, where "jatah harian" read as the allowance itself |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |

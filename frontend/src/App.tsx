@@ -53,6 +53,9 @@ const SettingsMembersPage = lazy(() =>
 const SettingsPocketsPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPocketsPage })),
 );
+const SettingsBackupsPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsBackupsPage })),
+);
 
 export function App() {
   return (
@@ -96,6 +99,10 @@ export function App() {
           <Route
             path={routes.settingsPockets}
             element={<RequireSession>{() => <SettingsPocketsPage />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsBackups}
+            element={<RequireSession>{(me) => <SettingsBackupsPage me={me} />}</RequireSession>}
           />
           <Route
             path={routes.budget}

@@ -17,6 +17,7 @@ export const routes = {
   settingsHousehold: "/settings/household",
   settingsMembers: "/settings/members",
   settingsPockets: "/settings/pockets",
+  settingsBackups: "/settings/backups",
   budget: "/budget",
   // The Budget of a past Period, named by the `YYYY-MM` label the server listed.
   budgetPeriod: (label: string) => `/budget?${new URLSearchParams({ period: label })}`,

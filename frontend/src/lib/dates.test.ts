@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { formatDate, formatDateRange, formatWeekdayDate, previousDay, yearOf } from "./dates";
+import {
+  formatDate,
+  formatDateRange,
+  formatInstant,
+  formatWeekdayDate,
+  previousDay,
+  yearOf,
+} from "./dates";
 
 describe("formatDate", () => {
   it("is long style with the month in full", () => {
@@ -75,5 +82,46 @@ describe("previousDay and yearOf", () => {
   it("reads the year", () => {
     expect(yearOf("2026-11-25")).toBe("2026");
     expect(yearOf("soon")).toBeNull();
+  });
+});
+
+describe("formatInstant", () => {
+  it("reads the instant in the given zone, long date and 24 h time", () => {
+    expect(formatInstant("2026-12-17T08:30:00Z", "en-GB", "Asia/Jakarta")).toBe(
+      "17 December 2026, 15:30",
+    );
+    expect(formatInstant("2026-12-17T08:30:00Z", "id-ID", "Asia/Jakarta")).toBe(
+      "17 Desember 2026, 15:30",
+    );
+  });
+
+  it("carries the zone across midnight", () => {
+    expect(formatInstant("2026-12-31T20:05:00Z", "en-GB", "Asia/Jakarta")).toBe(
+      "1 January 2027, 03:05",
+    );
+    expect(formatInstant("2026-12-31T20:05:00Z", "en-GB", "America/New_York")).toBe(
+      "31 December 2026, 15:05",
+    );
+  });
+
+  it("reads an unknown zone as UTC and an unreadable instant as given", () => {
+    expect(formatInstant("2026-12-17T08:30:00Z", "en-GB", "Nowhere/Land")).toBe(
+      "17 December 2026, 08:30",
+    );
+    expect(formatInstant("soon", "en-GB", "UTC")).toBe("soon");
+  });
+});
+
+describe("formatInstant across zones", () => {
+  it("follows daylight saving: New York in July is UTC-4", () => {
+    expect(formatInstant("2026-07-04T18:30:00Z", "en-GB", "America/New_York")).toBe(
+      "4 July 2026, 14:30",
+    );
+  });
+
+  it("handles a half-hour offset: Kolkata is UTC+5:30", () => {
+    expect(formatInstant("2026-12-17T08:30:00Z", "en-GB", "Asia/Kolkata")).toBe(
+      "17 December 2026, 14:00",
+    );
   });
 });

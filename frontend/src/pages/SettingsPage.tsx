@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { Me } from "@/api/client";
-import { useAuthMethods, usePockets, useUsers } from "@/api/queries";
+import { useAuthMethods, useBackups, usePockets, useUsers } from "@/api/queries";
 import { BackLink } from "@/components/BackLink";
 import { IndexGroup, IndexRow } from "@/components/IndexGroup";
+import { BackupsSection } from "@/components/settings/BackupsSection";
 import { HouseholdSection } from "@/components/settings/HouseholdSection";
 import { MembersSection } from "@/components/settings/MembersSection";
 import { PocketsSection } from "@/components/settings/PocketsSection";
@@ -24,6 +25,8 @@ export function SettingsPage({ me }: { me: Me }) {
   // Sign-in exists only where local sign-in is on; the row shows on
   // a positive answer, as the forms did.
   const local = useAuthMethods().data?.local === true;
+
+  const backups = useBackups();
 
   const members = users.data?.items.length;
   // The Pockets page lists the active ones unless "Show inactive" is ticked.
@@ -74,6 +77,21 @@ export function SettingsPage({ me }: { me: Me }) {
             activePockets === undefined
               ? undefined
               : t("settings.index.pockets", { count: activePockets })
+          }
+        />
+      </IndexGroup>
+      <IndexGroup
+        id="settings-backups"
+        heading={t("settings.index.backups.heading")}
+        body={t("settings.index.backups.body")}
+      >
+        <IndexRow
+          to={routes.settingsBackups}
+          label={t("backups.title")}
+          state={
+            backups.data === undefined
+              ? undefined
+              : t("settings.index.backupCount", { count: backups.data.items.length })
           }
         />
       </IndexGroup>
@@ -143,6 +161,15 @@ export function SettingsPocketsPage() {
   return (
     <SettingsSubPage id="pockets" title={t("settings.pockets.title")}>
       <PocketsSection />
+    </SettingsSubPage>
+  );
+}
+
+export function SettingsBackupsPage({ me }: { me: Me }) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSubPage id="backups" title={t("backups.title")}>
+      <BackupsSection me={me} />
     </SettingsSubPage>
   );
 }

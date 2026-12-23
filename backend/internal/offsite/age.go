@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strconv"
 	"unicode"
 	"unicode/utf8"
@@ -107,7 +108,12 @@ func acquireSlot(ctx context.Context) (release func(), err error) {
 	}
 	select {
 	case scryptSlot <- struct{}{}:
-		return func() { <-scryptSlot }, nil
+		// Afloat: #358, the fix Uruni #989 makes too. scrypt's 128 MiB buffer is
+		// dead once the derive returns, but the collection that ran during the
+		// derive saw it live and set the next goal at twice that, so without this
+		// the next derive allocates beside it and the process holds 2x. Collecting
+		// before the slot is freed lets the next holder start from a collected heap.
+		return func() { runtime.GC(); <-scryptSlot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

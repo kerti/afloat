@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -56,5 +57,21 @@ func TestTwoDecryptsTakeTurnsAtTheOneSlotAndTheSecondIsBoundedByItsOwnDeadline(t
 		if err != nil {
 			t.Errorf("a queued decrypt = %v, want it to open the file once the slot was free", err)
 		}
+	}
+}
+
+// Afloat's own (#358): one derive at a time bounds memory only if the last
+// derive's buffer is collected before the next one allocates.
+func TestReleasingTheSlotCollectsBeforeTheNextHolder(t *testing.T) {
+	release, err := acquireSlot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	release()
+	runtime.ReadMemStats(&after)
+	if after.NumGC <= before.NumGC {
+		t.Fatalf("releasing the slot ran no collection (NumGC %d, then %d)", before.NumGC, after.NumGC)
 	}
 }

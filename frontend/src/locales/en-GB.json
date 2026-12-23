@@ -186,7 +186,7 @@
     "BACKUP_WRONG_HOUSEHOLD": "That Backup belongs to another Household.",
     "BACKUP_TOTALS_MISMATCH": "That Backup doesn't add up, so it may be damaged. Nothing was changed.",
     "BACKUP_TOO_LARGE": "That Backup is larger than Afloat can handle.",
-    "BACKUP_UNKNOWN_MEMBER": "That Backup holds a Member who isn't on this instance, so it can't be restored here.",
+    "BACKUP_UNKNOWN_MEMBER": "That Backup holds a Member who isn't on this instance, so it can't be restored here. The person who runs this server can load it with the afloat restore command.",
     "BACKUP_ID_CLASH": "Part of that Backup clashes with another Household's records, so it can't be restored here.",
     "BACKUP_EMAIL_TAKEN": "That Backup holds an email address that another Member already uses.",
     "BACKUP_RETRY": "Afloat couldn't finish the restore in time. Nothing was changed. Try again.",
@@ -322,7 +322,13 @@
       "members_one": "{{count}} Member",
       "members_other": "{{count}} Members",
       "pockets_one": "{{count}} Pocket",
-      "pockets_other": "{{count}} Pockets"
+      "pockets_other": "{{count}} Pockets",
+      "backups": {
+        "heading": "Backups",
+        "body": "Copies of your Household's data, kept on this server, and how to put one back."
+      },
+      "backupCount_one": "{{count}} Backup",
+      "backupCount_other": "{{count}} Backups"
     }
   },
   "toast": {
@@ -487,5 +493,56 @@
     "copied": "Copied",
     "linkNote": "Shown once. It works once and lasts 72 hours.",
     "dismiss": "Dismiss"
+  },
+  "backups": {
+    "title": "Backups",
+    "body": "A Backup is a copy of everything in your Household at one moment. Afloat keeps the latest ones on this server.",
+    "status": "Last Backup: {{time}}",
+    "empty": "Your Backups will appear here.",
+    "rowFor": "Open the Backup of {{time}}, {{kind}}, {{where}}",
+    "kind": {
+      "scheduled": "Scheduled",
+      "manual": "Manual",
+      "pre_restore": "Before a Restore"
+    },
+    "where": {
+      "server": "On this server",
+      "server_and_offsite": "On this server and off-site",
+      "pre_restore": "Stays on this server"
+    },
+    "take": "Take a Backup now",
+    "taking": "Taking a Backup…",
+    "taken": "Took a Backup.",
+    "nothingNew": "Nothing is new since your last Backup, so none was taken.",
+    "restoreFromFile": "Restore from a file",
+    "checking": "Checking…",
+    "fileTooLarge": "That file is too large to be a Backup.",
+    "detail": {
+      "title": "Backup",
+      "kind": "Kind",
+      "taken": "Taken",
+      "where": "Where it is"
+    },
+    "download": "Download",
+    "restore": "Restore",
+    "downloadTitle": "Download this Backup",
+    "downloadBody": "A Backup holds every Expense and every Member's email, so Afloat asks for your password first.",
+    "password": "Your password",
+    "downloading": "Downloading…",
+    "downloaded": "Downloaded {{name}}.",
+    "restoreTitle": "Restore this Backup",
+    "restoreBody": "Your Household goes back to how it was at {{time}}. Afloat first saves a Backup of what you have now, so you can undo this from the list.",
+    "restoreCounts": "What would change",
+    "restoring": "Restoring…",
+    "restored": "Restored the Backup of {{time}}.",
+    "countLeave": "Leave",
+    "countComeBack": "Come back",
+    "countChanged": "Changed",
+    "rows": {
+      "expenses": "Expenses",
+      "pockets": "Pockets",
+      "categories": "Categories",
+      "budgets": "Budget Periods"
+    }
   }
 }

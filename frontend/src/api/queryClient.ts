@@ -22,6 +22,16 @@ export async function clearSession(qc: QueryClient): Promise<void> {
   qc.removeQueries({ predicate: (q) => q.queryKey[0] !== meKey[0] });
 }
 
+// After a Restore the whole Household changed under the SPA: every cached
+// answer but the session's own is dropped, and what is on screen is read
+// again. /me stays (nobody is signed out) but is read again too, since the
+// Household's own settings came back with the file.
+export async function dropHouseholdCache(qc: QueryClient): Promise<void> {
+  await qc.cancelQueries();
+  await qc.resetQueries({ predicate: (q) => q.queryKey[0] !== meKey[0] });
+  await qc.invalidateQueries({ queryKey: meKey });
+}
+
 // Only UNAUTHORIZED means "no valid session". Login's wrong password is also
 // a 401 but carries INVALID_CREDENTIALS: nobody was signed in, nothing to clear.
 // The onboarding gate's 401 is about its handshake, not a session: calls

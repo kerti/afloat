@@ -9,6 +9,12 @@ import {
   ApiError,
   changeEmail,
   changePassword,
+  downloadBackup,
+  inspectStoredBackup,
+  inspectUploadedBackup,
+  listBackups,
+  restoreBackup,
+  takeBackup,
   commitOnboardingChoice,
   createCategory,
   createExpense,
@@ -42,6 +48,10 @@ import {
   updateHousehold,
   updateMe,
   type AuthMethods,
+  type Backup,
+  type BackupList,
+  type RestorePreview,
+  type RestoreResult,
   type Budget,
   type Category,
   type Dashboard,
@@ -548,4 +558,52 @@ export function useDeleteExpense() {
 
 export function usePutBackExpense() {
   return useExpenseMove<string>(putBackExpense);
+}
+
+export const backupsKey = ["backups"] as const;
+
+// The Household's Backups and the status line's instant (GET /backups).
+export function useBackups() {
+  return useQuery<BackupList, ApiError>({ queryKey: backupsKey, queryFn: listBackups });
+}
+
+// A new Backup (201) or "nothing is new" (200): the list is read again either
+// way, since a 200 can also have prompted an upload and a retention sweep.
+export function useTakeBackup() {
+  const qc = useQueryClient();
+  return useMutation<{ backup: Backup; created: boolean }, ApiError>({
+    mutationFn: takeBackup,
+    onSuccess: () => qc.invalidateQueries({ queryKey: backupsKey }),
+  });
+}
+
+// The answer is the file itself, so nothing is cached past the caller.
+export function useDownloadBackup() {
+  return useMutation<Blob, ApiError, { name: string; password: string }>({
+    mutationFn: ({ name, password }) => downloadBackup(name, password),
+    gcTime: 0,
+  });
+}
+
+// A staging handle is a secret in effect (it names a staged file): kept by the
+// caller only, never cached.
+export function useInspectStoredBackup() {
+  return useMutation<RestorePreview, ApiError, string>({
+    mutationFn: inspectStoredBackup,
+    gcTime: 0,
+  });
+}
+
+export function useInspectUploadedBackup() {
+  return useMutation<RestorePreview, ApiError, File>({
+    mutationFn: inspectUploadedBackup,
+    gcTime: 0,
+  });
+}
+
+export function useRestoreBackup() {
+  return useMutation<RestoreResult, ApiError, { handle: string; password: string }>({
+    mutationFn: ({ handle, password }) => restoreBackup(handle, password),
+    gcTime: 0,
+  });
 }

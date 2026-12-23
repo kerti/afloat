@@ -387,6 +387,12 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       state.password = body.new_password;
       return new HttpResponse(null, { status: 204 });
     }),
+    // The Settings index counts the Backups; the Backups page's own tests
+    // bring their own handlers.
+    http.get("/api/backups", () => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      return HttpResponse.json({ items: [], offsite_state: "not_set" });
+    }),
     http.get("/api/users", () => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       return HttpResponse.json({

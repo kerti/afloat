@@ -45,6 +45,10 @@ export type InvitationList = components["schemas"]["InvitationList"];
 export type CreateInvitationRequest = components["schemas"]["CreateInvitationRequest"];
 export type InvitationCreated = components["schemas"]["InvitationCreated"];
 export type OnboardingOptions = components["schemas"]["OnboardingOptions"];
+export type Backup = components["schemas"]["Backup"];
+export type BackupList = components["schemas"]["BackupList"];
+export type RestorePreview = components["schemas"]["RestorePreview"];
+export type RestoreResult = components["schemas"]["RestoreResult"];
 export type OnboardingChoiceRequest = components["schemas"]["OnboardingChoiceRequest"];
 
 // The contract's base path (servers[0].url). Same origin as the page: the Go
@@ -461,4 +465,62 @@ export async function updateExpense(id: string, body: UpdateExpenseRequest): Pro
       body: JSON.stringify(body),
     })
   ).json() as Promise<Expense>;
+}
+
+// The Household's Backups, newest first, read from the files on the volume: no
+// password, no Expense handed over.
+export async function listBackups(): Promise<BackupList> {
+  return (await request("/backups")).json() as Promise<BackupList>;
+}
+
+// Take a Backup now. 201 is a new Backup; 200 carries the newest one and says
+// nothing is new (O6), so the status is part of the answer.
+export async function takeBackup(): Promise<{ backup: Backup; created: boolean }> {
+  const res = await request("/backups", { method: "POST" });
+  return { backup: (await res.json()) as Backup, created: res.status === 201 };
+}
+
+// The stored file itself, raw gzip. A wrong password is 403
+// INVALID_CURRENT_PASSWORD and a request inside the backoff 429
+// TOO_MANY_ATTEMPTS, as the change-password route answers.
+export async function downloadBackup(name: string, currentPassword: string): Promise<Blob> {
+  const res = await request("/backups/download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, current_password: currentPassword }),
+  });
+  return res.blob();
+}
+
+export async function inspectStoredBackup(name: string): Promise<RestorePreview> {
+  return (
+    await request("/restore/inspect/stored", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    })
+  ).json() as Promise<RestorePreview>;
+}
+
+// A plain Backup the person picked. Multipart, the file the only part (the
+// passphrase of an `.age` file belongs to the off-site slice).
+export async function inspectUploadedBackup(file: File): Promise<RestorePreview> {
+  const form = new FormData();
+  form.append("file", file);
+  return (
+    await request("/restore/inspect/upload", { method: "POST", body: form })
+  ).json() as Promise<RestorePreview>;
+}
+
+export async function restoreBackup(
+  handle: string,
+  currentPassword: string,
+): Promise<RestoreResult> {
+  return (
+    await request("/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ handle, current_password: currentPassword }),
+    })
+  ).json() as Promise<RestoreResult>;
 }

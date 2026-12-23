@@ -408,6 +408,12 @@ screens/Home.tsx` purpose row, `web/src/components/LoadMore.tsx`; ruled 25 Nov 2
   beside the label, and `muted` sets the words that stand where an amount would in the muted colour at
   regular weight. (Confirmed by the maintainer, 23 Nov 2026, for #130.) More options, `detail`,
   `labelMuted`, `bar` and `small`, belong to Home's D6 and D7 rows below.
+- `CountTable` (`components/CountTable.tsx`): a small read-only `<table>` of whole-number counts,
+  one row per kind (`th scope="row"`) and one column per measure (`th scope="col"`), with a
+  `caption` naming it. `text-sm`, caption and headers `text-xs` muted, numbers right-aligned in
+  `tabular-nums`, one hairline under the headers, never coloured. Afloat's first visible table, for
+  the Restore preview (§ Settings > Backups). (Uruni's Dues `StatusGrid`; ruled by the maintainer on
+  the phone preview, 23 Dec 2026, #326.)
 - `IndexGroup`, `IndexRow` (`components/IndexGroup.tsx`): Settings' index (§ Layout and navigation):
   a group is a `SectionTitle`, a `MutedText` sentence and one `listSurface` card with `divide-y`; a row
   is an `li` holding one link, 44px, hover, press and inset focus fills, a name that never wraps, a
@@ -590,6 +596,48 @@ no-confirm rule (§ Feedback); Uruni has no members screen.
   "Pending invitations" (`ListCard`'s `label`).
 - **A failed list** shows the section's `ErrorState` with Retry and never blocks the page's title
   and way back. A one-User Household still shows the section.
+
+## Settings > Backups
+
+**Confirmed by the maintainer on the phone preview (23 Dec 2026, #326).**
+Precedents: Uruni's Settings Backups card; Members and Pockets above; ADR 0007 (D1, D2, D5, D8, O4,
+O5, O6).
+
+- **Backups is a Settings page** at `/settings/backups`, the one row of the index's **Backups**
+  group, placed after Household. The row's state is the count of listed Backups (pre-restore ones
+  included), absent while the list loads or fails. Its title is the page's `PageTitle`; the muted
+  sentence is the `Section` description.
+- **The status line** (D8) is one `MutedText` above the list, "Last Backup: <time>", never a banner
+  or a nag.
+- **A Backup row** is a `ListRow`: the time as its text, a muted trailing "<kind> · <where it
+  lives>" ("Manual · On this server"; a pre-restore Backup reads "Before a Restore · Stays on this
+  server"), no chevron. It opens a URL-driven dialog (`?backup=`): kind, time, where it lives, then
+  `DetailActions` [Download | Restore].
+- **Download and Restore stack on the row's dialog** as their own URL params (`?download=`,
+  `?restore=`): Back returns to the row's dialog, which is hidden while either is open. After a
+  success every dialog closes.
+- **Download** asks for the password (D2); a wrong password shows under the field,
+  `TOO_MANY_ATTEMPTS` with its wait. It ends in one toast, "Downloaded {name}."
+- **Restore is one dialog** with the counts preview and the password field together and one
+  [Restore] in the footer, disabled while the password is blank. The preview is a `CountTable`
+  (`components/CountTable.tsx`, Uruni's Dues `StatusGrid` shape): a real `<table>` captioned "What
+  would change", one row per kind (Expenses with the Recycle Bin included, Pockets, Categories,
+  Budget Periods, each a `th scope="row"`), columns Leave, Come back, Changed; zeros included,
+  numbers right-aligned in tabular figures, `text-sm` with `text-xs` muted caption and headers, one
+  hairline under the headers, no colour, no totals (D1). (Prose lines first; the table ruled on the
+  phone preview, 23 Dec 2026.) An outside tap closes it until a password
+  is typed; the X and Esc always close it; nothing closes it while the request runs. Success is one
+  toast, every cached query but `/me` dropped, nobody signed out (D3).
+- **The buttons** below the list: "Take a Backup now", the full-width default `Button` (the create
+  action), then "Restore from a file", a full-width outline `Button` over a hidden file input. Take
+  now on an unchanged Household says nothing is new (O6).
+- **A file is checked before it is sent:** larger than `backup_file_max_bytes` (32 MiB less 64 KiB,
+  because the upload cap counts multipart framing) says too large without uploading; the server's
+  413 is only a backstop.
+- **A failed list or offline** replaces the whole section with its `ErrorState`, as Pockets does,
+  buttons included; offline reads the `NETWORK` copy and never "no Backups".
+- **Times** are `formatInstant` (`lib/dates.ts`): the signed-in Member's `time_zone`, never the
+  device clock, long date and 24 h time ("17 December 2026, 15:30", "17 Desember 2026, 15:30").
 
 ## Typography and spacing
 

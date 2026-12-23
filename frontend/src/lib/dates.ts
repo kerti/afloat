@@ -107,3 +107,31 @@ export function previousDay(iso: string): string {
 export function yearOf(iso: string): string | null {
   return parts(iso)?.year ?? null;
 }
+
+/** An instant (RFC 3339, from the server) read in the signed-in Member's own
+ * time zone, never the device's: "17 December 2026, 15:30", the date in the
+ * long style of `formatDate` and the time on 24 hours. A zone Intl does not
+ * know is read as UTC; anything that is not an instant comes back as given. */
+export function formatInstant(iso: string, locale: string, timeZone: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  const read = (zone: string) =>
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).formatToParts(at);
+  let fields: Intl.DateTimeFormatPart[];
+  try {
+    fields = read(timeZone);
+  } catch {
+    fields = read("UTC");
+  }
+  const get = (type: string) => fields.find((p) => p.type === type)?.value ?? "";
+  const date = formatDate(`${get("year")}-${get("month")}-${get("day")}`, locale);
+  return `${date}, ${get("hour")}:${get("minute")}`;
+}

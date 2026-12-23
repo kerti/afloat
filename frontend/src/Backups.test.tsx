@@ -1,0 +1,1014 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { toast } from "sonner";
+import type { components } from "@/api/schema.gen";
+import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
+import { renderApp } from "@/test/render";
+import { backupFileMaxBytes } from "@/lib/backups";
+import enGB from "@/locales/en-GB.json";
+import idID from "@/locales/id-ID.json";
+import { i18n } from "@/i18n";
+
+vi.mock("sonner", async () => (await import("@/test/sonnerMock")).sonnerMock());
+
+type Backup = components["schemas"]["Backup"];
+type Preview = components["schemas"]["RestorePreview"];
+type ErrorCode = components["schemas"]["ErrorCode"];
+
+const toastMock = vi.mocked(toast);
+const b = enGB.backups;
+const hid = "0192f0a0-0000-7000-8000-000000000001";
+const name = (stamp: string, kind: string) =>
+  `afloat-${hid}-${stamp}-${kind}-fv1-3f2a9c01d4be.json.gz`;
+
+const backup = (stamp: string, kind: Backup["kind"], iso: string): Backup => ({
+  name: name(stamp, kind.replace("_", "-")),
+  kind,
+  taken_at: iso,
+  format_version: 1,
+  size_bytes: 2048,
+  location: "server",
+});
+
+// Newest first, as the server lists them. Alice's zone is Asia/Jakarta, +7.
+const scheduled = backup("20261217-010000", "scheduled", "2026-12-17T01:00:00Z");
+const manual = backup("20261216-083000", "manual", "2026-12-16T08:30:00Z");
+const preRestore = backup("20261215-100000", "pre_restore", "2026-12-15T10:00:00Z");
+
+const count = (leave: number, come_back: number, changed = 0) => ({ leave, come_back, changed });
+const preview: Preview = {
+  handle: "handle-1",
+  expires_at: "2026-12-17T01:15:00Z",
+  taken_at: "2026-12-16T08:30:00.123Z",
+  rows: {
+    pockets: count(0, 1),
+    categories: count(2, 0, 1),
+    budgets: count(0, 0),
+    expenses: count(14, 3, 2),
+  },
+};
+
+// A fake Backups backend: what each route answers, and what it was sent.
+type World = {
+  items: Backup[];
+  lastBackupAt?: string;
+  takeAnswer: { status: 200 | 201; backup: Backup } | { code: ErrorCode; status: number };
+  inspect?: { code: ErrorCode; status: number };
+  restoreAnswer?: { code: ErrorCode; status: number; retryAfter?: string };
+  downloadAnswer?: { code: ErrorCode; status: number; retryAfter?: string };
+  password: string;
+  downloads: { name: string; current_password: string }[];
+  inspected: string[];
+  uploads: number;
+  restores: { handle: string; current_password: string }[];
+  takes: number;
+  reads: number;
+};
+
+const world = (over: Partial<World> = {}): World => ({
+  items: [scheduled, manual, preRestore],
+  lastBackupAt: scheduled.taken_at,
+  takeAnswer: { status: 201, backup: scheduled },
+  password: "correct-horse",
+  downloads: [],
+  inspected: [],
+  uploads: 0,
+  restores: [],
+  takes: 0,
+  reads: 0,
+  ...over,
+});
+
+function use(w: World, extra: Partial<State> = {}) {
+  const fail = (a: { code: ErrorCode; status: number; retryAfter?: string }) =>
+    HttpResponse.json(envelope(a.code), {
+      status: a.status,
+      headers: a.retryAfter ? { "Retry-After": a.retryAfter } : {},
+    });
+  server.use(
+    http.get("/api/backups", () => {
+      w.reads++;
+      return HttpResponse.json({
+        items: w.items,
+        ...(w.lastBackupAt && { last_backup_at: w.lastBackupAt }),
+        offsite_state: "not_set",
+      });
+    }),
+    http.post("/api/backups", () => {
+      w.takes++;
+      const a = w.takeAnswer;
+      if ("code" in a) return fail(a);
+      return HttpResponse.json(a.backup, { status: a.status });
+    }),
+    http.post("/api/backups/download", async ({ request }) => {
+      const body = (await request.json()) as { name: string; current_password: string };
+      w.downloads.push(body);
+      if (w.downloadAnswer) return fail(w.downloadAnswer);
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      return new HttpResponse(new Uint8Array([31, 139, 8]), {
+        headers: { "Content-Type": "application/gzip" },
+      });
+    }),
+    http.post("/api/restore/inspect/stored", async ({ request }) => {
+      w.inspected.push(((await request.json()) as { name: string }).name);
+      return w.inspect ? fail(w.inspect) : HttpResponse.json(preview);
+    }),
+    http.post("/api/restore/inspect/upload", () => {
+      w.uploads++;
+      return w.inspect ? fail(w.inspect) : HttpResponse.json(preview);
+    }),
+    http.post("/api/restore", async ({ request }) => {
+      const body = (await request.json()) as { handle: string; current_password: string };
+      w.restores.push(body);
+      if (w.restoreAnswer) return fail(w.restoreAnswer);
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      return HttpResponse.json({ pre_restore_backup: preRestore });
+    }),
+    ...defaultHandlers({ signedIn: true, me: alice, ...extra }),
+  );
+}
+
+const main = () => within(screen.getByRole("main"));
+const rowFor = (time: string) =>
+  screen.findByRole("button", { name: new RegExp(`^Open the Backup of ${time}`) });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  void i18n.changeLanguage("en-GB");
+  URL.createObjectURL = vi.fn(() => "blob:fake");
+  URL.revokeObjectURL = vi.fn();
+});
+
+describe("the Backups page", () => {
+  it("is a sub-page of the index, titled Backups, with a way back and a muted sentence", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    expect(await screen.findByRole("heading", { level: 1, name: b.title })).toBeVisible();
+    expect(main().getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+    expect(main().getByText(b.body)).toBeVisible();
+  });
+
+  it("says nothing yet, without a status line, for a Household with no Backup", async () => {
+    use(world({ items: [], lastBackupAt: undefined }));
+    renderApp("/settings/backups");
+
+    expect(await screen.findByText(b.empty)).toBeVisible();
+    expect(screen.queryByText(/Last Backup/)).toBeNull();
+    expect(screen.getByRole("button", { name: b.take })).toBeEnabled();
+  });
+
+  it("lists the Backups newest first with date, kind and where each lives, in the Member's zone", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    const rows = await within(await screen.findByRole("list", { name: b.title })).findAllByRole(
+      "button",
+    );
+    expect(rows.map((r) => r.textContent)).toEqual([
+      // 01:00 UTC is 08:00 in Jakarta.
+      "17 December 2026, 08:00Scheduled · On this server",
+      "16 December 2026, 15:30Manual · On this server",
+      // A pre-restore Backup says it stays here.
+      "15 December 2026, 17:00Before a Restore · Stays on this server",
+    ]);
+    // No chevron: a row that opens a dialog does not carry one.
+    expect(rows[0]!.querySelector("svg")).toBeNull();
+  });
+
+  it("shows the status line as one plain line, never an alert", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    expect(await screen.findByText("Last Backup: 17 December 2026, 08:00")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("words the page in Indonesian", async () => {
+    use(world(), { me: { ...alice, locale: "id-ID" } });
+    renderApp("/settings/backups");
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: idID.backups.title }),
+    ).toBeVisible();
+    expect(await screen.findByText("Cadangan terakhir: 17 Desember 2026, 08:00")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cadangkan sekarang" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Pulihkan dari berkas" })).toBeVisible();
+  });
+});
+
+describe("the Settings index row", () => {
+  it("adds a Backups group with one row that counts the Backups", async () => {
+    use(world());
+    renderApp("/settings");
+
+    const group = within(
+      await screen.findByRole("region", { name: enGB.settings.index.backups.heading }),
+    );
+    expect(group.getByText(enGB.settings.index.backups.body)).toBeVisible();
+    await waitFor(() => expect(group.getByRole("link")).toHaveTextContent("Backups 3 Backups"));
+    expect(group.getByRole("link")).toHaveAttribute("href", "/settings/backups");
+  });
+
+  it("leaves the count off when the list cannot be read, with no error on the index", async () => {
+    use(world());
+    server.use(
+      http.get("/api/backups", () => HttpResponse.json(envelope("INTERNAL"), { status: 500 })),
+    );
+    renderApp("/settings");
+
+    const link = await screen.findByRole("link", { name: /^Backups/ });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(link).toHaveTextContent(/^Backups$/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("a list that cannot be read", () => {
+  it("is the section's ErrorState with Retry, and the page's title and way back stay", async () => {
+    use(world());
+    server.use(
+      http.get("/api/backups", () => HttpResponse.json(envelope("INTERNAL"), { status: 500 })),
+    );
+    renderApp("/settings/backups");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(enGB.errors.INTERNAL);
+    expect(screen.getByRole("heading", { level: 1, name: b.title })).toBeVisible();
+    expect(main().getByRole("link", { name: "Settings" })).toBeVisible();
+    expect(screen.queryByText(b.empty)).toBeNull();
+  });
+
+  it("says it cannot reach Afloat when offline, and never reads as no Backups", async () => {
+    use(world());
+    server.use(http.get("/api/backups", () => HttpResponse.error()));
+    renderApp("/settings/backups");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(enGB.errors.NETWORK);
+    expect(screen.queryByText(b.empty)).toBeNull();
+    expect(screen.queryByRole("button", { name: b.take })).toBeNull();
+  });
+});
+
+describe("Take a Backup now", () => {
+  it("writes a new one: one toast, and the list is read again", async () => {
+    const w = world();
+    use(w);
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await screen.findByRole("button", { name: b.take }));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(toastMock.mock.calls[0]![0]).toBe(b.taken);
+    expect(w.takes).toBe(1);
+    await waitFor(() => expect(w.reads).toBe(2));
+  });
+
+  it("says nothing is new when the Household is unchanged", async () => {
+    const w = world({ takeAnswer: { status: 200, backup: scheduled } });
+    use(w);
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await screen.findByRole("button", { name: b.take }));
+
+    await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+    expect(toastMock.mock.calls[0]![0]).toBe(b.nothingNew);
+  });
+
+  it("answers a refusal with its own copy in an error toast", async () => {
+    use(world({ takeAnswer: { code: "BACKUP_TOO_LARGE", status: 422 } }));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await screen.findByRole("button", { name: b.take }));
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_TOO_LARGE);
+  });
+
+  it("sits full width below the list", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    const take = await screen.findByRole("button", { name: b.take });
+    expect(take).toHaveClass("w-full");
+    const list = screen.getByRole("list", { name: b.title });
+    expect(list.compareDocumentPosition(take) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("a Backup's dialog", () => {
+  it("opens from its row with kind, time and where it lives, then Download and Restore", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await rowFor("16 December 2026, 15:30"));
+
+    const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+    expect(within(dialog).getByText("Manual")).toBeVisible();
+    expect(within(dialog).getByText("16 December 2026, 15:30")).toBeVisible();
+    expect(within(dialog).getByText("On this server")).toBeVisible();
+    const buttons = within(dialog)
+      .getAllByRole("button")
+      .map((x) => x.textContent);
+    expect(buttons).toEqual([b.download, b.restore, ""]);
+  });
+
+  it("says a pre-restore Backup stays on this server", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await rowFor("15 December 2026, 17:00"));
+
+    const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+    expect(within(dialog).getByText("Before a Restore")).toBeVisible();
+    expect(within(dialog).getByText("Stays on this server")).toBeVisible();
+  });
+
+  it("drops a link to a Backup that is no longer there", async () => {
+    use(world());
+    const view = renderApp(`/settings/backups?backup=${name("20200101-000000", "manual")}`);
+
+    await screen.findByRole("list", { name: b.title });
+    await waitFor(() => expect(view.param("backup")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Download", () => {
+  async function openDownload(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+    return screen.findByRole("dialog", { name: b.downloadTitle });
+  }
+
+  it("asks for the password, posts the name, saves the answer as a file and raises one toast", async () => {
+    const w = world();
+    use(w);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openDownload(user);
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(w.downloads).toEqual([{ name: manual.name, current_password: "correct-horse" }]);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(toastMock.mock.calls[0]![0]).toBe(`Downloaded ${manual.name}.`);
+    click.mockRestore();
+  });
+
+  it("shows a wrong password under the field and keeps the dialog", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openDownload(user);
+    await user.type(within(dialog).getByLabelText(b.password), "nope");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+
+    const field = within(dialog).getByLabelText(b.password);
+    await waitFor(() =>
+      expect(field).toHaveAccessibleDescription(enGB.errors.INVALID_CURRENT_PASSWORD),
+    );
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the wait when the server is throttling, under the field", async () => {
+    use(world({ downloadAnswer: { code: "TOO_MANY_ATTEMPTS", status: 429, retryAfter: "30" } }));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openDownload(user);
+    await user.type(within(dialog).getByLabelText(b.password), "x");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+
+    const field = within(dialog).getByLabelText(b.password);
+    await waitFor(() =>
+      expect(field).toHaveAccessibleDescription("Too many attempts. Try again in 30 seconds."),
+    );
+  });
+
+  it("goes back to the row's dialog with back", async () => {
+    use(world());
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+
+    await openDownload(user);
+    act(() => view.navigate(-1));
+
+    expect(await screen.findByRole("dialog", { name: b.detail.title })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: b.downloadTitle })).toBeNull();
+  });
+});
+
+const refusals = [
+  "BACKUP_UNREADABLE",
+  "BACKUP_FORMAT_TOO_NEW",
+  "BACKUP_WRONG_HOUSEHOLD",
+  "BACKUP_TOTALS_MISMATCH",
+  "BACKUP_TOO_LARGE",
+  "BACKUP_UNKNOWN_MEMBER",
+  "BACKUP_ID_CLASH",
+  "BACKUP_RETRY",
+  "BACKUP_HANDLE_GONE",
+  "BACKUP_WRONG_PASSPHRASE",
+  "BACKUP_WORK_FACTOR_TOO_HIGH",
+] as const satisfies ErrorCode[];
+
+async function openRestore(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await rowFor("16 December 2026, 15:30"));
+  const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+  await user.click(within(dialog).getByRole("button", { name: b.restore }));
+  return screen.findByRole("dialog", { name: b.restoreTitle });
+}
+
+describe("Restore from a row", () => {
+  it("inspects it, shows what leaves and comes back for each kind, then asks for the password", async () => {
+    const w = world();
+    use(w);
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openRestore(user);
+
+    expect(w.inspected).toEqual([manual.name]);
+    expect(within(dialog).getByText(/16 December 2026, 15:30/)).toBeVisible();
+    const table = within(dialog).getByRole("table", { name: b.restoreCounts });
+    expect(
+      within(table)
+        .getAllByRole("columnheader")
+        .map((th) => th.textContent),
+    ).toEqual([b.countLeave, b.countComeBack, b.countChanged]);
+    const rows = within(table)
+      .getAllByRole("row")
+      .slice(1)
+      .map((tr) => [
+        within(tr).getByRole("rowheader").textContent,
+        ...within(tr)
+          .getAllByRole("cell")
+          .map((td) => td.textContent),
+      ]);
+    expect(rows).toEqual([
+      ["Expenses", "14", "3", "2"],
+      ["Pockets", "0", "1", "0"],
+      ["Categories", "2", "0", "1"],
+      ["Budget Periods", "0", "0", "0"],
+    ]);
+    expect(within(dialog).getByLabelText(b.password)).toBeVisible();
+    // Informs, gates nothing: nothing is coloured or scored.
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    const buttons = within(dialog)
+      .getAllByRole("button")
+      .map((x) => x.textContent);
+    expect(buttons).toEqual([b.restore, ""]);
+  });
+
+  it("restores on the password: one toast, nobody signed out, every cached answer dropped", async () => {
+    const w = world();
+    use(w, { pockets: [{ id: "a", pocket_display_name: "Cash", active: true }] });
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    // A cached answer from elsewhere in the app, which the Restore must drop.
+    await view.client.prefetchQuery({
+      queryKey: ["pockets"],
+      queryFn: () => Promise.resolve({ items: [] }),
+    });
+    expect(view.client.getQueryData(["pockets"])).toBeDefined();
+
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(w.restores).toEqual([{ handle: "handle-1", current_password: "correct-horse" }]);
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(toastMock.mock.calls[0]![0]).toBe("Restored the Backup of 16 December 2026, 15:30.");
+    await waitFor(() => expect(view.client.getQueryData(["pockets"])).toBeUndefined());
+    // The page is still the page, the Member still signed in, the list read again.
+    expect(screen.getByRole("heading", { level: 1, name: b.title })).toBeVisible();
+    await waitFor(() => expect(w.reads).toBeGreaterThanOrEqual(2));
+    expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/);
+  });
+
+  it("shows a wrong password under the field and keeps the dialog open", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "nope");
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText(b.password)).toHaveAccessibleDescription(
+        enGB.errors.INVALID_CURRENT_PASSWORD,
+      ),
+    );
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the wait when throttled, under the field", async () => {
+    use(world({ restoreAnswer: { code: "TOO_MANY_ATTEMPTS", status: 429, retryAfter: "12" } }));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "x");
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText(b.password)).toHaveAccessibleDescription(
+        "Too many attempts. Try again in 12 seconds.",
+      ),
+    );
+  });
+
+  it.each(refusals.filter((c) => c !== "BACKUP_HANDLE_GONE"))(
+    "a Restore refused with %s says so in plain words and changes nothing",
+    async (code) => {
+      const w = world({ restoreAnswer: { code, status: 409 } });
+      use(w);
+      const user = userEvent.setup();
+      renderApp("/settings/backups");
+
+      const dialog = await openRestore(user);
+      await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+      await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors[code]);
+      expect(screen.getByRole("dialog", { name: b.restoreTitle })).toBeVisible();
+      expect(toastMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(refusals)(
+    "an inspect refused with %s is said in the row's dialog, which stays open",
+    async (code) => {
+      use(world({ inspect: { code, status: 422 } }));
+      const user = userEvent.setup();
+      renderApp("/settings/backups");
+
+      await user.click(await rowFor("16 December 2026, 15:30"));
+      const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+      await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors[code]);
+      expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull();
+    },
+  );
+
+  it("tells a Backup with an unknown Member to use afloat restore", () => {
+    expect(enGB.errors.BACKUP_UNKNOWN_MEMBER).toContain("afloat restore");
+    expect(idID.errors.BACKUP_UNKNOWN_MEMBER).toContain("afloat restore");
+  });
+
+  it("closes on an outside tap before a password is typed, and not once one is", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await openRestore(user);
+    await user.keyboard("{Escape}");
+    // Back to the row's dialog it was opened from.
+    const row = await screen.findByRole("dialog", { name: b.detail.title });
+    await user.click(within(row).getByRole("button", { name: b.restore }));
+    const dialog = await screen.findByRole("dialog", { name: b.restoreTitle });
+    await user.type(within(dialog).getByLabelText(b.password), "abc");
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+    fireEvent.click(document.body);
+    expect(screen.getByRole("dialog", { name: b.restoreTitle })).toBeVisible();
+    // The X and Esc still close it.
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull());
+  });
+
+  it("cannot be dismissed while the request runs", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const w = world();
+    use(w);
+    server.use(
+      http.post("/api/restore", async () => {
+        await gate;
+        return HttpResponse.json({ pre_restore_backup: preRestore });
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    expect(await within(dialog).findByRole("button", { name: b.restoring })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+    expect(screen.getByRole("dialog", { name: b.restoreTitle })).toBeVisible();
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
+describe("Restore from a file", () => {
+  const pick = (file: File) =>
+    fireEvent.change(screen.getByTestId("backup-file"), { target: { files: [file] } });
+  const gz = (size = 10) =>
+    new File([new Uint8Array(size)], "mine.json.gz", { type: "application/gzip" });
+
+  it("inspects the picked file, then restores from the same dialog", async () => {
+    const w = world();
+    use(w);
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    pick(gz());
+    const dialog = await screen.findByRole("dialog", { name: b.restoreTitle });
+    expect(w.uploads).toBe(1);
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    await waitFor(() => expect(w.restores).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says too large without sending a file over the published cap", async () => {
+    const w = world();
+    use(w);
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    const big = gz();
+    Object.defineProperty(big, "size", { value: backupFileMaxBytes + 1 });
+    pick(big);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(b.fileTooLarge);
+    expect(w.uploads).toBe(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("sends a file exactly at the cap", async () => {
+    const w = world();
+    use(w);
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    const edge = gz();
+    Object.defineProperty(edge, "size", { value: backupFileMaxBytes });
+    pick(edge);
+
+    await screen.findByRole("dialog", { name: b.restoreTitle });
+    expect(w.uploads).toBe(1);
+  });
+
+  it.each(refusals)("an upload refused with %s is an error toast with its copy", async (code) => {
+    use(world({ inspect: { code, status: 422 } }));
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    pick(gz());
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("drops a link to a file Restore with nothing staged", async () => {
+    use(world());
+    const view = renderApp("/settings/backups?restore=file");
+
+    await screen.findByRole("list", { name: b.title });
+    await waitFor(() => expect(view.param("restore")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+const gated = () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  return { gate, release: () => release() };
+};
+
+async function typeAndRestore(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = await screen.findByRole("dialog", { name: b.restoreTitle });
+  await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+  await user.click(within(dialog).getByRole("button", { name: b.restore }));
+  await within(dialog).findByRole("button", { name: b.restoring });
+  return dialog;
+}
+
+describe("history back while a request runs", () => {
+  it("keeps the Restore dialog and its pending state, and the restore completes once", async () => {
+    const w = world();
+    use(w);
+    const g = gated();
+    server.use(
+      http.post("/api/restore", async ({ request }) => {
+        w.restores.push((await request.json()) as never);
+        await g.gate;
+        return HttpResponse.json({ pre_restore_backup: preRestore });
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await openRestore(user);
+    await typeAndRestore(user);
+
+    act(() => view.navigate(-1));
+
+    await waitFor(() => expect(view.param("restore")).toBeNull());
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    const dialog = screen.getByRole("dialog", { name: b.restoreTitle });
+    expect(within(dialog).getByRole("button", { name: b.restoring })).toBeDisabled();
+
+    g.release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(w.restores).toHaveLength(1);
+    expect(toastMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the Download dialog while the download runs", async () => {
+    const w = world();
+    use(w);
+    const g = gated();
+    server.use(
+      http.post("/api/backups/download", async ({ request }) => {
+        w.downloads.push((await request.json()) as never);
+        await g.gate;
+        return new HttpResponse(new Uint8Array([1]));
+      }),
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: b.detail.title })).getByRole("button", {
+        name: b.download,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: b.downloadTitle });
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+    await within(dialog).findByRole("button", { name: b.downloading });
+
+    act(() => view.navigate(-1));
+
+    await waitFor(() => expect(view.param("download")).toBeNull());
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: b.downloadTitle })).toBeVisible();
+
+    g.release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(w.downloads).toHaveLength(1);
+  });
+
+  it("keeps the row's dialog while its inspect runs, then opens the Restore", async () => {
+    const w = world();
+    use(w);
+    const g = gated();
+    server.use(
+      http.post("/api/restore/inspect/stored", async () => {
+        await g.gate;
+        return HttpResponse.json(preview);
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    const row = await screen.findByRole("dialog", { name: b.detail.title });
+    await user.click(within(row).getByRole("button", { name: b.restore }));
+    await within(row).findByRole("button", { name: b.checking });
+
+    act(() => view.navigate(-1));
+
+    await waitFor(() => expect(view.param("backup")).toBeNull());
+    expect(screen.getByRole("dialog", { name: b.detail.title })).toBeVisible();
+
+    g.release();
+    expect(await screen.findByRole("dialog", { name: b.restoreTitle })).toBeVisible();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+});
+
+describe("leaving the page while a request runs", () => {
+  it("does not pull the person back when an inspect answers", async () => {
+    use(world());
+    const g = gated();
+    server.use(
+      http.post("/api/restore/inspect/stored", async () => {
+        await g.gate;
+        return HttpResponse.json(preview);
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    const row = await screen.findByRole("dialog", { name: b.detail.title });
+    await user.click(within(row).getByRole("button", { name: b.restore }));
+    await within(row).findByRole("button", { name: b.checking });
+
+    act(() => view.navigate("/expenses"));
+    await screen.findByRole("heading", { level: 1, name: "Expenses" });
+    g.release();
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(view.getByTestId("location")).toHaveTextContent(/^\/expenses$/);
+  });
+
+  it("does not pull the person back when a download finishes", async () => {
+    use(world());
+    const g = gated();
+    server.use(
+      http.post("/api/backups/download", async () => {
+        await g.gate;
+        return new HttpResponse(new Uint8Array([1]));
+      }),
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: b.detail.title })).getByRole("button", {
+        name: b.download,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: b.downloadTitle });
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+    await within(dialog).findByRole("button", { name: b.downloading });
+
+    act(() => view.navigate("/expenses"));
+    await screen.findByRole("heading", { level: 1, name: "Expenses" });
+    g.release();
+    await new Promise((r) => setTimeout(r, 100));
+
+    expect(view.getByTestId("location")).toHaveTextContent(/^\/expenses$/);
+  });
+});
+
+describe("a file that cannot be saved", () => {
+  it("raises an error toast and leaves the Download dialog usable", async () => {
+    use(world());
+    URL.createObjectURL = vi.fn(() => {
+      throw new Error("no blobs");
+    });
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    await user.click(
+      within(await screen.findByRole("dialog", { name: b.detail.title })).getByRole("button", {
+        name: b.download,
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: b.downloadTitle });
+    await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+    await user.click(within(dialog).getByRole("button", { name: b.download }));
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.UNKNOWN);
+    expect(toastMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: b.downloadTitle })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: b.download })).toBeEnabled();
+  });
+});
+
+describe("a handle that is gone", () => {
+  it("closes the Restore back to the row with the copy as the one toast, and a typed link does not reopen it", async () => {
+    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 404 } }));
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await openRestore(user);
+    await typeAndRestoreNoWait(user);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_HANDLE_GONE);
+    expect(await screen.findByRole("dialog", { name: b.detail.title })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull();
+    expect(view.param("restore")).toBeNull();
+    expect(toastMock).not.toHaveBeenCalled();
+
+    const name = manual.name;
+    act(() => view.navigate(`/settings/backups?restore=${name}`));
+    await waitFor(() => expect(view.param("restore")).toBeNull());
+    expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull();
+  });
+
+  it("closes a file Restore back to the list", async () => {
+    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 404 } }));
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+    fireEvent.change(screen.getByTestId("backup-file"), {
+      target: { files: [new File([new Uint8Array(4)], "m.json.gz")] },
+    });
+    await screen.findByRole("dialog", { name: b.restoreTitle });
+    await typeAndRestoreNoWait(user);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    act(() => view.navigate("/settings/backups?restore=file"));
+    await waitFor(() => expect(view.param("restore")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+async function typeAndRestoreNoWait(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = await screen.findByRole("dialog", { name: b.restoreTitle });
+  await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+  await user.click(within(dialog).getByRole("button", { name: b.restore }));
+}
+
+describe("the Restore dialog's outside tap and password", () => {
+  const outside = () => document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement;
+  const tap = (el: HTMLElement) => {
+    fireEvent.pointerDown(el, { pointerType: "mouse", button: 0 });
+    fireEvent.pointerUp(el, { pointerType: "mouse", button: 0 });
+    fireEvent.click(el);
+  };
+
+  it("closes on a real outside tap while the password is blank", async () => {
+    use(world());
+    const user = userEvent.setup();
+    await (async () => renderApp("/settings/backups"))();
+    await openRestore(user);
+
+    tap(outside());
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull());
+  });
+
+  it("ignores an outside tap once a password is typed", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "a");
+
+    tap(outside());
+
+    expect(screen.getByRole("dialog", { name: b.restoreTitle })).toBeVisible();
+  });
+
+  it("is empty again after a close and a reopen", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+    const dialog = await openRestore(user);
+    await user.type(within(dialog).getByLabelText(b.password), "secret");
+    await user.keyboard("{Escape}");
+    const row = await screen.findByRole("dialog", { name: b.detail.title });
+    await user.click(within(row).getByRole("button", { name: b.restore }));
+
+    const again = await screen.findByRole("dialog", { name: b.restoreTitle });
+    expect(within(again).getByLabelText(b.password)).toHaveValue("");
+  });
+});
+
+describe("crafted links", () => {
+  it("clears a ?download= and a ?restore= naming nothing", async () => {
+    use(world());
+    const view = renderApp(
+      `/settings/backups?download=${name("20200101-000000", "manual")}&restore=nothing-staged`,
+    );
+
+    await screen.findByRole("list", { name: b.title });
+    await waitFor(() => expect(view.param("download")).toBeNull());
+    await waitFor(() => expect(view.param("restore")).toBeNull());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the session across a Restore", () => {
+  it("keeps /me cached and signed in", async () => {
+    use(world());
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await openRestore(user);
+    await typeAndRestoreNoWait(user);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(view.client.getQueryData(["me"])).toMatchObject({ id: alice.id }));
+    expect(screen.getByRole("heading", { level: 1, name: b.title })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  });
+});

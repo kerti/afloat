@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -55,11 +56,32 @@ type Inspected struct {
 	Preview   Preview
 }
 
-// InspectUpload stages the Backup src carries (a plain .json.gz; the encrypted
-// forms arrive with their slice) and judges it, leaving the Household untouched.
-// src is read to its end or the upload cap, whichever is first.
+// InspectUpload stages the Backup src carries and judges it, leaving the
+// Household untouched. src is read to its end or the upload cap, whichever is
+// first. A file that begins as an age file is an encrypted one and is opened with
+// no passphrase (BACKUP_WRONG_PASSPHRASE); InspectUploadWith is the one that has
+// one.
 func (s *Service) InspectUpload(ctx context.Context, who Who, src io.Reader) (Inspected, error) {
-	path, err := s.stager.create(src, UploadMaxBytes)
+	return s.InspectUploadWith(ctx, who, src, "")
+}
+
+// InspectUploadWith is InspectUpload for a Member who typed a passphrase: a plain
+// Backup (.json.gz) ignores it, and a file that begins as an age file (told by its
+// first bytes, never its name) is decrypted into the staging file with it, and
+// judged only once the stream has ended cleanly. The passphrase is used once and
+// kept nowhere.
+func (s *Service) InspectUploadWith(ctx context.Context, who Who, src io.Reader, passphrase string) (Inspected, error) {
+	br := bufio.NewReader(src)
+	head, err := br.Peek(EncryptedHeadLen)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return Inspected{}, &SourceError{Err: err}
+	}
+	var path string
+	if IsEncrypted(head) {
+		path, err = s.stager.createDecrypted(ctx, br, passphrase)
+	} else {
+		path, err = s.stager.create(br, UploadMaxBytes)
+	}
 	if err != nil {
 		return Inspected{}, err
 	}
@@ -134,7 +156,11 @@ func (s *Service) judge(path string, household uuid.UUID, hash12 string) (*File,
 		return nil, fmt.Errorf("backup: open the staged file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	file, err := Decode(f)
+	decode := s.decode
+	if decode == nil {
+		decode = Decode
+	}
+	file, err := decode(f)
 	if err != nil {
 		return nil, err
 	}

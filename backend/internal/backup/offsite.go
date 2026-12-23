@@ -378,12 +378,9 @@ func (o *Offsite) Remove(householdID uuid.UUID) error {
 // Test proves put, get and list against the saved settings and changes nothing
 // but the one probe object. ErrOffsiteNotSet when there are none.
 func (o *Offsite) Test(ctx context.Context, householdID uuid.UUID) (offsite.Check, error) {
-	s, err := o.Settings(householdID)
+	s, err := o.active(householdID)
 	if err != nil {
 		return offsite.Check{}, err
-	}
-	if s.IsEmpty() {
-		return offsite.Check{}, ErrOffsiteNotSet
 	}
 	client, err := o.dial(s.Config())
 	if err != nil {
@@ -391,6 +388,30 @@ func (o *Offsite) Test(ctx context.Context, householdID uuid.UUID) (offsite.Chec
 		return failed, nil
 	}
 	return offsite.CheckConnection(ctx, client, offsite.ProbeKey(householdID.String()), s.Passphrase), nil
+}
+
+// active is the Household's settings when it has some it can use: ErrOffsiteNotSet
+// when it has none, ErrOffsiteNeedsAttention when the file cannot be read. The
+// connection test and the two reads of the destination (the list and the pick)
+// all begin here, and all answer the two the same way (IsOff).
+func (o *Offsite) active(householdID uuid.UUID) (offsite.Settings, error) {
+	s, err := o.Settings(householdID)
+	if err != nil {
+		return offsite.Settings{}, err
+	}
+	if s.IsEmpty() {
+		return offsite.Settings{}, ErrOffsiteNotSet
+	}
+	return s, nil
+}
+
+// IsOff reports whether err says off-site storage is off for the Household: none
+// is set, or the file that holds it cannot be used. With the file unusable
+// off-site is off for every Household (ADR 0007, Off-site storage), so a Member
+// reading the destination is told what a Member with none set is told, `409
+// BACKUP_OFFSITE_NOT_SET`, and the status line says why.
+func IsOff(err error) bool {
+	return errors.Is(err, ErrOffsiteNotSet) || errors.Is(err, ErrOffsiteNeedsAttention)
 }
 
 // forget drops what is remembered about a Household's destination and stops a

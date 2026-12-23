@@ -429,6 +429,31 @@ func TestLoadRejectsUnusableBinaryCases(t *testing.T) {
 			want: "body_prefix_hex is not valid hex",
 		},
 		{
+			name: "an off-site object that is also an sql step",
+			yaml: "- name: x\n  given: [{sql: SELECT 1, offsite_object: {key: k, body_file: b.bin}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "not both",
+		},
+		{
+			name: "an off-site object with no key",
+			yaml: "- name: x\n  given: [{offsite_object: {body_file: b.bin}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "offsite_object.key is required",
+		},
+		{
+			name: "an off-site object whose file is not there",
+			yaml: "- name: x\n  given: [{offsite_object: {key: k, body_file: missing.bin}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "offsite_object.body_file",
+		},
+		{
+			name: "an off-site object whose file leaves the fixtures directory",
+			yaml: "- name: x\n  given: [{offsite_object: {key: k, body_file: ../cases/cases.yaml}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "must stay inside the fixtures directory",
+		},
+		{
+			name: "an off-site object that has a status",
+			yaml: "- name: x\n  given: [{status: 200, offsite_object: {key: k, body_file: b.bin}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n",
+			want: "belong to a request step",
+		},
+		{
 			name: "a binary answer and a JSON path",
 			yaml: "- name: x\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_prefix_hex: 1f8b, body_json_at: {a: 1}}\n",
 			want: "assert a JSON body",
@@ -449,7 +474,8 @@ func TestLoadRejectsUnusableBinaryCases(t *testing.T) {
 
 func TestLoadAcceptsBinaryCases(t *testing.T) {
 	dir, _ := writeCasesAndFixtures(t,
-		"- name: up\n  request: {method: POST, path: /x, headers: {Content-Type: application/octet-stream}, body_file: sub/b.bin}\n"+
+		"- name: seeded\n  given: [{offsite_object: {key: k, body_file: sub/b.bin, passphrase: p}}]\n  request: {method: GET, path: /x}\n  expect: {status: 200}\n"+
+			"- name: up\n  request: {method: POST, path: /x, headers: {Content-Type: application/octet-stream}, body_file: sub/b.bin}\n"+
 			"  expect: {status: 200, body_file: sub/b.bin}\n"+
 			"- name: down\n  request: {method: GET, path: /x}\n  expect: {status: 200, body_prefix_hex: 1F8B}\n",
 		map[string][]byte{"sub/b.bin": binaryFixture})
@@ -457,8 +483,8 @@ func TestLoadAcceptsBinaryCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(cases) != 2 {
-		t.Fatalf("loaded %d cases, want 2", len(cases))
+	if len(cases) != 3 {
+		t.Fatalf("loaded %d cases, want 3", len(cases))
 	}
 }
 

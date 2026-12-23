@@ -1,0 +1,665 @@
+# The off-site read path (#328; the contract was written by #321): the
+# destination's own Backups listed beside the local ones (`GET /offsite/backups`),
+# one picked, fetched through decryption into a staging file and previewed
+# (`POST /restore/inspect/offsite`), and the `.age` half of
+# `POST /restore/inspect/upload`. The destination is the harness's fake behind the
+# Store seam (offsite.yaml's header). `offsite_object` puts in it what an
+# uploader would have: a plain Backup the runner encrypts with the passphrase the
+# case names (fixtures/backup/offsite-object.json.gz is the restore-valid Backup
+# of the seed Household), or bytes as they are.
+#
+# The key generation a save chooses is one past the highest the destination holds
+# when it is saved, so a case that wants an object of an older generation seeds it
+# before the save, and one that wants the current generation seeds it after.
+#
+# fixtures/backup/upload-age-*.bin are multipart bodies, the passphrase part first
+# (the contract's order) and then an `age` file of that same Backup made with the
+# passphrase "conformance upload passphrase", or one the case breaks in one way:
+# a wrong passphrase, none, a truncated stream. age-wf18.age is what a plain
+# `age -p` makes (work factor 18), which Afloat refuses and `age -d` opens.
+#
+# A Backup's name carries its Household, so every key here is the seed
+# Household's, 0192f0a0-0000-7000-8000-000000000001.
+
+# ---- the session and the guard ------------------------------------------------
+
+- name: offsite list - no session is 401 before anything is looked at
+  issue: "328"
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: offsite pick - no session is 401 before anything is looked at
+  issue: "328"
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: offsite pick - a cross-site request is refused before the session or the body
+  issue: "328"
+  given:
+    - &login
+      request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+# ---- off-site is off ----------------------------------------------------------
+#
+# None set, and a settings file that cannot be read, are one answer: with the file
+# unusable off-site is off for every Household, which is what the connection test
+# already says (`/offsite/test`).
+
+- name: offsite list - with no off-site storage set is 409 BACKUP_OFFSITE_NOT_SET
+  issue: "328"
+  given:
+    - *login
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+- name: offsite list - with a settings file that cannot be read is the same 409 as none set
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+- name: offsite pick - with no off-site storage set is 409 BACKUP_OFFSITE_NOT_SET
+  issue: "328"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+- name: offsite pick - with a settings file that cannot be read is the same 409 as none set
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+# ---- a destination that cannot be used ----------------------------------------
+#
+# The settings are written as the file (a save would list the destination, and be
+# refused). The answer is a category and never the provider's words.
+
+- name: offsite list - an unreachable destination is 502 with reason unreachable
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://unreachable.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    cookies: {}
+
+- name: offsite list - a destination that refuses the keys is 502 with reason denied
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://denied.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: denied}}
+    cookies: {}
+
+- name: offsite list - a destination whose bucket is not there is 502 with reason missing
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://missing.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: missing}}
+    cookies: {}
+
+- name: offsite pick - an unreachable destination is 502 with reason unreachable
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://unreachable.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    cookies: {}
+
+- name: offsite pick - a destination that refuses the address is 502 with reason address_refused
+  issue: "328"
+  given:
+    - *login
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://refused.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIACONFORMANCEKEY1","secret_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","key_generation":1}}}'
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: address_refused}}
+    cookies: {}
+
+# ---- the list -----------------------------------------------------------------
+
+- name: offsite list - a destination with nothing in it is an empty list and not null
+  issue: "328"
+  given:
+    - *login
+    - &save
+      request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 200
+    body_json: {items: []}
+    cookies: {}
+
+# The destination holds, for this Household: one Backup at generations 1 and 2, a
+# newer one at generation 1, and (after the save, which chooses generation 3) a
+# third at generation 3, the passphrase now saved. It also holds what a hostile
+# or careless bucket holds: another Household's object, the connection test's
+# probe, a pre-restore name, a generation with a leading zero, a name with no
+# generation, a traversal, a file that is not a Backup. Only the three rows below
+# come out, and a Backup that is there twice is one row, at its highest generation.
+# The size is the object's as the destination lists it: the restore-valid Backup
+# (706 bytes) and age's framing (header, nonce, tag), which is the same for every
+# passphrase.
+
+- name: offsite list - one row for each Backup at the highest generation, newest first, and nothing that is not this Household's
+  issue: "328"
+  given:
+    - *login
+    - &object-gen1
+      offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance older passphrase
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k2.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance older passphrase
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-040000-scheduled-fv1-aaaaaaaaaaaa.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance older passphrase
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-0000000000aa-20261219-050000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-connection-test.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-050000-pre-restore-fv1-bbbbbbbbbbbb.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-060000-manual-fv1-cccccccccccc.k01.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-070000-manual-fv1-dddddddddddd.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-../../etc/passwd.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-notes.txt
+        body_file: backup/offsite-object.json.gz
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-035000-manual-fv1-eeeeeeeeeeee.k3.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance passphrase one
+  request:
+    method: GET
+    path: /offsite/backups
+  expect:
+    status: 200
+    body_json:
+      items:
+        - name: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-040000-scheduled-fv1-aaaaaaaaaaaa.json.gz
+          kind: scheduled
+          taken_at: "2026-12-19T04:00:00Z"
+          size_bytes: 888
+          current_passphrase: false
+        - name: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-035000-manual-fv1-eeeeeeeeeeee.json.gz
+          kind: manual
+          taken_at: "2026-12-19T03:50:00Z"
+          size_bytes: 888
+          current_passphrase: true
+        - name: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz
+          kind: manual
+          taken_at: "2026-12-19T03:00:00Z"
+          size_bytes: 888
+          current_passphrase: false
+    cookies: {}
+
+# ---- the pick -----------------------------------------------------------------
+
+- name: offsite pick - an object under the stored passphrase is decrypted and previewed, and the Household is not touched
+  issue: "328"
+  given:
+    - *login
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance passphrase one
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 200
+    body_json_at:
+      handle: "<re:[A-Za-z0-9_-]{20,128}>"
+      taken_at: "2026-12-19T03:00:00Z"
+      expires_at: "<re:2026-12-19T03:19:05(\\.000)?Z>"
+      rows.pockets: {leave: 0, come_back: 1, changed: 0}
+      rows.categories: {leave: 0, come_back: 1, changed: 0}
+      rows.budgets: {leave: 0, come_back: 1, changed: 0}
+      rows.expenses: {leave: 0, come_back: 1, changed: 0}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses, (SELECT count(*) FROM budgets) AS budgets
+        rows: [{pockets: 0, expenses: 0, budgets: 0}]
+
+# The same object is also found when the destination holds a higher generation of
+# it than the one asked about: the highest present is the one picked.
+- name: offsite pick - the highest generation present is the one that is read
+  issue: "328"
+  given:
+    - *login
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/age-wf18.age
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k2.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance passphrase one
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 200
+    body_json_at:
+      rows.expenses: {leave: 0, come_back: 1, changed: 0}
+    cookies: {}
+
+# A valid Backup copied to the destination under another Backup's name (the same
+# Household, the same passphrase) is refused as a stored Backup with a name that
+# is not its rows' hash is (ruled 23 Dec 2026, T1). An upload has no name to keep.
+- name: offsite pick - a valid object under a name whose hash is not its rows' is 422 BACKUP_UNREADABLE
+  issue: "328"
+  given:
+    - *login
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-ffffffffffff.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance passphrase one
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-ffffffffffff.json.gz"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_UNREADABLE}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses
+        rows: [{pockets: 0, expenses: 0}]
+
+- name: offsite pick - an object of an older generation is 422 BACKUP_WRONG_PASSPHRASE with the stored passphrase
+  issue: "328"
+  given:
+    - *login
+    - *object-gen1
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    cookies: {}
+
+- name: offsite pick - a passphrase that does not open it is 422 BACKUP_WRONG_PASSPHRASE too
+  issue: "328"
+  given:
+    - *login
+    - *object-gen1
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz","passphrase":"a passphrase that opens nothing here"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    cookies: {}
+
+- name: offsite pick - the passphrase of its day, given in the body, opens an older generation
+  issue: "328"
+  given:
+    - *login
+    - *object-gen1
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz","passphrase":"conformance older passphrase"}'
+  expect:
+    status: 200
+    body_json_at:
+      rows.pockets: {leave: 0, come_back: 1, changed: 0}
+    cookies: {}
+
+- name: offsite pick - an object that is not an age file is damaged, not a wrong passphrase
+  issue: "328"
+  given:
+    - *login
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_UNREADABLE}
+    cookies: {}
+
+- name: offsite pick - an object made with age's own default work factor is 422 BACKUP_WORK_FACTOR_TOO_HIGH
+  issue: "328"
+  given:
+    - *login
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/age-wf18.age
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WORK_FACTOR_TOO_HIGH}
+    cookies: {}
+
+- name: offsite pick - a Backup the destination does not hold is 404
+  issue: "328"
+  given:
+    - *login
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+
+- name: offsite pick - another Household's name is the same 404, though the destination holds it
+  issue: "328"
+  given:
+    - *login
+    - *save
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-0000000000aa-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
+        body_file: backup/offsite-object.json.gz
+        passphrase: conformance passphrase one
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-0000000000aa-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
+  expect:
+    status: 404
+    body_json: {code: NOT_FOUND}
+    cookies: {}
+
+- name: offsite pick - a name of another shape is a validation error before the destination is asked
+  issue: "328"
+  given:
+    - *login
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"../../etc/passwd"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: name, rule: pattern}}
+    cookies: {}
+
+- name: offsite pick - a passphrase over 1024 characters is VALIDATION max, as an upload's is
+  issue: "328"
+  given:
+    - *login
+    - *save
+  request:
+    method: POST
+    path: /restore/inspect/offsite
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz","passphrase":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: max}}
+    cookies: {}
+
+# ---- an uploaded .age file ----------------------------------------------------
+
+- name: restore - an uploaded age file opens with its passphrase and answers the same preview as a plain one
+  issue: "328"
+  given: &restore-signed-in
+    - *login
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-valid.bin
+  expect:
+    status: 200
+    body_json_at:
+      handle: "<re:[A-Za-z0-9_-]{20,128}>"
+      taken_at: "2026-12-19T03:00:00Z"
+      rows.pockets: {leave: 0, come_back: 1, changed: 0}
+      rows.categories: {leave: 0, come_back: 1, changed: 0}
+      rows.budgets: {leave: 0, come_back: 1, changed: 0}
+      rows.expenses: {leave: 0, come_back: 1, changed: 0}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses
+        rows: [{pockets: 0, expenses: 0}]
+
+- name: restore - an uploaded age file with the wrong passphrase is 422 BACKUP_WRONG_PASSPHRASE
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-wrong-passphrase.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    cookies: {}
+
+- name: restore - an uploaded age file with no passphrase part is 422 BACKUP_WRONG_PASSPHRASE
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-no-passphrase.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    cookies: {}
+
+# A passphrase part over 1024 characters is the JSON pick's refusal (ruled 23 Dec
+# 2026, T3), whether or not the file that follows is encrypted: it comes first.
+- name: restore - an uploaded passphrase over 1024 characters is 400 VALIDATION, whatever the file
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-passphrase-too-long.bin
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: max}}
+    cookies: {}
+    rows:
+      - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses
+        rows: [{pockets: 0, expenses: 0}]
+
+- name: restore - an uploaded passphrase over 1024 characters is 400 VALIDATION with a plain file too
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-plain-passphrase-too-long.bin
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: max}}
+    cookies: {}
+
+- name: restore - an uploaded age file that was cut short is damaged, and is no wrong passphrase
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-truncated.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_UNREADABLE}
+    cookies: {}
+
+- name: restore - an uploaded age file made with age -p's work factor is 422 BACKUP_WORK_FACTOR_TOO_HIGH
+  issue: "328"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/upload-age-wf18.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_WORK_FACTOR_TOO_HIGH}
+    cookies: {}

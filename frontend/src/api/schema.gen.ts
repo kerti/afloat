@@ -1657,9 +1657,11 @@ export interface paths {
          *     plain Backup (`.json.gz`) or one encrypted with `age` and a passphrase
          *     (`.age`, a passphrase recipient, which the server tells by the file's
          *     first bytes and not by its name). A passphrase is never in a URL and
-         *     never in a log; sent with a plain file it is ignored. An `.age` file
-         *     asking for a scrypt work factor above 17, such as one made with
-         *     `age -p`, is `422 BACKUP_WORK_FACTOR_TOO_HIGH` (decrypt it with `age -d`
+         *     never in a log; sent with a plain file it is ignored, but one over 1024
+         *     characters is `400 VALIDATION` (`field: passphrase`, `rule: max`), as it
+         *     is for `POST /restore/inspect/offsite`, whether or not the file is
+         *     encrypted. An `.age` file asking for a scrypt work factor above 17, such
+         *     as one made with `age -p`, is `422 BACKUP_WORK_FACTOR_TOO_HIGH` (decrypt it with `age -d`
          *     first); a wrong or missing passphrase is `422 BACKUP_WRONG_PASSPHRASE`,
          *     reported apart from a damaged file; and nothing reaches the decoder until
          *     the stream has ended cleanly. A request whose `Content-Type` is not
@@ -1758,13 +1760,13 @@ export interface paths {
          *     destination, so the handler is cut off at 6 minutes and the write
          *     deadline moves with it.
          *
-         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`; when the
-         *     destination cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`; an
-         *     object the destination does not hold, `404 NOT_FOUND`.
+         *     With no off-site storage set, or a settings file that cannot be read
+         *     (off-site is then off for every Household; `POST /offsite/test`
+         *     answers the same), it is `409 BACKUP_OFFSITE_NOT_SET`; when the destination
+         *     cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`; an object the
+         *     destination does not hold, `404 NOT_FOUND`.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         post: operations["inspectOffsiteBackup"];
         delete?: never;
@@ -1975,12 +1977,12 @@ export interface paths {
          *     no password: a list hands over no Expense. A pick is restored with
          *     `POST /restore/inspect/offsite`.
          *
-         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`; when the
-         *     destination cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`.
+         *     With no off-site storage set, or a settings file that cannot be read
+         *     (off-site is then off for every Household; `POST /offsite/test`
+         *     answers the same), it is `409 BACKUP_OFFSITE_NOT_SET`; when the destination
+         *     cannot be reached, `502 BACKUP_OFFSITE_UNREACHABLE`.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
-         *
-         *     **Not yet built:** until its slice lands this answers a bare `501`.
          */
         get: operations["listOffsiteBackups"];
         put?: never;
@@ -3472,8 +3474,10 @@ export interface components {
             size_bytes: number;
             /**
              * @description Whether it was written under the passphrase now saved. When `false`
-             *     the stored passphrase will not open it, and the caller supplies the
-             *     passphrase of that time.
+             *     it was written under an earlier key generation, and the stored
+             *     passphrase may not open it (the server tries it first, since a
+             *     save after a removal raises the generation without changing the
+             *     passphrase); the caller then supplies the passphrase of that time.
              */
             current_passphrase: boolean;
         };
@@ -5126,7 +5130,6 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
             422: components["responses"]["UnprocessableBackup"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
             502: components["responses"]["BadGateway"];
         };
     };
@@ -5290,7 +5293,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             500: components["responses"]["InternalError"];
-            501: components["responses"]["NotImplemented"];
             502: components["responses"]["BadGateway"];
         };
     };

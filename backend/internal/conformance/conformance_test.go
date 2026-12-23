@@ -267,6 +267,21 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 			}
 			continue
 		}
+		if g.OffsiteObject != nil {
+			body, err := conformance.ReadFixture(b.fixturesDir(), g.OffsiteObject.BodyFile)
+			if err != nil {
+				return run{}, fmt.Errorf("given[%d] offsite_object: %w", i, err)
+			}
+			if g.OffsiteObject.Passphrase != "" {
+				var sealed bytes.Buffer
+				if err := offsite.Encrypt(ctx, &sealed, bytes.NewReader(body), g.OffsiteObject.Passphrase); err != nil {
+					return run{}, fmt.Errorf("given[%d] offsite_object: %w", i, err)
+				}
+				body = sealed.Bytes()
+			}
+			b.s3.Seed(g.OffsiteObject.Key, body)
+			continue
+		}
 		resp, err := do(client, b, g.Request.Expand(saved))
 		if err != nil {
 			return run{}, fmt.Errorf("given[%d] %s %s: %w", i, g.Request.Method, g.Request.Path, err)

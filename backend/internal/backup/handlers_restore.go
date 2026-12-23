@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/kerti/afloat/backend/internal/api"
 	"github.com/kerti/afloat/backend/internal/auth"
@@ -47,7 +48,12 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 		return failure{http.StatusRequestEntityTooLarge, api.Error{Code: api.BACKUPTOOLARGE, Args: &args}}, true
 	case errors.As(err, &source):
 		return code(http.StatusBadRequest, api.INVALIDJSONBODY), true
+	case errors.Is(err, ErrWrongPassphrase):
+		return code(http.StatusUnprocessableEntity, api.BACKUPWRONGPASSPHRASE), true
+	case errors.Is(err, ErrWorkFactor):
+		return code(http.StatusUnprocessableEntity, api.BACKUPWORKFACTORTOOHIGH), true
 	case errors.Is(err, ErrUnreadable):
+		// A damaged encrypted file is one of these (ErrDamaged wraps it).
 		return code(http.StatusUnprocessableEntity, api.BACKUPUNREADABLE), true
 	case errors.Is(err, ErrWrongHousehold):
 		return code(http.StatusUnprocessableEntity, api.BACKUPWRONGHOUSEHOLD), true
@@ -84,11 +90,35 @@ func previewWire(in Inspected) api.RestorePreview {
 	}
 }
 
+// logUnexpected logs what a handler cannot answer as one of its codes and is
+// about to answer 500. A request whose own context was cancelled is the client
+// leaving (a closed tab, a dropped connection), which is no fault of the
+// server's, so it is a Warn and a stream of them is not a stream of errors, as
+// login's wait for an Argon2 permit does; a deadline that passed (the transfer
+// route's 6 minutes, a decryption that queued behind the one scrypt slot for
+// that long) is the server's to log as an Error, as login's is. The text is the
+// error's own, never a passphrase, an object or a row.
+func logUnexpected(what string, err error, attrs ...any) {
+	attrs = append(attrs, sqlite.ErrAttr(err))
+	if errors.Is(err, context.Canceled) {
+		slog.Warn(what+": client left", attrs...)
+		return
+	}
+	slog.Error(what, attrs...)
+}
+
+// passphraseMaxChars is the contract's longest passphrase; passphraseMaxBytes the
+// most that many characters can be in bytes (four each), which bounds the read.
+const (
+	passphraseMaxChars = 1024
+	passphraseMaxBytes = 4 * passphraseMaxChars
+)
+
 // InspectUploadedBackup stages the file of a multipart upload and answers what a
 // Restore of it would change. The body is streamed to the staging file and never
 // held: the parts are read in the order the contract says, the passphrase (which
-// a plain file ignores) and then the file, and anything after the file is not
-// read.
+// a plain file ignores, and an encrypted one is opened with, once, and never
+// logged or kept) and then the file, and anything after the file is not read.
 func (h *Handlers) InspectUploadedBackup(ctx context.Context, request api.InspectUploadedBackupRequestObject) (api.InspectUploadedBackupResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -104,6 +134,7 @@ func (h *Handlers) InspectUploadedBackup(ctx context.Context, request api.Inspec
 		return badBody, nil
 	}
 
+	passphrase := ""
 	sawPassphrase := false
 	for {
 		part, err := request.Body.NextPart()
@@ -119,18 +150,29 @@ func (h *Handlers) InspectUploadedBackup(ctx context.Context, request api.Inspec
 		}
 		switch part.FormName() {
 		case "passphrase":
-			// Sent with a plain file, a passphrase is ignored; read to its end so
-			// the next part can be reached, within the contract's own length.
+			// Used only if the file turns out to be an encrypted one; a plain file
+			// ignores it. Over the contract's 1024 characters it is the refusal
+			// the JSON pick gives (ruled 23 Dec 2026, T3), whether or not the file
+			// is encrypted: it comes first, so it is judged before the file. The
+			// read is bounded at the most 1024 characters can be in bytes, plus one.
 			if sawPassphrase {
 				return badBody, nil
 			}
 			sawPassphrase = true
-			if _, err := io.Copy(io.Discard, io.LimitReader(part, 4096)); err != nil {
+			raw, err := io.ReadAll(io.LimitReader(part, passphraseMaxBytes+1))
+			if err != nil {
 				return badBody, nil
 			}
+			if len(raw) > passphraseMaxBytes || utf8.RuneCount(raw) > passphraseMaxChars {
+				args := map[string]any{"field": "passphrase", "rule": "max"}
+				return api.InspectUploadedBackup400JSONResponse{
+					BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.VALIDATION, Args: &args},
+				}, nil
+			}
+			passphrase = string(raw)
 			continue
 		case "file":
-			in, err := h.svc.InspectUpload(ctx, who, part)
+			in, err := h.svc.InspectUploadWith(ctx, who, part, passphrase)
 			if err != nil {
 				return h.uploadError(err), nil
 			}
@@ -144,7 +186,7 @@ func (h *Handlers) InspectUploadedBackup(ctx context.Context, request api.Inspec
 func (h *Handlers) uploadError(err error) api.InspectUploadedBackupResponseObject {
 	f, ok := failureOf(err, http.StatusRequestEntityTooLarge)
 	if !ok {
-		slog.Error("inspect an uploaded backup", sqlite.ErrAttr(err))
+		logUnexpected("inspect an uploaded backup", err)
 		return api.InspectUploadedBackup500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}
@@ -190,7 +232,7 @@ func (h *Handlers) InspectStoredBackup(ctx context.Context, request api.InspectS
 		case ok && f.status == http.StatusUnprocessableEntity:
 			return api.InspectStoredBackup422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
 		}
-		slog.Error("inspect a stored backup", sqlite.ErrAttr(err))
+		logUnexpected("inspect a stored backup", err)
 		return api.InspectStoredBackup500JSONResponse{
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
@@ -257,4 +299,55 @@ func restoreInternal() api.RestoreBackupResponseObject {
 	return api.RestoreBackup500JSONResponse{
 		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 	}
+}
+
+// InspectOffsiteBackup stages one of the Household's Backups from its off-site
+// storage and answers what a Restore of it would change. It needs no password, as
+// the other two inspects need none: it changes nothing in the Household. The
+// passphrase of the body, when there is one, is used once and kept nowhere.
+func (h *Handlers) InspectOffsiteBackup(ctx context.Context, request api.InspectOffsiteBackupRequestObject) (api.InspectOffsiteBackupResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.InspectOffsiteBackup401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	if request.Body == nil {
+		return api.InspectOffsiteBackup400JSONResponse{
+			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+		}, nil
+	}
+	in, err := h.svc.InspectOffsite(ctx, Who{Member: user.ID, Household: user.HouseholdID}, request.Body.Name, request.Body.Passphrase)
+	if err == nil {
+		return api.InspectOffsiteBackup200JSONResponse(previewWire(in)), nil
+	}
+
+	var unreachable *UnreachableError
+	switch {
+	case IsOff(err):
+		warnIfUnusable(err, user.HouseholdID)
+		return api.InspectOffsiteBackup409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
+		}, nil
+	case errors.As(err, &unreachable):
+		args := map[string]any{"reason": unreachable.Reason}
+		return api.InspectOffsiteBackup502JSONResponse{
+			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.BACKUPOFFSITEUNREACHABLE, Args: &args},
+		}, nil
+	}
+	f, ok := failureOf(err, http.StatusRequestEntityTooLarge)
+	switch {
+	case ok && f.status == http.StatusNotFound:
+		return api.InspectOffsiteBackup404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(f.body)}, nil
+	case ok && f.status == http.StatusRequestEntityTooLarge:
+		return api.InspectOffsiteBackup413JSONResponse{PayloadTooLargeJSONResponse: api.PayloadTooLargeJSONResponse(f.body)}, nil
+	case ok && f.status == http.StatusUnprocessableEntity:
+		return api.InspectOffsiteBackup422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
+	}
+	// Never the passphrase, the object or a row: only the failure's own text,
+	// which holds none of them.
+	logUnexpected("inspect an off-site backup", err)
+	return api.InspectOffsiteBackup500JSONResponse{
+		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}, nil
 }

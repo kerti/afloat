@@ -7,11 +7,13 @@ package fakes3
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -34,9 +36,21 @@ type S3 struct {
 	// FailPut, FailList and FailGet, when set, answer the next calls of that kind
 	// with the error until cleared.
 	FailPut, FailList, FailGet error
+	// PageSize is how many keys one page of the HTTP listing (Handler) holds; zero
+	// is S3's 1000. A test that sets it small proves the client follows the
+	// continuation tokens to the end.
+	PageSize int
+	// IgnorePrefix makes a listing answer every key whatever the prefix asked: a
+	// destination that does not do what it was asked, which a reader must not
+	// trust (the hostile listing of the off-site read path).
+	IgnorePrefix bool
 	// PutHook runs at the start of every Put, before it stores anything: a test
 	// blocks here to hold an upload in flight, or fails the nth.
 	PutHook func(ctx context.Context, key string) error
+	// GetHook runs at the start of every Get, before it answers: a test ends the
+	// request's context here, to see what a request that ends while it waits is
+	// answered. An error it returns is the Get's.
+	GetHook func(ctx context.Context, key string) error
 }
 
 // New is an empty destination.
@@ -118,7 +132,7 @@ func (f *S3) Reset() {
 	defer f.mu.Unlock()
 	f.objects = map[string][]byte{}
 	f.calls = nil
-	f.FailPut, f.FailList, f.FailGet, f.PutHook = nil, nil, nil, nil
+	f.FailPut, f.FailList, f.FailGet, f.PutHook, f.GetHook = nil, nil, nil, nil, nil
 }
 
 // Put implements offsite.Store.
@@ -146,7 +160,15 @@ func (f *S3) Put(ctx context.Context, key string, body io.ReaderAt, size int64, 
 }
 
 // Get implements offsite.Store.
-func (f *S3) Get(_ context.Context, key string) (*offsite.Object, error) {
+func (f *S3) Get(ctx context.Context, key string) (*offsite.Object, error) {
+	f.mu.Lock()
+	hook := f.GetHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, key); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "get "+key)
@@ -170,7 +192,7 @@ func (f *S3) List(_ context.Context, opts offsite.ListOptions) ([]offsite.Object
 	}
 	var keys []string
 	for k := range f.objects {
-		if strings.HasPrefix(k, opts.Prefix) {
+		if f.IgnorePrefix || strings.HasPrefix(k, opts.Prefix) {
 			keys = append(keys, k)
 		}
 	}
@@ -178,9 +200,16 @@ func (f *S3) List(_ context.Context, opts offsite.ListOptions) ([]offsite.Object
 	if opts.MaxKeys > 0 && len(keys) > opts.MaxKeys {
 		keys = keys[:opts.MaxKeys]
 	}
+	if opts.MaxKeys <= 0 && opts.Limit > 0 && len(keys) > opts.Limit {
+		return nil, &offsite.Error{Op: "ListObjectsV2", Category: offsite.CategoryOther, Status: http.StatusOK}
+	}
 	out := make([]offsite.ObjectInfo, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, offsite.ObjectInfo{Key: k, Size: int64(len(f.objects[k]))})
+		info := offsite.ObjectInfo{Key: k, Size: int64(len(f.objects[k]))}
+		if opts.Accept != nil && !opts.Accept(info) {
+			continue
+		}
+		out = append(out, info)
 	}
 	return out, nil
 }
@@ -200,4 +229,109 @@ type readOnlyStore struct{ *S3 }
 
 func (s readOnlyStore) Put(context.Context, string, io.ReaderAt, int64, string) error {
 	return &offsite.Error{Op: "PutObject", Category: offsite.CategoryAccessDenied, Status: http.StatusForbidden, Code: "AccessDenied"}
+}
+
+// Handler is the same destination as an S3 server over HTTP, path-style under
+// /bucket, for a test that wants the real client (internal/offsite.Client) to talk
+// to it: ListObjectsV2 in pages of PageSize with continuation tokens, GetObject
+// and PutObject. It checks no signature. The objects, the record of calls and the
+// failures are the ones the Store seam sees, so a test seeds and reads through the
+// seam and lets the client use the wire.
+func (f *S3) Handler(bucket string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/"+bucket)
+		if !strings.HasPrefix(r.URL.Path, "/"+bucket) || (path != "" && !strings.HasPrefix(path, "/")) {
+			s3Error(w, http.StatusNotFound, "NoSuchBucket")
+			return
+		}
+		key := strings.TrimPrefix(path, "/")
+		switch {
+		case r.Method == http.MethodGet && key == "":
+			f.serveList(w, r)
+		case r.Method == http.MethodGet:
+			obj, err := f.Get(r.Context(), key)
+			if err != nil {
+				s3Error(w, http.StatusNotFound, "NoSuchKey")
+				return
+			}
+			defer func() { _ = obj.Body.Close() }()
+			w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
+			_, _ = io.Copy(w, obj.Body)
+		case r.Method == http.MethodPut:
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				s3Error(w, http.StatusBadRequest, "IncompleteBody")
+				return
+			}
+			if err := f.Put(r.Context(), key, bytes.NewReader(body), int64(len(body)), ""); err != nil {
+				s3Error(w, http.StatusForbidden, "AccessDenied")
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			s3Error(w, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		}
+	})
+}
+
+func s3Error(w http.ResponseWriter, status int, code string) {
+	w.Header().Set("Content-Type", "application/xml")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, "<Error><Code>"+code+"</Code></Error>")
+}
+
+type listBody struct {
+	XMLName               xml.Name `xml:"ListBucketResult"`
+	IsTruncated           bool     `xml:"IsTruncated"`
+	NextContinuationToken string   `xml:"NextContinuationToken,omitempty"`
+	Contents              []listed `xml:"Contents"`
+}
+
+type listed struct {
+	Key          string `xml:"Key"`
+	Size         int64  `xml:"Size"`
+	LastModified string `xml:"LastModified"`
+}
+
+// serveList answers one page: the keys under the prefix after the continuation
+// token (the last key of the page before, which the client treats as opaque), at
+// most max-keys and PageSize of them.
+func (f *S3) serveList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f.mu.Lock()
+	f.calls = append(f.calls, "list "+q.Get("prefix"))
+	fail, size := f.FailList, f.PageSize
+	var keys []string
+	for k := range f.objects {
+		if (f.IgnorePrefix || strings.HasPrefix(k, q.Get("prefix"))) && k > q.Get("continuation-token") {
+			keys = append(keys, k)
+		}
+	}
+	sizes := map[string]int64{}
+	for _, k := range keys {
+		sizes[k] = int64(len(f.objects[k]))
+	}
+	f.mu.Unlock()
+	if fail != nil {
+		s3Error(w, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	slices.Sort(keys)
+	if size <= 0 {
+		size = 1000
+	}
+	if n, err := strconv.Atoi(q.Get("max-keys")); err == nil && n > 0 {
+		size = min(size, n)
+	}
+	body := listBody{}
+	if len(keys) > size {
+		keys = keys[:size]
+		body.IsTruncated = true
+		body.NextContinuationToken = keys[len(keys)-1]
+	}
+	for _, k := range keys {
+		body.Contents = append(body.Contents, listed{Key: k, Size: sizes[k], LastModified: "2026-12-19T03:04:05.000Z"})
+	}
+	w.Header().Set("Content-Type", "application/xml")
+	_ = xml.NewEncoder(w).Encode(body)
 }

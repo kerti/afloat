@@ -503,8 +503,9 @@ export async function inspectStoredBackup(name: string): Promise<RestorePreview>
   ).json() as Promise<RestorePreview>;
 }
 
-// A plain Backup the person picked. Multipart, the file the only part (the
-// passphrase of an `.age` file belongs to the off-site slice).
+// A plain Backup the person picked. Multipart, the file the only part: the server
+// also reads a `passphrase` part before the file for an `.age` one (#328), which
+// this does not send.
 export async function inspectUploadedBackup(file: File): Promise<RestorePreview> {
   const form = new FormData();
   form.append("file", file);

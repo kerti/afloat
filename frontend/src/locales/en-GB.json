@@ -53,7 +53,13 @@
     "occurred_on": "date",
     "occurred_time": "time",
     "description": "description",
-    "invited_email": "email address"
+    "invited_email": "email address",
+    "endpoint": "storage address",
+    "bucket_name": "bucket name",
+    "region": "region",
+    "access_key_id": "access key",
+    "secret_access_key": "secret key",
+    "passphrase": "passphrase"
   },
   "login": {
     "title": "Sign in",
@@ -194,6 +200,7 @@
     "BACKUP_WRONG_PASSPHRASE": "That passphrase doesn't open this Backup.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "That Backup's passphrase protection is too heavy for Afloat to open. Decrypt it first, then upload it.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat couldn't reach your off-site storage. Check its settings and try again.",
+    "BACKUP_OFFSITE_UNREACHABLE_reason": "Afloat couldn't use your off-site storage: {{reason}}.",
     "BACKUP_OFFSITE_NOT_SET": "Off-site storage isn't set up yet.",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat can't read the off-site storage settings file on the server, so nothing was changed. Whoever runs the server needs to repair that file."
   },
@@ -326,10 +333,16 @@
       "pockets_other": "{{count}} Pockets",
       "backups": {
         "heading": "Backups",
-        "body": "Copies of your Household's data, kept on this server, and how to put one back."
+        "body": "Copies of your Household's data, kept on this server and, if you set it up, in off-site storage, and how to put one back."
       },
       "backupCount_one": "{{count}} Backup",
-      "backupCount_other": "{{count}} Backups"
+      "backupCount_other": "{{count}} Backups",
+      "offsite": {
+        "not_set": "Not set up",
+        "set": "Set up",
+        "failing": "Last upload failed",
+        "needs_attention": "Needs attention"
+      }
     }
   },
   "toast": {
@@ -509,7 +522,8 @@
     "where": {
       "server": "On this server",
       "server_and_offsite": "On this server and off-site",
-      "pre_restore": "Stays on this server"
+      "pre_restore": "Stays on this server",
+      "offsite": "In off-site storage"
     },
     "take": "Take a Backup now",
     "taking": "Taking a Backup…",
@@ -544,6 +558,116 @@
       "pockets": "Pockets",
       "categories": "Categories",
       "budgets": "Budget Periods"
+    },
+    "statusOffsite": "Off-site: {{time}}",
+    "offsiteListFailed": "Afloat couldn't read your off-site storage just now, so only the Backups on this server are listed.",
+    "passphrase": "Passphrase",
+    "passphraseOlder": "This Backup was uploaded under an earlier passphrase, not your current one. Enter the passphrase you had then. Afloat uses it once and never keeps it.",
+    "unlockTitle": "Open an encrypted Backup",
+    "unlockBody": "{{name}} is encrypted. Enter the passphrase that protects it. Afloat uses it once and never keeps it.",
+    "unlockSubmit": "Check file"
+  },
+  "offsite": {
+    "title": "Off-site storage",
+    "body": "Afloat can send a copy of each Backup to storage of your own, encrypted with a passphrase, so losing this server doesn't lose your Backups.",
+    "notSet": "Off-site storage isn't set up. Your Backups stay on this server.",
+    "setUp": "Set up off-site storage",
+    "change": "Change settings",
+    "remove": "Remove settings",
+    "lastUpload": "Last upload: {{time}}",
+    "failing": "The last upload to off-site storage didn't go through. Afloat will try again.",
+    "failingAt": "The last upload to off-site storage, at {{time}}, didn't go through: {{reason}}. Afloat will try again.",
+    "needsAttention": "Afloat can't read the off-site storage settings file on the server. Whoever runs the server needs to repair it.",
+    "passphraseWarning": "A lost passphrase can't be recovered. Without it, no one can open the Backups stored off-site, Afloat included. Keep it somewhere safe.",
+    "settingsList": "Off-site storage settings",
+    "view": {
+      "endpoint": "Storage address",
+      "bucket": "Storage name",
+      "region": "Region",
+      "pathStyle": "Path-style addresses",
+      "accessKey": "Access key",
+      "secretKey": "Secret key",
+      "passphrase": "Passphrase",
+      "yes": "On",
+      "no": "Off",
+      "set": "Set",
+      "unset": "Not set"
+    },
+    "form": {
+      "setupTitle": "Set up off-site storage",
+      "changeTitle": "Off-site storage settings",
+      "setupBody": "Any S3-compatible storage works. Afloat uploads each Backup encrypted with your passphrase, and never deletes anything there.",
+      "endpoint": "Storage address",
+      "endpointPlaceholder": "https://s3.example.com",
+      "bucket": "Bucket name",
+      "bucketHint": "S3 calls this a bucket. It is the name of the storage your provider gave you.",
+      "bucketPlaceholder": "my-afloat-backups",
+      "region": "Region",
+      "regionPlaceholder": "For example: us-east-1",
+      "pathStyle": "Use path-style addresses",
+      "pathStyleHint": "Most self-hosted storage needs this.",
+      "accessKey": "Access key",
+      "secretKey": "Secret key",
+      "keySetHint": "One is saved. Leave this blank to keep it.",
+      "keptPlaceholder": "Saved",
+      "passphrase": "Passphrase",
+      "passphraseHint": "At least 12 characters, used exactly as you type it.",
+      "passphraseSetHint": "One is saved. Leave this blank to keep it. A new passphrase protects the Backups uploaded from now on. Backups already there keep the old one.",
+      "passphraseAgain": "Repeat the passphrase",
+      "save": "Save",
+      "saving": "Saving…",
+      "savedFirst": "Off-site storage is set up. Afloat will upload your Backups there."
+    },
+    "errors": {
+      "endpoint": "Enter the storage address, starting with https://. Plain http:// works only for a private address.",
+      "bucket": "Enter the bucket name: 3 to 63 lowercase letters, digits, dots or hyphens.",
+      "region": "Enter the region, for example us-east-1.",
+      "accessKey": "Enter the access key.",
+      "secretKey": "Enter the secret key.",
+      "passphraseRequired": "Enter a passphrase.",
+      "passphraseShort": "Use at least 12 characters.",
+      "passphraseSpace": "Don't start or end the passphrase with a space.",
+      "passphraseMismatch": "The two passphrases don't match."
+    },
+    "removeForm": {
+      "title": "Remove off-site storage settings",
+      "body": "Afloat stops uploading Backups and forgets the keys and the passphrase. Nothing already in your off-site storage is deleted.",
+      "submit": "Remove",
+      "submitting": "Removing…",
+      "done": "Removed the off-site storage settings. Nothing already there was deleted."
+    },
+    "test": {
+      "button": "Test connection",
+      "testing": "Testing…",
+      "allPassed": "The connection works. Afloat can write to, read from and list your off-site storage.",
+      "line": "{{what}}: {{result}}.",
+      "what": {
+        "put": "Writing",
+        "get": "Reading",
+        "list": "Listing"
+      },
+      "result": {
+        "passed": "worked"
+      }
+    },
+    "category": {
+      "cannot_connect": "couldn't connect; check the address",
+      "address_refused": "that address isn't allowed",
+      "use_https": "the address must use https",
+      "access_denied": "access was refused; check the access key and secret key",
+      "bucket_missing": "no storage with that name was found",
+      "wrong_region": "the region doesn't match this storage",
+      "clock_skew": "this server's clock doesn't match the storage provider's; ask whoever runs the server to check it",
+      "not_found": "the file wasn't found after it was sent",
+      "bad_passphrase": "the file couldn't be opened with this passphrase",
+      "other": "something unexpected went wrong"
+    },
+    "press": {
+      "pending": "Sending to off-site storage…",
+      "nothing_new": "Nothing has changed since the last Backup, and the newest one is already off-site.",
+      "uploaded_existing": "The newest Backup is now off-site.",
+      "uploaded_fresh": "The new Backup is now off-site.",
+      "failed": "The Backup didn't reach off-site storage: {{reason}}. Afloat will try again."
     }
   }
 }

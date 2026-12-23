@@ -178,8 +178,10 @@ describe("the Backups page", () => {
       // A pre-restore Backup says it stays here.
       "15 December 2026, 17:00Before a Restore · Stays on this server",
     ]);
-    // No chevron: a row that opens a dialog does not carry one.
-    expect(rows[0]!.querySelector("svg")).toBeNull();
+    // No chevron: a row that opens a dialog does not carry one. Its one icon
+    // is where the Backup lives, hidden from the accessible name.
+    expect(rows[0]!.querySelectorAll("svg")).toHaveLength(1);
+    expect(rows[0]!.querySelector("[data-where='server'] svg")).not.toBeNull();
   });
 
   it("shows the status line as one plain line, never an alert", async () => {
@@ -204,7 +206,7 @@ describe("the Backups page", () => {
 });
 
 describe("the Settings index row", () => {
-  it("adds a Backups group with one row that counts the Backups", async () => {
+  it("adds a Backups group whose first row counts the Backups (off-site storage is the second, #329)", async () => {
     use(world());
     renderApp("/settings");
 
@@ -212,8 +214,9 @@ describe("the Settings index row", () => {
       await screen.findByRole("region", { name: enGB.settings.index.backups.heading }),
     );
     expect(group.getByText(enGB.settings.index.backups.body)).toBeVisible();
-    await waitFor(() => expect(group.getByRole("link")).toHaveTextContent("Backups 3 Backups"));
-    expect(group.getByRole("link")).toHaveAttribute("href", "/settings/backups");
+    const row = group.getByRole("link", { name: /^Backups/ });
+    await waitFor(() => expect(row).toHaveTextContent("Backups 3 Backups"));
+    expect(row).toHaveAttribute("href", "/settings/backups");
   });
 
   it("leaves the count off when the list cannot be read, with no error on the index", async () => {
@@ -679,17 +682,22 @@ describe("Restore from a file", () => {
     expect(w.uploads).toBe(1);
   });
 
-  it.each(refusals)("an upload refused with %s is an error toast with its copy", async (code) => {
-    use(world({ inspect: { code, status: 422 } }));
-    renderApp("/settings/backups");
-    await screen.findByRole("button", { name: b.restoreFromFile });
+  // A refusal for want of a passphrase is not a toast: it opens the passphrase
+  // form for the file (Offsite.test.tsx).
+  it.each(refusals.filter((c) => c !== "BACKUP_WRONG_PASSPHRASE"))(
+    "an upload refused with %s is an error toast with its copy",
+    async (code) => {
+      use(world({ inspect: { code, status: 422 } }));
+      renderApp("/settings/backups");
+      await screen.findByRole("button", { name: b.restoreFromFile });
 
-    pick(gz());
+      pick(gz());
 
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+      await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+      expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
 
   it("drops a link to a file Restore with nothing staged", async () => {
     use(world());

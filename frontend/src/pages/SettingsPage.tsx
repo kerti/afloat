@@ -7,6 +7,7 @@ import { IndexGroup, IndexRow } from "@/components/IndexGroup";
 import { BackupsSection } from "@/components/settings/BackupsSection";
 import { HouseholdSection } from "@/components/settings/HouseholdSection";
 import { MembersSection } from "@/components/settings/MembersSection";
+import { OffsiteSection } from "@/components/settings/OffsiteSection";
 import { PocketsSection } from "@/components/settings/PocketsSection";
 import { ProfileSection, SignInSection } from "@/components/settings/YouSection";
 import { PageTitle } from "@/components/Text";
@@ -94,6 +95,15 @@ export function SettingsPage({ me }: { me: Me }) {
               : t("settings.index.backupCount", { count: backups.data.items.length })
           }
         />
+        <IndexRow
+          to={routes.settingsOffsite}
+          label={t("offsite.title")}
+          state={
+            backups.data === undefined
+              ? undefined
+              : t(`settings.index.offsite.${backups.data.offsite_state}`)
+          }
+        />
       </IndexGroup>
     </>
   );
@@ -170,6 +180,15 @@ export function SettingsBackupsPage({ me }: { me: Me }) {
   return (
     <SettingsSubPage id="backups" title={t("backups.title")}>
       <BackupsSection me={me} />
+    </SettingsSubPage>
+  );
+}
+
+export function SettingsOffsitePage({ me }: { me: Me }) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSubPage id="offsite" title={t("offsite.title")}>
+      <OffsiteSection me={me} />
     </SettingsSubPage>
   );
 }

@@ -49,6 +49,15 @@ export type Backup = components["schemas"]["Backup"];
 export type BackupList = components["schemas"]["BackupList"];
 export type RestorePreview = components["schemas"]["RestorePreview"];
 export type RestoreResult = components["schemas"]["RestoreResult"];
+export type OffsiteSettings = components["schemas"]["OffsiteSettings"];
+export type SaveOffsiteRequest = components["schemas"]["SaveOffsiteRequest"];
+export type OffsiteTestResult = components["schemas"]["OffsiteTestResult"];
+export type OffsiteCheck = components["schemas"]["OffsiteCheck"];
+export type OffsiteBackup = components["schemas"]["OffsiteBackup"];
+export type OffsiteBackupList = components["schemas"]["OffsiteBackupList"];
+export type OffsiteState = components["schemas"]["OffsiteState"];
+export type OffsiteStatus = components["schemas"]["OffsiteStatus"];
+export type OffsiteCategory = components["schemas"]["OffsiteCategory"];
 export type OnboardingChoiceRequest = components["schemas"]["OnboardingChoiceRequest"];
 
 // The contract's base path (servers[0].url). Same origin as the page: the Go
@@ -503,15 +512,75 @@ export async function inspectStoredBackup(name: string): Promise<RestorePreview>
   ).json() as Promise<RestorePreview>;
 }
 
-// A plain Backup the person picked. Multipart, the file the only part: the server
-// also reads a `passphrase` part before the file for an `.age` one (#328), which
-// this does not send.
-export async function inspectUploadedBackup(file: File): Promise<RestorePreview> {
+// A Backup file the person picked. Multipart: the passphrase part, when there
+// is one, goes FIRST so the server has it before the file starts to arrive,
+// and the file is the last part (contract, `POST /restore/inspect/upload`). The
+// passphrase is for an `.age` file; it travels in this body and nowhere else.
+export async function inspectUploadedBackup(
+  file: File,
+  passphrase?: string,
+): Promise<RestorePreview> {
   const form = new FormData();
+  if (passphrase) form.append("passphrase", passphrase);
   form.append("file", file);
   return (
     await request("/restore/inspect/upload", { method: "POST", body: form })
   ).json() as Promise<RestorePreview>;
+}
+
+// A Backup the Household's off-site storage holds. `passphrase` is the one an
+// earlier key generation was written under: used once by the server, never
+// stored, and left out to try the stored one.
+export async function inspectOffsiteBackup(
+  name: string,
+  passphrase?: string,
+): Promise<RestorePreview> {
+  return (
+    await request("/restore/inspect/offsite", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(passphrase ? { name, passphrase } : { name }),
+    })
+  ).json() as Promise<RestorePreview>;
+}
+
+// The off-site storage settings, with only whether each secret is set.
+export async function getOffsiteSettings(): Promise<OffsiteSettings> {
+  return (await request("/offsite")).json() as Promise<OffsiteSettings>;
+}
+
+// The body carries secrets the person typed: it is built and sent here and kept
+// nowhere. A secret left out keeps the stored one.
+export async function saveOffsiteSettings(body: SaveOffsiteRequest): Promise<OffsiteSettings> {
+  return (
+    await request("/offsite", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json() as Promise<OffsiteSettings>;
+}
+
+export async function removeOffsiteSettings(currentPassword: string): Promise<void> {
+  await request("/offsite/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current_password: currentPassword }),
+  });
+}
+
+// Put, get and list against the saved settings, each answered as a category.
+export async function testOffsiteSettings(): Promise<OffsiteTestResult> {
+  return (await request("/offsite/test", { method: "POST" })).json() as Promise<OffsiteTestResult>;
+}
+
+// The uploader's state, memory-only on the server (GET /offsite/status).
+export async function getOffsiteStatus(): Promise<OffsiteStatus> {
+  return (await request("/offsite/status")).json() as Promise<OffsiteStatus>;
+}
+
+export async function listOffsiteBackups(): Promise<OffsiteBackupList> {
+  return (await request("/offsite/backups")).json() as Promise<OffsiteBackupList>;
 }
 
 export async function restoreBackup(

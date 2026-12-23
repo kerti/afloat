@@ -1,0 +1,674 @@
+package backup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/kerti/afloat/backend/internal/offsite"
+)
+
+// The per-Household layer over internal/offsite (ADR 0007, Off-site storage):
+// each Household's settings in the one file beside the database, the uploader
+// that catches the destination up with the Backups on the volume, and what the
+// list says about both. internal/offsite is only the transport; the names, the
+// Households and the state are here.
+
+// Dialer builds the client for one destination. `serve` hands the real one
+// (offsite.New); a test hands a fake behind the same Store seam, so no test and
+// no conformance case ever connects anywhere.
+type Dialer func(offsite.Config) (offsite.Store, error)
+
+// DialS3 is the real Dialer.
+func DialS3(cfg offsite.Config) (offsite.Store, error) {
+	c, err := offsite.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ErrOffsiteNeedsAttention is the settings file being there and not usable
+// (unreadable, not valid JSON of the expected shape, or holding a setting that
+// fails its checks). Off-site is then off for every Household until someone
+// looks, and nothing else about the app changes.
+var ErrOffsiteNeedsAttention = errors.New("backup: the off-site settings file needs attention")
+
+// ErrOffsiteNotSet is an operation on a Household that has no off-site settings.
+var ErrOffsiteNotSet = errors.New("backup: the Household has no off-site storage")
+
+// UnreachableError is a save refused because the one listing it makes, to choose
+// the key generation, failed. Reason is a category and never the provider's words.
+type UnreachableError struct {
+	Reason string
+}
+
+func (e *UnreachableError) Error() string { return "backup: off-site storage unreachable: " + e.Reason }
+
+// The reasons the contract's BACKUP_OFFSITE_UNREACHABLE and OffsiteCheck share.
+const (
+	ReasonUnreachable    = "unreachable"
+	ReasonAddressRefused = "address_refused"
+	ReasonDenied         = "denied"
+	ReasonMissing        = "missing"
+	ReasonFailed         = "failed"
+)
+
+// ReasonOf is what to tell the Member about an error from a call through
+// internal/offsite: a category, never the provider's own words or body.
+func ReasonOf(err error) string {
+	switch offsite.CategoryOf(err) {
+	case offsite.CategoryCannotConnect:
+		return ReasonUnreachable
+	case offsite.CategoryAddressRefused, offsite.CategoryUseHTTPS:
+		return ReasonAddressRefused
+	case offsite.CategoryAccessDenied:
+		return ReasonDenied
+	case offsite.CategoryBucketMissing:
+		return ReasonMissing
+	}
+	return ReasonFailed
+}
+
+// OffsiteState is what the status line says (the contract's OffsiteState).
+type OffsiteState string
+
+const (
+	OffsiteNotSet         OffsiteState = "not_set"
+	OffsiteSet            OffsiteState = "set"
+	OffsiteFailing        OffsiteState = "failing"
+	OffsiteNeedsAttention OffsiteState = "needs_attention"
+)
+
+// OffsiteStatus is what the list reads of one Household's off-site state.
+type OffsiteStatus struct {
+	State OffsiteState
+	// LastUploadAt is when this process last finished an upload to the
+	// destination as it now stands, and the zero time until it has.
+	LastUploadAt time.Time
+	// held is the file names of the Backups the destination was seen to hold
+	// under the current key generation. It is nil until this process has listed
+	// the destination, so until then no Backup is claimed to be off-site.
+	held map[string]struct{}
+}
+
+// Holds reports whether the destination is known to hold the Backup: the
+// listing succeeded and carried it, or this process uploaded it. A pre-restore
+// Backup never does.
+func (s OffsiteStatus) Holds(e Entry) bool {
+	if e.Name.Kind == KindPreRestore {
+		return false
+	}
+	_, ok := s.held[e.FileName()]
+	return ok
+}
+
+// destination is one Household's state about one destination. It is replaced,
+// never edited across destinations: the fingerprint is what tells them apart.
+type destination struct {
+	fingerprint string
+	listed      bool
+	held        map[string]struct{}
+	lastUpload  time.Time
+	failing     bool
+}
+
+// OffsiteDeps is what Offsite is built from.
+type OffsiteDeps struct {
+	// Dir is the settings directory, beside the database (offsite.DirFor).
+	Dir   string
+	Store *Store
+	// Now is the application's clock, passed in and never read from the system.
+	Now  func() time.Time
+	Dial Dialer
+}
+
+// Offsite is the per-Household layer: settings, status and the uploader. It is
+// safe for concurrent use; the uploader's runs are serial.
+type Offsite struct {
+	settings *offsite.SettingsFile
+	store    *Store
+	now      func() time.Time
+	dial     Dialer
+
+	// cfg makes "read the settings and register the run" one step against "write
+	// the settings and cancel the run": a run that read the old destination is
+	// registered before the change that replaces it is made, so that change
+	// cancels it, and a run that starts after sees the new one. Held only for a
+	// file read or write, never across the network.
+	cfg sync.Mutex
+	// afterRegister is a test's seam: it runs once a run has read its settings and
+	// registered its cancel, which is where a Remove or a Save must find it.
+	afterRegister func(householdID uuid.UUID)
+
+	mu      sync.Mutex
+	dests   map[uuid.UUID]*destination
+	running map[uuid.UUID]context.CancelFunc
+	locks   map[uuid.UUID]*sync.Mutex
+	pending map[uuid.UUID]struct{}
+	all     bool
+	wake    chan struct{}
+}
+
+// NewOffsite is the layer over d.
+func NewOffsite(d OffsiteDeps) *Offsite {
+	now := d.Now
+	if now == nil {
+		now = time.Now
+	}
+	dial := d.Dial
+	if dial == nil {
+		dial = DialS3
+	}
+	return &Offsite{
+		settings: offsite.NewSettingsFile(d.Dir),
+		store:    d.Store,
+		now:      now,
+		dial:     dial,
+		dests:    map[uuid.UUID]*destination{},
+		running:  map[uuid.UUID]context.CancelFunc{},
+		locks:    map[uuid.UUID]*sync.Mutex{},
+		pending:  map[uuid.UUID]struct{}{},
+		wake:     make(chan struct{}, 1),
+	}
+}
+
+// fingerprint is a hash of what makes one destination: the endpoint, bucket,
+// region, path style, access key and key generation (the passphrase is in it
+// through N). The secret key is not, and nothing here is held in the clear.
+func fingerprint(s offsite.Settings) string {
+	h := sha256.New()
+	for _, part := range []string{s.Endpoint, s.Bucket, s.Region, strconv.FormatBool(s.PathStyle), s.AccessKey, strconv.Itoa(s.KeyGeneration)} {
+		h.Write([]byte(part))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func (o *Offsite) lock(id uuid.UUID) func() {
+	o.mu.Lock()
+	l, ok := o.locks[id]
+	if !ok {
+		l = new(sync.Mutex)
+		o.locks[id] = l
+	}
+	o.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+// Settings is a Household's stored settings, or the zero Settings. The error is
+// ErrOffsiteNeedsAttention when the file cannot be used. Callers hand the result
+// to a Member only through the wire's booleans.
+func (o *Offsite) Settings(householdID uuid.UUID) (offsite.Settings, error) {
+	s, err := o.settings.Get(householdID.String())
+	if err != nil {
+		return offsite.Settings{}, fmt.Errorf("%w: %w", ErrOffsiteNeedsAttention, err)
+	}
+	return s, nil
+}
+
+// Status is what the list says of one Household's off-site storage. Until the
+// uploader has listed the destination in this process, nothing is claimed.
+func (o *Offsite) Status(householdID uuid.UUID) OffsiteStatus {
+	s, err := o.settings.Get(householdID.String())
+	if err != nil {
+		return OffsiteStatus{State: OffsiteNeedsAttention}
+	}
+	if s.IsEmpty() {
+		return OffsiteStatus{State: OffsiteNotSet}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	d := o.dests[householdID]
+	if d == nil || d.fingerprint != fingerprint(s) {
+		return OffsiteStatus{State: OffsiteSet}
+	}
+	st := OffsiteStatus{State: OffsiteSet, LastUploadAt: d.lastUpload}
+	if d.failing {
+		st.State = OffsiteFailing
+	}
+	if d.listed {
+		st.held = make(map[string]struct{}, len(d.held))
+		for k := range d.held {
+			st.held[k] = struct{}{}
+		}
+	}
+	return st
+}
+
+// SaveInput is a save as the Household's Member made it. A nil secret keeps the
+// stored one.
+type SaveInput struct {
+	Endpoint, Bucket, Region string
+	PathStyle                bool
+	AccessKey, SecretKey     *string
+	Passphrase               *string
+}
+
+// Save sets or changes the Household's off-site settings and returns them as
+// they now stand. The password has been checked by the caller. It makes no
+// network call except one listing, to choose the key generation, when this is a
+// first save, or a save after a removal, or one that changes the endpoint or the
+// bucket; if that listing fails nothing is stored (*UnreachableError). A shape
+// refusal is an *offsite.FieldError.
+//
+// The key generation N goes up by one when the passphrase changes. With a
+// listing it is the larger of the stored N plus one and the highest N found plus
+// one (one bump in all), and never blindly 1: a destination may already hold
+// `.k<N>.` objects written under another passphrase, which the catch-up would
+// otherwise take for uploaded.
+func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput) (offsite.Settings, error) {
+	defer o.lock(householdID)()
+	stored, err := o.Settings(householdID)
+	if err != nil {
+		return offsite.Settings{}, err
+	}
+
+	next := offsite.Settings{
+		Endpoint: in.Endpoint, Bucket: in.Bucket, Region: in.Region, PathStyle: in.PathStyle,
+		AccessKey: keep(in.AccessKey, stored.AccessKey), SecretKey: keep(in.SecretKey, stored.SecretKey),
+		Passphrase: keep(in.Passphrase, stored.Passphrase), KeyGeneration: stored.KeyGeneration,
+	}
+	if err := next.RequireComplete(); err != nil {
+		return offsite.Settings{}, err
+	}
+
+	passphraseChanged := next.Passphrase != stored.Passphrase
+	if stored.IsEmpty() || next.Endpoint != stored.Endpoint || next.Bucket != stored.Bucket {
+		highest, err := o.highestGeneration(ctx, householdID, next)
+		if err != nil {
+			return offsite.Settings{}, err
+		}
+		next.KeyGeneration = max(stored.KeyGeneration+1, highest+1)
+	} else if passphraseChanged {
+		next.KeyGeneration = stored.KeyGeneration + 1
+	}
+
+	o.cfg.Lock()
+	err = o.settings.Set(householdID.String(), next)
+	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
+		if fingerprint(stored) != fingerprint(next) {
+			o.forget(householdID)
+		}
+	}
+	o.cfg.Unlock()
+	if err != nil {
+		if !errors.Is(err, offsite.ErrNotDurable) {
+			return offsite.Settings{}, fmt.Errorf("backup: save the off-site settings: %w", err)
+		}
+		// The file is in place; only its durability across a power loss is unproven.
+		slog.Warn("backup: the off-site settings were written but not proven durable", "household_id", householdID)
+	}
+	o.Kick(householdID)
+	return next, nil
+}
+
+// highestGeneration lists the destination once and returns the highest key
+// generation found among this Household's objects, 0 when there are none.
+func (o *Offsite) highestGeneration(ctx context.Context, householdID uuid.UUID, s offsite.Settings) (int, error) {
+	client, err := o.dial(s.Config())
+	if err != nil {
+		return 0, &UnreachableError{Reason: ReasonFailed}
+	}
+	objs, err := client.List(ctx, offsite.ListOptions{Prefix: ObjectPrefix(householdID)})
+	if err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		logRemoteFailure("save", householdID, "", err)
+		return 0, &UnreachableError{Reason: ReasonOf(err)}
+	}
+	highest := 0
+	for _, obj := range objs {
+		if name, gen, ok := ParseObjectKey(obj.Key); ok && name.HouseholdID == householdID {
+			highest = max(highest, gen)
+		}
+	}
+	return highest, nil
+}
+
+func keep(given *string, stored string) string {
+	if given != nil {
+		return *given
+	}
+	return stored
+}
+
+// Remove forgets the Household's endpoint, keys and passphrase and stops its
+// uploads. The key generation survives (a later passphrase starts a new one, so
+// a bucket never meets two passphrases under one N), and nothing at the
+// destination is touched. Removing what is not set changes nothing.
+func (o *Offsite) Remove(householdID uuid.UUID) error {
+	defer o.lock(householdID)()
+	stored, err := o.Settings(householdID)
+	if err != nil {
+		return err
+	}
+	if stored.IsEmpty() {
+		return nil
+	}
+	o.cfg.Lock()
+	err = o.settings.Set(householdID.String(), offsite.Settings{KeyGeneration: stored.KeyGeneration})
+	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
+		o.forget(householdID)
+	}
+	o.cfg.Unlock()
+	if err != nil {
+		if !errors.Is(err, offsite.ErrNotDurable) {
+			return fmt.Errorf("backup: remove the off-site settings: %w", err)
+		}
+		slog.Warn("backup: the off-site settings were removed but not proven durable", "household_id", householdID)
+	}
+	return nil
+}
+
+// Test proves put, get and list against the saved settings and changes nothing
+// but the one probe object. ErrOffsiteNotSet when there are none.
+func (o *Offsite) Test(ctx context.Context, householdID uuid.UUID) (offsite.Check, error) {
+	s, err := o.Settings(householdID)
+	if err != nil {
+		return offsite.Check{}, err
+	}
+	if s.IsEmpty() {
+		return offsite.Check{}, ErrOffsiteNotSet
+	}
+	client, err := o.dial(s.Config())
+	if err != nil {
+		failed := offsite.Check{Put: err, List: err, Get: err}
+		return failed, nil
+	}
+	return offsite.CheckConnection(ctx, client, offsite.ProbeKey(householdID.String()), s.Passphrase), nil
+}
+
+// forget drops what is remembered about a Household's destination and stops a
+// run that is using the old one, so the status line never answers from it and
+// the run cannot upload to where the Member no longer wants Backups to go.
+func (o *Offsite) forget(householdID uuid.UUID) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.dests, householdID)
+	if cancel := o.running[householdID]; cancel != nil {
+		cancel()
+	}
+}
+
+// ---- the uploader ----
+
+// Kick asks the uploader to look at one Household. It never waits.
+func (o *Offsite) Kick(householdID uuid.UUID) {
+	o.mu.Lock()
+	o.pending[householdID] = struct{}{}
+	o.mu.Unlock()
+	o.signal()
+}
+
+// KickAll asks it to look at every Household that has settings: what the
+// scheduler does after each of its passes, so a failed run is retried on the
+// next tick and a Backup the scheduler just wrote is uploaded now.
+func (o *Offsite) KickAll() {
+	o.mu.Lock()
+	o.all = true
+	o.mu.Unlock()
+	o.signal()
+}
+
+func (o *Offsite) signal() {
+	select {
+	case o.wake <- struct{}{}:
+	default: // one is already waiting, and it will see everything asked so far
+	}
+}
+
+// Run is the uploader: one goroutine, one run at a time across Households, from
+// a pass at boot until ctx is done. It reads the finished files on the volume and
+// never the database, so it holds no connection. It returns only once the run in
+// progress has ended, which a cancelled ctx makes prompt: the request in flight
+// is cancelled with it, and an interrupted PUT stores nothing.
+func (o *Offsite) Run(ctx context.Context) {
+	o.KickAll()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-o.wake:
+			o.Pass(ctx)
+		}
+	}
+}
+
+// Pass does the work asked of the uploader since the last one: the Households
+// kicked, or every Household with settings. A request that arrives while it runs
+// is remembered and the next Pass handles it.
+func (o *Offsite) Pass(ctx context.Context) {
+	o.mu.Lock()
+	all := o.all
+	ids := make([]uuid.UUID, 0, len(o.pending))
+	for id := range o.pending {
+		ids = append(ids, id)
+	}
+	o.all = false
+	clear(o.pending)
+	o.mu.Unlock()
+
+	if all {
+		entries, err := offsite.LoadAll(o.settings.Dir())
+		if err != nil {
+			// Every run says so: without it a broken file reads exactly like
+			// off-site never set up.
+			slog.Warn("backup: off-site is off, the settings file needs attention", "err", err)
+			return
+		}
+		ids = ids[:0]
+		for key := range entries {
+			if id, err := uuid.Parse(key); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	for _, id := range slices.Compact(ids) {
+		if ctx.Err() != nil {
+			return
+		}
+		o.visit(ctx, id)
+	}
+}
+
+func (o *Offsite) visit(ctx context.Context, id uuid.UUID) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("backup: off-site run panicked", "household_id", id, "panic", r)
+		}
+	}()
+	o.runHousehold(ctx, id)
+}
+
+// runHousehold is one Household's run: list the destination, then upload every
+// Backup it lacks under the current key generation, newest first, so an outage
+// heals itself and, if time runs out, the most valuable one has landed. A
+// failure of the network or the provider ends the run (one object failing is
+// almost never specific to it) and the next tick is the retry.
+func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Read the settings and register the cancel as one step (see cfg): a Remove or
+	// a Save that replaces the destination from here on cancels this run, so it
+	// cannot send a Backup to where the Member no longer wants them.
+	o.cfg.Lock()
+	s, err := o.settings.Get(id.String())
+	if err != nil || s.IsEmpty() {
+		o.cfg.Unlock()
+		if err != nil {
+			slog.Warn("backup: off-site is off, the settings file needs attention", "household_id", id, "err", err)
+		}
+		return
+	}
+	fp := fingerprint(s)
+	o.mu.Lock()
+	d := o.dests[id]
+	if d == nil || d.fingerprint != fp {
+		d = &destination{fingerprint: fp}
+		o.dests[id] = d
+	}
+	o.running[id] = cancel
+	o.mu.Unlock()
+	o.cfg.Unlock()
+	if o.afterRegister != nil {
+		o.afterRegister(id)
+	}
+	defer func() {
+		o.mu.Lock()
+		delete(o.running, id)
+		o.mu.Unlock()
+	}()
+
+	// Every write of the run to its state goes through here, and lands only while
+	// the state is still the one this run started with: a run whose destination
+	// was replaced meanwhile discards what it learned.
+	update := func(fn func(*destination)) {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.dests[id] == d {
+			fn(d)
+		}
+	}
+	interrupted := func() bool { return runCtx.Err() != nil }
+	fail := func(name string, err error) {
+		if interrupted() {
+			return
+		}
+		logRemoteFailure("upload run", id, name, err)
+		update(func(d *destination) { d.failing = true })
+	}
+
+	client, err := o.dial(s.Config())
+	if err != nil {
+		fail("", err)
+		return
+	}
+	objs, err := client.List(runCtx, offsite.ListOptions{Prefix: ObjectPrefix(id)})
+	if err != nil {
+		fail("", err)
+		return
+	}
+	held := map[string]struct{}{}
+	for _, obj := range objs {
+		if name, gen, ok := ParseObjectKey(obj.Key); ok && name.HouseholdID == id && gen == s.KeyGeneration {
+			held[name.String()] = struct{}{}
+		}
+	}
+	update(func(d *destination) { d.listed, d.held = true, maps.Clone(held) })
+
+	entries, err := o.store.List(id)
+	if err != nil {
+		fail("", err)
+		return
+	}
+	uploaded := 0
+	for _, e := range entries {
+		if interrupted() {
+			return
+		}
+		if e.Name.Kind == KindPreRestore {
+			continue
+		}
+		if _, ok := held[e.FileName()]; ok {
+			continue
+		}
+		start := o.now()
+		err := o.upload(runCtx, client, e, s)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue // retention took it between the listing and the open
+		case err != nil:
+			fail(e.FileName(), err)
+			return
+		}
+		held[e.FileName()] = struct{}{}
+		uploaded++
+		done := o.now()
+		update(func(d *destination) {
+			d.held[e.FileName()] = struct{}{}
+			d.lastUpload = done
+		})
+		slog.Info("backup: uploaded off-site", "household_id", id, "name", e.FileName(), "bytes", e.Size, "took", done.Sub(start))
+	}
+	update(func(d *destination) { d.failing = false })
+	if uploaded > 0 {
+		slog.Info("backup: off-site run finished", "household_id", id, "uploaded", uploaded)
+	}
+}
+
+// upload encrypts one Backup into a 0600 temp file in the Backup directory (not
+// /tmp, a tmpfs in the compose stack, which is memory), hashing as it writes,
+// because the payload hash and the length must be known before the first byte is
+// sent and age's output differs on every run. It PUTs that file and removes it on
+// every path; the boot sweep covers a crash.
+func (o *Offsite) upload(ctx context.Context, client offsite.Store, e Entry, s offsite.Settings) error {
+	src, err := o.store.Open(e)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+
+	tmp, err := os.CreateTemp(o.store.Dir(), TempPrefix+"offsite-*") // created 0600
+	if err != nil {
+		return fmt.Errorf("backup: create an off-site temporary file: %w", err)
+	}
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
+	}()
+
+	sum := sha256.New()
+	counted := &countingWriter{w: io.MultiWriter(tmp, sum)}
+	if err := offsite.Encrypt(ctx, counted, src, s.Passphrase); err != nil {
+		return err
+	}
+	return client.Put(ctx, ObjectKey(e.Name, s.KeyGeneration), tmp, counted.n, hex.EncodeToString(sum.Sum(nil)))
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// logRemoteFailure logs what is safe to log about a failed call: the Household,
+// the Backup's name, the operation, the category, the numeric status and the S3
+// error Code. Never the keys, the passphrase, a signed header, or the provider's
+// message or body (offsite.Error holds none of them).
+func logRemoteFailure(what string, householdID uuid.UUID, name string, err error) {
+	attrs := []any{"household_id", householdID, "category", offsite.CategoryOf(err)}
+	if name != "" {
+		attrs = append(attrs, "name", name)
+	}
+	var e *offsite.Error
+	if errors.As(err, &e) {
+		attrs = append(attrs, "op", e.Op, "status", e.Status, "code", e.Code)
+	} else {
+		// A local failure (the volume, the encryption): its text names a path or a
+		// step and holds no secret.
+		attrs = append(attrs, "err", err)
+	}
+	slog.Warn("backup: off-site "+what+" failed", attrs...)
+}

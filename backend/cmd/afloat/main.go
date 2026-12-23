@@ -25,6 +25,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/app"
 	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/config"
+	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
@@ -111,6 +112,9 @@ func run() error {
 	// a half-written one could crowd off a tight volume, and before the scheduler
 	// and the listener, so nothing is writing one while they are swept.
 	backup.NewStore(cfg.BackupDir).SweepTemp()
+	// The same for the off-site settings' own: a crash between a save's temp file
+	// and its rename leaves the plaintext keys in a file nothing reads again.
+	offsite.SweepTemps(offsite.DirFor(cfg.DatabasePath))
 	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return err
@@ -129,6 +133,9 @@ func run() error {
 	// a tick finds the other's file and writes nothing. The scheduler runs on the
 	// application's clock and an hourly tick, with one pass at boot, and is
 	// joined before the database closes (deferred after it, so it runs first).
+	// The off-site uploader runs beside it, one goroutine, and is joined with it
+	// under the same budget: it never touches the database, so a straggler
+	// corrupts nothing, and a cancelled context aborts the PUT in flight.
 	backups := app.NewBackups(cfg, sqlDB, time.Now)
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
@@ -138,13 +145,17 @@ func run() error {
 		defer close(schedDone)
 		backup.NewScheduler(backups, ticker.C).Run(schedCtx)
 	}()
+	uploadDone := make(chan struct{})
+	go func() {
+		defer close(uploadDone)
+		backups.Offsite().Run(schedCtx)
+	}()
 	defer func() {
 		stopSched()
-		select {
-		case <-schedDone:
-		case <-time.After(cfg.ShutdownTimeout):
-			slog.Warn("the backup scheduler did not stop in time", "timeout", cfg.ShutdownTimeout)
-		}
+		budget, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		awaitStopped(budget, slog.Default(), cfg.ShutdownTimeout,
+			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone})
 	}()
 
 	srv := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
@@ -188,6 +199,35 @@ func run() error {
 // client (#110): the count, never the entries, which describe the operator's
 // network. Zero is the safe default, and it is worth a line either way: behind
 // a reverse proxy, zero means every visitor shares one rate-limit key.
+// stopper is a background goroutine the process waits for on the way out.
+type stopper struct {
+	name string
+	done <-chan struct{}
+}
+
+// awaitStopped waits for each goroutine in turn until the budget runs out, and
+// names those still running then. One already stopped is never named, even when
+// the budget ended in the same instant: a select over both ready cases chooses
+// at random, and would report a clean stop as a slow one.
+func awaitStopped(budget context.Context, l *slog.Logger, timeout time.Duration, stops ...stopper) {
+	for _, s := range stops {
+		select {
+		case <-s.done:
+			continue
+		default:
+		}
+		select {
+		case <-s.done:
+		case <-budget.Done():
+			select {
+			case <-s.done:
+			default:
+				l.Warn("the "+s.name+" did not stop in time", "timeout", timeout)
+			}
+		}
+	}
+}
+
 func logTrustedProxies(l *slog.Logger, cfg config.Config) {
 	l.Info("trusted proxies", "count", cfg.Trusted.Len())
 }

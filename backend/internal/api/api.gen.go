@@ -117,40 +117,41 @@ func (e Bucket) Valid() bool {
 
 // Defines values for ErrorCode.
 const (
-	BACKUPEMAILTAKEN         ErrorCode = "BACKUP_EMAIL_TAKEN"
-	BACKUPFORMATTOONEW       ErrorCode = "BACKUP_FORMAT_TOO_NEW"
-	BACKUPHANDLEGONE         ErrorCode = "BACKUP_HANDLE_GONE"
-	BACKUPIDCLASH            ErrorCode = "BACKUP_ID_CLASH"
-	BACKUPOFFSITENOTSET      ErrorCode = "BACKUP_OFFSITE_NOT_SET"
-	BACKUPOFFSITEUNREACHABLE ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
-	BACKUPRETRY              ErrorCode = "BACKUP_RETRY"
-	BACKUPTOOLARGE           ErrorCode = "BACKUP_TOO_LARGE"
-	BACKUPTOTALSMISMATCH     ErrorCode = "BACKUP_TOTALS_MISMATCH"
-	BACKUPUNKNOWNMEMBER      ErrorCode = "BACKUP_UNKNOWN_MEMBER"
-	BACKUPUNREADABLE         ErrorCode = "BACKUP_UNREADABLE"
-	BACKUPWORKFACTORTOOHIGH  ErrorCode = "BACKUP_WORK_FACTOR_TOO_HIGH"
-	BACKUPWRONGHOUSEHOLD     ErrorCode = "BACKUP_WRONG_HOUSEHOLD"
-	BACKUPWRONGPASSPHRASE    ErrorCode = "BACKUP_WRONG_PASSPHRASE"
-	CATEGORYINUSE            ErrorCode = "CATEGORY_IN_USE"
-	CROSSSITEREQUESTBLOCKED  ErrorCode = "CROSS_SITE_REQUEST_BLOCKED"
-	CURRENCYLOCKED           ErrorCode = "CURRENCY_LOCKED"
-	EMAILTAKEN               ErrorCode = "EMAIL_TAKEN"
-	FOUNDINGDISABLED         ErrorCode = "FOUNDING_DISABLED"
-	IDTAKEN                  ErrorCode = "ID_TAKEN"
-	INTERNAL                 ErrorCode = "INTERNAL"
-	INVALIDCREDENTIALS       ErrorCode = "INVALID_CREDENTIALS"
-	INVALIDCURRENTPASSWORD   ErrorCode = "INVALID_CURRENT_PASSWORD"
-	INVALIDJSONBODY          ErrorCode = "INVALID_JSON_BODY"
-	INVITATIONNOLONGERVALID  ErrorCode = "INVITATION_NO_LONGER_VALID"
-	LASTPOCKET               ErrorCode = "LAST_POCKET"
-	NAMETAKEN                ErrorCode = "NAME_TAKEN"
-	NOTAVAILABLEINDEMO       ErrorCode = "NOT_AVAILABLE_IN_DEMO"
-	NOTFOUND                 ErrorCode = "NOT_FOUND"
-	POCKETINUSE              ErrorCode = "POCKET_IN_USE"
-	TOOMANYATTEMPTS          ErrorCode = "TOO_MANY_ATTEMPTS"
-	UNAUTHORIZED             ErrorCode = "UNAUTHORIZED"
-	VALIDATION               ErrorCode = "VALIDATION"
-	WEAKPASSWORD             ErrorCode = "WEAK_PASSWORD"
+	BACKUPEMAILTAKEN                ErrorCode = "BACKUP_EMAIL_TAKEN"
+	BACKUPFORMATTOONEW              ErrorCode = "BACKUP_FORMAT_TOO_NEW"
+	BACKUPHANDLEGONE                ErrorCode = "BACKUP_HANDLE_GONE"
+	BACKUPIDCLASH                   ErrorCode = "BACKUP_ID_CLASH"
+	BACKUPOFFSITENOTSET             ErrorCode = "BACKUP_OFFSITE_NOT_SET"
+	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
+	BACKUPRETRY                     ErrorCode = "BACKUP_RETRY"
+	BACKUPTOOLARGE                  ErrorCode = "BACKUP_TOO_LARGE"
+	BACKUPTOTALSMISMATCH            ErrorCode = "BACKUP_TOTALS_MISMATCH"
+	BACKUPUNKNOWNMEMBER             ErrorCode = "BACKUP_UNKNOWN_MEMBER"
+	BACKUPUNREADABLE                ErrorCode = "BACKUP_UNREADABLE"
+	BACKUPWORKFACTORTOOHIGH         ErrorCode = "BACKUP_WORK_FACTOR_TOO_HIGH"
+	BACKUPWRONGHOUSEHOLD            ErrorCode = "BACKUP_WRONG_HOUSEHOLD"
+	BACKUPWRONGPASSPHRASE           ErrorCode = "BACKUP_WRONG_PASSPHRASE"
+	CATEGORYINUSE                   ErrorCode = "CATEGORY_IN_USE"
+	CROSSSITEREQUESTBLOCKED         ErrorCode = "CROSS_SITE_REQUEST_BLOCKED"
+	CURRENCYLOCKED                  ErrorCode = "CURRENCY_LOCKED"
+	EMAILTAKEN                      ErrorCode = "EMAIL_TAKEN"
+	FOUNDINGDISABLED                ErrorCode = "FOUNDING_DISABLED"
+	IDTAKEN                         ErrorCode = "ID_TAKEN"
+	INTERNAL                        ErrorCode = "INTERNAL"
+	INVALIDCREDENTIALS              ErrorCode = "INVALID_CREDENTIALS"
+	INVALIDCURRENTPASSWORD          ErrorCode = "INVALID_CURRENT_PASSWORD"
+	INVALIDJSONBODY                 ErrorCode = "INVALID_JSON_BODY"
+	INVITATIONNOLONGERVALID         ErrorCode = "INVITATION_NO_LONGER_VALID"
+	LASTPOCKET                      ErrorCode = "LAST_POCKET"
+	NAMETAKEN                       ErrorCode = "NAME_TAKEN"
+	NOTAVAILABLEINDEMO              ErrorCode = "NOT_AVAILABLE_IN_DEMO"
+	NOTFOUND                        ErrorCode = "NOT_FOUND"
+	POCKETINUSE                     ErrorCode = "POCKET_IN_USE"
+	TOOMANYATTEMPTS                 ErrorCode = "TOO_MANY_ATTEMPTS"
+	UNAUTHORIZED                    ErrorCode = "UNAUTHORIZED"
+	VALIDATION                      ErrorCode = "VALIDATION"
+	WEAKPASSWORD                    ErrorCode = "WEAK_PASSWORD"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
@@ -165,6 +166,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPIDCLASH:
 		return true
 	case BACKUPOFFSITENOTSET:
+		return true
+	case BACKUPOFFSITESETTINGSUNREADABLE:
 		return true
 	case BACKUPOFFSITEUNREACHABLE:
 		return true
@@ -1395,7 +1398,9 @@ type Error struct {
 	// `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 	// Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
 	// (`404`, no `args`) is a Restore handle that no longer works.
-	// `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
+	// no `args`; the second is a save or a removal that finds the Household's
+	// settings file unreadable) and
 	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
 	// of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
 	Code ErrorCode `json:"code"`
@@ -1466,7 +1471,9 @@ type Error struct {
 // `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 // Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
 // (`404`, no `args`) is a Restore handle that no longer works.
-// `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
+// no `args`; the second is a save or a removal that finds the Household's
+// settings file unreadable) and
 // `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
 // of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
 type ErrorCode string
@@ -2271,8 +2278,10 @@ type SaveOffsiteRequest struct {
 	// `http://` for a loopback or private address only.
 	Endpoint string `json:"endpoint"`
 
-	// Passphrase At least 12 characters, used exactly as typed. Left out, the stored
-	// one is kept. A new one starts a new key generation.
+	// Passphrase At least 12 characters, used exactly as typed, and not starting or
+	// ending with whitespace (`VALIDATION`, `field: passphrase`,
+	// `rule: pattern`). Left out, the stored one is kept. A new one starts
+	// a new key generation.
 	Passphrase *string `json:"passphrase,omitempty"`
 
 	// PathStyle Path-style addressing, which most self-hosted storage needs.
@@ -7140,13 +7149,6 @@ func (response GetOffsiteSettings500JSONResponse) VisitGetOffsiteSettingsRespons
 	return err
 }
 
-type GetOffsiteSettings501Response = NotImplementedResponse
-
-func (response GetOffsiteSettings501Response) VisitGetOffsiteSettingsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
-}
-
 type SaveOffsiteSettingsRequestObject struct {
 	Body *SaveOffsiteSettingsJSONRequestBody
 }
@@ -7211,6 +7213,20 @@ func (response SaveOffsiteSettings403JSONResponse) VisitSaveOffsiteSettingsRespo
 	return err
 }
 
+type SaveOffsiteSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SaveOffsiteSettings409JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SaveOffsiteSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response SaveOffsiteSettings429JSONResponse) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
@@ -7246,13 +7262,6 @@ func (response SaveOffsiteSettings500JSONResponse) VisitSaveOffsiteSettingsRespo
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type SaveOffsiteSettings501Response = NotImplementedResponse
-
-func (response SaveOffsiteSettings501Response) VisitSaveOffsiteSettingsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type SaveOffsiteSettings502JSONResponse struct{ BadGatewayJSONResponse }
@@ -7425,6 +7434,20 @@ func (response RemoveOffsiteSettings403JSONResponse) VisitRemoveOffsiteSettingsR
 	return err
 }
 
+type RemoveOffsiteSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveOffsiteSettings409JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveOffsiteSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
 
 func (response RemoveOffsiteSettings429JSONResponse) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
@@ -7460,13 +7483,6 @@ func (response RemoveOffsiteSettings500JSONResponse) VisitRemoveOffsiteSettingsR
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type RemoveOffsiteSettings501Response = NotImplementedResponse
-
-func (response RemoveOffsiteSettings501Response) VisitRemoveOffsiteSettingsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type TestOffsiteSettingsRequestObject struct {
@@ -7544,13 +7560,6 @@ func (response TestOffsiteSettings500JSONResponse) VisitTestOffsiteSettingsRespo
 	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
-}
-
-type TestOffsiteSettings501Response = NotImplementedResponse
-
-func (response TestOffsiteSettings501Response) VisitTestOffsiteSettingsResponse(w http.ResponseWriter) error {
-	w.WriteHeader(501)
-	return nil
 }
 
 type CommitOnboardingChoiceRequestObject struct {

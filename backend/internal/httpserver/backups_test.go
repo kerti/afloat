@@ -21,6 +21,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/household"
 	"github.com/kerti/afloat/backend/internal/system"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
 const (
@@ -40,6 +41,8 @@ type backupsFixture struct {
 	srv     http.Handler
 	dir     string
 	svc     *backup.Service
+	s3      *fakes3.S3
+	offsite string // the settings directory, beside the "database", never in dir
 	userID  uuid.UUID
 	mine    uuid.UUID
 	other   uuid.UUID
@@ -49,7 +52,7 @@ type backupsFixture struct {
 func newBackupsFixture(t *testing.T) backupsFixture {
 	t.Helper()
 	tdb := testutil.NewTestDB(t)
-	f := backupsFixture{tdb: tdb, dir: t.TempDir()}
+	f := backupsFixture{tdb: tdb, dir: t.TempDir(), s3: fakes3.New(), offsite: filepath.Join(t.TempDir(), "offsite")}
 	f.mine = tdb.CreateHousehold(t, "Mine")
 	f.userID = tdb.CreateUser(t, f.mine, "a@example.com", "A")
 	tdb.CreatePocket(t, f.mine, "Cash")
@@ -76,6 +79,7 @@ func newBackupsFixture(t *testing.T) backupsFixture {
 	})
 	f.svc = backup.NewService(backup.Deps{
 		Querier: tdb.Queries, Beginner: tdb.Pool, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
+		OffsiteDir: f.offsite, OffsiteDial: f.s3.Dial,
 	})
 	f.srv = New(Deps{
 		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),

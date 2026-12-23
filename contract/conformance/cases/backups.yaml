@@ -1,7 +1,7 @@
 # The Backup surface (#321 wrote the contract; #322 built the list, Take now and
 # the download; #324 built the inspect of an upload and of a stored Backup, and
-# the Restore; the off-site operations still answer a bare 501 until their slices
-# land). Every operation is held to everything a route is held to: a
+# the Restore; the off-site settings routes are offsite.yaml's (#327), and the rest
+# of off-site still answers a bare 501 until its slice lands). Every operation is held to everything a route is held to: a
 # session (#114), the cross-site guard, and a body that is the declared type.
 #
 # The Backup service runs on a clock of its own here, fixed at 2026-12-19 03:04:05

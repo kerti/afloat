@@ -34,12 +34,7 @@ type stubRequest struct {
 // so that only the 501 can be what answers it.
 var stubRequests = map[string]stubRequest{
 	"inspectOffsiteBackup": {http.MethodPost, "/restore/inspect/offsite", "application/json", `{"name":"` + stubBackupName + `"}`},
-	"getOffsiteSettings":   {http.MethodGet, "/offsite", "", ""},
-	"saveOffsiteSettings": {http.MethodPut, "/offsite", "application/json",
-		`{"endpoint":"https://s3.example.com","bucket_name":"afloat-backups","region":"auto","path_style":true,"current_password":"x"}`},
-	"removeOffsiteSettings": {http.MethodPost, "/offsite/remove", "application/json", `{"current_password":"x"}`},
-	"testOffsiteSettings":   {http.MethodPost, "/offsite/test", "", ""},
-	"listOffsiteBackups":    {http.MethodGet, "/offsite/backups", "", ""},
+	"listOffsiteBackups":   {http.MethodGet, "/offsite/backups", "", ""},
 }
 
 // The two inspect requests that are built (the Restore slice, #324), kept here

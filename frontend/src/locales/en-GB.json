@@ -194,7 +194,8 @@
     "BACKUP_WRONG_PASSPHRASE": "That passphrase doesn't open this Backup.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "That Backup's passphrase protection is too heavy for Afloat to open. Decrypt it first, then upload it.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat couldn't reach your off-site storage. Check its settings and try again.",
-    "BACKUP_OFFSITE_NOT_SET": "Off-site storage isn't set up yet."
+    "BACKUP_OFFSITE_NOT_SET": "Off-site storage isn't set up yet.",
+    "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat can't read the off-site storage settings file on the server, so nothing was changed. Whoever runs the server needs to repair that file."
   },
   "register": {
     "title": "Create your account",

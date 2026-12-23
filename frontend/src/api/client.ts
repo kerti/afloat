@@ -116,6 +116,7 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_WORK_FACTOR_TOO_HIGH: true,
   BACKUP_OFFSITE_UNREACHABLE: true,
   BACKUP_OFFSITE_NOT_SET: true,
+  BACKUP_OFFSITE_SETTINGS_UNREADABLE: true,
   INTERNAL: true,
 };
 export const errorCodes = Object.keys(errorCodeKnown) as ErrorCode[];

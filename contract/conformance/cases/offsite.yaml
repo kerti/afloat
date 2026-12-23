@@ -1,0 +1,1050 @@
+# The off-site settings routes (#327; the contract was written by #321). The
+# uploader and the destination are not here: the harness hands the server a fake
+# behind the Store seam (testutil.FakeS3), whose answer an endpoint's host name
+# chooses, so "an unreachable destination" is a name the fake answers as one and
+# no case ever connects anywhere. The settings directory and the fake are emptied
+# with the database before every case.
+#
+# A save lists the destination once to choose the key generation, which is what
+# makes the 502 reachable; the fake's hosts are unreachable.example.test,
+# denied.example.test, missing.example.test, refused.example.test (an address the
+# server never connects to), broken.example.test (anything else) and
+# readonly.example.test (lists, refuses writes).
+
+- name: "offsite - a Household with nothing set reads configured false and every secret unset"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false, passphrase_set: false}
+    cookies: {}
+
+- name: "offsite - a save is answered with the settings and a boolean for each secret, never a secret"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: auto, path_style: true, access_key_id_set: true, secret_access_key_set: true, passphrase_set: true}
+    cookies: {}
+
+- name: "offsite - what was saved is read back without a secret"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: auto, path_style: true, access_key_id_set: true, secret_access_key_set: true, passphrase_set: true}
+    cookies: {}
+
+- name: "offsite - a save that leaves every secret out keeps the stored ones"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"eu-west-1","path_style":true,"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: eu-west-1, path_style: true, access_key_id_set: true, secret_access_key_set: true, passphrase_set: true}
+    cookies: {}
+
+- name: "offsite - a first save with access_key_id missing is VALIDATION required"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: access_key_id, rule: required}}
+    cookies: {}
+
+- name: "offsite - a first save with secret_access_key missing is VALIDATION required"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: secret_access_key, rule: required}}
+    cookies: {}
+
+- name: "offsite - a first save with passphrase missing is VALIDATION required"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: required}}
+    cookies: {}
+
+- name: "offsite - a passphrase under 12 characters is VALIDATION min"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"eleven char","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: min}}
+    cookies: {}
+
+- name: "offsite - a passphrase that ends in a space is VALIDATION pattern"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"a passphrase with a tail ","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: pattern}}
+    cookies: {}
+
+- name: "offsite - an endpoint at a cloud's metadata address is refused as shape and nothing is looked up"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://169.254.169.254","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: endpoint, rule: pattern}}
+    cookies: {}
+
+- name: "offsite - plain http to a public address is refused as shape"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"http://8.8.8.8","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: endpoint, rule: pattern}}
+    cookies: {}
+
+- name: "offsite - a bucket name that is not one is VALIDATION pattern"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"Not_A_Bucket","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: bucket_name, rule: pattern}}
+    cookies: {}
+
+- name: "offsite - a body with a property the contract does not have is INVALID_JSON_BODY"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse","extra":1}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: "offsite - a destination that is unreachable is 502 BACKUP_OFFSITE_UNREACHABLE with reason unreachable"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://unreachable.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: unreachable}}
+    cookies: {}
+
+- name: "offsite - a destination that is denied is 502 BACKUP_OFFSITE_UNREACHABLE with reason denied"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://denied.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: denied}}
+    cookies: {}
+
+- name: "offsite - a destination that is missing is 502 BACKUP_OFFSITE_UNREACHABLE with reason missing"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://missing.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: missing}}
+    cookies: {}
+
+- name: "offsite - a destination that is refused is 502 BACKUP_OFFSITE_UNREACHABLE with reason address_refused"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://refused.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: address_refused}}
+    cookies: {}
+
+- name: "offsite - a destination that is broken is 502 BACKUP_OFFSITE_UNREACHABLE with reason failed"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://broken.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: BACKUP_OFFSITE_UNREACHABLE, args: {reason: failed}}
+    cookies: {}
+
+- name: "offsite - a save that is refused with 502 stores nothing"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://unreachable.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 502
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false, passphrase_set: false}
+    cookies: {}
+
+- name: "offsite - a save with a wrong password is 403 INVALID_CURRENT_PASSWORD and counts one failure"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+    rows:
+      - sql: SELECT key, failure_count FROM login_attempts
+        rows: [{key: "current-password:0192f0a0-0000-7000-8000-0000000000a1", failure_count: 1}]
+
+- name: "offsite - a save with a wrong password changes nothing"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"another-bucket","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: auto, path_style: true, access_key_id_set: true, secret_access_key_set: true, passphrase_set: true}
+    cookies: {}
+
+- name: "offsite - a save inside the backoff window is 429 with Retry-After, even with the right password"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "1"
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "offsite - a failed save throttles a password change: one key for every operation that asks it"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: POST
+    path: /auth/local/change-password
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse","new_password":"conformance-new-horse-battery"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "1"
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "offsite - removing what is not set is 204"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 204
+    body_empty: true
+    cookies: {}
+
+- name: "offsite - removing forgets the settings: 204, and the read says not configured"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false, passphrase_set: false}
+    cookies: {}
+
+- name: "offsite - a remove with a wrong password is 403 and changes nothing"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"not the current password"}'
+      status: 403
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: auto, path_style: true, access_key_id_set: true, secret_access_key_set: true, passphrase_set: true}
+    cookies: {}
+
+- name: "offsite - a remove with a wrong password is 403 INVALID_CURRENT_PASSWORD"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "offsite - a remove is throttled as a password change is"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /auth/local/change-password
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"not the current password","new_password":"conformance-new-horse-battery"}'
+      status: 403
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "1"
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "offsite - a remove with no current_password is VALIDATION required"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: current_password, rule: required}}
+    cookies: {}
+
+- name: "offsite - the connection test with nothing set is 409 BACKUP_OFFSITE_NOT_SET"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+- name: "offsite - the connection test of a working destination passes all three"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 200
+    body_json: {put: passed, get: passed, list: passed}
+    cookies: {}
+
+- name: "offsite - the connection test says which permission failed, as a category"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://readonly.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 200
+    body_json: {put: denied, get: failed, list: passed}
+    cookies: {}
+
+- name: "offsite - the Backups list says off-site is set once settings are saved"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json: {items: [], offsite_state: set}
+    body_absent: [last_offsite_at]
+    cookies: {}
+
+- name: "offsite - read with no session is refused"
+  issue: "327"
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "offsite - save with no session is refused"
+  issue: "327"
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "offsite - remove with no session is refused"
+  issue: "327"
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"x"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "offsite - test with no session is refused"
+  issue: "327"
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "offsite - a save from another origin is blocked before anything is looked at"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+- name: "offsite - a remove from another origin is blocked before anything is looked at"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"current_password":"x"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+- name: "offsite - a test from another origin is blocked before anything is looked at"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /offsite/test
+    headers:
+      Sec-Fetch-Site: cross-site
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+# The settings file cannot be read (offsite_settings_file writes one that is not
+# JSON): a save and a removal are 409 BACKUP_OFFSITE_SETTINGS_UNREADABLE and write
+# nothing, because the file may hold other Households' entries. The password is
+# checked first, so a caller without it learns nothing of the server's files.
+
+- name: "offsite - a save over a settings file that cannot be read is 409 BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_SETTINGS_UNREADABLE}
+    cookies: {}
+
+- name: "offsite - a save over a settings file that cannot be read is the password's refusal first when the password is wrong"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "offsite - a remove over a settings file that cannot be read is 409 BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_SETTINGS_UNREADABLE}
+    cookies: {}
+
+- name: "offsite - a remove over a settings file that cannot be read is the password's refusal first when the password is wrong"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "offsite - with a settings file that cannot be read the read says configured false and the list says needs_attention"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false, passphrase_set: false}
+    cookies: {}
+
+- name: "offsite - with a settings file that cannot be read the list says needs_attention"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json: {items: [], offsite_state: needs_attention}
+    cookies: {}
+
+- name: "offsite - with a settings file that cannot be read the connection test is 409 BACKUP_OFFSITE_NOT_SET"
+  issue: "327"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}

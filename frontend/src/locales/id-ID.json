@@ -192,7 +192,8 @@
     "BACKUP_WRONG_PASSPHRASE": "Frasa sandi itu tidak membuka cadangan ini.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "Perlindungan frasa sandi cadangan itu terlalu berat untuk dibuka Afloat. Dekripsi dulu, lalu unggah.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat tidak dapat menjangkau cadangan di luar server Anda. Periksa pengaturannya lalu coba lagi.",
-    "BACKUP_OFFSITE_NOT_SET": "Cadangan di luar server belum diatur."
+    "BACKUP_OFFSITE_NOT_SET": "Cadangan di luar server belum diatur.",
+    "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat tidak dapat membaca berkas pengaturan cadangan di luar server, jadi tidak ada yang diubah. Pengelola server perlu memperbaiki berkas itu di server."
   },
   "register": {
     "title": "Buat akun Anda",

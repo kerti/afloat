@@ -35,9 +35,10 @@ func NewHandlers(svc *Service, password PasswordVerifier) *Handlers {
 
 // ListBackups answers the Household's Backups, newest first, and the status
 // line's instants. It is read from the files' names alone: no row, no open file,
-// no password, because a list hands over no Expense (ADR 0007, D2). Off-site
-// does not exist until its slice, so its state is not_set and its instant is
-// omitted.
+// no password, because a list hands over no Expense (ADR 0007, D2). The off-site
+// labels and the status line are the uploader's memory: until this process has
+// listed the Household's destination every Backup reads "server" and the instant
+// is omitted, so the label never claims a copy this process has not seen.
 func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObject) (api.ListBackupsResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -52,12 +53,21 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 		}, nil
 	}
-	out := api.BackupList{Items: make([]api.Backup, 0, len(entries)), OffsiteState: api.NotSet}
+	status := h.svc.Offsite().Status(user.HouseholdID)
+	out := api.BackupList{Items: make([]api.Backup, 0, len(entries)), OffsiteState: api.OffsiteState(status.State)}
 	for _, e := range entries {
-		out.Items = append(out.Items, wire(e))
+		b := wire(e)
+		if status.Holds(e) {
+			b.Location = api.ServerAndOffsite
+		}
+		out.Items = append(out.Items, b)
 	}
 	if at, ok := Status(entries); ok {
 		out.LastBackupAt = &at
+	}
+	if !status.LastUploadAt.IsZero() {
+		at := status.LastUploadAt.UTC().Truncate(time.Second)
+		out.LastOffsiteAt = &at
 	}
 	return api.ListBackups200JSONResponse(out), nil
 }
@@ -160,8 +170,8 @@ func downloadInternal() api.DownloadBackupResponseObject {
 	}
 }
 
-// wire is a Backup as the list shows it, read from its name and its size. The
-// only place a Backup lives until off-site exists is the server.
+// wire is a Backup as the list shows it, read from its name and its size, on
+// this server: the list says otherwise only for what the uploader has seen.
 func wire(e Entry) api.Backup {
 	kind := api.BackupKind(e.Name.Kind)
 	return api.Backup{

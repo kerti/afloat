@@ -24,7 +24,9 @@ import (
 	"github.com/kerti/afloat/backend/internal/app"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/conformance"
+	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
 // server is one running backend under test: the harness knows a base URL and
@@ -36,6 +38,12 @@ type server struct {
 	// backupDir is AFLOAT_BACKUP_DIR: the test's own, emptied with the database
 	// before every case, so no case sees another's Backups.
 	backupDir string
+	// offsiteDir is the off-site settings directory, beside the database, removed
+	// before every case; s3 is the fake destination behind the uploader's Store
+	// seam, emptied with it. No case connects anywhere: an unreachable destination
+	// is a host name the fake answers as one (fakes3.HostUnreachable).
+	offsiteDir string
+	s3         *fakes3.S3
 	// fixtures is where body_file names are read from; empty is the committed
 	// fixtures directory. Only the harness's own test sets it.
 	fixtures string
@@ -124,6 +132,7 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 
 	harnessDB := conformance.NewDB(sqlDB)
 	backupDir := t.TempDir()
+	s3 := fakes3.New()
 	servers := map[string]server{}
 	// The default profile first: it is the one that migrates.
 	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled} {
@@ -141,12 +150,15 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		srv := httptest.NewUnstartedServer(nil)
 		// The real http.Server settings (header cap, timeouts, OPTIONS *),
 		// with the listener httptest owns.
-		backups := app.NewBackups(cfg, sqlDB, func() time.Time { return backupClock })
+		backups := app.NewBackupsWith(cfg, sqlDB, func() time.Time { return backupClock }, s3.Dial)
 		hs := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 		srv.Config = hs
 		srv.Start()
 		t.Cleanup(srv.Close)
-		servers[profile] = server{profile: profile, baseURL: srv.URL + "/api", db: harnessDB, backupDir: backupDir}
+		servers[profile] = server{
+			profile: profile, baseURL: srv.URL + "/api", db: harnessDB, backupDir: backupDir,
+			offsiteDir: offsite.DirFor(dbPath), s3: s3,
+		}
 	}
 	return servers, harnessDB
 }
@@ -220,6 +232,12 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 	if err := emptyDir(b.backupDir); err != nil {
 		return run{}, fmt.Errorf("emptying the Backup directory: %w", err)
 	}
+	if b.offsiteDir != "" {
+		if err := os.RemoveAll(b.offsiteDir); err != nil {
+			return run{}, fmt.Errorf("removing the off-site settings: %w", err)
+		}
+		b.s3.Reset()
+	}
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return run{}, err
@@ -237,6 +255,15 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 		if g.SQL != "" {
 			if err := b.db.Exec(ctx, g.SQL); err != nil {
 				return run{}, fmt.Errorf("given[%d] sql: %w", i, err)
+			}
+			continue
+		}
+		if g.OffsiteSettingsFile != "" {
+			if err := os.MkdirAll(b.offsiteDir, 0o700); err != nil {
+				return run{}, fmt.Errorf("given[%d] offsite_settings_file: %w", i, err)
+			}
+			if err := os.WriteFile(filepath.Join(b.offsiteDir, offsite.SettingsFileName), []byte(g.OffsiteSettingsFile), 0o600); err != nil {
+				return run{}, fmt.Errorf("given[%d] offsite_settings_file: %w", i, err)
 			}
 			continue
 		}

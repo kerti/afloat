@@ -2629,7 +2629,6 @@ paths:
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
 
-        **Not yet built:** until its slice lands this answers a bare `501`.
       responses:
         '200':
           description: 'The settings, or `configured: false` when there are none.'
@@ -2643,8 +2642,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
     put:
       tags: [offsite]
       operationId: saveOffsiteSettings
@@ -2660,12 +2657,21 @@ paths:
         sends none for a field the person did not touch), and a first save with
         one missing is `VALIDATION` with `rule: required`. The passphrase is at
         least 12 characters and used exactly as typed (the screen asks for it
-        twice; the server sees it once). **A lost passphrase is unrecoverable.**
+        twice; the server sees it once), except that one that starts or ends
+        with whitespace is refused, `VALIDATION` with `field: passphrase` and
+        `rule: pattern`: a stray space from a paste would leave every Backup
+        undecryptable later. **A lost passphrase is unrecoverable.**
         Changing it starts a new key generation, which the object names carry.
 
+        **When the settings file cannot be read** (the status line says
+        `needs_attention`) a save is `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and
+        nothing is written: the file may hold other Households' entries, so it is
+        never written over, and the operator must repair it on the server. It is
+        looked at after the password and before the settings are judged.
+
         Saving checks shape and makes no network call except one listing of the
-        destination, on a first save or a changed endpoint, to choose the key
-        generation; the destination being unreachable then is
+        destination, on a first save, after a removal, or when the endpoint or the
+        bucket changes, to choose the key generation; the destination being unreachable then is
         `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored. Where the server
         may connect is decided on the address actually dialled: link-local
         addresses (every cloud's metadata service), the unspecified address and
@@ -2675,7 +2681,6 @@ paths:
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
 
-        **Not yet built:** until its slice lands this answers a bare `501`.
       requestBody:
         required: true
         content:
@@ -2695,12 +2700,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
         '502':
           $ref: '#/components/responses/BadGateway'
 
@@ -2720,12 +2725,13 @@ paths:
 
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Idempotent:
-        removing settings that are not set is `204` too.
+        removing settings that are not set is `204` too. When the settings file
+        cannot be read it is `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` (after the
+        password) and nothing is written, as for a save.
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
 
-        **Not yet built:** until its slice lands this answers a bare `501`.
       requestBody:
         required: true
         content:
@@ -2741,12 +2747,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
   /offsite/test:
     post:
@@ -2765,7 +2771,6 @@ paths:
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
 
-        **Not yet built:** until its slice lands this answers a bare `501`.
       responses:
         '200':
           description: The three checks.
@@ -2781,8 +2786,6 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
-        '501':
-          $ref: '#/components/responses/NotImplemented'
 
   /offsite/backups:
     get:
@@ -4959,8 +4962,10 @@ components:
           minLength: 12
           maxLength: 1024
           description: |
-            At least 12 characters, used exactly as typed. Left out, the stored
-            one is kept. A new one starts a new key generation.
+            At least 12 characters, used exactly as typed, and not starting or
+            ending with whitespace (`VALIDATION`, `field: passphrase`,
+            `rule: pattern`). Left out, the stored one is kept. A new one starts
+            a new key generation.
         current_password:
           type: string
           format: password
@@ -5117,7 +5122,9 @@ components:
         `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
         Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
         (`404`, no `args`) is a Restore handle that no longer works.
-        `BACKUP_OFFSITE_NOT_SET` (`409`, no `args`) and
+        `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
+        no `args`; the second is a save or a removal that finds the Household's
+        settings file unreadable) and
         `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
         of `unreachable`, `address_refused`, `denied`, `missing` or `failed`.
       enum:
@@ -5154,6 +5161,7 @@ components:
         - BACKUP_WORK_FACTOR_TOO_HIGH
         - BACKUP_OFFSITE_UNREACHABLE
         - BACKUP_OFFSITE_NOT_SET
+        - BACKUP_OFFSITE_SETTINGS_UNREADABLE
         - INTERNAL
 
   responses:
@@ -5239,6 +5247,9 @@ components:
         an email a different live User holds. `BACKUP_RETRY`: a write landed
         while the Restore was starting, or its deadline passed, and nothing was
         changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
+        `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
+        settings that finds the settings file unreadable, which is never written
+        over (no `args`).
       content:
         application/json:
           schema:

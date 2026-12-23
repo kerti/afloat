@@ -33,6 +33,14 @@ type Deps struct {
 	// AppVersion is what the binary says it is. Informational: it is in the file
 	// and in no hash.
 	AppVersion string
+	// OffsiteDir is the off-site settings directory, beside the database
+	// (offsite.DirFor), and never AFLOAT_BACKUP_DIR: the folder most likely to be
+	// copied off the host would put the keys and passphrase beside the Backups they
+	// protect. Empty means no settings file can be used, which every Household's
+	// status then says.
+	OffsiteDir string
+	// OffsiteDial builds the client for a destination; nil is the real one.
+	OffsiteDial Dialer
 }
 
 // Service is Backups for the Household: what one Take now and one scheduler
@@ -47,7 +55,8 @@ type Service struct {
 	mu    sync.Mutex
 	locks map[uuid.UUID]*sync.Mutex
 
-	stager *Stager
+	stager  *Stager
+	offsite *Offsite
 
 	// The seams of the Restore's hammers (ADR 0007, "Tests"), set by a test in
 	// this package and nothing in production: a hook that runs in the gap between
@@ -62,12 +71,18 @@ func NewService(d Deps) *Service {
 	if now == nil {
 		now = time.Now
 	}
+	store := NewStore(d.Dir)
 	return &Service{
-		q: d.Querier, tx: d.Beginner, store: NewStore(d.Dir), now: now, version: d.AppVersion,
-		locks:  map[uuid.UUID]*sync.Mutex{},
-		stager: newStager(d.Dir, now),
+		q: d.Querier, tx: d.Beginner, store: store, now: now, version: d.AppVersion,
+		locks:   map[uuid.UUID]*sync.Mutex{},
+		stager:  newStager(d.Dir, now),
+		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Now: now, Dial: d.OffsiteDial}),
 	}
 }
+
+// Offsite is the Household's off-site layer: the settings, the status the list
+// reads, and the uploader `serve` runs beside the scheduler.
+func (s *Service) Offsite() *Offsite { return s.offsite }
 
 // Store is the directory the Service writes.
 func (s *Service) Store() *Store { return s.store }
@@ -94,7 +109,14 @@ func (s *Service) lock(householdID uuid.UUID) func() {
 // created says which.
 func (s *Service) Take(ctx context.Context, householdID uuid.UUID) (entry Entry, created bool, err error) {
 	defer s.lock(householdID)()
-	return s.backUp(ctx, householdID, KindManual, false)
+	entry, created, err = s.backUp(ctx, householdID, KindManual, false)
+	if err == nil {
+		// A new Backup is uploaded like a scheduled one, and an unchanged Household
+		// uploads its newest if the destination lacks it (ADR 0007, D5). Neither
+		// waits: the uploader is asked and the answer goes out.
+		s.offsite.Kick(householdID)
+	}
+	return entry, created, err
 }
 
 // Scheduled is one Household's step of a scheduler pass: a scheduled Backup if

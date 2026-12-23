@@ -53,8 +53,8 @@ above 0x7F fails a guard test.
   (`testutil.NewTestDB`), so no test sees another's rows and none needs a cleanup. `NewIsolatedDB` and
   `NewEmptyDB` are the same file under the names a test that alters the schema, or that wants none
   migrated, reads best under.
-- **The binary's subcommands:** `afloat [serve|healthcheck|reset-password <email>]`; no argument is `serve`,
-  anything else prints usage and exits 2, and only `reset-password` takes an argument. `healthcheck` probes
+- **The binary's subcommands:** `afloat [serve|healthcheck|reset-password <email>|restore <file>]`; no argument is `serve`,
+  anything else prints usage and exits 2, and only `reset-password` and `restore` take an argument. `healthcheck` probes
   `/api/health` on `127.0.0.1:$PORT` and needs no `AFLOAT_DATABASE_PATH`. `reset-password` (#118, `BOOTSTRAP.md`
   §5.1) is the operator's way back in: it opens `AFLOAT_DATABASE_PATH`, checks the schema and never migrates, then
   in one transaction replaces the User's password hash, deletes their sessions and clears their backoff keys.
@@ -63,6 +63,19 @@ above 0x7F fails a guard test.
   against the stack, `docker compose exec app /afloat reset-password <email>`, with `-T` and a pipe). Exit
   `0` done, `1` a refusal (nothing written), `2` usage. Its tests run it in-process and, for the lock
   contention cases, as a second process (the test binary re-run as the CLI, `TestMain`).
+  `restore <file>` (#325, `docs/adr/go/0007`) is the operator's way to put a Backup's Household on an instance that
+  lost it: same configuration, database checks and exit codes as `reset-password`, plus a plain `.json.gz` Backup
+  (an `.age` file arrives with #328). It loads the Household with the file's ids and sets a password for each live
+  Member, in one transaction; it refuses an instance that already holds the Household, and an address another
+  Household holds. From `backend/`, against a scratch database the server has already migrated (start
+  `AFLOAT_DATABASE_PATH=/tmp/scratch.db AFLOAT_BACKUP_DIR=/tmp/scratch-backups go run ./cmd/afloat` once and stop it; the
+  Household must not be in it, so a Backup taken from the development database refuses there, as it should):
+  `AFLOAT_DATABASE_PATH=/tmp/scratch.db go run ./cmd/afloat restore path/to/backup.json.gz` prompts twice per Member
+  on a terminal; piped, it reads one password per line in the order it prints to stderr (by email):
+  `... restore backup.json.gz < passwords.txt`. Against the stack, `docker compose exec app /afloat restore
+  /backups/<file>` (`-T` and a pipe for the lines). Its tests (`backend/cmd/afloat/restore_test.go`) take a real Backup
+  from one test database and restore it into another, and sign the Members in through `POST /auth/local/login`; the
+  loading, shared with the in-app Restore, is `backend/internal/backup/load.go`.
   Separately, at every boot the schema is checked against the baseline's (`BOOTSTRAP.md` §7.1), so a
   stale development database **refuses to start** and the fix is `make db-reset`.
 - **Environment variables are documented in `BOOTSTRAP.md` §12**, and `scripts/check-env-docs.sh`

@@ -385,14 +385,63 @@ Each Household can name its own off-site storage in Settings. It is **S3-compati
 
 ### A Backup on a new server
 
-A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup, and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
+A new server has no Household and no settings, so the app cannot restore into it. The operator command `afloat restore` loads a Backup into it and asks you for a password for each Member, because a Backup has none. It takes a plain Backup (`.json.gz`), and it **refuses a server that already holds that Household**: use Restore in Settings there. On a server with no Household:
 
 1. Take the release's files and fill in `.env` as in [First run](#first-run) steps 1 and 2, and **set `AFLOAT_FOUNDING_DISABLED=true` before you start**: a restored Household does not close founding by itself, and until it is set anyone who reaches the site can found a second Household. Start the stack ([step 3](#3-start-the-stack)) and do **not** found a Household.
-2. If the Backup is an off-site object, decrypt it with `age -d` as above. Put the file where the app can read it, in the `backups` volume: `docker compose cp household.json.gz app:/backups/`.
-3. Run `docker compose exec app /afloat restore /backups/household.json.gz`. It loads the Household with the ids the file holds and asks for each Member's new password, twice, without showing it, as [Getting back in](#getting-back-in) does. The password is never part of the command.
-4. Each Member signs in with the password you set, and the file in `/backups` can be deleted.
+2. If the Backup is an off-site object (its name ends in `.age`), decrypt it first with `age -d`, as in **Opening an object without Afloat** above: `afloat restore` does not read `.age` files yet. Put the plain file in the `backups` volume, owned by the app's user. `docker compose cp` will not do: it keeps the file's owner on this machine, and the app, which runs as user 65532, cannot read it. The app's image has no shell to fix that from inside, so a throwaway [`busybox` container](#putting-files-into-a-volume) does it, from the directory that holds the file:
 
-A Member who has no password on the instance is *dormant*: `afloat reset-password` refuses one, so `afloat restore` is the command that gives it a first password.
+   ```sh
+   BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+   docker run --rm -v afloat-selfhost_backups:/backups -v "$PWD":/in:ro "$BUSYBOX" \
+     install -o 65532 -g 65532 -m 600 /in/household.json.gz /backups/household.json.gz
+   ```
+
+3. Run `afloat restore` in the app container, with the path as the app sees it. It never takes a password as an argument, so it is not left in your shell history or the process list. **On a terminal** it asks for each Member's password twice, without showing it, in the order of their email addresses:
+
+   ```sh
+   docker compose exec app /afloat restore /backups/household.json.gz
+   ```
+
+   ```text
+   Password for alice@example.test: 
+   Repeat the password for alice@example.test: 
+   Password for bob@example.test: 
+   Repeat the password for bob@example.test: 
+   Restored the Household with its ids: 2 Members, 2 Pockets, 2 Categories, 4 Expenses. Each Member signs in with the password set here.
+   ```
+
+   **From a script**, give one password per line on standard input and tell Docker not to open a terminal. The lines are read in the order the command lists the Members, which is **by email address**, and it prints that list to its standard error before it reads, so you can see whose line is whose. Fewer lines than Members, or any line after the last one, is a refusal and nothing is written:
+
+   ```sh
+   docker compose exec -T app /afloat restore /backups/household.json.gz < passwords.txt
+   ```
+
+   ```text
+   afloat restore: one password per line on standard input, for these Members in this order:
+     1. alice@example.test
+     2. bob@example.test
+   ```
+
+   Delete `passwords.txt` afterwards: it holds the passwords in the clear. When founding is not closed (`AFLOAT_FOUNDING_DISABLED` is not `true`), it ends with one more line on standard error saying a restored Household does not close founding; the line is a reminder and changes nothing.
+4. Each Member signs in with the password you set. The file you put in the volume is not one of the app's own Backups (the app lists only files named the way it writes them), so it sits there unused; it is a full copy of the Household, so remove it the same way it went in:
+
+   ```sh
+   BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+   docker run --rm -v afloat-selfhost_backups:/backups "$BUSYBOX" rm /backups/household.json.gz
+   docker image rm "$BUSYBOX"
+   ```
+
+What it does, and what makes it refuse:
+
+- **It loads the Household with the ids the file holds**, its Members, and all its rows, in one step: either all of it is written or none of it. A refusal, a password that breaks the rules, a wrong number of lines or an interrupted prompt writes nothing.
+- **The password rules are the same as everywhere else**: at least 10 characters, and not one on the list of commonly breached passwords.
+- **It refuses a server that already holds the Household** (even one that was removed), and says to use Restore in Settings instead. It never replaces anything.
+- **It refuses an email address that a Member of another Household on this server already has**, and names the address. Nothing is written.
+- **It refuses a file whose Household has no live Member**, because nobody could ever sign in to it. Nothing is written.
+- **It refuses a file that is not a Backup this version can read**, or whose totals do not match its rows, with the same checks as Restore in Settings.
+- **It never changes the database's layout.** Run it against the same release that wrote the Backup, or a newer one; if the database was made by another release it refuses with the same message the app gives at start.
+
+A Member who has no password on the instance is *dormant*, and `afloat reset-password` refuses one, because a reset only replaces a password that exists. That refusal stands after a restore too. `afloat restore` cannot help a dormant Member of a Household the server already holds, because it loads only a Household the server does not hold; it sets a password for every live Member of the Household it loads, so none of them is dormant.
 
 ### The database copy before an upgrade
 
@@ -442,7 +491,7 @@ app-1  | {"time":"2026-12-19T10:46:14.875888977Z","level":"INFO","msg":"no schem
 
 1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` whose name ends `_to-<the version you are leaving>` in it.
 2. Put the previous release's files and `AFLOAT_TAG` back ([Rolling back](#rolling-back)).
-3. Put that file in as `afloat.db` with the commands of [Put a copy back into a fresh stack](#a-copy-of-the-database-files-by-hand), from `docker compose down` on, in a directory that holds only that file under that name.
+3. Put that file in as `afloat.db` with the commands of [Put a copy back into a fresh stack](#a-copy-of-the-database-files-by-hand), all of them from the `BUSYBOX=` line on, in a directory that holds only that file under that name.
 
 Entries made since the copy are lost and must be entered again.
 
@@ -517,14 +566,17 @@ A copy of the database files is as sensitive as the database: it holds every Exp
 **This deletes the database you have now.** `docker volume rm` throws away everything Afloat holds on this stack. Run it only once the copy you are putting back has passed the check above.
 
 ```sh
+BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 docker compose down
 docker volume rm afloat-selfhost_data
 docker compose create app
-tar --owner=65532 --group=65532 -cf - -C afloat-backup-20261211-000500 . | docker compose cp - app:/data
+docker run --rm -v afloat-selfhost_data:/data -v "$PWD/afloat-backup-20261211-000500":/in:ro "$BUSYBOX" \
+  sh -c 'cp -R /in/. /data/ && chown -R 65532:65532 /data'
+docker image rm "$BUSYBOX"
 docker compose up -d
 ```
 
-`docker compose create app` makes the container and the new, empty volume without starting anything; the volume takes its ownership from the image, `65532:65532`. The `tar` line puts the files in **owned by 65532**: `docker compose cp` of a plain directory gives them your own user and the app, which is 65532, cannot write them. (`--owner` and `--group` are GNU `tar`'s, as on Linux; macOS `tar` spells them `--uid 65532 --gid 65532`.) The last command starts the app, then Caddy.
+`docker compose create app` makes the container and the new, empty volume without starting anything. The `busybox` line copies the files in and makes them **owned by 65532**, the app's user ([Putting files into a volume](#putting-files-into-a-volume) says why `docker compose cp` will not do). The last command starts the app, then Caddy.
 
 Afterwards the app finds its schema as expected, and signed-in devices stay signed in, because the sessions are in the file. The app logs the same three lines as on a first start. A `docker compose logs app` that shows no error is not the end of the check: sign in, and look at your Expenses.
 
@@ -533,6 +585,17 @@ If you had set `AFLOAT_FOUNDING_DISABLED=true`, it is still in `.env`, which is 
 If the files went in with the wrong owner, the app cannot write its database: see [Troubleshooting](#troubleshooting).
 
 **A copy of the database files holds the schema of the version that wrote it.** Put it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a copy is for **rolling back** (putting it back under the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
+
+### Putting files into a volume
+
+Every step in this file that puts a file into one of the app's volumes does it with a throwaway `busybox` container, and none with `docker compose cp`:
+
+- **`docker compose cp` keeps the file's owner on this machine.** The app runs as user 65532, so it cannot read a file copied in that way (`afloat restore` says `permission denied`) or write a database copied in that way.
+- **The app's image has no shell**, so nothing inside its container can change an owner or delete a file.
+- **`busybox` can, and works the same on Linux and macOS.** `docker run --rm` mounts the volume beside the directory that holds your files, copies them in owned by 65532, and removes the container when it exits. It never touches the app's container. The volumes are called `afloat-selfhost_data` and `afloat-selfhost_backups` on every install, because the compose file fixes the project name.
+- **It is pinned by digest**, as Caddy is in the compose file, so the image you run is the one this file was tested with. Each procedure ends with `docker image rm "$BUSYBOX"`, so it does not stay on the server, and each block sets `BUSYBOX` itself, so a block run in a new shell still works.
+
+Copying files *out* of a volume (`docker compose cp app:/data/. ...`) is fine as it is: the copy is yours to read.
 
 ## Upgrading
 
@@ -598,29 +661,35 @@ Afloat never runs a migration backwards. Rolling back means going back to what y
 2. **The copy of the database files you took before the upgrade**, if the new version ran against your database (it started, and someone used it): a version that wrote to the database may have left it in a shape the old one does not read. Run the four statements from [Data and backups](#data-and-backups) on that copy again (you need the same four answers), then put it back. **This deletes the database you have now.**
 
    ```sh
+   BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
    docker compose down
    docker volume rm afloat-selfhost_data
    docker compose create app
-   tar --owner=65532 --group=65532 -cf - -C afloat-backup-20261211-000500 . | docker compose cp - app:/data
+   docker run --rm -v afloat-selfhost_data:/data -v "$PWD/afloat-backup-20261211-000500":/in:ro "$BUSYBOX" \
+     sh -c 'cp -R /in/. /data/ && chown -R 65532:65532 /data'
+   docker image rm "$BUSYBOX"
    docker compose up -d
    ```
 
 From `v0.1.0`, if you took no copy of your own, the app's [database copy](#the-database-copy-before-an-upgrade) from just before the upgrade is the copy to put back: the newest one whose name ends `_to-` and the version you are leaving. You do not touch `afloat-boot-version`: starting the old tag after the copy is put back is one more change of version, and the app handles it.
 
-The rollback, command by command, as it was run on 19 Dec 2026 (from `v0.1.0-test.2` back to `v0.1.0-test.1`):
+The rollback, command by command, as it was run on 23 Dec 2026 (from `v0.1.0-test.2` back to `v0.1.0-test.1`):
 
 ```sh
+BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 docker compose stop app
 docker compose cp app:/backups/. pre-upgrade
 ls -1 pre-upgrade
 # the newest name ending _to-v0.1.0-test.2:
 mkdir putback
-cp pre-upgrade/afloat-pre-upgrade-20261219-104536_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite putback/afloat.db
+cp pre-upgrade/afloat-pre-upgrade-20261223-021052_from-v0.1.0-test.1_to-v0.1.0-test.2.sqlite putback/afloat.db
 # put the old release's files back, with AFLOAT_TAG=v0.1.0-test.1 in .env
 docker compose down
 docker volume rm afloat-selfhost_data
 docker compose create app
-tar --owner=65532 --group=65532 -cf - -C putback . | docker compose cp - app:/data
+docker run --rm -v afloat-selfhost_data:/data -v "$PWD/putback":/in:ro "$BUSYBOX" \
+  sh -c 'cp -R /in/. /data/ && chown -R 65532:65532 /data'
+docker image rm "$BUSYBOX"
 docker compose up -d app
 docker compose exec app /afloat healthcheck
 ```
@@ -781,7 +850,7 @@ If the directory is writable but the **file** is not (a restored `afloat.db` own
 app-1  | {"time":"2026-12-10T17:01:51.927443502Z","level":"WARN","msg":"sweep login attempts","err":{"text":"sqlite extended code 8","sqlite_code":8}}
 ```
 
-The fix is the owner. Put the files in again with the `tar --owner=65532 --group=65532 ... | docker compose cp - app:/data` line of [Put a copy back into a fresh stack](#data-and-backups), onto a volume made by `docker compose create app`, not by hand. Do not make `/data` writable by everyone.
+The fix is the owner. Put the files in again with the `busybox` line of [Put a copy back into a fresh stack](#data-and-backups), onto a volume made by `docker compose create app`, not by hand. Do not make `/data` writable by everyone.
 
 **`429` on sign-in or registration.** A wrong password starts a wait for that visitor's address and for that email address: 1 second after the first failure, doubling with each further failure, up to 5 minutes. A request inside the wait is answered `429 TOO_MANY_ATTEMPTS` with a `Retry-After` header in seconds, and the app shows how long to wait. It is a wait, never a lock: a correct sign-in after the wait works and clears it, and a visitor who stays away for about 10 minutes after the wait ended starts again from 1 second. Registration has its own count with the same curve, keyed on the address, so failed sign-ins do not close registration and the other way round. It counts every attempt that reaches the password hashing, successful ones too, and joining by an Invitation counts under the same key: several people joining from the same home connection, one after another, can meet a `429` and a wait that doubles up to the 5 minutes. A refused join uses up nothing, so the Invitation still works once they wait out the `Retry-After`. In the log it is a request with `"status":429`:
 

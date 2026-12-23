@@ -456,6 +456,29 @@ type Querier interface {
 	// Is the address a live User's? Soft-deleted Users are invisible, as in
 	// GetUserByEmail, and the match is on the expression the unique index uses.
 	LiveUserHoldsEmail(ctx context.Context, email string) (bool, error)
+	// Does this instance hold a Household with the file's id, soft-deleted or not.
+	LoadHouseholdHeld(ctx context.Context, householdID uuid.UUID) (bool, error)
+	// `afloat restore <file>` (docs/adr/go/0007-backups.md, "afloat restore <file>:
+	// a lost instance"): the operator's command for an instance that lost its
+	// Household. It shares the Restore's six INSERTs (queries/restore.sql) and adds
+	// these three, which only it runs: the Household's own row, its Users, and the
+	// question whether the instance already holds the file's Household. It runs no
+	// DELETE and no UPDATE, and no statement here is the in-app Restore's, whose
+	// queries stay scoped to the session's household_id (the guard test in
+	// internal/backup reads restore.sql only).
+	//
+	// None of them takes a household_id from a session, because there is none: the
+	// command has no network surface and no Member, and the Household is the one the
+	// file names. That is the exception to rule 3 the ADR names.
+	// The Household with the file's id and settings. deleted_at is not one of them,
+	// as in RestoreHouseholdSettings: a restored Household is live, because the
+	// operator who rebuilds an instance is rebuilding it to sign in to.
+	LoadInsertHousehold(ctx context.Context, arg LoadInsertHouseholdParams) (Household, error)
+	// A User of the file: every column the file carries and no credential (a Backup
+	// holds none; the command sets one for each live Member in the same transaction
+	// with CreateCredential). deleted_at is the file's: a soft-deleted User stays
+	// deleted, and still owns the Expenses that name them.
+	LoadInsertUser(ctx context.Context, arg LoadInsertUserParams) error
 	// Does the Household hold an active, live Pocket other than this one? A SEPARATE
 	// statement run after GetLiveHouseholdID, never part of the write (see the
 	// comment on SoftDeletePocket). False means removing this Pocket would leave

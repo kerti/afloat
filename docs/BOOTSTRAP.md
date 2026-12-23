@@ -1847,20 +1847,30 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   database from outside it (`SELF-HOSTING.md`).
 - **The version is stamped at build**: `AFLOAT_VERSION` (§12), the release tag, is what `GET /api/health`
   reports. An image that says `dev` makes the upgrade contract unverifiable.
-- **Three subcommands today, a fourth ahead of the code (#243, G1):** `afloat serve`, the image's default command and what a bare `afloat` runs;
+- **Four subcommands (#243, G1):** `afloat serve`, the image's default command and what a bare `afloat` runs;
   `afloat healthcheck`, which probes `GET http://127.0.0.1:<PORT>/api/health` (3 s, no redirect followed)
   and exits 0 only when it answers `200` with `status: "ok"`, else 1 with one line on stderr and never the
   body (it exists because a distroless image has no shell and no `curl`, so the image's `HEALTHCHECK` has
   nothing else to call, and it reads `PORT` alone, so it works whatever `AFLOAT_DATABASE_PATH` says); and
   `afloat reset-password <email>` (#118), the operator's way back in, run with `docker compose exec app
   /afloat reset-password <email>` (§5.1 has what it does; `exec` allocates a terminal by default, which is the
-  prompt, and `-T` with a pipe on standard input is the non-interactive form; the password is never an argument). Only
-  `reset-password` takes an argument: `serve` and `healthcheck` refuse any with exit 2, as does an unknown
-  subcommand, with usage on stderr. **The fourth, `afloat restore <file>` (`docs/adr/go/0007`, not built),** is
-  the operator's way to put a Household back on an instance that lost it: it opens `AFLOAT_DATABASE_PATH` as
-  `reset-password` does, loads the Backup with the file's ids, asks for a password for each Member who has
-  none, and **refuses an instance that already holds the Household**, saying to use the in-app Restore (ruled 17 Dec 2026). It takes an argument too, so the sentence above reads "only `reset-password` and `restore`" once it
-  lands.
+  prompt, and `-T` with a pipe on standard input is the non-interactive form; the password is never an argument). `reset-password` and `restore` take an argument: `serve` and `healthcheck` refuse any with exit 2, as does an unknown
+  subcommand, with usage on stderr. **The fourth, `afloat restore <file>` (#325, `docs/adr/go/0007`),** is
+  the operator's way to put a Household back on an instance that lost it, run with `docker compose exec app
+  /afloat restore <file>` (`-T` and a pipe for the non-interactive form). It loads the configuration, opens
+  `AFLOAT_DATABASE_PATH` as `reset-password` does (a path that is not an existing SQLite database is refused before it is
+  opened; the boot-time schema check runs; it **never migrates**), reads the plain Backup `<file>` (an `.age` file is not read until the off-site slice, #328) and judges it with the in-app Restore's own code, and **refuses an instance that already holds
+  the Household**, saying to use the in-app Restore (ruled 17 Dec 2026), an address of the file that a live User of another Household
+  holds, naming it, and a file whose Household has no live User (ruled 23 Dec 2026). It then asks for a password for each live Member of the file, **by `reset-password`'s rules** (§5.1; policy §5.1.1; on a terminal twice each, without echo; without one, **one line per Member on standard input in the order it lists them, by email, which it prints to
+  stderr first**, and too few or too many lines is a refusal; ruled 23 Dec 2026), hashes them all, and writes the Household with the file's ids, its Users, a credential for each live Member
+  and the six tables in **one `BEGIN IMMEDIATE` transaction**, proving the totals before it commits; any refusal or an abandoned prompt writes nothing. A restored
+  Household does not close founding: with `AFLOAT_FOUNDING_DISABLED` off it says so on stderr once, and gates nothing.
+  Exit codes `0` done, `1` a refusal, `2` usage; nothing it prints or logs holds a password or a hash.
+- **Operator commands speak plain English, with no error codes** (ruled 23 Dec 2026, #325). §4's "codes, not
+  messages" and the envelope of §5.2 (every user-facing string the frontend's, in `en-GB` and `id-ID`) govern the API's
+  error envelope and what a Member reads. A subcommand has no envelope and no frontend, and only the
+  operator reads it, on the server, so its usage, refusals and prompts are English text on stderr, and
+  its exit code is the one machine-readable answer.
 - **The schema is checked at boot** (§7.1): after migrating, or in place of migrating when `AFLOAT_AUTO_MIGRATE` is
   off, and before the server listens. A difference is a refusal to start, with a non-zero exit and one log
   line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,

@@ -56,6 +56,9 @@ const SettingsPocketsPage = lazy(() =>
 const SettingsBackupsPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsBackupsPage })),
 );
+const SettingsOffsitePage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsOffsitePage })),
+);
 
 export function App() {
   return (
@@ -103,6 +106,10 @@ export function App() {
           <Route
             path={routes.settingsBackups}
             element={<RequireSession>{(me) => <SettingsBackupsPage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsOffsite}
+            element={<RequireSession>{(me) => <SettingsOffsitePage me={me} />}</RequireSession>}
           />
           <Route
             path={routes.budget}

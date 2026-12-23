@@ -62,6 +62,14 @@ export function BodyText({ className, ...props }: ComponentProps<"p">) {
   return <p className={cn(className)} {...props} />;
 }
 
+/** A warning at body size in the attention colour: a consequence to weigh before
+ * acting (removing the off-site settings). Not an alert, since nothing has gone
+ * wrong; a failure is a `FieldError`. (Uruni's attention-coloured remove warning,
+ * Offsite.tsx; confirmed by the maintainer on the phone, 23 Dec 2026, #329.) */
+export function WarningText({ className, ...props }: ComponentProps<"p">) {
+  return <p className={cn("text-attention", className)} {...props} />;
+}
+
 /** A plain sentence at body size, muted: an intro, a status message, a note. */
 export function MutedText({ className, ...props }: ComponentProps<"p">) {
   return <p className={cn("text-muted-foreground", className)} {...props} />;

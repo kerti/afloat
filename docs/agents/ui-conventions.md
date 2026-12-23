@@ -64,6 +64,11 @@ tag each, so it has components only. A missing element is proposed first (see Ho
 - `FieldError`: a failure, under its field or above a form's footer. `role="alert"`, attention
   colour. Raised in a form only; with no form open it is a `toastError` (§ Feedback).
 - `BodyText`: a plain body sentence (the founding notice's "We named your Household …").
+- `WarningText`: a consequence to weigh before acting, at body size in the attention colour, with
+  no role: nothing has gone wrong, so it is not an alert (a failure is a `FieldError`). The one use
+  so far is the off-site Remove dialog's "nothing already there is deleted". (Uruni's
+  attention-coloured remove warning, `web/src/screens/Settings/Offsite.tsx`; confirmed by the
+  maintainer on the phone, 23 Dec 2026, #329.)
 - `MutedText`: a muted body sentence: an intro, a status message (`role="status"`), a note.
 - `EmptyState`: what a list says when it has nothing, naming what will appear.
 - `TextLink` (`components/TextLink.tsx`): the body link, small and underlined, standalone (the Home
@@ -641,6 +646,80 @@ O5, O6).
 - **Times** are `formatInstant` (`lib/dates.ts`): the signed-in Member's `time_zone`, never the
   device clock, long date and 24 h time ("17 December 2026, 15:30", "17 Desember 2026, 15:30").
 
+## Settings > Off-site storage
+
+**Confirmed by the maintainer on the phone (23 Dec 2026, #329).** Precedents: Uruni's Pengaturan
+off-site card (`web/src/screens/Settings/Offsite.tsx`, `Backup.tsx`, `RestoreDialog.tsx`; ADR-053),
+which the maintainer wants generic off-site behaviour to match; Settings > Backups above; ADR 0007
+(D5, D8, D9, O7, S1 to S8, T1 to T5).
+
+- **Off-site storage is its own Settings page** at `/settings/offsite`, the second row of the
+  **Backups** group after Backups. Its sentence says what it does. Set up, it shows a read-only
+  `ListCard` of `FigureRow`s saying what is saved (Storage address, Storage name, Region, Path-style
+  addresses, then the access key, secret key and passphrase as only "Set" or "Not set"; the API
+  never returns a secret), the lost-passphrase warning, then [Change settings] (default), [Test
+  connection] and [Remove settings] (outline). Not set, one sentence and [Set up off-site storage].
+  (Uruni keeps its form inline on the card; Afloat's Settings rows each open a page, and the form
+  is a dialog, as Members' and Pockets' edits are.)
+- **Setup and change are one dialog** (`?offsite=setup`): Storage address, Bucket name, Region, a
+  "Use path-style addresses" checkbox with its hint, Access key, Secret key, Passphrase, then the
+  passphrase's repeat, the lost-passphrase warning and Your password. **"Bucket name" is the one
+  place S3's word appears**, with a muted line saying S3 calls it a bucket; the read-only list says
+  "Storage name". A saved secret starts blank with the hint "One is saved. Leave this blank to keep
+  it." and the placeholder **"Saved"** ("Sudah tersimpan"), as Uruni's; blank keeps it. **The
+  repeat field appears once a passphrase is typed** and is cleared and hidden with it (Uruni).
+  Access and secret keys, endpoint, bucket and region are trimmed before sending; the passphrase
+  never is. Keys are `autoComplete="off"`, the passphrase and its repeat `new-password`, the
+  password `current-password` (Uruni's marking). An outside tap is ignored once the password is
+  typed, as the Restore dialog does. The client checks mirror the server's (§ Forms).
+- **Test connection** answers under its button in a `role="status"` line: one sentence when all
+  three steps pass, else one line each for Writing, Reading and Listing in the category's words. A
+  request that fails outright is a `toastError`. The button is disabled while a test runs (#356
+  keeps the cost question open).
+- **Remove settings** is a plain outline button, not destructive: nothing is deleted. Its dialog
+  says so in a `WarningText` ("Nothing already in your off-site storage is deleted"), asks the
+  password, and ends in one toast.
+- **Off-site failures are worded by `reason`**, one `errors.BACKUP_OFFSITE_UNREACHABLE_*` string
+  per category (Uruni's ten since #363).
+- **Failing and needs-attention** are one muted line each, never an alert or a banner (D8); copy
+  shows a plain time, never "failing for N days".
+
+**On the Backups page (Settings > Backups):**
+
+- **The status line** gains the off-site part: "Last Backup: <time> · Off-site: <time>", one
+  `MutedText`, each part absent when unknown. The off-site time is `GET /offsite/status`'s
+  `last_offsite_at` (#363).
+- **A failure is one plain line under the status line**, `MutedText`, never `role=alert`: what
+  failed and when it was last tried, "The last upload to off-site storage, at <time>, didn't go
+  through: <category>. Afloat will try again." A time, never "for N days". Without a failure to
+  name it is the general sentence. The Off-site storage page shows the same line.
+- **Take a Backup now answers off-site in a line under the button**, inside a `role=status` region
+  mounted before it is needed: "Sending to off-site storage…" while the press is pending (the page
+  asks the status every second, and only then), then what the run found, as Uruni. The toast about
+  this server stays beside it. **A failed press is said once**, by the failure line; the line
+  under the button stays empty while that line shows. Confirmed on screenshots, 23 Dec 2026.
+- **The ten categories are worded once** (`offsite.category`), mid-sentence and lower-case, and
+  every surface that names one (a save or test refusal, the test's lines, the failure line, a
+  press) uses those words.
+- **Destination-only Backups are listed beside the local ones**, one row per name, newest first. A
+  row only the destination holds reads "<kind> · In off-site storage", and its dialog offers
+  Restore alone (the server has no route to download from the destination).
+- **Where a Backup lives is also an icon**, trailing on the row in `ListRow`'s muted `trailing`
+  slot: Phosphor `HardDrives` (on this server, pre-restore included), `CloudCheck` (on this server
+  and off-site), `Cloud` (only off-site), at the app-wide duotone 24. It is `aria-hidden`; the
+  words under the time stay the label, and it shows on every row so it always matches them. A
+  table was rejected: the two-line row was ruled on the phone (#326), and a trailing column crowded
+  the time.
+- **Restore from the destination** tries the stored passphrase first. A Backup it does not open
+  asks for its own passphrase in the same dialog, once refused, with the hint that it was uploaded
+  under an earlier one; the field stays for retries and no "that passphrase" error shows until one
+  is typed (Uruni's flow, U3).
+- **An encrypted `.age` file** opens its own passphrase dialog at `?unlock=file` before inspect; a
+  plain file refused for want of a passphrase opens it too. The passphrase is sent in the same
+  upload and kept nowhere.
+- **The secret-carrying requests** (save, remove, both inspects) run even while the browser reports
+  offline (`networkMode: "always"`), so no paused request holds a secret (U4).
+
 ## Typography and spacing
 
 One font, Plus Jakarta Sans (`--font-ui`), Uruni's face; it replaced Figtree on 28 Nov 2026, whose figures read too rounded. Sizes and weights come from these roles, never per screen. (The
@@ -660,6 +739,7 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
 | Label                    | 14px (`text-sm`)                                          | medium              | foreground                            | `Label`, buttons                                                                                                        |
 | Destructive label        | 14px                                                      | medium              | destructive                           | the `destructive` Button, DetailActions' Delete (ruled 22 Nov)                                                          |
 | Hint                     | 14px                                                      | regular             | muted-foreground                      | `FieldHint`, `SectionDescription`, `CheckboxRow`                                                                        |
+| Warning                  | 16px                                                      | regular             | attention                             | `WarningText`, never `role="alert"` |
 | Error                    | 14px                                                      | regular             | attention                             | `FieldError`                                                                                                            |
 | Load failure             | 16px                                                      | regular             | attention                             | `ErrorState`                                                                                                            |
 | Link                     | 14px                                                      | regular, underlined | foreground                            | `TextLink`                                                                                                              |

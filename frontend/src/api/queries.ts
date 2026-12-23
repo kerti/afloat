@@ -5,14 +5,22 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import {
   ApiError,
   changeEmail,
   changePassword,
   downloadBackup,
+  getOffsiteSettings,
+  inspectOffsiteBackup,
   inspectStoredBackup,
   inspectUploadedBackup,
   listBackups,
+  listOffsiteBackups,
+  getOffsiteStatus,
+  removeOffsiteSettings,
+  saveOffsiteSettings,
+  testOffsiteSettings,
   restoreBackup,
   takeBackup,
   commitOnboardingChoice,
@@ -51,7 +59,12 @@ import {
   type Backup,
   type BackupList,
   type RestorePreview,
+  type OffsiteBackupList,
+  type OffsiteSettings,
+  type OffsiteStatus,
+  type OffsiteTestResult,
   type RestoreResult,
+  type SaveOffsiteRequest,
   type Budget,
   type Category,
   type Dashboard,
@@ -573,7 +586,12 @@ export function useTakeBackup() {
   const qc = useQueryClient();
   return useMutation<{ backup: Backup; created: boolean }, ApiError>({
     mutationFn: takeBackup,
-    onSuccess: () => qc.invalidateQueries({ queryKey: backupsKey }),
+    // The press is now pending off-site: the status is read again to show it.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: backupsKey }),
+        qc.invalidateQueries({ queryKey: offsiteStatusKey }),
+      ]),
   });
 }
 
@@ -594,9 +612,117 @@ export function useInspectStoredBackup() {
   });
 }
 
+// A passphrase typed for an `.age` file rides in the variables: gcTime 0 so
+// nothing keeps them once the caller lets go.
 export function useInspectUploadedBackup() {
-  return useMutation<RestorePreview, ApiError, File>({
-    mutationFn: inspectUploadedBackup,
+  return useMutation<RestorePreview, ApiError, { file: File; passphrase?: string }>({
+    mutationFn: ({ file, passphrase }) => inspectUploadedBackup(file, passphrase),
+    gcTime: 0,
+    networkMode: "always",
+  });
+}
+
+export function useInspectOffsiteBackup() {
+  return useMutation<RestorePreview, ApiError, { name: string; passphrase?: string }>({
+    mutationFn: ({ name, passphrase }) => inspectOffsiteBackup(name, passphrase),
+    gcTime: 0,
+    networkMode: "always",
+  });
+}
+
+export const offsiteKey = ["offsite"] as const;
+export const offsiteSettingsKey = [...offsiteKey, "settings"] as const;
+export const offsiteBackupsKey = [...offsiteKey, "backups"] as const;
+export const offsiteStatusKey = [...offsiteKey, "status"] as const;
+
+// How often the status is asked while a press waits for its run, as Uruni.
+const pressPollMs = 1000;
+
+// The uploader's status: the off-site instant, the failure and the press.
+// Asked only while off-site storage is set, and read again every second while
+// a press is pending. When the press is answered the lists are read again, so
+// a row the run uploaded says where it now lives.
+export function useOffsiteStatus(enabled: boolean) {
+  const qc = useQueryClient();
+  const query = useQuery<OffsiteStatus, ApiError>({
+    queryKey: offsiteStatusKey,
+    queryFn: getOffsiteStatus,
+    enabled,
+    refetchInterval: (q) => (q.state.data?.pending ? pressPollMs : false),
+  });
+  const pending = query.data?.pending ?? false;
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (wasPending.current && !pending) {
+      void qc.invalidateQueries({ queryKey: backupsKey });
+      void qc.invalidateQueries({ queryKey: offsiteBackupsKey });
+    }
+    wasPending.current = pending;
+  }, [pending, qc]);
+  return query;
+}
+
+// The Household's off-site storage settings (GET /offsite): never a secret, only
+// whether each is set, so the cache holds nothing to leak.
+export function useOffsiteSettings() {
+  return useQuery<OffsiteSettings, ApiError>({
+    queryKey: offsiteSettingsKey,
+    queryFn: getOffsiteSettings,
+  });
+}
+
+// The destination's own Backups, listed beside the local ones. Asked only while
+// off-site storage is set (`enabled`), since the answer is a 409 otherwise.
+export function useOffsiteBackups(enabled: boolean) {
+  return useQuery<OffsiteBackupList, ApiError>({
+    queryKey: offsiteBackupsKey,
+    queryFn: listOffsiteBackups,
+    enabled,
+    retry: false,
+  });
+}
+
+// What a change to the settings makes stale: the status line, the destination's
+// list, and the settings themselves.
+function invalidateOffsite(qc: QueryClient) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: offsiteKey }),
+    qc.invalidateQueries({ queryKey: backupsKey }),
+  ]);
+}
+
+// The request holds the secrets the person typed. gcTime 0 so the mutation,
+// variables and all, leaves the cache the moment its observer lets go; the
+// answer (no secret in it) goes into the settings query. networkMode "always"
+// on every request that carries a secret: offline, the default pauses the
+// mutation and keeps its variables until the connection returns.
+export function useSaveOffsiteSettings() {
+  const qc = useQueryClient();
+  return useMutation<OffsiteSettings, ApiError, SaveOffsiteRequest>({
+    mutationFn: saveOffsiteSettings,
+    gcTime: 0,
+    networkMode: "always",
+    onSuccess: (settings) => {
+      qc.setQueryData(offsiteSettingsKey, settings);
+      return invalidateOffsite(qc);
+    },
+  });
+}
+
+export function useRemoveOffsiteSettings() {
+  const qc = useQueryClient();
+  return useMutation<void, ApiError, string>({
+    mutationFn: removeOffsiteSettings,
+    gcTime: 0,
+    networkMode: "always",
+    onSuccess: () => invalidateOffsite(qc),
+  });
+}
+
+// The answer is for the screen that asked and is kept nowhere else.
+export function useTestOffsiteSettings() {
+  return useMutation<OffsiteTestResult, ApiError>({
+    mutationFn: testOffsiteSettings,
     gcTime: 0,
   });
 }

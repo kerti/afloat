@@ -405,7 +405,17 @@ JSON. Blank means not yet in the UI.
 | Restore (a Backup) | pulihkan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
 | Take a Backup now | cadangkan sekarang | Backups page (#326), approved 23 Dec 2026; Uruni's word; the progress form is "mencadangkan" |
 | Restore from a file | pulihkan dari berkas | Backups page (#326), approved 23 Dec 2026 |
-| Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243), provisional |
+| Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243); used on the off-site page and Settings row (#329), approved 23 Dec 2026 |
+| The ten off-site failure categories | as Uruni's, lower-case mid-sentence (e.g. "akses ditolak; periksa kunci akses dan kunci rahasia") | `offsite.category` (#329), approved 23 Dec 2026 |
+| Sending to off-site storage… | mengirim cadangan ke luar server… | the press line (#329), approved 23 Dec 2026; Uruni's words, as are the press results |
+| The last upload to off-site storage, at <time>, didn't go through | unggahan terakhir ke penyimpanan luar server, pada <time>, tidak berhasil | the failure line (#329), approved 23 Dec 2026 |
+| Passphrase | frasa sandi | off-site page and the encrypted-file form (#329), approved 23 Dec 2026; already the word in the passphrase error copy |
+| Storage address (the S3 endpoint, as a user reads it) | alamat penyimpanan | off-site page (#329), approved 23 Dec 2026 |
+| Bucket name (the S3 field; the one place the word appears) | nama bucket | off-site setup form (#329), approved 23 Dec 2026; "bucket" is kept as S3's own word, with a muted line saying so; the read-only list says "Storage name" (id "Nama penyimpanan") |
+| Region | wilayah | off-site setup form (#329), approved 23 Dec 2026 |
+| Path-style addresses | alamat gaya path | off-site setup form (#329), approved 23 Dec 2026; "path" is borrowed as it stands |
+| Access key / Secret key | kunci akses / kunci rahasia | off-site setup form (#329), approved 23 Dec 2026 |
+| Test connection | uji sambungan | off-site page (#329), approved 23 Dec 2026 |
 | `allowance_mode` (as a user reads it: **Allowance mode**) | mode jatah | approved 1 Dec 2026 (replaces "Allowance" / "jatah harian", 26 Nov, #155 PR 4): the label now also names a row on Home's figures face, beside the amounts, where "jatah harian" read as the allowance itself |
 | Adaptive / Fixed (the allowance modes) | adaptif / tetap | approved 26 Nov 2026 (#155 PR 4) |
 | Baseline Daily Budget (as a user reads it: **Baseline**) | jatah dasar | approved 26 Nov 2026 (#155 PR 4, in the Allowance hint); first a figure label on Home (#155 PR 5) |

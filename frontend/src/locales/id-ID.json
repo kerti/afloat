@@ -53,7 +53,13 @@
     "occurred_on": "tanggal",
     "occurred_time": "waktu",
     "description": "keterangan",
-    "invited_email": "alamat email"
+    "invited_email": "alamat email",
+    "endpoint": "alamat penyimpanan",
+    "bucket_name": "nama bucket",
+    "region": "wilayah",
+    "access_key_id": "kunci akses",
+    "secret_access_key": "kunci rahasia",
+    "passphrase": "frasa sandi"
   },
   "login": {
     "title": "Masuk",
@@ -192,6 +198,7 @@
     "BACKUP_WRONG_PASSPHRASE": "Frasa sandi itu tidak membuka cadangan ini.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "Perlindungan frasa sandi cadangan itu terlalu berat untuk dibuka Afloat. Dekripsi dulu, lalu unggah.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat tidak dapat menjangkau cadangan di luar server Anda. Periksa pengaturannya lalu coba lagi.",
+    "BACKUP_OFFSITE_UNREACHABLE_reason": "Afloat tidak bisa memakai penyimpanan luar server Anda: {{reason}}.",
     "BACKUP_OFFSITE_NOT_SET": "Cadangan di luar server belum diatur.",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat tidak dapat membaca berkas pengaturan cadangan di luar server, jadi tidak ada yang diubah. Pengelola server perlu memperbaiki berkas itu di server."
   },
@@ -321,9 +328,15 @@
       "pockets_other": "{{count}} kantong",
       "backups": {
         "heading": "Cadangan",
-        "body": "Salinan data rumah tangga Anda, disimpan di server ini, dan cara memulihkannya."
+        "body": "Salinan data rumah tangga Anda, disimpan di server ini dan, jika Anda mengaturnya, di luar server, dan cara memulihkannya."
       },
-      "backupCount_other": "{{count}} cadangan"
+      "backupCount_other": "{{count}} cadangan",
+      "offsite": {
+        "not_set": "Belum diatur",
+        "set": "Sudah diatur",
+        "failing": "Unggahan terakhir gagal",
+        "needs_attention": "Perlu diperiksa"
+      }
     }
   },
   "toast": {
@@ -503,7 +516,8 @@
     "where": {
       "server": "Di server ini",
       "server_and_offsite": "Di server ini dan di luar server",
-      "pre_restore": "Tetap di server ini"
+      "pre_restore": "Tetap di server ini",
+      "offsite": "Di luar server"
     },
     "take": "Cadangkan sekarang",
     "taking": "Mencadangkan…",
@@ -538,6 +552,116 @@
       "pockets": "Kantong",
       "categories": "Kategori",
       "budgets": "Periode Anggaran"
+    },
+    "statusOffsite": "Di luar server: {{time}}",
+    "offsiteListFailed": "Afloat tidak dapat membaca cadangan di luar server Anda sekarang, jadi hanya cadangan di server ini yang ditampilkan.",
+    "passphrase": "Frasa sandi",
+    "passphraseOlder": "Cadangan ini diunggah dengan frasa sandi sebelumnya, bukan frasa sandi Anda saat ini. Masukkan frasa sandi yang Anda pakai waktu itu. Afloat memakainya sekali dan tidak menyimpannya.",
+    "unlockTitle": "Buka cadangan terenkripsi",
+    "unlockBody": "{{name}} terenkripsi. Masukkan frasa sandi yang melindunginya. Afloat memakainya sekali dan tidak menyimpannya.",
+    "unlockSubmit": "Periksa berkas"
+  },
+  "offsite": {
+    "title": "Cadangan di luar server",
+    "body": "Afloat dapat mengirim salinan setiap cadangan ke penyimpanan milik Anda, dienkripsi dengan frasa sandi, sehingga kehilangan server ini tidak menghilangkan cadangan Anda.",
+    "notSet": "Cadangan di luar server belum diatur. Cadangan Anda tetap di server ini.",
+    "setUp": "Atur cadangan di luar server",
+    "change": "Ubah pengaturan",
+    "remove": "Hapus pengaturan",
+    "lastUpload": "Unggahan terakhir: {{time}}",
+    "failing": "Unggahan terakhir ke cadangan di luar server tidak berhasil. Afloat akan mencoba lagi.",
+    "failingAt": "Unggahan terakhir ke penyimpanan luar server, pada {{time}}, tidak berhasil: {{reason}}. Afloat akan mencoba lagi.",
+    "needsAttention": "Afloat tidak dapat membaca berkas pengaturan cadangan di luar server di server. Pengelola server perlu memperbaikinya.",
+    "passphraseWarning": "Frasa sandi yang hilang tidak dapat dipulihkan. Tanpa frasa sandi itu, tak seorang pun dapat membuka cadangan yang disimpan di luar server, termasuk Afloat. Simpan di tempat yang aman.",
+    "settingsList": "Pengaturan cadangan di luar server",
+    "view": {
+      "endpoint": "Alamat penyimpanan",
+      "bucket": "Nama penyimpanan",
+      "region": "Wilayah",
+      "pathStyle": "Alamat gaya path",
+      "accessKey": "Kunci akses",
+      "secretKey": "Kunci rahasia",
+      "passphrase": "Frasa sandi",
+      "yes": "Aktif",
+      "no": "Nonaktif",
+      "set": "Sudah diatur",
+      "unset": "Belum diatur"
+    },
+    "form": {
+      "setupTitle": "Atur cadangan di luar server",
+      "changeTitle": "Pengaturan cadangan di luar server",
+      "setupBody": "Penyimpanan apa pun yang kompatibel dengan S3 dapat dipakai. Afloat mengunggah setiap cadangan terenkripsi dengan frasa sandi Anda, dan tidak pernah menghapus apa pun di sana.",
+      "endpoint": "Alamat penyimpanan",
+      "endpointPlaceholder": "https://s3.example.com",
+      "bucket": "Nama bucket",
+      "bucketHint": "S3 menyebutnya bucket. Ini nama penyimpanan yang diberikan penyedia Anda.",
+      "bucketPlaceholder": "cadangan-afloat-saya",
+      "region": "Wilayah",
+      "regionPlaceholder": "Contoh: us-east-1",
+      "pathStyle": "Gunakan alamat gaya path",
+      "pathStyleHint": "Sebagian besar penyimpanan yang dikelola sendiri memerlukannya.",
+      "accessKey": "Kunci akses",
+      "secretKey": "Kunci rahasia",
+      "keySetHint": "Sudah tersimpan satu. Kosongkan untuk tetap memakainya.",
+      "keptPlaceholder": "Sudah tersimpan",
+      "passphrase": "Frasa sandi",
+      "passphraseHint": "Minimal 12 karakter, dipakai persis seperti yang Anda ketik.",
+      "passphraseSetHint": "Sudah tersimpan satu. Kosongkan untuk tetap memakainya. Frasa sandi baru melindungi cadangan yang diunggah mulai sekarang. Cadangan yang sudah ada di sana tetap memakai yang lama.",
+      "passphraseAgain": "Ulangi frasa sandi",
+      "save": "Simpan",
+      "saving": "Menyimpan…",
+      "savedFirst": "Cadangan di luar server sudah diatur. Afloat akan mengunggah cadangan Anda ke sana."
+    },
+    "errors": {
+      "endpoint": "Masukkan alamat penyimpanan, diawali https://. http:// biasa hanya untuk alamat pribadi.",
+      "bucket": "Masukkan nama bucket: 3 sampai 63 huruf kecil, angka, titik, atau tanda hubung.",
+      "region": "Masukkan wilayah, misalnya us-east-1.",
+      "accessKey": "Masukkan kunci akses.",
+      "secretKey": "Masukkan kunci rahasia.",
+      "passphraseRequired": "Masukkan frasa sandi.",
+      "passphraseShort": "Gunakan minimal 12 karakter.",
+      "passphraseSpace": "Jangan awali atau akhiri frasa sandi dengan spasi.",
+      "passphraseMismatch": "Kedua frasa sandi tidak sama."
+    },
+    "removeForm": {
+      "title": "Hapus pengaturan cadangan di luar server",
+      "body": "Afloat berhenti mengunggah cadangan dan melupakan kunci serta frasa sandinya. Tidak ada yang sudah ada di penyimpanan Anda yang dihapus.",
+      "submit": "Hapus",
+      "submitting": "Menghapus…",
+      "done": "Pengaturan cadangan di luar server dihapus. Tidak ada yang sudah ada di sana yang dihapus."
+    },
+    "test": {
+      "button": "Uji sambungan",
+      "testing": "Menguji…",
+      "allPassed": "Sambungan berfungsi. Afloat dapat menulis ke, membaca dari, dan menampilkan daftar isi cadangan di luar server Anda.",
+      "line": "{{what}}: {{result}}.",
+      "what": {
+        "put": "Menulis",
+        "get": "Membaca",
+        "list": "Menampilkan daftar"
+      },
+      "result": {
+        "passed": "berhasil"
+      }
+    },
+    "category": {
+      "cannot_connect": "server penyimpanan tidak bisa dihubungi; periksa alamatnya",
+      "address_refused": "alamat ini tidak diizinkan",
+      "use_https": "alamatnya harus memakai https",
+      "access_denied": "akses ditolak; periksa kunci akses dan kunci rahasia",
+      "bucket_missing": "penyimpanan dengan nama ini tidak ditemukan",
+      "wrong_region": "wilayah tidak cocok dengan penyimpanan ini",
+      "clock_skew": "jam server tidak cocok dengan penyedia penyimpanan; minta pengelola server memeriksanya",
+      "not_found": "berkas tidak ditemukan setelah dikirim",
+      "bad_passphrase": "berkas tidak bisa dibuka dengan frasa sandi ini",
+      "other": "terjadi hal yang tidak terduga"
+    },
+    "press": {
+      "pending": "Mengirim cadangan ke luar server…",
+      "nothing_new": "Tidak ada perubahan sejak cadangan terakhir. Cadangan terbaru sudah aman di luar server.",
+      "uploaded_existing": "Cadangan terbaru sudah dikirim ke luar server.",
+      "uploaded_fresh": "Cadangan baru sudah dibuat dan dikirim ke luar server.",
+      "failed": "Cadangan belum terkirim ke luar server: {{reason}}. Afloat akan mencoba lagi sendiri."
     }
   }
 }

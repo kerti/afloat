@@ -63,4 +63,31 @@ describe("errorMessage", () => {
       "Something went wrong. Try again in a moment.",
     );
   });
+
+  it("words an unreachable off-site storage by its category, each of Uruni's ten, and the rest in general words", () => {
+    const unreachable = (reason?: string) =>
+      new ApiError(502, "BACKUP_OFFSITE_UNREACHABLE", reason ? { reason } : {});
+    expect(errorMessage(t, unreachable("access_denied"))).toBe(
+      "Afloat couldn't use your off-site storage: access was refused; check the access key and secret key.",
+    );
+    expect(errorMessage(t, unreachable("clock_skew"))).toContain("this server's clock");
+    expect(errorMessage(tID, unreachable("access_denied"))).toContain("akses ditolak");
+    const general = errorMessage(t, unreachable("other"));
+    for (const reason of [
+      "cannot_connect",
+      "address_refused",
+      "use_https",
+      "access_denied",
+      "bucket_missing",
+      "wrong_region",
+      "clock_skew",
+      "not_found",
+      "bad_passphrase",
+    ]) {
+      expect(errorMessage(t, unreachable(reason)), reason).not.toBe(general);
+    }
+    // `other`, nothing and a category the client does not know read the same.
+    expect(errorMessage(t, unreachable())).toBe(general);
+    expect(errorMessage(t, unreachable("something-new"))).toBe(general);
+  });
 });

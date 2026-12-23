@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ApiError, Backup, Me, RestorePreview } from "@/api/client";
+import type { ApiError, Me, RestorePreview } from "@/api/client";
 import { errorMessage } from "@/api/errors";
-import { useDownloadBackup, useRestoreBackup } from "@/api/queries";
+import { useDownloadBackup, useInspectUploadedBackup, useRestoreBackup } from "@/api/queries";
 import { dropHouseholdCache } from "@/api/queryClient";
 import { DetailActions } from "@/components/DetailActions";
 import { CountTable } from "@/components/CountTable";
@@ -21,32 +21,50 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { saveFile } from "@/lib/backups";
+import { passwordCodes, saveFile, type ListedBackup } from "@/lib/backups";
 import { formatInstant } from "@/lib/dates";
 import { toastError, toastPlain } from "@/lib/plainToast";
 import { useBackupWords } from "@/lib/useBackupWords";
 
 // A Backup's row opened: what it is, then [Download | Restore]. `error` is a
-// refusal of the inspect, which waits for its answer with the dialog open.
+// refusal of the inspect, which waits for its answer with the dialog open. A
+// Backup that only the destination holds has no Download (a download is a file
+// on this server), and asks for a passphrase when it was written under an
+// earlier one, or when the one we tried did not open it: sent once, kept in
+// this dialog's state and nowhere else, gone when it closes.
 export function BackupDialog({
   me,
   backup,
   busy,
   error,
+  onEdit,
   onDownload,
   onRestore,
   onClose,
 }: {
   me: Me;
-  backup: Backup;
+  backup: ListedBackup;
   busy: boolean;
-  error: string | null;
+  error: ApiError | null;
+  onEdit: () => void;
   onDownload: () => void;
-  onRestore: () => void;
+  onRestore: (passphrase?: string) => void;
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const words = useBackupWords();
+  const [passphrase, setPassphrase] = useState("");
+  const offsiteOnly = backup.location === "offsite";
+  const wrong = error?.code === "BACKUP_WRONG_PASSPHRASE";
+  // Uruni's rule (ADR 0007, T2): the stored passphrase is tried first, whatever
+  // the generation, and the field appears only once it is refused. Editing
+  // clears the refusal; the field it revealed must stay while they type.
+  const [refused, setRefused] = useState(false);
+  if (wrong && !refused) setRefused(true);
+  const askPassphrase = offsiteOnly && refused;
+  // A refusal of the stored one is explained by the hint, not a "that passphrase" error.
+  const fieldError = askPassphrase && wrong && passphrase !== "" ? errorMessage(t, error) : null;
+  const formError = error && !(askPassphrase && wrong) ? errorMessage(t, error) : null;
   return (
     // Not dismissible while the inspect is in flight.
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
@@ -61,20 +79,38 @@ export function BackupDialog({
           </FigureRow>
           <FigureRow label={t("backups.detail.where")}>{words.where(backup)}</FigureRow>
         </ListCard>
-        {error && <FieldError>{error}</FieldError>}
+        {askPassphrase && (
+          <PassphraseField
+            id="backup-offsite-passphrase"
+            label={t("backups.passphrase")}
+            hint={t("backups.passphraseOlder")}
+            value={passphrase}
+            onChange={(v) => {
+              setPassphrase(v);
+              onEdit();
+            }}
+            disabled={busy}
+            error={fieldError}
+          />
+        )}
+        {formError && <FieldError>{formError}</FieldError>}
         <DetailActions
           actions={[
-            {
-              key: "download",
-              label: t("backups.download"),
-              disabled: busy,
-              onClick: onDownload,
-            },
+            ...(offsiteOnly
+              ? []
+              : [
+                  {
+                    key: "download",
+                    label: t("backups.download"),
+                    disabled: busy,
+                    onClick: onDownload,
+                  },
+                ]),
             {
               key: "restore",
               label: busy ? t("backups.checking") : t("backups.restore"),
               disabled: busy,
-              onClick: onRestore,
+              onClick: () => onRestore(askPassphrase && passphrase !== "" ? passphrase : undefined),
             },
           ]}
         />
@@ -83,8 +119,51 @@ export function BackupDialog({
   );
 }
 
+// A passphrase a person types for a Backup that is not in the stored one's
+// generation, or for an encrypted file: a password-type input that no browser is
+// to remember, with its own error under it.
+function PassphraseField({
+  id,
+  label,
+  hint,
+  value,
+  onChange,
+  disabled,
+  error,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled: boolean;
+  error: string | null;
+}) {
+  const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ");
+  return (
+    <Field>
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type="password"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={described || undefined}
+      />
+      {hint && <FieldHint id={`${id}-hint`}>{hint}</FieldHint>}
+      {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+    </Field>
+  );
+}
+
 // The password field both of these ask for, with its own error under it.
-function PasswordField({
+export function PasswordField({
   id,
   value,
   onChange,
@@ -116,9 +195,6 @@ function PasswordField({
   );
 }
 
-// The refusals that belong to the password field itself.
-const passwordCodes = new Set(["INVALID_CURRENT_PASSWORD", "TOO_MANY_ATTEMPTS"]);
-
 // Download: the password, then the file saved. A wrong one shows under the
 // field, with the wait when the server is throttling.
 export function DownloadDialog({
@@ -128,7 +204,7 @@ export function DownloadDialog({
   onDone,
   onGone,
 }: {
-  backup: Backup;
+  backup: ListedBackup;
   onClose: () => void;
   // The request is about to run: the page keeps this dialog up until it is
   // closed, even if history takes its param away meanwhile.
@@ -192,6 +268,76 @@ export function DownloadDialog({
           <DialogFooter>
             <Button type="submit" disabled={download.isPending || password === ""}>
               {download.isPending ? t("backups.downloading") : t("backups.download")}
+            </Button>
+          </DialogFooter>
+        </Form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// An encrypted (`.age`) Backup file the person picked: its passphrase, typed in
+// this form and sent in the same upload as the file. A wrong one shows under the
+// field. Nothing of it is kept: the field is state of this dialog, and the
+// mutation is reset once it has answered.
+export function FilePassphraseDialog({
+  file,
+  onClose,
+  onStart,
+  onInspected,
+}: {
+  file: File;
+  onClose: () => void;
+  onStart: () => void;
+  onInspected: (preview: RestorePreview) => void;
+}) {
+  const { t } = useTranslation();
+  const upload = useInspectUploadedBackup();
+  const [passphrase, setPassphrase] = useState("");
+  const err = upload.error;
+  const wrong = err?.code === "BACKUP_WRONG_PASSPHRASE";
+  const fieldMessage = err && wrong ? errorMessage(t, err) : null;
+  const formMessage = err && !wrong ? errorMessage(t, err) : null;
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (upload.isPending || passphrase === "") return;
+    onStart();
+    upload
+      .mutateAsync({ file, passphrase })
+      .then((preview) => {
+        upload.reset();
+        onInspected(preview);
+      })
+      .catch(() => {
+        // The error is on the mutation, and says itself under the field or above
+        // the footer.
+      });
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !upload.isPending && onClose()}>
+      <DialogContent closeLabel={t("dialog.close")}>
+        <Form onSubmit={onSubmit}>
+          <DialogHeader>
+            <DialogTitle>{t("backups.unlockTitle")}</DialogTitle>
+          </DialogHeader>
+          <FieldHint>{t("backups.unlockBody", { name: file.name })}</FieldHint>
+          <PassphraseField
+            id="backup-file-passphrase"
+            label={t("backups.passphrase")}
+            value={passphrase}
+            onChange={(v) => {
+              setPassphrase(v);
+              if (err) upload.reset();
+            }}
+            disabled={upload.isPending}
+            error={fieldMessage}
+          />
+          {formMessage && <FieldError>{formMessage}</FieldError>}
+          <DialogFooter>
+            <Button type="submit" disabled={upload.isPending || passphrase === ""}>
+              {upload.isPending ? t("backups.checking") : t("backups.unlockSubmit")}
             </Button>
           </DialogFooter>
         </Form>

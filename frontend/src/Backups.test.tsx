@@ -904,7 +904,7 @@ describe("a handle that is gone", () => {
     expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_HANDLE_GONE);
     expect(await screen.findByRole("dialog", { name: b.detail.title })).toBeVisible();
     expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull();
-    expect(view.param("restore")).toBeNull();
+    await waitFor(() => expect(view.param("restore")).toBeNull());
     expect(toastMock).not.toHaveBeenCalled();
 
     const name = manual.name;

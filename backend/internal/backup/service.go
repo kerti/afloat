@@ -16,9 +16,10 @@ import (
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
-// ScheduledWindow is how old the newest scheduled Backup must be before another
-// is written (ADR 0007, D5). It runs on scheduled Backups only: a manual one
-// does not reset it, so the seven scheduled ones keep standing for seven days.
+// ScheduledWindow is how old the newest scheduled Backup must be, less
+// WindowTolerance, before another is written (ADR 0007, D5; ADR 0009, M24). It
+// runs on scheduled Backups only: a manual one does not reset it, so the seven
+// scheduled ones keep standing for seven days.
 const ScheduledWindow = 24 * time.Hour
 
 // Deps is what a Service is built from. Now is the application's clock, passed
@@ -125,8 +126,9 @@ func (s *Service) Take(ctx context.Context, householdID uuid.UUID) (entry Entry,
 }
 
 // Scheduled is one Household's step of a scheduler pass: a scheduled Backup if
-// the newest scheduled one is at least a day old, or there is none, and the
-// Household has changed since the newest Backup that is not pre-restore.
+// the newest scheduled one is at least a day less the tolerance old, or there is
+// none, and the Household has changed since the newest Backup that is not
+// pre-restore.
 func (s *Service) Scheduled(ctx context.Context, householdID uuid.UUID) (entry Entry, wrote bool, err error) {
 	defer s.lock(householdID)()
 	return s.backUp(ctx, householdID, KindScheduled, true)
@@ -145,7 +147,7 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 		return Entry{}, false, err
 	}
 	if windowed {
-		if last, ok := NewestOfKind(entries, KindScheduled); ok && now.Sub(last.Name.TakenAt) < ScheduledWindow {
+		if last, ok := NewestOfKind(entries, KindScheduled); ok && now.Sub(last.Name.TakenAt) < ScheduledWindow-WindowTolerance {
 			return last, false, nil
 		}
 	}

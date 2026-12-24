@@ -3300,10 +3300,10 @@ export interface components {
         BackupName: string;
         /**
          * @description `scheduled` (the app wrote it in the background, the Household having
-         *     changed and the last scheduled one being a day old), `manual` (a User
-         *     took it) or `pre_restore` (the app wrote it before a Restore: it is never
-         *     uploaded off-site). In a Backup's file name the last is spelled
-         *     `pre-restore`.
+         *     changed and the last scheduled one being a day old, less five minutes),
+         *     `manual` (a User took it) or `pre_restore` (the app wrote it before a
+         *     Restore: it is never uploaded off-site). In a Backup's file name the
+         *     last is spelled `pre-restore`.
          * @enum {string}
          */
         BackupKind: "scheduled" | "manual" | "pre_restore";

@@ -94,6 +94,13 @@ func run() error {
 	slog.SetDefault(newLogger(cfg))
 	logTrustedProxies(slog.Default(), cfg)
 
+	// Here and not in config.Load, so `healthcheck`, `reset-password` and
+	// `restore`, which have no scheduler, never refuse on it (ADR 0009, M24).
+	scheduleMinute, err := cfg.ParseScheduleMinute()
+	if err != nil {
+		return err
+	}
+
 	// Cancelled on SIGINT/SIGTERM, which starts graceful shutdown below.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -131,19 +138,19 @@ func run() error {
 
 	// One Backup service for the routes and the scheduler, so a Take now racing
 	// a tick finds the other's file and writes nothing. The scheduler runs on the
-	// application's clock and an hourly tick, with one pass at boot, and is
-	// joined before the database closes (deferred after it, so it runs first).
-	// The off-site uploader runs beside it, one goroutine, and is joined with it
-	// under the same budget: it never touches the database, so a straggler
-	// corrupts nothing, and a cancelled context aborts the PUT in flight.
+	// application's clock, one pass at AFLOAT_SCHEDULE_MINUTE of every hour and
+	// none at boot, and is joined before the database closes (deferred after it,
+	// so it runs first). The off-site uploader runs beside it, one goroutine, and
+	// is joined with it under the same budget: it only lists at boot, uploads when
+	// the scheduler's pass or a Member kicks it, and never touches the database,
+	// so a straggler corrupts nothing, and a cancelled context aborts the PUT in
+	// flight.
 	backups := app.NewBackups(cfg, sqlDB, time.Now)
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
 	schedCtx, stopSched := context.WithCancel(ctx)
 	schedDone := make(chan struct{})
 	go func() {
 		defer close(schedDone)
-		backup.NewScheduler(backups, ticker.C).Run(schedCtx)
+		backup.NewScheduler(backups, backup.Ticks(schedCtx, scheduleMinute, time.Now)).Run(schedCtx)
 	}()
 	uploadDone := make(chan struct{})
 	go func() {

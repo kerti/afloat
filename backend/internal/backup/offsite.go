@@ -448,13 +448,15 @@ func (o *Offsite) signal() {
 	}
 }
 
-// Run is the uploader: one goroutine, one run at a time across Households, from
-// a pass at boot until ctx is done. It reads the finished files on the volume and
-// never the database, so it holds no connection. It returns only once the run in
-// progress has ended, which a cancelled ctx makes prompt: the request in flight
-// is cancelled with it, and an interrupted PUT stores nothing.
+// Run is the uploader: one goroutine, one run at a time across Households, until
+// ctx is done. It begins with the boot listing (ListPass), which uploads nothing:
+// the uploads wait for the scheduler's pass at its minute, which kicks it, and
+// for a member's own kicks (ADR 0009, M24). It reads the finished files on the
+// volume and never the database, so it holds no connection. It returns only once
+// the run in progress has ended, which a cancelled ctx makes prompt: the request
+// in flight is cancelled with it, and an interrupted PUT stores nothing.
 func (o *Offsite) Run(ctx context.Context) {
-	o.KickAll()
+	o.ListPass(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -469,15 +471,35 @@ func (o *Offsite) Run(ctx context.Context) {
 // kicked, or every Household with settings. A request that arrives while it runs
 // is remembered and the next Pass handles it.
 func (o *Offsite) Pass(ctx context.Context) {
-	o.mu.Lock()
-	all := o.all
-	ids := make([]uuid.UUID, 0, len(o.pending))
-	for id := range o.pending {
-		ids = append(ids, id)
+	o.pass(ctx, false)
+}
+
+// ListPass is the boot run: every Household with settings is listed, so the
+// status label and last_offsite_at are right within seconds of a boot (ADR 0007,
+// S3 and G7), and nothing is uploaded, encrypted or refreshed, because a boot
+// must not spend the memory the scheduler's minute is spaced for (ADR 0009,
+// M24). It takes no number from the run sequence, so a press made before the
+// first full run waits for a run that can upload; only an unreadable settings
+// file fails a pending press, as it does at every pass, since off-site is then
+// off for every Household. The requests already made stay for the next Pass.
+func (o *Offsite) ListPass(ctx context.Context) {
+	o.pass(ctx, true)
+}
+
+func (o *Offsite) pass(ctx context.Context, listOnly bool) {
+	all := listOnly
+	var ids []uuid.UUID
+	if !listOnly {
+		o.mu.Lock()
+		all = o.all
+		ids = make([]uuid.UUID, 0, len(o.pending))
+		for id := range o.pending {
+			ids = append(ids, id)
+		}
+		o.all = false
+		clear(o.pending)
+		o.mu.Unlock()
 	}
-	o.all = false
-	clear(o.pending)
-	o.mu.Unlock()
 
 	if all {
 		entries, err := offsite.LoadAll(o.settings.Dir())
@@ -501,17 +523,17 @@ func (o *Offsite) Pass(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		o.visit(ctx, id)
+		o.visit(ctx, id, listOnly)
 	}
 }
 
-func (o *Offsite) visit(ctx context.Context, id uuid.UUID) {
+func (o *Offsite) visit(ctx context.Context, id uuid.UUID, listOnly bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("backup: off-site run panicked", "household_id", id, "panic", r)
 		}
 	}()
-	o.runHousehold(ctx, id)
+	o.runHousehold(ctx, id, listOnly)
 }
 
 // RefreshAfter is how old the newest Backup's copy at the destination may get
@@ -543,7 +565,10 @@ type runResult struct {
 // failure of the network or the provider ends the run (one object failing is
 // almost never specific to it) and the next tick is the retry. Last, the newest
 // Backup's copy is put again if it has grown old (RefreshAfter).
-func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
+//
+// A listOnly run is the boot's: it stops after the listing has been recorded, and
+// has no number in the run sequence, so it answers no press of its own.
+func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -572,8 +597,11 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 		o.dests[id] = d
 	}
 	o.running[id] = cancel
-	o.runSeq[id]++
-	res := &runResult{n: o.runSeq[id], d: d, category: offsite.CategoryOther}
+	res := &runResult{d: d, category: offsite.CategoryOther}
+	if !listOnly {
+		o.runSeq[id]++
+		res.n = o.runSeq[id]
+	}
 	o.mu.Unlock()
 	o.cfg.Unlock()
 	// Whatever ends the run, its answer to a press and its place in running are
@@ -638,6 +666,9 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 	update(func(d *destination) {
 		d.listed, d.held, d.lastOffsite = true, maps.Clone(held), newest.name.TakenAt
 	})
+	if listOnly {
+		return
+	}
 
 	entries, err := o.store.List(id)
 	if err != nil {

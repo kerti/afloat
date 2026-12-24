@@ -137,13 +137,13 @@ func kinds(entries []Entry) []Kind {
 	return out
 }
 
-func TestTheBootPassWritesTheFirstScheduledBackup(t *testing.T) {
+func TestAPassWritesTheFirstScheduledBackup(t *testing.T) {
 	f := newFixture(t)
 	NewScheduler(f.svc, nil).Pass(context.Background())
 
 	entries := f.backups(f.hid)
 	if len(entries) != 1 || entries[0].Name.Kind != KindScheduled {
-		t.Fatalf("after the boot pass the Household holds %v, want one scheduled Backup", kinds(entries))
+		t.Fatalf("after a pass the Household holds %v, want one scheduled Backup", kinds(entries))
 	}
 	// Its name is the injected clock's, to the second, in UTC.
 	if want := testNow.Truncate(time.Second); !entries[0].Name.TakenAt.Equal(want) {
@@ -195,9 +195,9 @@ func TestAWrittenBackupDecodesAndItsNameCarriesItsHash(t *testing.T) {
 	}
 }
 
-// The 24 h window, at its edge, on the injected clock: a second short writes
-// nothing, the day itself writes.
-func TestTheScheduledWindowIsTwentyFourHoursAtItsEdge(t *testing.T) {
+// The 24 h window less its tolerance, at its edge, on the injected clock: a
+// nanosecond short of 23h55m writes nothing, 23h55m writes.
+func TestTheScheduledWindowIsTwentyFourHoursLessTheToleranceAtItsEdge(t *testing.T) {
 	f := newFixture(t)
 	start := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
 	f.clock.Set(start)
@@ -206,13 +206,14 @@ func TestTheScheduledWindowIsTwentyFourHoursAtItsEdge(t *testing.T) {
 	}
 
 	f.change(f.hid)
-	f.clock.Set(start.Add(24*time.Hour - time.Nanosecond))
+	edge := ScheduledWindow - WindowTolerance
+	f.clock.Set(start.Add(edge - time.Nanosecond))
 	if _, wrote := f.scheduled(f.hid); wrote {
-		t.Fatal("a scheduled Backup was written a nanosecond short of 24 hours")
+		t.Fatal("a scheduled Backup was written a nanosecond short of the window less its tolerance")
 	}
-	f.clock.Set(start.Add(24 * time.Hour))
+	f.clock.Set(start.Add(edge))
 	if _, wrote := f.scheduled(f.hid); !wrote {
-		t.Fatal("no scheduled Backup was written at exactly 24 hours, with the Household changed")
+		t.Fatal("no scheduled Backup was written at the window less its tolerance, with the Household changed")
 	}
 	if n := len(f.backups(f.hid)); n != 2 {
 		t.Errorf("%d Backups, want 2", n)
@@ -562,9 +563,10 @@ func TestAnotherHouseholdsNameAnUnknownNameAndATraversalAreOneAnswer(t *testing.
 	}
 }
 
-// The scheduler is the injected clock and a tick: one pass at boot, one per tick,
-// and Run returns once the context is done, with no pass left running.
-func TestTheSchedulerRunsABootPassThenOnePerTickAndIsJoined(t *testing.T) {
+// The scheduler is the injected clock and a tick: one pass per tick, none
+// before the first, and Run returns once the context is done, with no pass left
+// running.
+func TestTheSchedulerRunsOnePassPerTickAndIsJoined(t *testing.T) {
 	f := newFixture(t)
 	f.change(f.hid)
 	tick := make(chan time.Time)
@@ -575,17 +577,17 @@ func TestTheSchedulerRunsABootPassThenOnePerTickAndIsJoined(t *testing.T) {
 		NewScheduler(f.svc, tick).Run(ctx)
 	}()
 
-	// An unbuffered send is received only once the boot pass is over.
+	// An unbuffered send is received only once the pass for the last tick is over.
 	f.clock.Advance(time.Hour)
 	tick <- f.clock.Now()
+	tick <- f.clock.Now()
 	if n := len(f.backups(f.hid)); n != 1 {
-		t.Fatalf("%d Backups after the boot pass, want 1", n)
+		t.Fatalf("%d Backups after the first tick, want 1", n)
 	}
 
 	f.change(f.hid)
 	f.clock.Advance(24 * time.Hour)
 	tick <- f.clock.Now()
-	// The next send is received only when the pass for the last tick is over.
 	tick <- f.clock.Now()
 	if n := len(f.backups(f.hid)); n != 2 {
 		t.Fatalf("%d Backups after a tick a day on, want 2", n)

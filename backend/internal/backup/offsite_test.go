@@ -763,6 +763,8 @@ func TestAStuckUploadIsCancelledWhenTheServerIsToldToStop(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.offsite().Run(ctx) }()
+	// The boot run only lists; the scheduler's pass at its minute is what kicks an upload.
+	f.offsite().KickAll()
 	select {
 	case <-inPut:
 	case <-time.After(10 * time.Second):

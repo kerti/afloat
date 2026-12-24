@@ -512,10 +512,10 @@ type Backup struct {
 	FormatVersion int `json:"format_version"`
 
 	// Kind `scheduled` (the app wrote it in the background, the Household having
-	// changed and the last scheduled one being a day old), `manual` (a User
-	// took it) or `pre_restore` (the app wrote it before a Restore: it is never
-	// uploaded off-site). In a Backup's file name the last is spelled
-	// `pre-restore`.
+	// changed and the last scheduled one being a day old, less five minutes),
+	// `manual` (a User took it) or `pre_restore` (the app wrote it before a
+	// Restore: it is never uploaded off-site). In a Backup's file name the
+	// last is spelled `pre-restore`.
 	Kind BackupKind `json:"kind"`
 
 	// Location Where a Backup lives: `server` (on this server only) or
@@ -548,10 +548,10 @@ type Backup struct {
 }
 
 // BackupKind `scheduled` (the app wrote it in the background, the Household having
-// changed and the last scheduled one being a day old), `manual` (a User
-// took it) or `pre_restore` (the app wrote it before a Restore: it is never
-// uploaded off-site). In a Backup's file name the last is spelled
-// `pre-restore`.
+// changed and the last scheduled one being a day old, less five minutes),
+// `manual` (a User took it) or `pre_restore` (the app wrote it before a
+// Restore: it is never uploaded off-site). In a Backup's file name the
+// last is spelled `pre-restore`.
 type BackupKind string
 
 // BackupList The Household's Backups, newest first, the instant of the status line's
@@ -1908,10 +1908,10 @@ type OffsiteBackup struct {
 	CurrentPassphrase bool `json:"current_passphrase"`
 
 	// Kind `scheduled` (the app wrote it in the background, the Household having
-	// changed and the last scheduled one being a day old), `manual` (a User
-	// took it) or `pre_restore` (the app wrote it before a Restore: it is never
-	// uploaded off-site). In a Backup's file name the last is spelled
-	// `pre-restore`.
+	// changed and the last scheduled one being a day old, less five minutes),
+	// `manual` (a User took it) or `pre_restore` (the app wrote it before a
+	// Restore: it is never uploaded off-site). In a Backup's file name the
+	// last is spelled `pre-restore`.
 	Kind BackupKind `json:"kind"`
 
 	// Name A Backup's name, which the app makes and a request only ever quotes:

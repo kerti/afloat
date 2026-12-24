@@ -336,7 +336,7 @@ the brand session. It reads `afloat` on day one and while the warm-up pins it.
 emails, and every Pocket, Category, Budget row and Expense, soft-deleted ones included, so the Recycle Bin
 comes with it. A Backup holds **no password hash and no session**. It is one gzipped JSON format whatever its
 kind, readable on any instance. The kinds: a **scheduled** Backup (the app writes it in the background, when
-the Household has changed and the last scheduled one is a day old), a **manual** one (a Member took it) and a
+the Household has changed and the last scheduled one is a day old, less five minutes), a **manual** one (a Member took it) and a
 **pre-restore** one (the app writes it before every Restore and it never leaves the server). A Backup is kept on
 the server and, when the Household sets it, uploaded to **off-site storage**; a Member may also have the newest
 sent to them, encrypted, as **Backups by mail**. Settings shows when the last one

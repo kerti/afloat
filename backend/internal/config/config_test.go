@@ -17,7 +17,7 @@ func setEnv(t *testing.T, kv map[string]string) {
 		"AFLOAT_DATABASE_PATH", "PORT", "AFLOAT_LOG_FORMAT", "AFLOAT_LOG_LEVEL", "AFLOAT_AUTO_MIGRATE",
 		"AFLOAT_AUTH_LOCAL_ENABLED", "AFLOAT_AUTH_GOOGLE_ENABLED", "AFLOAT_COOKIE_SECURE", "AFLOAT_VERSION",
 		"AFLOAT_HTTP_WRITE_TIMEOUT", "AFLOAT_LOGIN_FIRST_BACKOFF", "AFLOAT_LOGIN_MAX_BACKOFF", "AFLOAT_FOUNDING_DISABLED",
-		"AFLOAT_TRUSTED_PROXIES",
+		"AFLOAT_TRUSTED_PROXIES", "AFLOAT_SCHEDULE_MINUTE",
 	} {
 		unsetForTest(t, k)
 	}
@@ -419,7 +419,7 @@ func TestOldNamesRefuseBootEveryOne(t *testing.T) {
 // nothing to refuse: a setting added after #337 is born with its AFLOAT_ prefix.
 // Naming each one here keeps the guard honest in both directions: a tag that is
 // neither a renamed one nor named here is a rename someone forgot to list.
-var bornPrefixed = []string{"BACKUP_DIR"}
+var bornPrefixed = []string{"BACKUP_DIR", "SCHEDULE_MINUTE"}
 
 func TestRenamedListCoversEveryPrefixedTag(t *testing.T) {
 	cfg := reflect.TypeOf(Config{})
@@ -451,4 +451,48 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestScheduleMinuteDefaultsToTwenty(t *testing.T) {
+	for name, set := range map[string]map[string]string{"unset": nil, "set but empty": {"AFLOAT_SCHEDULE_MINUTE": ""}} {
+		t.Run(name, func(t *testing.T) {
+			setEnv(t, set)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got, err := cfg.ParseScheduleMinute(); err != nil || got != 20 {
+				t.Errorf("ParseScheduleMinute() = %d, %v, want 20", got, err)
+			}
+		})
+	}
+}
+
+// The value is `serve`'s to judge, as AFLOAT_BACKUP_DIR's directory is: Load
+// accepts whatever it is, so healthcheck, reset-password and restore never
+// refuse on it.
+func TestScheduleMinuteIsJudgedByServeAndNotByLoad(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+		ok    bool
+	}{
+		{"0", 0, true}, {"20", 20, true}, {"59", 59, true}, {"07", 7, true},
+		{"-1", 0, false}, {"60", 0, false}, {"abc", 0, false}, {"1.5", 0, false}, {" ", 0, false}, {"20 ", 0, false}, {"+5", 0, false}, {"-0", 0, false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			setEnv(t, map[string]string{"AFLOAT_SCHEDULE_MINUTE": tc.value})
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load refused %q: %v", tc.value, err)
+			}
+			got, err := cfg.ParseScheduleMinute()
+			if tc.ok && (err != nil || got != tc.want) {
+				t.Errorf("ParseScheduleMinute() = %d, %v, want %d", got, err, tc.want)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "AFLOAT_SCHEDULE_MINUTE")) {
+				t.Errorf("ParseScheduleMinute() = %d, %v, want a refusal naming AFLOAT_SCHEDULE_MINUTE", got, err)
+			}
+		})
+	}
 }

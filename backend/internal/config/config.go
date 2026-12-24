@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,14 @@ type Config struct {
 	// in `serve`), not here, so Load stays a function of the environment alone
 	// and `healthcheck` and `reset-password` never ask for the volume.
 	BackupDir string `env:"AFLOAT_BACKUP_DIR" envDefault:"/backups"`
+
+	// The minute of every hour, in UTC, at which the scheduler's pass runs (ADR
+	// 0009, M24): spaced from the other apps and instances on one box so their
+	// passes, and the scrypt of their uploads, do not meet in memory. A string
+	// here, and judged by ParseScheduleMinute in `serve`, so that a bad value
+	// refuses that boot and never `healthcheck`, `reset-password` or `restore`,
+	// which read this struct and have no scheduler.
+	ScheduleMinute string `env:"AFLOAT_SCHEDULE_MINUTE" envDefault:"20"`
 
 	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the
 	// port the binary serves everything on in release and in the image. The
@@ -126,6 +135,19 @@ func LoadFrom(environ map[string]string) (Config, error) {
 	}
 	cfg.Trusted = trusted
 	return cfg, nil
+}
+
+// ParseScheduleMinute is AFLOAT_SCHEDULE_MINUTE as an integer from 0 to 59, 20
+// when it is set and empty. Anything else refuses `serve`'s boot, and only that.
+func (c Config) ParseScheduleMinute() (int, error) {
+	if c.ScheduleMinute == "" {
+		return 20, nil
+	}
+	n, err := strconv.Atoi(c.ScheduleMinute)
+	if err != nil || n < 0 || n > 59 || strings.Trim(c.ScheduleMinute, "0123456789") != "" {
+		return 0, fmt.Errorf("AFLOAT_SCHEDULE_MINUTE %q: want a whole number from 0 to 59", c.ScheduleMinute)
+	}
+	return n, nil
 }
 
 func (c Config) validate() error {

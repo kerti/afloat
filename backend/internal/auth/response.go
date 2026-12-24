@@ -108,6 +108,7 @@ func (h *Handlers) meResponse(user db.User, household db.Household, now time.Tim
 		Appearance:      api.Appearance(user.Appearance),
 		Household:       HouseholdResponse(household),
 		Today:           openapi_types.Date{Time: today.Time()},
+		MailEnabled:     h.mailEnabled,
 	}, nil
 }
 

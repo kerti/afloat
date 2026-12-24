@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -252,7 +253,7 @@ func TestGetMeNestsTheHousehold(t *testing.T) {
 	if err := json.Unmarshal(wire, &me); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := slices.Sorted(maps.Keys(me)), []string{"appearance", "email", "household", "id", "locale", "time_zone", "today", "user_display_name"}; !slices.Equal(got, want) {
+	if got, want := slices.Sorted(maps.Keys(me)), []string{"appearance", "email", "household", "id", "locale", "mail_enabled", "time_zone", "today", "user_display_name"}; !slices.Equal(got, want) {
 		t.Errorf("Me keys = %v, want %v", got, want)
 	}
 
@@ -319,6 +320,50 @@ func TestGetMeCarriesTheCallersToday(t *testing.T) {
 			}
 			if got := me.Today.Format("2006-01-02"); got != tc.want {
 				t.Errorf("today = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// mail_enabled says whether the instance sends mail, and is the same for every
+// caller: it is the operator's setting and a fact about the instance, not about
+// the User. GET /me and PATCH /me answer it alike, because both answer the whole Me.
+func TestMeReportsWhetherMailIsOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mail on = %v", on), func(t *testing.T) {
+			h := newHarness(t, time.Now).withMailEnabled(on)
+			ctx := context.Background()
+			household := h.tdb.CreateHousehold(t, "Our Household")
+			id := h.tdb.CreateUser(t, household, "ours@example.com", "Ours")
+			user, err := h.tdb.Queries.GetUserByID(ctx, id)
+			if err != nil {
+				t.Fatalf("GetUserByID: %v", err)
+			}
+			ctx = auth.WithUser(ctx, user)
+
+			resp, err := h.auth.GetMe(ctx, api.GetMeRequestObject{})
+			if err != nil {
+				t.Fatalf("GetMe: %v", err)
+			}
+			got, is := resp.(api.GetMe200JSONResponse)
+			if !is {
+				t.Fatalf("GetMe = %T, want 200", resp)
+			}
+			if got.MailEnabled != on {
+				t.Errorf("GET /me mail_enabled = %v, want %v", got.MailEnabled, on)
+			}
+
+			name := "Renamed"
+			patched, err := h.auth.UpdateMe(ctx, api.UpdateMeRequestObject{Body: &api.UpdateMeRequest{UserDisplayName: &name}})
+			if err != nil {
+				t.Fatalf("UpdateMe: %v", err)
+			}
+			out, is := patched.(api.UpdateMe200JSONResponse)
+			if !is {
+				t.Fatalf("UpdateMe = %T, want 200", patched)
+			}
+			if out.MailEnabled != on {
+				t.Errorf("PATCH /me mail_enabled = %v, want %v", out.MailEnabled, on)
 			}
 		})
 	}

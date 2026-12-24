@@ -18,6 +18,8 @@ func setEnv(t *testing.T, kv map[string]string) {
 		"AFLOAT_AUTH_LOCAL_ENABLED", "AFLOAT_AUTH_GOOGLE_ENABLED", "AFLOAT_COOKIE_SECURE", "AFLOAT_VERSION",
 		"AFLOAT_HTTP_WRITE_TIMEOUT", "AFLOAT_LOGIN_FIRST_BACKOFF", "AFLOAT_LOGIN_MAX_BACKOFF", "AFLOAT_FOUNDING_DISABLED",
 		"AFLOAT_TRUSTED_PROXIES", "AFLOAT_SCHEDULE_MINUTE",
+		"AFLOAT_SMTP_HOST", "AFLOAT_SMTP_PORT", "AFLOAT_SMTP_USERNAME", "AFLOAT_SMTP_PASSWORD",
+		"AFLOAT_EMAIL_FROM_ADDRESS", "AFLOAT_MAIL_MAX_ATTACHMENT_MB", "AFLOAT_MAIL_SEND_NOW_GAP_MINUTES",
 	} {
 		unsetForTest(t, k)
 	}
@@ -419,7 +421,11 @@ func TestOldNamesRefuseBootEveryOne(t *testing.T) {
 // nothing to refuse: a setting added after #337 is born with its AFLOAT_ prefix.
 // Naming each one here keeps the guard honest in both directions: a tag that is
 // neither a renamed one nor named here is a rename someone forgot to list.
-var bornPrefixed = []string{"BACKUP_DIR", "SCHEDULE_MINUTE"}
+var bornPrefixed = []string{
+	"BACKUP_DIR", "SCHEDULE_MINUTE",
+	"SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM_ADDRESS",
+	"MAIL_MAX_ATTACHMENT_MB", "MAIL_SEND_NOW_GAP_MINUTES",
+}
 
 func TestRenamedListCoversEveryPrefixedTag(t *testing.T) {
 	cfg := reflect.TypeOf(Config{})

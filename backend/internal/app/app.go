@@ -21,6 +21,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/dashboard"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/expense"
 	"github.com/kerti/afloat/backend/internal/household"
 	"github.com/kerti/afloat/backend/internal/httpserver"
@@ -83,6 +84,19 @@ func NewBackupsWith(cfg config.Config, sqlDB *sql.DB, now func() time.Time, dial
 	})
 }
 
+// NewMailer is the Mailer the settings ask for: the SMTP mailer when mail is on,
+// the no-op when it is off (ADR 0009). The demo (AFLOAT_DEMO, #223) passes a Mail
+// that is off whatever is configured, and builds its handler with MailEnabled
+// false, so nothing it holds can send.
+func NewMailer(m config.Mail) (email.Mailer, error) {
+	if !m.Enabled {
+		return email.NewNoopMailer(), nil
+	}
+	return email.NewSMTPMailer(email.SMTPConfig{
+		Host: m.Host, Port: m.Port, Username: m.Username, Password: m.Password, From: m.From,
+	})
+}
+
 // NewHandler is the whole HTTP stack over sqlDB, which must already be open and
 // prepared (PrepareSchema), with a Backup service of its own. `serve` builds the
 // service itself (NewBackups) and uses NewHandlerWith, so the scheduler and the
@@ -118,6 +132,7 @@ func NewHandlerWith(cfg config.Config, sqlDB *sql.DB, backups *backup.Service) h
 		MaxBackoff:         cfg.LoginMaxBackoff,
 		FoundingDisabled:   cfg.FoundingDisabled,
 		TrustedProxies:     cfg.Trusted,
+		MailEnabled:        cfg.MailEnabled(),
 	})
 
 	return httpserver.New(httpserver.Deps{

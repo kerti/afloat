@@ -45,6 +45,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: &the-household
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -76,6 +77,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     cookies: {}
     rows:
@@ -101,6 +103,7 @@
       time_zone: Asia/Makassar
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     cookies: {}
     rows:
@@ -126,6 +129,7 @@
       time_zone: Asia/Jakarta
       appearance: dark
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     cookies: {}
     rows:
@@ -166,6 +170,7 @@
       time_zone: Asia/Jakarta
       appearance: light
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     rows:
       - sql: SELECT appearance, locale FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
@@ -190,6 +195,7 @@
       time_zone: Etc/GMT+7
       appearance: dark
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     cookies: {}
     rows:
@@ -230,6 +236,7 @@
       time_zone: Asia/Jayapura
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     rows:
       - sql: SELECT user_display_name, locale, time_zone FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
@@ -254,6 +261,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
     cookies: {}
     rows:
@@ -291,6 +299,7 @@
       time_zone: Asia/Makassar
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household: *the-household
 
 # Tenancy. bob is in alice's Household, so a statement filtered on household_id

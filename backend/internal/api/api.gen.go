@@ -1848,6 +1848,12 @@ type Me struct {
 	// user-facing string.
 	Locale Locale `json:"locale"`
 
+	// MailEnabled Whether this instance sends mail (ADR 0009): the operator has set an
+	// SMTP host. When `false` the client shows no mail option, and nothing
+	// is sent. A fact about the instance and the same for every caller; it
+	// never names the host, the sender or any secret.
+	MailEnabled bool `json:"mail_enabled"`
+
 	// TimeZone IANA time zone identifier.
 	//
 	// Example: Asia/Jakarta

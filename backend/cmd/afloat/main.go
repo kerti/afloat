@@ -101,6 +101,21 @@ func run() error {
 		return err
 	}
 
+	// The mail settings are judged here for the same reason: a host with no port
+	// or sender, or a bad limit, refuses this boot and no other (ADR 0009).
+	mail, err := cfg.ParseMail()
+	if err != nil {
+		return err
+	}
+	mailer, err := app.NewMailer(mail)
+	if err != nil {
+		return fmt.Errorf("mail: %w", err)
+	}
+	logMail(slog.Default(), mail)
+	// Nothing sends yet: the Backup alerts and Backups by mail (#379, #380) take
+	// it from here. The demo (#223) must pass NewMailer a Mail that is off.
+	_ = mailer
+
 	// Cancelled on SIGINT/SIGTERM, which starts graceful shutdown below.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -237,6 +252,12 @@ func awaitStopped(budget context.Context, l *slog.Logger, timeout time.Duration,
 
 func logTrustedProxies(l *slog.Logger, cfg config.Config) {
 	l.Info("trusted proxies", "count", cfg.Trusted.Len())
+}
+
+// logMail says whether mail is on and nothing else (ADR 0009): the host, the
+// sender, the user and the password are the operator's.
+func logMail(l *slog.Logger, m config.Mail) {
+	l.Info("mail", "enabled", m.Enabled)
 }
 
 func newLogger(cfg config.Config) *slog.Logger {

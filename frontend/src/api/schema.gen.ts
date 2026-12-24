@@ -2262,6 +2262,13 @@ export interface components {
              * @example 2026-11-25
              */
             today: string;
+            /**
+             * @description Whether this instance sends mail (ADR 0009): the operator has set an
+             *     SMTP host. When `false` the client shows no mail option, and nothing
+             *     is sent. A fact about the instance and the same for every caller; it
+             *     never names the host, the sender or any secret.
+             */
+            mail_enabled: boolean;
         };
         /**
          * @description A member of the caller's Household, as another member sees them: who

@@ -34,6 +34,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -101,6 +102,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -181,3 +183,32 @@
     body_json: {code: UNAUTHORIZED}
     cookies:
       afloat_session: *cleared-cookie
+
+# Whether the instance sends mail (ADR 0009, #376): an SMTP host set. The client
+# hides every mail option on false, so it is on the wire for GET /me, and it
+# names neither the host nor the sender nor any secret.
+- name: me reports that mail is on when an SMTP host is set
+  issue: "376"
+  profile: mail-enabled
+  given: *signed-in
+  request:
+    method: GET
+    path: /me
+  expect:
+    status: 200
+    body_json:
+      id: 0192f0a0-0000-7000-8000-0000000000a1
+      email: alice@example.com
+      user_display_name: Alice
+      locale: en-GB
+      time_zone: Asia/Jakarta
+      appearance: system
+      today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: true
+      household:
+        id: 0192f0a0-0000-7000-8000-000000000001
+        household_display_name: Conformance Household
+        reporting_currency: IDR
+        period_start_day: 1
+        day_starts_at: "04:00"
+        allowance_mode: adaptive

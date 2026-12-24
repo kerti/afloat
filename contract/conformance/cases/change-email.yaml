@@ -41,6 +41,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -130,6 +131,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -157,6 +159,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -221,6 +224,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household
@@ -248,6 +252,7 @@
       time_zone: Asia/Jakarta
       appearance: system
       today: "<re:[0-9]{4}-[0-9]{2}-[0-9]{2}>"
+      mail_enabled: false
       household:
         id: 0192f0a0-0000-7000-8000-000000000001
         household_display_name: Conformance Household

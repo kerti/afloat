@@ -580,8 +580,9 @@ The first screen answers the core question with no navigation.
 
 - **N6.** `contract/openapi.yaml` is the single source of truth; the backend satisfies it and the
   frontend generates its types from it.
-- **N7.** A single error envelope, following the Balances ADR-0027 shape.
-  It carries **codes, not messages**; the frontend owns every user-facing string.
+- **N7.** A single error envelope, following the Balances ADR-0027 shape. It carries **codes, not
+  messages**; the frontend owns every user-facing string except the text of a mail, which the
+  backend owns (`docs/adr/go/0009`).
 - **N7a.** The contract is **hand-written and authoritative**; the Go and TypeScript artefacts are
   generated from it and CI checks they are in sync. This is contract-first, unlike Balances, which
   is code-first — that tooling cannot be lifted across.

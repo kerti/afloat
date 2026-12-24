@@ -12,6 +12,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/httpserver"
 	"github.com/kerti/afloat/backend/internal/system"
 )
@@ -153,5 +154,25 @@ func TestOversizeHeadersAreRefused(t *testing.T) {
 	}
 	if got := statusFor(16 << 10); got != "HTTP/1.1 431 Request Header Fields Too Large" {
 		t.Errorf("a 16 KiB header section answered %q, want 431 - is MaxHeaderBytes still 8 KiB?", got)
+	}
+}
+
+// Mail off wires the no-op, and mail on the SMTP mailer; the demo (#223) hands
+// NewMailer a Mail that is off, whatever is configured.
+func TestNewMailerFollowsTheSettings(t *testing.T) {
+	off, err := NewMailer(config.Mail{})
+	if err != nil {
+		t.Fatalf("NewMailer(off): %v", err)
+	}
+	if _, is := off.(*email.NoopMailer); !is {
+		t.Errorf("mail off gave %T, want *email.NoopMailer", off)
+	}
+
+	on, err := NewMailer(config.Mail{Enabled: true, Host: "smtp.example.test", Port: 587, From: "afloat@example.test"})
+	if err != nil {
+		t.Fatalf("NewMailer(on): %v", err)
+	}
+	if _, is := on.(*email.SMTPMailer); !is {
+		t.Errorf("mail on gave %T, want *email.SMTPMailer", on)
 	}
 }

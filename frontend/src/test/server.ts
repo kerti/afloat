@@ -157,6 +157,7 @@ export const alice: Me = {
   locale: "en-GB",
   time_zone: "Asia/Jakarta",
   today: "2026-11-25",
+  mail_enabled: false,
   appearance: "system",
   household: {
     id: "0192f0a0-0000-7000-8000-000000000001",

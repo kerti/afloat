@@ -623,12 +623,16 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 		return
 	}
 	held := map[string]struct{}{}
+	// What the listing says about when each held copy was last written. A Backup
+	// uploaded later in this run is not in it, and so is not refreshed.
+	modifiedAt := map[string]time.Time{}
 	newest := newestHeld{}
 	listedAt := o.now()
 	for _, obj := range objs {
 		if name, gen, ok := ParseObjectKey(obj.Key); ok && name.HouseholdID == id && gen == s.KeyGeneration {
 			held[name.String()] = struct{}{}
-			newest.consider(name, obj.LastModified, listedAt)
+			modifiedAt[name.String()] = obj.LastModified
+			newest.consider(name, listedAt)
 		}
 	}
 	update(func(d *destination) {
@@ -662,7 +666,7 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 		held[e.FileName()] = struct{}{}
 		res.uploaded++
 		done := o.now()
-		newest.consider(e.Name, done, done)
+		newest.consider(e.Name, done)
 		update(func(d *destination) {
 			d.held[e.FileName()] = struct{}{}
 			d.lastOffsite = newest.name.TakenAt
@@ -676,21 +680,27 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 		return
 	}
 
-	// The newest copy, put again once it is old enough that a lifecycle rule may be
-	// about to take it. It is the same Backup under the same name (age's fresh file
-	// key makes the bytes differ), so nothing new is claimed.
-	if newest.have && !newest.modified.IsZero() && o.now().Sub(newest.modified) > RefreshAfter {
-		i := slices.IndexFunc(entries, func(e Entry) bool { return e.Name.Kind != KindPreRestore && e.FileName() == newest.name.String() })
-		if i >= 0 {
-			err := o.upload(runCtx, client, entries[i], s)
+	// The newest local Backup (never pre-restore, never dated after the application's
+	// clock), put again once its held copy is old enough that a lifecycle rule may be
+	// about to take it: the newest copy this server can re-put, whatever else the
+	// destination holds (ADR 0007 G8; Uruni's rule). It is the same Backup under the
+	// same name (age's fresh file key makes the bytes differ), so nothing new is
+	// claimed. A copy with no known age is left alone.
+	refreshAt := o.now()
+	if i := slices.IndexFunc(entries, func(e Entry) bool {
+		return e.Name.Kind != KindPreRestore && !e.Name.TakenAt.After(refreshAt)
+	}); i >= 0 {
+		target := entries[i]
+		if modified, ok := modifiedAt[target.FileName()]; ok && !modified.IsZero() && refreshAt.Sub(modified) > RefreshAfter {
+			err := o.upload(runCtx, client, target, s)
 			switch {
 			case errors.Is(err, ErrNotFound):
 				// Retention took it from this server meanwhile: nothing to put.
 			case err != nil:
-				fail(entries[i].FileName(), err)
+				fail(target.FileName(), err)
 				return
 			default:
-				slog.Info("backup: refreshed the newest off-site copy", "household_id", id, "name", entries[i].FileName())
+				slog.Info("backup: refreshed the newest local off-site copy", "household_id", id, "name", target.FileName())
 			}
 		}
 	}
@@ -702,24 +712,23 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID) {
 }
 
 // newestHeld is the newest Backup a run knows the destination holds under the
-// current key generation, and when its copy was last written. A name dated after
+// current key generation: the source of last_offsite_at only. A name dated after
 // the application's clock is not counted: a destination whose clock, or whose
 // operator, is wrong would otherwise say a copy was made in the future. It stays
 // held, listed and restorable.
 type newestHeld struct {
-	have     bool
-	name     Name
-	modified time.Time
+	have bool
+	name Name
 }
 
-func (n *newestHeld) consider(name Name, modified, now time.Time) {
+func (n *newestHeld) consider(name Name, now time.Time) {
 	if name.TakenAt.After(now) {
 		return
 	}
 	if n.have && (name.TakenAt.Before(n.name.TakenAt) || (name.TakenAt.Equal(n.name.TakenAt) && name.String() <= n.name.String())) {
 		return
 	}
-	n.have, n.name, n.modified = true, name, modified
+	n.have, n.name = true, name
 }
 
 // upload encrypts one Backup into a 0600 temp file in the Backup directory (not

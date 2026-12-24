@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -833,6 +834,162 @@ func TestTheNewestCopyIsPutAgainOnceItIsMoreThanSevenDaysOld(t *testing.T) {
 		f.runUploader()
 		if len(f.puts()) != 0 {
 			t.Errorf("puts = %v", f.puts())
+		}
+	})
+}
+
+// The refresh target is the newest LOCAL Backup (never pre-restore) whose name is
+// not dated after the application's clock, whatever else the destination holds:
+// it is the newest copy this server can put again (ADR 0007 G8, ruled 24 Dec 2026,
+// #371).
+func TestTheRefreshTargetIsTheNewestLocalBackupNotTheNewestHeldName(t *testing.T) {
+	// seedHeld puts a name the server has no local file for at the destination,
+	// last written at the given instant.
+	seedHeld := func(f *fixture, kind Kind, takenAt time.Time, hash12 string, modified time.Time) Name {
+		n := Name{HouseholdID: f.hid, TakenAt: takenAt.Truncate(time.Second), Kind: kind, FormatVersion: FormatVersion, Hash12: hash12}
+		f.s3.SeedAt(ObjectKey(n, 1), []byte("held elsewhere"), modified)
+		return n
+	}
+	// writeLocal puts a file of that name on the volume.
+	writeLocal := func(f *fixture, n Name) {
+		t.Helper()
+		if err := WriteFileAtomic(f.dir, n.String(), func(w io.Writer) error { _, err := w.Write([]byte("x")); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setup := func(t *testing.T) (*fixture, Entry) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		e := f.makeBackups(1)[0]
+		f.saveOffsite(f.goodSave())
+		f.runUploader()
+		if len(f.puts()) != 1 {
+			t.Fatalf("puts after the first run = %v", f.puts())
+		}
+		return f, e
+	}
+
+	t.Run("a newer held name with no local file does not stop the older local Backup being refreshed", func(t *testing.T) {
+		f, e := setup(t)
+		f.clock.Advance(8 * 24 * time.Hour)
+		now := f.clock.Now()
+		seedHeld(f, KindManual, now.Add(-time.Hour), "bbbbbbbbbbbb", now) // newer, not future, fresh copy
+		f.runUploader()
+		if got := f.puts()[1:]; !slices.Equal(got, []string{ObjectKey(e.Name, 1)}) {
+			t.Errorf("refresh puts = %v, want the newest local Backup, whose copy is 8 days old", got)
+		}
+		if got := f.live().Failure; got != nil {
+			t.Errorf("failure = %+v", got)
+		}
+	})
+	t.Run("the instant is still the newest held name", func(t *testing.T) {
+		f, _ := setup(t)
+		f.clock.Advance(8 * 24 * time.Hour)
+		now := f.clock.Now()
+		held := seedHeld(f, KindManual, now.Add(-time.Hour), "bbbbbbbbbbbb", now)
+		f.runUploader()
+		if got := f.live().LastOffsiteAt; !got.Equal(held.TakenAt) {
+			t.Errorf("instant = %v, want the newest held name %v", got, held.TakenAt)
+		}
+	})
+	t.Run("a fresh copy of the newest local Backup is not put again, whatever an older one's copy is", func(t *testing.T) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		made := f.makeBackups(2)
+		f.saveOffsite(f.goodSave())
+		f.runUploader()
+		if len(f.puts()) != 2 {
+			t.Fatalf("puts after the first run = %v", f.puts())
+		}
+		f.clock.Advance(8 * 24 * time.Hour)
+		// The older local Backup's held copy is 8 days old; the newest's is fresh.
+		f.s3.SetModified(ObjectKey(made[1].Name, 1), f.clock.Now().Add(-time.Hour))
+		f.runUploader()
+		if len(f.puts()) != 2 {
+			t.Errorf("puts = %v, want none beyond the first run: only the newest local Backup is considered", f.puts())
+		}
+	})
+	t.Run("a newest local Backup this run uploads is not refreshed, nor is an older stale one", func(t *testing.T) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		made := f.makeBackups(2)
+		f.saveOffsite(f.goodSave())
+		now := f.clock.Now()
+		f.s3.SeedAt(ObjectKey(made[0].Name, 1), []byte("held"), now.Add(-8*24*time.Hour))
+		f.runUploader()
+		if got := f.puts(); !slices.Equal(got, []string{ObjectKey(made[1].Name, 1)}) {
+			t.Errorf("puts = %v, want the upload of the newest only", got)
+		}
+	})
+	t.Run("a refresh put that finds the Backup gone is skipped without a failure", func(t *testing.T) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		made := f.makeBackups(2)
+		f.saveOffsite(f.goodSave())
+		now := f.clock.Now()
+		// The newest is held and stale; the older is not held, so the run uploads
+		// it first, and retention takes the newest's file meanwhile.
+		f.s3.SeedAt(ObjectKey(made[1].Name, 1), []byte("held"), now.Add(-8*24*time.Hour))
+		f.s3.PutHook = func(context.Context, string) error {
+			return os.Remove(filepath.Join(f.dir, made[1].FileName()))
+		}
+		f.runUploader()
+		if got := f.puts(); !slices.Equal(got, []string{ObjectKey(made[0].Name, 1)}) {
+			t.Errorf("puts = %v, want the older upload only", got)
+		}
+		if got := f.live().Failure; got != nil {
+			t.Errorf("failure = %+v: a Backup retention took is skipped, not failed", got)
+		}
+		if f.live().LastOffsiteAt.IsZero() {
+			t.Error("the run did not end cleanly")
+		}
+	})
+	t.Run("a held copy of the target with no known age is not refreshed, though an older one is stale", func(t *testing.T) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		made := f.makeBackups(2)
+		f.saveOffsite(f.goodSave())
+		now := f.clock.Now()
+		f.s3.SeedAt(ObjectKey(made[0].Name, 1), []byte("held"), now.Add(-8*24*time.Hour))
+		f.s3.Seed(ObjectKey(made[1].Name, 1), []byte("held")) // listed with no LastModified
+		f.clock.Advance(30 * 24 * time.Hour)
+		f.runUploader()
+		if len(f.puts()) != 0 {
+			t.Errorf("puts = %v, want none", f.puts())
+		}
+	})
+	t.Run("a future-dated local Backup is never the target", func(t *testing.T) {
+		f, e := setup(t)
+		f.clock.Advance(8 * 24 * time.Hour)
+		now := f.clock.Now()
+		future := seedHeld(f, KindManual, now.Add(48*time.Hour), "cccccccccccc", now.Add(-9*24*time.Hour))
+		writeLocal(f, future)
+		f.runUploader()
+		if got := f.puts()[1:]; !slices.Equal(got, []string{ObjectKey(e.Name, 1)}) {
+			t.Errorf("refresh puts = %v, want the newest local Backup that is not future-dated", got)
+		}
+	})
+	t.Run("with only a future-dated local Backup nothing is refreshed", func(t *testing.T) {
+		f := newFixture(t)
+		f.s3.Clock = f.clock.Now
+		f.saveOffsite(f.goodSave())
+		now := f.clock.Now()
+		future := seedHeld(f, KindManual, now.Add(48*time.Hour), "cccccccccccc", now.Add(-9*24*time.Hour))
+		writeLocal(f, future)
+		f.runUploader()
+		if len(f.puts()) != 0 {
+			t.Errorf("puts = %v: a name dated after the clock is not a refresh target", f.puts())
+		}
+	})
+	t.Run("a pre-restore Backup is never the target", func(t *testing.T) {
+		f, e := setup(t)
+		f.clock.Advance(8 * 24 * time.Hour)
+		now := f.clock.Now()
+		pre := seedHeld(f, KindPreRestore, now.Add(-time.Hour), "aaaaaaaaaaaa", now.Add(-9*24*time.Hour))
+		writeLocal(f, pre)
+		f.runUploader()
+		if got := f.puts()[1:]; !slices.Equal(got, []string{ObjectKey(e.Name, 1)}) {
+			t.Errorf("refresh puts = %v, want the newest local Backup that is not pre-restore", got)
 		}
 	})
 }

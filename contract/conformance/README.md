@@ -266,6 +266,7 @@ is off.
 | `default` | — |
 | `local-disabled` | `AFLOAT_AUTH_LOCAL_ENABLED=false`, `AFLOAT_AUTH_GOOGLE_ENABLED=true` (the backend refuses to boot with no provider), `AFLOAT_AUTO_MIGRATE=false` |
 | `founding-disabled` | `AFLOAT_FOUNDING_DISABLED=true`, `AFLOAT_AUTO_MIGRATE=false` |
+| `mail-enabled` | `AFLOAT_SMTP_HOST`, `AFLOAT_SMTP_PORT` and `AFLOAT_EMAIL_FROM_ADDRESS` set (to a reserved `.test` host nothing connects to), `AFLOAT_AUTO_MIGRATE=false` |
 
 The other servers share the database, and only the default one's configuration
 migrates it; nothing the `local-disabled` cases do writes a row, and the

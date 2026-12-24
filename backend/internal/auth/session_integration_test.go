@@ -30,6 +30,13 @@ type harness struct {
 	now  func() time.Time
 
 	foundingDisabled bool
+	mailEnabled      bool
+}
+
+// withMailEnabled is h on an instance whose mail is on or off, on the same database.
+func (h harness) withMailEnabled(on bool) harness {
+	h.mailEnabled = on
+	return h.withQuerier(h.tdb.Queries)
 }
 
 // withFoundingDisabled is h with AFLOAT_FOUNDING_DISABLED set, on the same database.
@@ -55,6 +62,7 @@ func (h harness) withQuerier(q db.Querier) harness {
 		SessionMaxLifetime: testMaxLifetime,
 		CookieSecure:       true,
 		FoundingDisabled:   h.foundingDisabled,
+		MailEnabled:        h.mailEnabled,
 		FirstBackoff:       testFirstBackoff,
 		MaxBackoff:         testMaxBackoff,
 		Now:                h.now,

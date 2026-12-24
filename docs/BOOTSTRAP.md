@@ -52,6 +52,8 @@ Afloat's ports are on the sibling port grid, ruled in Uruni's
 | 0, front door: Vite in development (`strictPort`), the binary in release and in the image | `16730` |
 | 1, the Go server in development, behind Vite's forwarding (`make backend-dev` sets it itself) | `16731` |
 | 4, preview (the built binary, locally) | `16734` |
+| 6, mail catcher, SMTP: Mailpit in development, run by hand (no development compose, §14.5) | `16736` |
+| 7, mail catcher, web inbox | `16737` |
 
 `PORT` defaults to `16730`, the release front door. The conformance suite binds no port of its own: it serves from `httptest` on one the OS picks (#276).
 
@@ -1593,7 +1595,9 @@ English nautical idiom, and whether it survives translation into Indonesian is s
 **before** the brand session builds an identity around a waterline, not after. `PRD.md` Q-10, answered
 27 Nov 2026: *aman / bocor / nyaris tenggelam*.
 
-Backend returns error codes; the frontend owns all user-facing strings.
+Backend returns error codes; the frontend owns all user-facing strings. **The one exception is the text of
+a mail** (`docs/adr/go/0009`, #376): a mail is not an API response and has no frontend to render it, so the
+backend owns its localized subject and body, in en-GB and id-ID Go catalogs. The error envelope is untouched.
 
 ## 10. Planned and committed — not in MVP, but not speculative
 
@@ -1673,6 +1677,13 @@ it: a name read but not documented, documented but not read, or a default that d
 | `AFLOAT_DATABASE_PATH` | `/data/afloat.db` | The SQLite file the app owns (ADR 0006 R6). A set-but-empty value is the default, as for every variable with one (#69); whitespace only is refused at boot. Its directory must exist and be writable by the process: SQLite creates the file, not the directory, and writes beside it (`-wal`, `-shm`), so an unwritable directory is refused at boot with a message that names it, never at the first write. The pragmas (WAL, `busy_timeout`, `synchronous(FULL)`, `foreign_keys`) are fixed constants and not variables. |
 | `AFLOAT_BACKUP_DIR` | `/backups` | Where the Backups are written (`docs/adr/go/0007`, G5; #322): **`/backups` in the image**, a named volume of its own (`backups`, owned by `65532:65532` the way `/data` is, §14.4) so a Backup does not die with the database it protects. A set-but-empty value is the default (#69); whitespace only is refused by `config.Load`. **A directory the process cannot write refuses `serve`'s boot**, with a message that names the setting and the directory (`AFLOAT_BACKUP_DIR: the backup directory /backups ...`), as `AFLOAT_DATABASE_PATH`'s directory does. The check is `serve`'s and not `config.Load`'s, so `healthcheck` and `reset-password` never ask for a volume they do not use. A relative path is from the working directory. Only files the app itself named (`afloat-<household id>-...json.gz`, ADR 0007) are listed, served or pruned; anything else in the directory is left alone. |
 | `AFLOAT_SCHEDULE_MINUTE` | `20` | The minute of every hour, in UTC, at which the scheduler's pass runs: Backups, then the off-site uploads it kicks (`docs/adr/go/0007`, G5; `docs/adr/go/0009`, M24; #383). Aligned to the clock and **not to boot**, so several apps or instances on one box, rebooted together, do not run their passes (and the scrypt of their uploads, about 162 MiB each at peak, #358) at the same minute: Uruni is `:00`, Balances `:40`, this is `:20`, and `SELF-HOSTING.md` says to space instances on one box at least 5 minutes apart. **There is no pass at boot**: the uploader lists every destination at boot (no upload, no scrypt) so the status line is right within seconds, and the first pass is at the first aligned minute, up to an hour after a start; exactly on the minute at boot is the next hour's. **An integer from 0 to 59; anything else (out of range, not a number, whitespace) refuses `serve`'s boot** (`AFLOAT_SCHEDULE_MINUTE "60": want a whole number from 0 to 59`), and a set-but-empty value is the default. The check is `serve`'s and not `config.Load`'s, so `healthcheck`, `reset-password` and `restore` never refuse on it. A scheduled Backup is due once the newest is 24 hours less 5 minutes old (`backup.WindowTolerance`). |
+| `AFLOAT_SMTP_HOST` | | The SMTP relay's host (`docs/adr/go/0009`, #376). **Unset (or empty) means mail is off**: the app boots, a `NoopMailer` is wired, nothing is sent, and `GET /me` reports `mail_enabled: false` so the UI shows no mail option. **Set, it turns mail on, and the port and the sender are then required**: a missing or unusable `AFLOAT_SMTP_PORT` or `AFLOAT_EMAIL_FROM_ADDRESS` refuses `serve`'s boot and names the variable, as `AFLOAT_BACKUP_DIR` does (ADR 0007, O8). The check is `serve`'s (`config.ParseMail`) and not `config.Load`'s, so `healthcheck`, `reset-password` and `restore` never refuse on it. The transport is stdlib `net/smtp`: opportunistic, verified STARTTLS (a relay that offers it and fails the handshake is an error, never a downgrade), PLAIN auth only when a username is set, a 30 s timeout. There is no `SMTP_URL`. Boot logs one line, `mail` with `enabled` true or false, and never the host, the user, the sender or the password; a send that fails is logged by its code, never the relay's text, the recipient or a secret. |
+| `AFLOAT_SMTP_PORT` | | A whole number from 1 to 65535, digits only (`+587` and `587 ` are refused). Required when `AFLOAT_SMTP_HOST` is set, and not read when it is not. |
+| `AFLOAT_SMTP_USERNAME` | | When set, the mailer authenticates with PLAIN; when empty, it never sends AUTH. |
+| `AFLOAT_SMTP_PASSWORD` | | The relay's password. Never logged, never in an error, never in a response. |
+| `AFLOAT_EMAIL_FROM_ADDRESS` | | The `From` of every mail: one address, bare or with a display name (`Afloat <afloat@example.com>`). Required when `AFLOAT_SMTP_HOST` is set; a line break inside it is refused, and the trailing newline a secret file leaves is trimmed. |
+| `AFLOAT_MAIL_MAX_ATTACHMENT_MB` | `20` | The largest attachment a mail may carry (Backups by mail, #380; no attachment is sent yet). **A megabyte is 1,048,576 bytes**, as the Backup's caps are counted. A whole number of at least 1; anything else refuses `serve`'s boot, whether or not mail is on. |
+| `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES` | `10` | The least gap, in whole minutes, between two Send a Backup now presses (ADR 0009, M21). **`0` turns the limit off: any Member who has the password can then send as often as they ask**, and the operator's relay carries it. A negative number or one that does not parse refuses `serve`'s boot, whether or not mail is on. |
 | `PORT` | `16730` | §1. |
 | `AFLOAT_LOG_FORMAT` | `text` | `text` for a terminal, `json` where logs are collected. |
 | `AFLOAT_LOG_LEVEL` | `info` | |
@@ -1716,9 +1727,11 @@ backend at boot. `check-env-docs.sh` rejects a `d` suffix on any duration variab
 
 There is no development compose file, so no database variable is read by a compose file. The operator
 `docker-compose.yml` reads a set templated in `selfhost.env.example`: `AFLOAT_DOMAIN` and `AFLOAT_TAG` (both
-required; an unset one fails `docker compose config` naming it), and optionally `AFLOAT_IMAGE` and
-`AFLOAT_FOUNDING_DISABLED`, the one backend variable it passes through (§12). They configure the *containers*, not
-the backend, and are out of the table above. Nothing else in §12 is set by it: the rest take their defaults,
+required; an unset one fails `docker compose config` naming it), and optionally `AFLOAT_IMAGE`, and
+`AFLOAT_FOUNDING_DISABLED` and the seven mail variables (`AFLOAT_SMTP_*`, `AFLOAT_EMAIL_FROM_ADDRESS`,
+`AFLOAT_MAIL_*`), which it passes through to the app (§12; an empty value is the app's own default). `AFLOAT_IMAGE`
+and the two required ones configure the *containers*, not the backend, and are out of the table above.
+Nothing else in §12 is set by it: the rest take their defaults,
 `AFLOAT_DATABASE_PATH` (`/data/afloat.db`, on the named volume mounted at `/data`), `AFLOAT_AUTO_MIGRATE` and `AFLOAT_VERSION`
 included.
 

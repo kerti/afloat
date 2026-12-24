@@ -39,6 +39,21 @@ type Config struct {
 	// which read this struct and have no scheduler.
 	ScheduleMinute string `env:"AFLOAT_SCHEDULE_MINUTE" envDefault:"20"`
 
+	// Mail (ADR 0009; BOOTSTRAP.md §12). The host unset means mail is off. Every
+	// value is a string here and judged by ParseMail in `serve`, so that a bad or
+	// missing one refuses that boot and never `healthcheck`, `reset-password` or
+	// `restore`, which read this struct and send nothing. The password is in
+	// this struct: nothing may print the struct or any of these values.
+	SMTPHost         string `env:"AFLOAT_SMTP_HOST"`
+	SMTPPort         string `env:"AFLOAT_SMTP_PORT"`
+	SMTPUsername     string `env:"AFLOAT_SMTP_USERNAME"`
+	SMTPPassword     string `env:"AFLOAT_SMTP_PASSWORD"`
+	EmailFromAddress string `env:"AFLOAT_EMAIL_FROM_ADDRESS"`
+	// A megabyte is 1,048,576 bytes, as the Backup's caps are counted.
+	MailMaxAttachmentMB string `env:"AFLOAT_MAIL_MAX_ATTACHMENT_MB" envDefault:"20"`
+	// Whole minutes between two Send a Backup now presses; 0 is no limit.
+	MailSendNowGapMinutes string `env:"AFLOAT_MAIL_SEND_NOW_GAP_MINUTES" envDefault:"10"`
+
 	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the
 	// port the binary serves everything on in release and in the image. The
 	// development Go server is 16731 behind Vite, which `make backend-dev`

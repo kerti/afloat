@@ -127,6 +127,11 @@ var profileEnv = map[string]map[string]string{
 	conformance.ProfileFoundingDisabled: {
 		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "true",
 	},
+	// The host is the reserved .test name, and nothing in a run sends.
+	conformance.ProfileMailEnabled: {
+		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "false",
+		"AFLOAT_SMTP_HOST": "smtp.example.test", "AFLOAT_SMTP_PORT": "587", "AFLOAT_EMAIL_FROM_ADDRESS": "afloat@example.test",
+	},
 }
 
 // startServers builds one server per profile over one database: a temporary
@@ -147,7 +152,7 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 	s3 := fakes3.New()
 	servers := map[string]server{}
 	// The default profile first: it is the one that migrates.
-	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled} {
+	for _, profile := range []string{conformance.ProfileDefault, conformance.ProfileLocalDisabled, conformance.ProfileFoundingDisabled, conformance.ProfileMailEnabled} {
 		environ := maps.Clone(commonEnv)
 		maps.Copy(environ, profileEnv[profile])
 		environ["AFLOAT_DATABASE_PATH"] = dbPath

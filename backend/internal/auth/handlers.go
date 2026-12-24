@@ -34,6 +34,11 @@ type Handlers struct {
 	// X-Forwarded-For names the client. The zero value trusts nothing.
 	trusted clientip.Trusted
 
+	// mailEnabled is whether the instance sends mail (ADR 0009), reported to the
+	// client as Me.mail_enabled so it can hide the mail options. A fact about
+	// the instance, never the host or any secret.
+	mailEnabled bool
+
 	// now is a seam for tests, which need to reach a session's expiry without
 	// waiting thirty days for it.
 	now func() time.Time
@@ -56,7 +61,10 @@ type Deps struct {
 	// TrustedProxies is clientip.Parse of AFLOAT_TRUSTED_PROXIES. The zero value
 	// trusts nothing, so the connection's own address keys the backoff.
 	TrustedProxies clientip.Trusted
-	Now            func() time.Time
+	// MailEnabled is whether mail is on: an SMTP host is set. The demo reports
+	// false whatever is configured, because it never sends (#223).
+	MailEnabled bool
+	Now         func() time.Time
 }
 
 func New(d Deps) *Handlers {
@@ -74,6 +82,7 @@ func New(d Deps) *Handlers {
 		firstBackoff:       d.FirstBackoff,
 		maxBackoff:         d.MaxBackoff,
 		trusted:            d.TrustedProxies,
+		mailEnabled:        d.MailEnabled,
 		now:                now,
 	}
 }

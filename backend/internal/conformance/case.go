@@ -319,6 +319,9 @@ const (
 	// ProfileFoundingDisabled is AFLOAT_FOUNDING_DISABLED=true with local auth on: a
 	// person can still register and reach the gate, which refuses to found.
 	ProfileFoundingDisabled = "founding-disabled"
+	// ProfileMailEnabled is an SMTP host set (with a port and a sender, as `serve`
+	// requires): GET /me says mail_enabled. Nothing in a run connects to it.
+	ProfileMailEnabled = "mail-enabled"
 )
 
 // validateBinary rejects the binary body assertions that could never be checked
@@ -380,7 +383,7 @@ func (e Expect) MatchBinary(fixturesDir string, got []byte) error {
 }
 
 // Profiles is every configuration the suite builds a server for.
-var Profiles = []string{ProfileDefault, ProfileLocalDisabled, ProfileFoundingDisabled}
+var Profiles = []string{ProfileDefault, ProfileLocalDisabled, ProfileFoundingDisabled, ProfileMailEnabled}
 
 // ProfileOf is the profile a case runs against.
 func (c *Case) ProfileOf() string {

@@ -117,11 +117,12 @@ docker compose logs app
 
 ```text
 app-1  | {"time":"2026-12-10T17:03:54.434281746Z","level":"INFO","msg":"trusted proxies","count":2}
+app-1  | {"time":"2026-12-10T17:03:54.440102333Z","level":"INFO","msg":"mail","enabled":false}
 app-1  | {"time":"2026-12-10T17:03:54.449457216Z","level":"INFO","msg":"schema matches this version"}
 app-1  | {"time":"2026-12-10T17:03:54.456444972Z","level":"INFO","msg":"listening","port":16730,"version":"v0.1.0-alpha.2"}
 ```
 
-A later start logs the same three lines. If the app logs a line with `"level":"ERROR"` and `"msg":"fatal"` instead of `listening`, see [Troubleshooting](#troubleshooting).
+A later start logs the same four lines. If the app logs a line with `"level":"ERROR"` and `"msg":"fatal"` instead of `listening`, see [Troubleshooting](#troubleshooting).
 
 **What Caddy does.** Caddy asks a public certificate authority (by default Let's Encrypt, with ZeroSSL as a fallback) for a certificate for `AFLOAT_DOMAIN` as soon as it starts. The authority checks that you control the name by connecting to it from the internet on port 80 or 443, so until the name resolves to this server and those ports reach Caddy, the request fails; Caddy logs the failure and tries again later, and from the first success the site answers over HTTPS. Plain HTTP is redirected to HTTPS. The first start logs the success; later starts reuse the stored certificate and log nothing like it:
 
@@ -282,6 +283,8 @@ You set these in `.env`, next to `docker-compose.yml`:
 | `AFLOAT_DOMAIN` | yes | The host name Caddy serves and gets a certificate for. |
 | `AFLOAT_TAG` | yes | The release to run, an exact tag. |
 | `AFLOAT_IMAGE` | no | The image to run. Defaults to `ghcr.io/kerti/afloat`. Change it only to pull from a registry of your own. |
+| `AFLOAT_SMTP_HOST`, `AFLOAT_SMTP_PORT`, `AFLOAT_SMTP_USERNAME`, `AFLOAT_SMTP_PASSWORD`, `AFLOAT_EMAIL_FROM_ADDRESS` | no | Mail. Off until `AFLOAT_SMTP_HOST` is set, and then the port and the sender are required. See [Mail](#mail). |
+| `AFLOAT_MAIL_MAX_ATTACHMENT_MB`, `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES` | no | Mail's two limits. Defaults `20` and `10`. See [Mail](#mail). |
 | `AFLOAT_FOUNDING_DISABLED` | no | Defaults to `false`. Set it to `true` once you have founded your Household: registration and founding are then refused (`403 FOUNDING_DISABLED`) and the only way to a new account is an Invitation. It never stops sign-in or joining by an Invitation. |
 
 The compose file fixes the rest, deliberately:
@@ -297,6 +300,29 @@ The compose file fixes the rest, deliberately:
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
 
 Every other backend variable, with its default, is in [`docs/BOOTSTRAP.md` §12](docs/BOOTSTRAP.md#12-environment-variables); this stack leaves them all at their defaults. To change one, add it under `app` > `environment` in `docker-compose.yml`, and carry that edit to the file of every release you upgrade to.
+
+## Mail
+
+Afloat sends mail only if you give it an SMTP relay. **With `AFLOAT_SMTP_HOST` unset, mail is off**: the app starts, sends nothing, and shows no mail option anywhere. There is no mail the app needs to work.
+
+To turn it on, set these in `.env` (the compose file passes them to the app):
+
+| Variable | |
+|---|---|
+| `AFLOAT_SMTP_HOST` | The relay's host name. Setting it is what turns mail on. |
+| `AFLOAT_SMTP_PORT` | Required once the host is set: a whole number from 1 to 65535, for example `587`. |
+| `AFLOAT_EMAIL_FROM_ADDRESS` | Required once the host is set: the address mail comes from, `afloat@example.com` or `Afloat <afloat@example.com>`. |
+| `AFLOAT_SMTP_USERNAME`, `AFLOAT_SMTP_PASSWORD` | Optional. With a username the app signs in to the relay (AUTH PLAIN); without one it does not try. |
+| `AFLOAT_MAIL_MAX_ATTACHMENT_MB` | Defaults to `20`. The largest attachment a mail may carry, in megabytes of 1,048,576 bytes. |
+| `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES` | Defaults to `10`. The least gap, in whole minutes, between two presses of **Send a Backup now**. |
+
+**`AFLOAT_MAIL_SEND_NOW_GAP_MINUTES=0` turns the limit off.** Any Member who has the password can then send as often as they ask, through your relay, to any address they have typed as theirs. Leave it at `10` unless you want that.
+
+The app starts the connection in the clear and switches to TLS (STARTTLS) whenever the relay offers it, checking the relay's certificate; if the relay offers TLS and the handshake fails, the mail is not sent, and the app never falls back to clear text. With a username set, a relay that does not offer TLS is refused: the password is never sent in clear text (except to `localhost`), and the send fails with the code `auth`. Only a relay with no username, such as Mailpit in development, is used in the clear. Use a relay that offers STARTTLS, usually on port 587 (or 25), and a password that is only good for sending. **Port 465 (TLS from the first byte) is not supported**: a relay on it waits for a TLS handshake that never comes, and the send fails with `timeout`.
+
+**A host without a usable port or sender stops the app starting.** It logs one `fatal` line naming the variable (`AFLOAT_SMTP_PORT` or `AFLOAT_EMAIL_FROM_ADDRESS`) and exits; so does a limit that is not a whole number (`AFLOAT_MAIL_MAX_ATTACHMENT_MB` of 0 or less, a negative or non-numeric `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES`), whether or not mail is on. `afloat reset-password` and `afloat restore` do not stop for it.
+
+**What the app logs about mail.** At boot, one line: `"msg":"mail","enabled":true` or `false`, and nothing about the host, the user, the sender or the password. A mail that fails to send is logged by a short code (`dial`, `timeout`, `starttls`, `auth`, `rcpt` and so on), never by the relay's own words, the recipient or a secret, and a failed mail never fails what the person was doing. There is no queue and no retry: a mail that did not go is not tried again. The relay's own log is where the reason is.
 
 ## Behind a reverse proxy you already run
 

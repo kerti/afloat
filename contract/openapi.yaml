@@ -3235,6 +3235,7 @@ components:
         - appearance
         - household
         - today
+        - mail_enabled
       properties:
         id:
           type: string
@@ -3268,6 +3269,13 @@ components:
             reads it, for a date picker's highlight and a day's heading. It is
             as old as the response, so a client that keeps it refetches on focus.
           example: '2026-11-25'
+        mail_enabled:
+          type: boolean
+          description: |
+            Whether this instance sends mail (ADR 0009): the operator has set an
+            SMTP host. When `false` the client shows no mail option, and nothing
+            is sent. A fact about the instance and the same for every caller; it
+            never names the host, the sender or any secret.
       additionalProperties: false
 
     User:

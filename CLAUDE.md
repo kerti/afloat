@@ -76,6 +76,8 @@ Full detail in `BOOTSTRAP.md` §4; the ones most likely to be violated by a plau
    satisfy a goals metric — G2/G3 are derived from existing timestamps by design (PRD §3, Q-01).
 7. **Error envelope carries codes, not messages.** The frontend owns every user-facing string,
    including i18n (`en-GB` and `id-ID` both real from day one — PRD N12a).
+   The one exception is the text of a mail, which the backend owns in `en-GB` and `id-ID` Go catalogs
+   (ADR 0009); the error envelope is untouched.
 8. **Queries are pure ASCII and the database is one writer.** A `backend/queries/*.sql` file with a
    byte above 0x7F is silently truncated by sqlc's SQLite engine (a guard test fails the build); every
    write transaction is `BEGIN IMMEDIATE` on the one connection, and a handler never calls the pool

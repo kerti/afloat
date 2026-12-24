@@ -338,7 +338,8 @@ comes with it. A Backup holds **no password hash and no session**. It is one gzi
 kind, readable on any instance. The kinds: a **scheduled** Backup (the app writes it in the background, when
 the Household has changed and the last scheduled one is a day old), a **manual** one (a Member took it) and a
 **pre-restore** one (the app writes it before every Restore and it never leaves the server). A Backup is kept on
-the server and, when the Household sets it, uploaded to **off-site storage**. Settings shows when the last one
+the server and, when the Household sets it, uploaded to **off-site storage**; a Member may also have the newest
+sent to them, encrypted, as **Backups by mail**. Settings shows when the last one
 was taken, as one plain line. It is not the spreadsheet download. _Avoid_: Dump, Export (the spreadsheet
 download, PRD §4.1), Snapshot, Archive.
 
@@ -355,9 +356,50 @@ again. It is for the operator only, never listed in Settings, never uploaded, an
 cannot be restored by Restore. _Avoid_: Backup, Snapshot.
 
 **Off-site storage**: S3-compatible object storage that a Household names in its Settings. Its scheduled and
-manual Backups are uploaded there, encrypted with a passphrase (age), and the app never deletes anything
-there. _Avoid_: **Bucket** (it already means Daily and Commitment, §Money and buckets; S3's own word is a
-detail of the storage), Cloud, Sync.
+manual Backups are uploaded there, encrypted with the Household's **Backup passphrase** (age), and the app never
+deletes anything there. Removing it keeps the Backup passphrase. _Avoid_: **Bucket** (it already means Daily and
+Commitment, §Money and buckets; S3's own word is a detail of the storage), Cloud, Sync.
+
+**Mail**: A message the app sends to a Member's own **email**, and the transport that sends it. It is on only
+when the operator has set up an SMTP server, and it is never on in the demo: with mail off, Settings shows no
+mail setting and nothing is sent. Mail carries two things only, **Alerts** and **Backups by mail**, and never a
+reminder, a nudge, a sign-in link or token, a tracking pixel or a plain Backup, and it carries no link at all until
+Afloat has a configured public URL (ADR 0009). The words differ on purpose: **email** is the address
+(`users.email`), **mail** is what is sent to it. Invitations and password reset by email stay
+planned and are not mail in this sense (PRD §4.1). _Avoid_: Notification, Reminder (both out of scope, PRD §4),
+Newsletter.
+
+**Alert**: A short mail, with no attachment, about the Backups themselves and about nothing else. There are
+four: a **Restore alert** when a Restore was done, a Restore alert when a Restore was undone (Undo last restore,
+#374), the **off-site alert** (off-site storage has been failing for 24 hours; a second mail says it recovered)
+and the **too-large alert** (a Backup was too large to attach). **Alert** is the family. A Member's **Backup
+alerts** setting, on or off and **on by default**, is the switch that covers the off-site alert and its
+recovery, and no other. **A Restore alert goes to every Member of the Household whatever that switch
+says**: it is a tripwire for a Household's whole state being replaced, not a preference. `afloat restore` sends
+it too, or prints that no one was told. **The too-large alert** is the no-file mail of a Backup by mail and goes
+whatever the switch says, since the Member asked for the Backups. Each is sent once per event, in the recipient's
+language. _Avoid_: Notification, Reminder, Warning, Notice.
+
+**Backups by mail**: A Member's setting for their own mailbox, with a **frequency** of **off** (the default),
+**daily** or **weekly**. On, the app mails that Member the Household's newest scheduled or manual Backup,
+encrypted under the **Backup passphrase**, whenever it differs from the last one mailed to them (daily: at most
+one in any 24 hours; weekly: at most one in any 7 days). A file over the size limit the operator sets is not
+attached: the mail goes without it and says so. Turning it on asks for the current password. _Avoid_: Email backup, Subscription, Digest, Cadence and
+Schedule (for the frequency; the scheduler writes Backups and this only sends them).
+
+**Send a Backup now**: The act of mailing the newest Backup, encrypted, to the Member who asks and to no one
+else, whether or not it changed since the last one mailed; it never takes a Backup. It is available while mail is
+on, whatever the frequency, asks for the current password every time, and waits out a minimum gap after the
+Member's last mail (10 minutes by default; the operator may set no gap). _Avoid_: Send now, Mail me a backup.
+
+**Backup passphrase**: The Household's one passphrase for every Backup that leaves the server, an off-site copy
+or a Backup by mail, both encrypted with age under it. Any Member sets, changes or clears it, with their current
+password; it must exist before Backups by mail is turned on, and it cannot be cleared while off-site storage is
+set or any Member has Backups by mail on. It lives in the off-site settings file beside the database, **never in
+the database and never in a Backup**, and removing off-site storage keeps it. Changing it
+raises its **key generation**, the `k<N>` in the name of every encrypted file; a lost passphrase is unrecoverable
+and locks every copy encrypted under it. _Avoid_: Password (a Member's sign-in), Off-site passphrase (it no
+longer belongs to off-site storage), Encryption key, Key (the access and secret keys are off-site storage's).
 
 **Dormant**: A User with no credential: present, owns data, cannot sign in. `afloat reset-password` refuses a
 dormant User, because a reset only replaces a password that exists; `afloat restore` sets one for each live
@@ -826,6 +868,10 @@ the day it is read.
 - **"Backup"** is not "Export" (the spreadsheet download), not the **database copy** the operator takes before an
   upgrade, and not a copy of the database files an operator makes by hand (`SELF-HOSTING.md`). Only the first is
   per Household and restorable in the app (#243).
+- **"Email"** is the address and **"mail"** is what the app sends to it (#375): Alerts and Backups by mail only,
+  never a notification or a reminder (PRD §4). Invitations and password reset by email stay planned (PRD §4.1).
+  **"Alert"** is the family of four; **"Backup alerts"** is only the Member's switch, which covers the off-site
+  Alert and its recovery and no other.
 - **"Bucket"** is the Daily and Commitment buckets. Where the word would mean S3's container for **off-site
   storage**, say off-site storage. **The one exception** is the S3 wire field `bucket_name` on the off-site
   settings (`contract/openapi.yaml`), kept because it is the S3 standard name (ruled 18 Dec 2026, #321); it

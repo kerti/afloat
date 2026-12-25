@@ -191,7 +191,8 @@ describe("the Mail page", () => {
       ]);
       expect(toastMock).toHaveBeenCalledTimes(1);
       expect(toastMock.mock.calls[0]![0]).toBe(m.turnOn.done);
-      expect(view.param("mail")).toBeNull();
+      // The router drops the param a tick after the dialog unmounts.
+      await waitFor(() => expect(view.param("mail")).toBeNull());
       expect(await mode()).toHaveTextContent(m.mode.daily);
       await waitFor(() => expect(view.client.getMutationCache().getAll()).toHaveLength(0));
       const everywhere =
@@ -252,7 +253,7 @@ describe("the Mail page", () => {
       );
 
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-      expect(view.param("mail")).toBeNull();
+      await waitFor(() => expect(view.param("mail")).toBeNull());
       expect(await mode()).toHaveTextContent(m.mode.off);
       expect(w.puts).toHaveLength(0);
     });

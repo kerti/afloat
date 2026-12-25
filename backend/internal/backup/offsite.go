@@ -46,8 +46,17 @@ func DialS3(cfg offsite.Config) (offsite.Store, error) {
 // looks, and nothing else about the app changes.
 var ErrOffsiteNeedsAttention = errors.New("backup: the off-site settings file needs attention")
 
-// ErrOffsiteNotSet is an operation on a Household that has no off-site settings.
+// ErrOffsiteNotSet is an operation on a Household that has no off-site settings
+// (a destination; a Backup passphrase alone is not off-site storage).
 var ErrOffsiteNotSet = errors.New("backup: the Household has no off-site storage")
+
+// ErrPassphraseNotSet is a save of off-site storage while the Household has no
+// Backup passphrase: there is never a destination without one (#377, R4).
+var ErrPassphraseNotSet = errors.New("backup: the Household has no Backup passphrase")
+
+// ErrPassphraseUsedByOffsite is a clear of the Backup passphrase while off-site
+// storage is set (ADR 0009, M17). The Member removes off-site storage first.
+var ErrPassphraseUsedByOffsite = errors.New("backup: the Backup passphrase is used by off-site storage")
 
 // UnreachableError is a call that could not use the destination: a save refused
 // because the one listing it makes, to choose the key generation, failed, or a
@@ -220,7 +229,7 @@ func (o *Offsite) Status(householdID uuid.UUID) OffsiteStatus {
 	if err != nil {
 		return OffsiteStatus{State: OffsiteNeedsAttention}
 	}
-	if s.IsEmpty() {
+	if !s.HasDestination() {
 		return OffsiteStatus{State: OffsiteNotSet}
 	}
 	o.mu.Lock()
@@ -242,52 +251,54 @@ func (o *Offsite) Status(householdID uuid.UUID) OffsiteStatus {
 	return st
 }
 
-// SaveInput is a save as the Household's Member made it. A nil secret keeps the
-// stored one.
+// SaveInput is a save as the Household's Member made it. A nil key keeps the
+// stored one. The passphrase is not part of it: it is the Household's Backup
+// passphrase, set on its own (SetPassphrase).
 type SaveInput struct {
 	Endpoint, Bucket, Region string
 	PathStyle                bool
 	AccessKey, SecretKey     *string
-	Passphrase               *string
 }
 
-// Save sets or changes the Household's off-site settings and returns them as
-// they now stand. The password has been checked by the caller. It makes no
+// Save sets or changes the Household's off-site storage and returns the entry as
+// it now stands. The password has been checked by the caller. In this order: an
+// unreadable settings file (ErrOffsiteNeedsAttention), no Backup passphrase
+// (ErrPassphraseNotSet), then the shape (an *offsite.FieldError). It makes no
 // network call except one listing, to choose the key generation, when this is a
 // first save, or a save after a removal, or one that changes the endpoint or the
-// bucket; if that listing fails nothing is stored (*UnreachableError). A shape
-// refusal is an *offsite.FieldError.
+// bucket; if that listing fails nothing is stored (*UnreachableError).
 //
-// The key generation N goes up by one when the passphrase changes. With a
-// listing it is the larger of the stored N plus one and the highest N found plus
-// one (one bump in all), and never blindly 1: a destination may already hold
-// `.k<N>.` objects written under another passphrase, which the catch-up would
-// otherwise take for uploaded.
+// A save that lists sets the key generation N to max(stored N, highest N found
+// plus one) (ADR 0009, M15): a destination may already hold `.k<N>.` objects
+// written under another passphrase, which the catch-up would otherwise take for
+// uploaded, while a Remove followed by a new destination under the same
+// passphrase keeps N. A save that does not list leaves N alone. The passphrase
+// never changes here.
 func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput) (offsite.Settings, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
 		return offsite.Settings{}, err
 	}
+	if stored.Passphrase == "" {
+		return offsite.Settings{}, ErrPassphraseNotSet
+	}
 
 	next := offsite.Settings{
 		Endpoint: in.Endpoint, Bucket: in.Bucket, Region: in.Region, PathStyle: in.PathStyle,
 		AccessKey: keep(in.AccessKey, stored.AccessKey), SecretKey: keep(in.SecretKey, stored.SecretKey),
-		Passphrase: keep(in.Passphrase, stored.Passphrase), KeyGeneration: stored.KeyGeneration,
+		Passphrase: stored.Passphrase, KeyGeneration: stored.KeyGeneration,
 	}
 	if err := next.RequireComplete(); err != nil {
 		return offsite.Settings{}, err
 	}
 
-	passphraseChanged := next.Passphrase != stored.Passphrase
-	if stored.IsEmpty() || next.Endpoint != stored.Endpoint || next.Bucket != stored.Bucket {
+	if !stored.HasDestination() || next.Endpoint != stored.Endpoint || next.Bucket != stored.Bucket {
 		highest, err := o.highestGeneration(ctx, householdID, next)
 		if err != nil {
 			return offsite.Settings{}, err
 		}
-		next.KeyGeneration = max(stored.KeyGeneration+1, highest+1)
-	} else if passphraseChanged {
-		next.KeyGeneration = stored.KeyGeneration + 1
+		next.KeyGeneration = max(stored.KeyGeneration, highest+1)
 	}
 
 	o.cfg.Lock()
@@ -341,21 +352,23 @@ func keep(given *string, stored string) string {
 	return stored
 }
 
-// Remove forgets the Household's endpoint, keys and passphrase and stops its
-// uploads. The key generation survives (a later passphrase starts a new one, so
-// a bucket never meets two passphrases under one N), and nothing at the
-// destination is touched. Removing what is not set changes nothing.
+// Remove forgets the Household's destination (endpoint, bucket, region,
+// path-style flag and keys) and stops its uploads. The Backup passphrase and its
+// key generation stay (#377, R1): Backups by mail use them, and a destination set
+// later under the same passphrase keeps N unless its listing finds objects at it
+// or above (M15). Nothing at the destination is touched. Removing what is not set
+// changes nothing.
 func (o *Offsite) Remove(householdID uuid.UUID) error {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
 		return err
 	}
-	if stored.IsEmpty() {
+	if !stored.HasDestination() {
 		return nil
 	}
 	o.cfg.Lock()
-	err = o.settings.Set(householdID.String(), offsite.Settings{KeyGeneration: stored.KeyGeneration})
+	err = o.settings.Set(householdID.String(), offsite.Settings{Passphrase: stored.Passphrase, KeyGeneration: stored.KeyGeneration})
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		o.forget(householdID)
 		o.forgetPress(householdID)
@@ -394,7 +407,7 @@ func (o *Offsite) active(householdID uuid.UUID) (offsite.Settings, error) {
 	if err != nil {
 		return offsite.Settings{}, err
 	}
-	if s.IsEmpty() {
+	if !s.HasDestination() {
 		return offsite.Settings{}, ErrOffsiteNotSet
 	}
 	return s, nil
@@ -577,7 +590,7 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 	// cannot send a Backup to where the Member no longer wants them.
 	o.cfg.Lock()
 	s, err := o.settings.Get(id.String())
-	if err != nil || s.IsEmpty() {
+	if err != nil || !s.HasDestination() {
 		// Off-site is off for the Household, so nothing is remembered of a
 		// destination it no longer has (the status route is then the blank answer),
 		// and a press waiting for this run is answered if the file cannot be read

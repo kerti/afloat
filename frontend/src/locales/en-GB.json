@@ -202,7 +202,10 @@
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat couldn't reach your off-site storage. Check its settings and try again.",
     "BACKUP_OFFSITE_UNREACHABLE_reason": "Afloat couldn't use your off-site storage: {{reason}}.",
     "BACKUP_OFFSITE_NOT_SET": "Off-site storage isn't set up yet.",
-    "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat can't read the off-site storage settings file on the server, so nothing was changed. Whoever runs the server needs to repair that file."
+    "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat can't read the off-site storage settings file on the server, so nothing was changed. Whoever runs the server needs to repair that file.",
+    "BACKUP_PASSPHRASE_NOT_SET": "Set a Backup passphrase first. Off-site storage needs one.",
+    "BACKUP_PASSPHRASE_USED_BY_OFFSITE": "Off-site storage uses this passphrase. Remove off-site storage first.",
+    "BACKUP_PASSPHRASE_USED_BY_MAIL": "Backups by mail use this passphrase. Turn off Backups by mail for every Member first."
   },
   "register": {
     "title": "Create your account",
@@ -569,7 +572,7 @@
   },
   "offsite": {
     "title": "Off-site storage",
-    "body": "Afloat can send a copy of each Backup to storage of your own, encrypted with a passphrase, so losing this server doesn't lose your Backups.",
+    "body": "Afloat can send a copy of each Backup to storage of your own, encrypted with your Backup passphrase, so losing this server doesn't lose your Backups.",
     "notSet": "Off-site storage isn't set up. Your Backups stay on this server.",
     "setUp": "Set up off-site storage",
     "change": "Change settings",
@@ -587,7 +590,6 @@
       "pathStyle": "Path-style addresses",
       "accessKey": "Access key",
       "secretKey": "Secret key",
-      "passphrase": "Passphrase",
       "yes": "On",
       "no": "Off",
       "set": "Set",
@@ -596,7 +598,7 @@
     "form": {
       "setupTitle": "Set up off-site storage",
       "changeTitle": "Off-site storage settings",
-      "setupBody": "Any S3-compatible storage works. Afloat uploads each Backup encrypted with your passphrase, and never deletes anything there.",
+      "setupBody": "Any S3-compatible storage works. Afloat uploads each Backup encrypted with your Backup passphrase, and never deletes anything there.",
       "endpoint": "Storage address",
       "endpointPlaceholder": "https://s3.example.com",
       "bucket": "Bucket name",
@@ -610,10 +612,6 @@
       "secretKey": "Secret key",
       "keySetHint": "One is saved. Leave this blank to keep it.",
       "keptPlaceholder": "Saved",
-      "passphrase": "Passphrase",
-      "passphraseHint": "At least 12 characters, used exactly as you type it.",
-      "passphraseSetHint": "One is saved. Leave this blank to keep it. A new passphrase protects the Backups uploaded from now on. Backups already there keep the old one.",
-      "passphraseAgain": "Repeat the passphrase",
       "save": "Save",
       "saving": "Saving…",
       "savedFirst": "Off-site storage is set up. Afloat will upload your Backups there."
@@ -623,15 +621,11 @@
       "bucket": "Enter the bucket name: 3 to 63 lowercase letters, digits, dots or hyphens.",
       "region": "Enter the region, for example us-east-1.",
       "accessKey": "Enter the access key.",
-      "secretKey": "Enter the secret key.",
-      "passphraseRequired": "Enter a passphrase.",
-      "passphraseShort": "Use at least 12 characters.",
-      "passphraseSpace": "Don't start or end the passphrase with a space.",
-      "passphraseMismatch": "The two passphrases don't match."
+      "secretKey": "Enter the secret key."
     },
     "removeForm": {
       "title": "Remove off-site storage settings",
-      "body": "Afloat stops uploading Backups and forgets the keys and the passphrase. Nothing already in your off-site storage is deleted.",
+      "body": "Afloat stops uploading Backups and forgets the storage address, name, region and keys. Your Backup passphrase stays, and nothing already in your off-site storage is deleted.",
       "submit": "Remove",
       "submitting": "Removing…",
       "done": "Removed the off-site storage settings. Nothing already there was deleted."
@@ -668,6 +662,48 @@
       "uploaded_existing": "The newest Backup is now off-site.",
       "uploaded_fresh": "The new Backup is now off-site.",
       "failed": "The Backup didn't reach off-site storage: {{reason}}. Afloat will try again."
+    },
+    "needsPassphrase": "Off-site storage encrypts each Backup with your Backup passphrase, so it needs one first.",
+    "passphraseLink": "Set a Backup passphrase",
+    "passphraseChange": "Change the Backup passphrase"
+  },
+  "backupPassphrase": {
+    "title": "Backup passphrase",
+    "body": "The passphrase every Backup that leaves this server is encrypted with. Without it, a copy that is sent away can't be opened.",
+    "notSet": "No passphrase is set. Off-site storage needs one.",
+    "isSet": "A passphrase is set.",
+    "set": "Set a passphrase",
+    "change": "Change passphrase",
+    "clear": "Clear passphrase",
+    "warning": "A lost passphrase can't be recovered. Without it, no one can open the Backups that left this server, Afloat included. Keep it somewhere safe.",
+    "usedByOffsite": "Off-site storage uses this passphrase. To clear it, remove off-site storage first.",
+    "offsiteLink": "Off-site storage",
+    "readFailed": "Afloat couldn't read whether a passphrase is set.",
+    "form": {
+      "setTitle": "Set a Backup passphrase",
+      "changeTitle": "Change the Backup passphrase",
+      "setBody": "Afloat encrypts every Backup that leaves this server with it.",
+      "changeBody": "A new passphrase protects the Backups sent from now on. Backups already sent keep the old one, so keep it too.",
+      "passphrase": "Passphrase",
+      "passphraseHint": "At least 12 characters, used exactly as you type it.",
+      "passphraseAgain": "Repeat the passphrase",
+      "save": "Save",
+      "saving": "Saving…",
+      "savedFirst": "The Backup passphrase is set.",
+      "changed": "The Backup passphrase is changed."
+    },
+    "errors": {
+      "required": "Enter a passphrase.",
+      "short": "Use at least 12 characters.",
+      "space": "Don't start or end the passphrase with a space.",
+      "mismatch": "The two passphrases don't match."
+    },
+    "clearForm": {
+      "title": "Clear the Backup passphrase",
+      "body": "Afloat forgets the passphrase. Backups already sent stay encrypted with it, and no one can open them without it, so keep a copy somewhere safe.",
+      "submit": "Clear",
+      "submitting": "Clearing…",
+      "done": "Cleared the Backup passphrase."
     }
   }
 }

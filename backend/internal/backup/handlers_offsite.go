@@ -19,17 +19,18 @@ import (
 // request. No answer carries a key, the secret or the passphrase: the wire gets a
 // boolean for each, and a failure gets a category.
 
-// offsiteWire is the settings as the API shows them. A Household that has none
-// is `configured: false`, and so is one whose settings file cannot be used:
-// off-site is off then, and the list's status line says why.
+// offsiteWire is the settings as the API shows them. A Household that has no
+// destination is `configured: false` (a Backup passphrase alone is not off-site
+// storage), and so is one whose settings file cannot be used: off-site is off
+// then, and the list's status line says why.
 func offsiteWire(s offsite.Settings) api.OffsiteSettings {
-	if s.IsEmpty() {
+	if !s.HasDestination() {
 		return api.OffsiteSettings{}
 	}
 	return api.OffsiteSettings{
 		Configured: true,
 		Endpoint:   &s.Endpoint, BucketName: &s.Bucket, Region: &s.Region, PathStyle: &s.PathStyle,
-		AccessKeyIdSet: s.AccessKey != "", SecretAccessKeySet: s.SecretKey != "", PassphraseSet: s.Passphrase != "",
+		AccessKeyIdSet: s.AccessKey != "", SecretAccessKeySet: s.SecretKey != "",
 	}
 }
 
@@ -50,9 +51,10 @@ func (h *Handlers) GetOffsiteSettings(ctx context.Context, _ api.GetOffsiteSetti
 
 // SaveOffsiteSettings sets or changes the Household's off-site storage. In this
 // order, each reachable only if the earlier passed: the body's shape (the
-// validator's), the current password, then the settings, so a caller without the
-// password learns nothing about what a setting would have been refused for and
-// nothing is touched.
+// validator's), the current password, the settings file, the Backup passphrase
+// (none is `409 BACKUP_PASSPHRASE_NOT_SET`), then the settings, so a caller
+// without the password learns nothing about what a setting would have been
+// refused for and nothing is touched.
 func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffsiteSettingsRequestObject) (api.SaveOffsiteSettingsResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -87,7 +89,7 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 
 	saved, err := h.svc.Offsite().Save(ctx, user.HouseholdID, SaveInput{
 		Endpoint: body.Endpoint, Bucket: body.BucketName, Region: body.Region, PathStyle: body.PathStyle,
-		AccessKey: body.AccessKeyId, SecretKey: body.SecretAccessKey, Passphrase: body.Passphrase,
+		AccessKey: body.AccessKeyId, SecretKey: body.SecretAccessKey,
 	})
 	var field *offsite.FieldError
 	var unreachable *UnreachableError
@@ -106,6 +108,10 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 		slog.Warn("backup: a save found the off-site settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
 		return api.SaveOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSUNREADABLE},
+		}, nil
+	case errors.Is(err, ErrPassphraseNotSet):
+		return api.SaveOffsiteSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPPASSPHRASENOTSET},
 		}, nil
 	case err != nil:
 		slog.Error("save the off-site settings", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
@@ -133,8 +139,9 @@ func wireField(field string) string {
 	return field
 }
 
-// RemoveOffsiteSettings forgets the Household's settings and stops its uploads.
-// Nothing at the destination is touched. The password is checked first, and a
+// RemoveOffsiteSettings forgets the Household's destination and stops its uploads;
+// the Backup passphrase and its key generation stay. Nothing at the destination
+// is touched. The password is checked first, and a
 // wrong one changes nothing; removing what is not set is a 204 too.
 func (h *Handlers) RemoveOffsiteSettings(ctx context.Context, request api.RemoveOffsiteSettingsRequestObject) (api.RemoveOffsiteSettingsResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)

@@ -1854,7 +1854,8 @@ export interface paths {
          * The Household's off-site storage settings, without a secret.
          * @description Where this Household's Backups are uploaded, if anywhere: the endpoint,
          *     the name, the region and the path-style flag, and **only whether** each
-         *     of the access key id, the secret access key and the passphrase is set.
+         *     of the access key id and the secret access key is set. The Backup
+         *     passphrase is not part of these settings (`GET /backups/passphrase`).
          *     **No secret is ever returned**, by this or by any other operation. The
          *     settings are the Household's own, not instance-wide, and live in a file
          *     beside the database, never in it, so a Restore never repoints them and
@@ -1867,19 +1868,20 @@ export interface paths {
          * Set or change the Household's off-site storage.
          * @description Any User of the Household may set or change it. **The current password is
          *     required**, checked and throttled as `POST /auth/local/change-password`
-         *     does. Validation runs in this order: the body's shape,
-         *     then the password, then the settings.
+         *     does. Validation runs in this order: the body's shape, the password, the
+         *     settings file, then the settings.
          *
-         *     A whole replacement of the non-secret settings. The three secrets are
-         *     each optional: **a property left out keeps the stored one** (a client
-         *     sends none for a field the person did not touch), and a first save with
-         *     one missing is `VALIDATION` with `rule: required`. The passphrase is at
-         *     least 12 characters and used exactly as typed (the screen asks for it
-         *     twice; the server sees it once), except that one that starts or ends
-         *     with whitespace is refused, `VALIDATION` with `field: passphrase` and
-         *     `rule: pattern`: a stray space from a paste would leave every Backup
-         *     undecryptable later. **A lost passphrase is unrecoverable.**
-         *     Changing it starts a new key generation, which the object names carry.
+         *     A whole replacement of the destination's settings. The two keys are each
+         *     optional: **a property left out keeps the stored one** (a client sends
+         *     none for a field the person did not touch), and a first save with one
+         *     missing is `VALIDATION` with `rule: required`. **The save takes no
+         *     passphrase**: the Backups are encrypted under the Household's Backup
+         *     passphrase, which is set on its own (`PUT /backups/passphrase`).
+         *
+         *     **With no Backup passphrase set a save is `409 BACKUP_PASSPHRASE_NOT_SET`**
+         *     and nothing is stored: there is never a destination without a passphrase.
+         *     It is looked at after the password and the unreadable-file check, and
+         *     before the settings are judged or the destination is listed.
          *
          *     **When the settings file cannot be read** (the status line says
          *     `needs_attention`) a save is `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and
@@ -1889,7 +1891,10 @@ export interface paths {
          *
          *     Saving checks shape and makes no network call except one listing of the
          *     destination, on a first save, after a removal, or when the endpoint or the
-         *     bucket changes, to choose the key generation; the destination being unreachable then is
+         *     bucket changes, to choose the key generation: it becomes the larger of
+         *     the stored one and the highest found plus one, so a removal followed by a
+         *     destination under the same passphrase keeps it unless the listing finds
+         *     objects at it or above. The destination being unreachable then is
          *     `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored. Where the server
          *     may connect is decided on the address actually dialled: link-local
          *     addresses (every cloud's metadata service), the unspecified address and
@@ -1918,7 +1923,10 @@ export interface paths {
         put?: never;
         /**
          * Remove the Household's off-site storage settings.
-         * @description Forgets the settings, the keys and the passphrase, and stops uploads.
+         * @description Forgets the destination (the endpoint, the bucket name, the region, the
+         *     path-style flag and the two keys) and stops uploads. **The Backup
+         *     passphrase and its key generation stay**, so Backups by mail keep working
+         *     and a later destination under the same passphrase keeps the generation.
          *     **Nothing at the destination is touched**: the Backups already there stay
          *     (the app never deletes anything off-site; the destination's own lifecycle
          *     rule prunes). A `POST` and not a `DELETE` because it needs a body, the
@@ -2036,6 +2044,104 @@ export interface paths {
         get: operations["getOffsiteStatus"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/passphrase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the Household has a Backup passphrase, and its key generation.
+         * @description The Household's Backup passphrase is the one passphrase every Backup that
+         *     leaves the server is encrypted under (docs/adr/go/0009). It is kept in the
+         *     off-site settings file beside the database, **never in the database**, so
+         *     it never rides inside the Backups it protects. This answers only whether
+         *     it is set and its key generation, N in the `k<N>` of an encrypted file's
+         *     name. **It never returns the passphrase**, here or anywhere.
+         *
+         *     When the settings file cannot be read the answer is the blank one,
+         *     `set: false, key_generation: 0`, as `GET /offsite` answers
+         *     `configured: false`; the status line of `GET /backups` says
+         *     `needs_attention`.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         */
+        get: operations["getBackupPassphrase"];
+        /**
+         * Set or change the Household's Backup passphrase.
+         * @description Any User of the Household may set or change it. **The current password is
+         *     required**, checked and throttled as `POST /auth/local/change-password`
+         *     does (the one key the off-site writes share). Validation runs in this
+         *     order: the body's shape, the password, the settings file, then the
+         *     passphrase.
+         *
+         *     The passphrase is at least 12 characters and used exactly as typed (the
+         *     screen asks for it twice; the server sees it once), except that one that
+         *     starts or ends with whitespace is refused, `VALIDATION` with
+         *     `field: passphrase` and `rule: pattern`: a stray space from a paste would
+         *     leave every Backup undecryptable later. **A lost passphrase is
+         *     unrecoverable.**
+         *
+         *     **A different passphrase raises the key generation by one** and stops
+         *     the off-site uploader's current run, so the next run uploads under the
+         *     new one. **The same passphrase changes nothing**, and the generation
+         *     stays. Backups already written keep the generation they were written
+         *     under, and only the current passphrase is stored: an older object is
+         *     opened by typing the passphrase of its time.
+         *
+         *     **When the settings file cannot be read** it is
+         *     `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and nothing is written, as for
+         *     `PUT /offsite`.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         */
+        put: operations["setBackupPassphrase"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/backups/passphrase/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear the Household's Backup passphrase.
+         * @description Forgets the passphrase and keeps the key generation, so a passphrase set
+         *     later starts a new one. A `POST` and not a `DELETE` because it needs a
+         *     body, the current password. It clears instance-local configuration, not
+         *     Household data, so it is not a hard-delete endpoint in `BOOTSTRAP.md` §4's
+         *     sense. Nothing at an off-site destination is touched.
+         *
+         *     **The current password is required**, checked and throttled as
+         *     `POST /auth/local/change-password` does. Idempotent: clearing what is not
+         *     set is `204` too. The refusals, in this order after the password:
+         *     `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` (the settings file cannot be
+         *     read; nothing is written), `409 BACKUP_PASSPHRASE_USED_BY_OFFSITE` (the
+         *     Household has off-site storage set: Remove it first), then
+         *     `409 BACKUP_PASSPHRASE_USED_BY_MAIL` (any Member of the Household has
+         *     Backups by mail on). There is never one act that clears and removes, and
+         *     never a destination without a passphrase.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         */
+        post: operations["clearBackupPassphrase"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3374,6 +3480,28 @@ export interface components {
             /** Format: password */
             current_password: string;
         };
+        /**
+         * @description Whether the Household has a Backup passphrase, and its key generation:
+         *     N in the `k<N>` of an encrypted file's name, which goes up by one each
+         *     time the passphrase changes. **Never the passphrase.** `key_generation`
+         *     is `0` until a passphrase has first been set, and survives a clear.
+         */
+        BackupPassphrase: {
+            set: boolean;
+            key_generation: number;
+        };
+        SetBackupPassphraseRequest: {
+            /**
+             * Format: password
+             * @description At least 12 characters, used exactly as typed, and not starting or
+             *     ending with whitespace (`VALIDATION`, `field: passphrase`,
+             *     `rule: pattern`). A different one starts a new key generation; the
+             *     same one changes nothing.
+             */
+            passphrase: string;
+            /** Format: password */
+            current_password: string;
+        };
         InspectStoredBackupRequest: {
             name: components["schemas"]["BackupName"];
         };
@@ -3447,8 +3575,9 @@ export interface components {
             pre_restore_backup: components["schemas"]["Backup"];
         };
         /**
-         * @description The Household's off-site storage settings. The three secrets are never
-         *     returned, only whether each is set. `bucket_name` is S3's own word for the
+         * @description The Household's off-site storage settings. The two keys are never
+         *     returned, only whether each is set. The Backup passphrase is not part of
+         *     them (`BackupPassphrase`). `bucket_name` is S3's own word for the
          *     container the Backups go in, kept because the storage's API and an
          *     operator's console both say it; the Household's screens call it the
          *     storage's name.
@@ -3466,7 +3595,6 @@ export interface components {
             path_style?: boolean;
             access_key_id_set: boolean;
             secret_access_key_set: boolean;
-            passphrase_set: boolean;
         };
         SaveOffsiteRequest: {
             /**
@@ -3485,14 +3613,6 @@ export interface components {
              * @description Left out, the stored one is kept.
              */
             secret_access_key?: string;
-            /**
-             * Format: password
-             * @description At least 12 characters, used exactly as typed, and not starting or
-             *     ending with whitespace (`VALIDATION`, `field: passphrase`,
-             *     `rule: pattern`). Left out, the stored one is kept. A new one starts
-             *     a new key generation.
-             */
-            passphrase?: string;
             /** Format: password */
             current_password: string;
         };
@@ -3703,10 +3823,15 @@ export interface components {
          *     no `args`; the second is a save or a removal that finds the Household's
          *     settings file unreadable) and
          *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-         *     of the ten `OffsiteCategory` values.
+         *     of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
+         *     no `args`) is a save of off-site storage while the Household has no Backup
+         *     passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+         *     `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
+         *     Backup passphrase while off-site storage is set, and while any Member has
+         *     Backups by mail on; the first is checked first.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "INTERNAL";
     };
     responses: {
         /**
@@ -3807,8 +3932,13 @@ export interface components {
          *     while the Restore was starting, or its deadline passed, and nothing was
          *     changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
          *     `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
-         *     settings that finds the settings file unreadable, which is never written
-         *     over (no `args`).
+         *     settings, or a set or a clear of the Backup passphrase, that finds the
+         *     settings file unreadable, which is never written over (no `args`).
+         *     `BACKUP_PASSPHRASE_NOT_SET`: a save of off-site storage while the
+         *     Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE`:
+         *     a clear of the Backup passphrase while off-site storage is set.
+         *     `BACKUP_PASSPHRASE_USED_BY_MAIL`: a clear of it while any Member of the
+         *     Household has Backups by mail on (no `args`).
          */
         Conflict: {
             headers: {
@@ -5445,6 +5575,87 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getBackupPassphrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether it is set, and the key generation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPassphrase"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setBackupPassphrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBackupPassphraseRequest"];
+            };
+        };
+        responses: {
+            /** @description Whether it is set and the key generation, as they now stand. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPassphrase"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    clearBackupPassphrase: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The passphrase is cleared, or there was none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

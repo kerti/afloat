@@ -250,6 +250,18 @@ func (s *Server) TestOffsiteSettings(ctx context.Context, r api.TestOffsiteSetti
 	return s.backup.TestOffsiteSettings(ctx, r)
 }
 
+func (s *Server) GetBackupPassphrase(ctx context.Context, r api.GetBackupPassphraseRequestObject) (api.GetBackupPassphraseResponseObject, error) {
+	return s.backup.GetBackupPassphrase(ctx, r)
+}
+
+func (s *Server) SetBackupPassphrase(ctx context.Context, r api.SetBackupPassphraseRequestObject) (api.SetBackupPassphraseResponseObject, error) {
+	return s.backup.SetBackupPassphrase(ctx, r)
+}
+
+func (s *Server) ClearBackupPassphrase(ctx context.Context, r api.ClearBackupPassphraseRequestObject) (api.ClearBackupPassphraseResponseObject, error) {
+	return s.backup.ClearBackupPassphrase(ctx, r)
+}
+
 func (s *Server) GetOffsiteStatus(ctx context.Context, r api.GetOffsiteStatusRequestObject) (api.GetOffsiteStatusResponseObject, error) {
 	return s.backup.GetOffsiteStatus(ctx, r)
 }

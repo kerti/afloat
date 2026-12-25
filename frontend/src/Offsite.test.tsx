@@ -23,6 +23,7 @@ type OffsiteCategory = components["schemas"]["OffsiteCategory"];
 type SaveBody = components["schemas"]["SaveOffsiteRequest"];
 type ErrorCode = components["schemas"]["ErrorCode"];
 type Preview = components["schemas"]["RestorePreview"];
+type BackupPassphrase = components["schemas"]["BackupPassphrase"];
 
 const toastMock = vi.mocked(toast);
 const o = enGB.offsite;
@@ -78,7 +79,6 @@ const notSet: OffsiteSettings = {
   configured: false,
   access_key_id_set: false,
   secret_access_key_set: false,
-  passphrase_set: false,
 };
 const configured: OffsiteSettings = {
   configured: true,
@@ -88,7 +88,6 @@ const configured: OffsiteSettings = {
   path_style: true,
   access_key_id_set: true,
   secret_access_key_set: true,
-  passphrase_set: true,
 };
 
 type Fail = {
@@ -110,6 +109,11 @@ type World = {
   lastBackupAt?: string;
   remoteItems: OffsiteBackup[];
   password: string;
+  // The Household's Backup passphrase, as GET /backups/passphrase answers it.
+  passphrase: BackupPassphrase;
+  passphraseWrites: { passphrase: string; current_password: string }[];
+  passphraseClears: { current_password: string }[];
+  passphraseAnswer?: Fail;
   saves: SaveBody[];
   saveAnswer?: Fail;
   removes: { current_password: string }[];
@@ -133,6 +137,9 @@ const world = (over: Partial<World> = {}): World => ({
   statusReads: 0,
   takes: 0,
   password: SECRETS.password,
+  passphrase: { set: true, key_generation: 1 },
+  passphraseWrites: [],
+  passphraseClears: [],
   saves: [],
   removes: [],
   tests: 0,
@@ -202,6 +209,7 @@ function use(w: World, me: typeof alice = alice) {
       if (body.current_password !== w.password) {
         return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
       }
+      if (!w.passphrase.set) return fail({ code: "BACKUP_PASSPHRASE_NOT_SET", status: 409 });
       if (w.saveAnswer) return fail(w.saveAnswer);
       w.settings = {
         configured: true,
@@ -212,7 +220,6 @@ function use(w: World, me: typeof alice = alice) {
         access_key_id_set: w.settings.access_key_id_set || body.access_key_id !== undefined,
         secret_access_key_set:
           w.settings.secret_access_key_set || body.secret_access_key !== undefined,
-        passphrase_set: w.settings.passphrase_set || body.passphrase !== undefined,
       };
       w.state = "set";
       return HttpResponse.json(w.settings);
@@ -226,6 +233,27 @@ function use(w: World, me: typeof alice = alice) {
       if (w.removeAnswer) return fail(w.removeAnswer);
       w.settings = notSet;
       w.state = "not_set";
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get("/api/backups/passphrase", () => HttpResponse.json(w.passphrase)),
+    http.put("/api/backups/passphrase", async ({ request }) => {
+      const body = (await request.json()) as { passphrase: string; current_password: string };
+      w.passphraseWrites.push(body);
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      if (w.passphraseAnswer) return fail(w.passphraseAnswer);
+      w.passphrase = { set: true, key_generation: w.passphrase.key_generation + 1 };
+      return HttpResponse.json(w.passphrase);
+    }),
+    http.post("/api/backups/passphrase/clear", async ({ request }) => {
+      const body = (await request.json()) as { current_password: string };
+      w.passphraseClears.push(body);
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      if (w.passphraseAnswer) return fail(w.passphraseAnswer);
+      w.passphrase = { set: false, key_generation: w.passphrase.key_generation };
       return new HttpResponse(null, { status: 204 });
     }),
     http.post("/api/offsite/test", () => {
@@ -327,8 +355,6 @@ async function fillSetup(u: ReturnType<typeof userEvent.setup>, dialog: HTMLElem
   await u.click(d.getByRole("checkbox", { name: f.pathStyle }));
   await u.type(d.getByLabelText(f.accessKey), SECRETS.accessKey);
   await u.type(d.getByLabelText(f.secretKey), SECRETS.secretKey);
-  await u.type(d.getByLabelText(f.passphrase, { exact: true }), SECRETS.passphrase);
-  await u.type(d.getByLabelText(f.passphraseAgain), SECRETS.passphrase);
   await u.type(d.getByLabelText(b.password), SECRETS.password);
 }
 
@@ -386,6 +412,19 @@ describe("the off-site storage page, not set up", () => {
     expect(main().queryByRole("button", { name: o.remove })).toBeNull();
   });
 
+  it("says a Backup passphrase is needed first and points to where it is set, with no way in", async () => {
+    use(world({ passphrase: { set: false, key_generation: 0 } }));
+    renderApp("/settings/offsite");
+
+    expect(await screen.findByText(o.notSet)).toBeVisible();
+    expect(await main().findByText(o.needsPassphrase, { exact: false })).toBeVisible();
+    expect(main().getByRole("link", { name: o.passphraseLink })).toHaveAttribute(
+      "href",
+      "/settings/backups",
+    );
+    expect(main().queryByRole("button", { name: o.setUp })).toBeNull();
+  });
+
   it("uses the domain word everywhere but the one field that needs S3's", async () => {
     use(world());
     const u = user();
@@ -405,21 +444,17 @@ describe("the off-site storage page, not set up", () => {
     expect(copy).toEqual(["Bucket name", f.bucketHint]);
   });
 
-  it("holds the three secrets in password-type inputs, marked as Uruni marks them", async () => {
+  it("holds the two keys and the password in password-type inputs, marked as Uruni marks them", async () => {
     use(world());
     const u = user();
     renderApp("/settings/offsite");
 
     const dialog = within(await openSetup(u));
-    // The repeat field appears once a passphrase is typed.
-    await u.type(dialog.getByLabelText(f.passphrase, { exact: true }), "x");
-    // Uruni's marking: the keys are not to be filled; the passphrase is a new
-    // secret a password manager may keep; the password is the Member's own.
+    // Uruni's marking: the keys are not to be filled; the password is the
+    // Member's own. The passphrase is not asked here (it is the Backups page's).
     for (const [label, autocomplete] of [
       [f.accessKey, "off"],
       [f.secretKey, "off"],
-      [f.passphrase, "new-password"],
-      [f.passphraseAgain, "new-password"],
     ] as const) {
       const input = dialog.getByLabelText(label, { exact: true });
       expect(input, label).toHaveAttribute("type", "password");
@@ -431,15 +466,18 @@ describe("the off-site storage page, not set up", () => {
     expect(dialog.getByLabelText(f.endpoint)).toHaveAttribute("type", "text");
   });
 
-  it("says in plain words that a lost passphrase is unrecoverable, and what a new one does", async () => {
+  it("asks for no passphrase, and points to the Backups page for it", async () => {
     use(world({ settings: configured, state: "set" }));
     const u = user();
     renderApp("/settings/offsite");
 
     expect(await screen.findByText(o.passphraseWarning)).toBeVisible();
+    expect(main().getByRole("link", { name: o.passphraseChange })).toHaveAttribute(
+      "href",
+      "/settings/backups",
+    );
     const dialog = within(await openSetup(u, o.change));
-    expect(dialog.getByText(o.passphraseWarning)).toBeVisible();
-    expect(dialog.getByText(f.passphraseSetHint)).toBeVisible();
+    expect(dialog.queryByLabelText(/passphrase/i)).toBeNull();
   });
 });
 
@@ -464,7 +502,6 @@ describe("setting it up", () => {
         path_style: true,
         access_key_id: SECRETS.accessKey,
         secret_access_key: SECRETS.secretKey,
-        passphrase: SECRETS.passphrase,
         current_password: SECRETS.password,
       },
     ]);
@@ -491,7 +528,6 @@ describe("setting it up", () => {
     await waitFor(() => expect(view.client.getMutationCache().getAll()).toHaveLength(0));
     expect(leaks(view, Object.values(SECRETS))).toEqual([]);
     expect(JSON.stringify(toastMock.mock.calls)).not.toContain(SECRETS.secretKey);
-    expect(JSON.stringify(toastMock.mock.calls)).not.toContain(SECRETS.passphrase);
   });
 
   it("sends the save even while the browser says it is offline, so no paused request holds the secrets", async () => {
@@ -545,20 +581,6 @@ describe("setting it up", () => {
     await waitFor(() => expect(view.client.getMutationCache().getAll()).toHaveLength(0));
   });
 
-  it("asks for the passphrase again only once one is typed, as Uruni does, and drops it when cleared", async () => {
-    use(world({}));
-    const u = user();
-    renderApp("/settings/offsite");
-
-    const d = within(await openSetup(u));
-    expect(d.queryByLabelText(f.passphraseAgain)).toBeNull();
-    expect(d.getByLabelText(f.passphrase, { exact: true })).not.toHaveAttribute("placeholder");
-    await u.type(d.getByLabelText(f.passphrase, { exact: true }), "x");
-    expect(d.getByLabelText(f.passphraseAgain)).toBeVisible();
-    await u.clear(d.getByLabelText(f.passphrase, { exact: true }));
-    expect(d.queryByLabelText(f.passphraseAgain)).toBeNull();
-  });
-
   it("starts empty again after a close and a reopen", async () => {
     use(world());
     const u = user();
@@ -591,45 +613,11 @@ describe("setting it up", () => {
       o.errors.region,
       o.errors.accessKey,
       o.errors.secretKey,
-      o.errors.passphraseRequired,
     ]) {
       expect(within(dialog).getByText(message)).toBeVisible();
     }
     expect(w.saves).toEqual([]);
     expect(within(dialog).getByLabelText(f.endpoint)).toBeInvalid();
-  });
-
-  it.each([
-    ["a short passphrase", "short one", "short one", o.errors.passphraseShort],
-    [
-      "a passphrase with a trailing space",
-      "twelve chars ok ",
-      "twelve chars ok ",
-      o.errors.passphraseSpace,
-    ],
-    [
-      "two passphrases that differ",
-      "twelve chars ok",
-      "twelve chars oh",
-      o.errors.passphraseMismatch,
-    ],
-  ])("refuses %s without sending", async (_label, first, again, message) => {
-    const w = world();
-    use(w);
-    const u = user();
-    renderApp("/settings/offsite");
-
-    const dialog = await openSetup(u);
-    await fillSetup(u, dialog);
-    const d = within(dialog);
-    // Clearing the passphrase clears and hides its repeat.
-    await u.clear(d.getByLabelText(f.passphrase, { exact: true }));
-    await u.type(d.getByLabelText(f.passphrase, { exact: true }), first);
-    await u.type(d.getByLabelText(f.passphraseAgain), again);
-    await u.click(d.getByRole("button", { name: f.save }));
-
-    expect(await d.findByText(message)).toBeVisible();
-    expect(w.saves).toEqual([]);
   });
 
   it("shows a wrong password under the field and keeps the dialog and what was typed", async () => {
@@ -711,28 +699,22 @@ describe("setting it up", () => {
     );
   });
 
-  it("puts a refused passphrase under its field, in this form's words", async () => {
-    use(
-      world({
-        saveAnswer: {
-          code: "VALIDATION",
-          status: 400,
-          args: { field: "passphrase", rule: "pattern" },
-        },
-      }),
-    );
+  it("says to set a Backup passphrase first when the server refuses for lack of one", async () => {
+    // The page read one as set; the server says otherwise (another Member cleared it).
+    const w = world({ passphrase: { set: true, key_generation: 1 } });
+    use(w);
     const u = user();
     renderApp("/settings/offsite");
 
     const dialog = await openSetup(u);
+    w.passphrase = { set: false, key_generation: 1 };
     await fillSetup(u, dialog);
     await u.click(within(dialog).getByRole("button", { name: f.save }));
 
-    await waitFor(() =>
-      expect(
-        within(dialog).getByLabelText(f.passphrase, { exact: true }),
-      ).toHaveAccessibleDescription(new RegExp(o.errors.passphraseSpace)),
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      enGB.errors.BACKUP_PASSPHRASE_NOT_SET,
     );
+    expect(within(dialog).getByLabelText(f.endpoint)).toHaveValue("https://s3.example.com");
   });
 
   it("cannot be dismissed while the save runs, and an outside tap is ignored once a password is typed", async () => {
@@ -781,7 +763,6 @@ describe("changing it", () => {
       "Path-style addressesOn",
       "Access keySet",
       "Secret keySet",
-      "PassphraseSet",
     ]);
   });
 
@@ -803,12 +784,6 @@ describe("changing it", () => {
       // As Uruni: a saved secret also says so inside its empty field.
       expect(input).toHaveAttribute("placeholder", f.keptPlaceholder);
     }
-    expect(dialog.getByLabelText(f.passphrase, { exact: true })).toHaveValue("");
-    expect(dialog.getByLabelText(f.passphrase, { exact: true })).toHaveAttribute(
-      "placeholder",
-      f.keptPlaceholder,
-    );
-    expect(dialog.queryByLabelText(f.passphraseAgain)).toBeNull();
     await u.type(dialog.getByLabelText(b.password), SECRETS.password);
     expect(dialog.getByRole("button", { name: f.save })).toBeDisabled();
     await u.type(dialog.getByLabelText(f.region), "x");
@@ -844,23 +819,6 @@ describe("changing it", () => {
     expect(await screen.findByText("ap-southeast-3")).toBeVisible();
     expect(leaks(view, [SECRETS.password])).toEqual([]);
   });
-
-  it("sends a new passphrase only when one is typed, twice", async () => {
-    const w = set();
-    use(w);
-    const u = user();
-    renderApp("/settings/offsite");
-
-    const dialog = within(await openSetup(u, o.change));
-    await u.type(dialog.getByLabelText(f.passphrase, { exact: true }), SECRETS.passphrase);
-    await u.type(dialog.getByLabelText(f.passphraseAgain), SECRETS.passphrase);
-    await u.type(dialog.getByLabelText(b.password), SECRETS.password);
-    await u.click(dialog.getByRole("button", { name: f.save }));
-
-    await waitFor(() => expect(w.saves).toHaveLength(1));
-    expect(w.saves[0]!.passphrase).toBe(SECRETS.passphrase);
-    expect(Object.keys(w.saves[0]!)).not.toContain("access_key_id");
-  });
 });
 
 describe("removing it", () => {
@@ -876,7 +834,9 @@ describe("removing it", () => {
     const dialog = within(await screen.findByRole("dialog", { name: o.removeForm.title }));
     expect(view.param("offsite")).toBe("remove");
     expect(dialog.getByText(o.removeForm.body)).toBeVisible();
-    expect(o.removeForm.body).toContain("Nothing already in your off-site storage is deleted");
+    expect(o.removeForm.body).toContain("nothing already in your off-site storage is deleted");
+    // R2: Remove forgets the destination and keys, never the Backup passphrase.
+    expect(o.removeForm.body).toContain("Your Backup passphrase stays");
     // A warning: the attention colour (errors and warnings use --attention), as
     // Uruni's, and not an alert, since nothing has gone wrong.
     expect(dialog.getByText(o.removeForm.body)).toHaveClass("text-attention");
@@ -893,6 +853,9 @@ describe("removing it", () => {
     expect(await screen.findByText(o.notSet)).toBeVisible();
     expect(main().queryByRole("list", { name: o.settingsList })).toBeNull();
     expect(leaks(view, [SECRETS.password])).toEqual([]);
+    // The passphrase is still set, so the way back in is open.
+    expect(w.passphrase.set).toBe(true);
+    expect(main().getByRole("button", { name: o.setUp })).toBeVisible();
   });
 
   it("sends the removal even while the browser says it is offline, so no paused request holds the password", async () => {
@@ -1790,7 +1753,8 @@ describe("Restore from an encrypted file", () => {
 
 describe("every code these routes answer has copy", () => {
   // The codes the contract lists for /offsite, /offsite/remove, /offsite/test,
-  // /offsite/backups, /restore/inspect/offsite and the .age upload.
+  // /offsite/backups, /restore/inspect/offsite and the .age upload, and the
+  // three /backups/passphrase routes.
   const codes: ErrorCode[] = [
     "VALIDATION",
     "INVALID_JSON_BODY",
@@ -1810,6 +1774,9 @@ describe("every code these routes answer has copy", () => {
     "BACKUP_OFFSITE_UNREACHABLE",
     "BACKUP_OFFSITE_NOT_SET",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE",
+    "BACKUP_PASSPHRASE_NOT_SET",
+    "BACKUP_PASSPHRASE_USED_BY_OFFSITE",
+    "BACKUP_PASSPHRASE_USED_BY_MAIL",
     "INTERNAL",
   ];
   // Uruni's ten, each worded once in offsite.category and used by the error,
@@ -1883,6 +1850,7 @@ describe("every code these routes answer has copy", () => {
         v !== null && typeof v === "object" ? keys(v, `${prefix}${k}.`) : [`${prefix}${k}`],
       );
     expect(keys(idID.offsite).sort()).toEqual(keys(enGB.offsite).sort());
+    expect(keys(idID.backupPassphrase).sort()).toEqual(keys(enGB.backupPassphrase).sort());
     expect(keys(idID.settings.index.offsite).sort()).toEqual(
       keys(enGB.settings.index.offsite).sort(),
     );

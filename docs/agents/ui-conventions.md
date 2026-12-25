@@ -646,6 +646,33 @@ O5, O6).
 - **Times** are `formatInstant` (`lib/dates.ts`): the signed-in Member's `time_zone`, never the
   device clock, long date and 24 h time ("17 December 2026, 15:30", "17 Desember 2026, 15:30").
 
+### Backup passphrase
+
+**Confirmed by the maintainer on the phone (25 Dec 2026, #377).** Precedents: the off-site form's
+passphrase fields it replaces (above, as confirmed 23 Dec 2026); ADR 0009 (Backup passphrase,
+M14 to M17); #377's rulings R1 to R4.
+
+- **A `Section subsection` at the foot of the Backups page**, below the buttons, titled "Backup
+  passphrase", with one sentence on what it is. Under it one `MutedText` status: "A passphrase is
+  set." or "No passphrase is set. Off-site storage needs one." It never shows the passphrase (the
+  API never returns it).
+- **Buttons, full width:** none set, [Set a passphrase] (default); set, [Change passphrase]
+  (default) then [Clear passphrase] (outline). **While off-site storage is set or failing, Clear is
+  replaced by one `MutedText` saying off-site storage uses the passphrase, with a `TextLink` to
+  Off-site storage** (R3), so `BACKUP_PASSPHRASE_USED_BY_OFFSITE` is never met by surprise. With
+  the settings file needing attention, only off-site's needs-attention line shows; a failed read is
+  one muted line and no buttons.
+- **Set and change are one URL-driven dialog** (`?passphrase=set`), as the off-site form's
+  passphrase fields were: Passphrase with its hint, **the repeat field appearing once something is
+  typed** (cleared and hidden with it), the lost-passphrase warning as body text, then Your
+  password. The passphrase is never trimmed; `new-password` on both fields, `current-password` on
+  the password. First set and change have their own title and toast; **change adds one line that
+  Backups already sent keep the old passphrase.** Client checks mirror the server's (12+
+  characters, no leading or trailing space, the two match).
+- **Clear is its own dialog** (`?passphrase=clear`): a `WarningText` that Backups already sent stay
+  encrypted under it and can't be opened without it, Your password, and a refusal shown above the
+  footer. One toast. A clear link with nothing to clear drops the parameter.
+
 ## Settings > Off-site storage
 
 **Confirmed by the maintainer on the phone (23 Dec 2026, #329).** Precedents: Uruni's Pengaturan
@@ -656,21 +683,23 @@ which the maintainer wants generic off-site behaviour to match; Settings > Backu
 - **Off-site storage is its own Settings page** at `/settings/offsite`, the second row of the
   **Backups** group after Backups. Its sentence says what it does. Set up, it shows a read-only
   `ListCard` of `FigureRow`s saying what is saved (Storage address, Storage name, Region, Path-style
-  addresses, then the access key, secret key and passphrase as only "Set" or "Not set"; the API
-  never returns a secret), the lost-passphrase warning, then [Change settings] (default), [Test
-  connection] and [Remove settings] (outline). Not set, one sentence and [Set up off-site storage].
+  addresses, then the access key and secret key as only "Set" or "Not set"; the API never returns a
+  secret), the lost-passphrase warning with a "Change the Backup passphrase" `TextLink` to
+  Settings > Backups, then [Change settings] (default), [Test connection] and [Remove settings]
+  (outline). Not set, one sentence and [Set up off-site storage]; **with no Backup passphrase set,
+  in place of the button, one `MutedText` saying off-site storage needs one first and a `TextLink`
+  to Settings > Backups** (#377, R4), so `BACKUP_PASSPHRASE_NOT_SET` is never met by surprise.
   (Uruni keeps its form inline on the card; Afloat's Settings rows each open a page, and the form
   is a dialog, as Members' and Pockets' edits are.)
 - **Setup and change are one dialog** (`?offsite=setup`): Storage address, Bucket name, Region, a
-  "Use path-style addresses" checkbox with its hint, Access key, Secret key, Passphrase, then the
-  passphrase's repeat, the lost-passphrase warning and Your password. **"Bucket name" is the one
+  "Use path-style addresses" checkbox with its hint, Access key, Secret key, then Your password. The
+  passphrase is not in this form: it is the Household's Backup passphrase, set apart (§ Settings >
+  Backups, Backup passphrase; #377). **"Bucket name" is the one
   place S3's word appears**, with a muted line saying S3 calls it a bucket; the read-only list says
   "Storage name". A saved secret starts blank with the hint "One is saved. Leave this blank to keep
-  it." and the placeholder **"Saved"** ("Sudah tersimpan"), as Uruni's; blank keeps it. **The
-  repeat field appears once a passphrase is typed** and is cleared and hidden with it (Uruni).
-  Access and secret keys, endpoint, bucket and region are trimmed before sending; the passphrase
-  never is. Keys are `autoComplete="off"`, the passphrase and its repeat `new-password`, the
-  password `current-password` (Uruni's marking). An outside tap is ignored once the password is
+  it." and the placeholder **"Saved"** ("Sudah tersimpan"), as Uruni's; blank keeps it.
+  Access and secret keys, endpoint, bucket and region are trimmed before sending. Keys are
+  `autoComplete="off"`, the password `current-password` (Uruni's marking). An outside tap is ignored once the password is
   typed, as the Restore dialog does. The client checks mirror the server's (§ Forms).
 - **Test connection** answers under its button in a `role="status"` line: one sentence when all
   three steps pass, else one line each for Writing, Reading and Listing in the category's words. A
@@ -678,7 +707,7 @@ which the maintainer wants generic off-site behaviour to match; Settings > Backu
   keeps the cost question open).
 - **Remove settings** is a plain outline button, not destructive: nothing is deleted. Its dialog
   says so in a `WarningText` ("Nothing already in your off-site storage is deleted"), asks the
-  password, and ends in one toast.
+  password, and ends in one toast. It also says the Backup passphrase stays (#377).
 - **Off-site failures are worded by `reason`**, one `errors.BACKUP_OFFSITE_UNREACHABLE_*` string
   per category (Uruni's ten since #363).
 - **Failing and needs-attention** are one muted line each, never an alert or a banner (D8); copy

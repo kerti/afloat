@@ -341,9 +341,9 @@ func TestAPickOfAnOlderGenerationAsksForItsPassphraseAndTheOneGivenIsNotKept(t *
 	}
 	// Generation 1 was locked with a passphrase the Member has since replaced.
 	f.s3.Seed(strings.TrimSuffix(taken.Name, ".json.gz")+".k1.json.gz.age", sealedBy(t, raw, olderPassphrase))
-	rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"passphrase": offsitePassphrase + " second"}))
+	rec := f.send(http.MethodPut, "/backups/passphrase", passphraseBody(offsitePassphrase+" second", backupsPassword))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("save = %d (%s)", rec.Code, rec.Body.String())
+		t.Fatalf("set the passphrase = %d (%s)", rec.Code, rec.Body.String())
 	}
 
 	list := decodeJSON[struct {

@@ -1,0 +1,1021 @@
+# The Household's Backup passphrase, apart from off-site storage (#377; ADR 0009,
+# M14 to M17; maintainer rulings R1 to R4 on #377). A resource of its own,
+# /backups/passphrase, set, changed and cleared with the current password, which
+# is checked and throttled on the one key every off-site write shares. The
+# passphrase is never in an answer. With no destination the Household's entry
+# holds only {passphrase, key_generation}; Remove keeps both; a save of off-site
+# storage needs a passphrase already set. The refusal for Backups by mail
+# (BACKUP_PASSPHRASE_USED_BY_MAIL) is in the contract and is built, with its
+# case, by #378, since nothing can trigger it before then.
+
+- name: "backup passphrase - a Household with none reads set false at generation 0"
+  issue: "377"
+  given:
+    - &login
+      request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: false, key_generation: 0}
+    cookies: {}
+
+- name: "backup passphrase - a set is answered with set true at generation 1, never the passphrase"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - what was set is read back as a boolean and a generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - the same passphrase again changes nothing and keeps the generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a different passphrase raises the generation by one"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 2}
+    cookies: {}
+
+- name: "backup passphrase - one under 12 characters is VALIDATION min"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"eleven char","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: min}}
+    cookies: {}
+
+- name: "backup passphrase - one that ends in a space is VALIDATION pattern"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"a passphrase with a tail ","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: pattern}}
+    cookies: {}
+
+- name: "backup passphrase - one that starts with a space is VALIDATION pattern"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":" a passphrase with a head","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: pattern}}
+    cookies: {}
+
+- name: "backup passphrase - a set with no passphrase is VALIDATION required"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: passphrase, rule: required}}
+    cookies: {}
+
+- name: "backup passphrase - a set with no current_password is VALIDATION required"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: current_password, rule: required}}
+    cookies: {}
+
+- name: "backup passphrase - a body with a property the contract does not have is INVALID_JSON_BODY"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse","key_generation":9}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: "backup passphrase - a set with a wrong password is 403 INVALID_CURRENT_PASSWORD"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "backup passphrase - a set with a wrong password changes nothing"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase two","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a bad passphrase beside a wrong password is the password's refusal"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"a passphrase with a tail ","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "backup passphrase - a set inside the backoff window is 429, even with the right password"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "backup passphrase - a failed clear throttles a set: one key for every operation that asks the password"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"not the current password"}'
+      status: 403
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "backup passphrase - a failed set throttles a remove of off-site storage"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: POST
+    path: /offsite/remove
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "backup passphrase - a set over a settings file that cannot be read is 409 BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+  issue: "377"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_SETTINGS_UNREADABLE}
+    cookies: {}
+
+- name: "backup passphrase - a bad passphrase over a settings file that cannot be read is the file's refusal first"
+  issue: "377"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"a passphrase with a tail ","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_SETTINGS_UNREADABLE}
+    cookies: {}
+
+- name: "backup passphrase - a set over a settings file that cannot be read is the password's refusal first when the password is wrong"
+  issue: "377"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "backup passphrase - with a settings file that cannot be read the read is the blank answer"
+  issue: "377"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: false, key_generation: 0}
+    cookies: {}
+
+- name: "backup passphrase - clearing what is not set is 204"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 204
+    cookies: {}
+
+- name: "backup passphrase - a clear is 204 and keeps the generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: false, key_generation: 2}
+    cookies: {}
+
+- name: "backup passphrase - a set after a clear takes the next generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 2}
+    cookies: {}
+
+- name: "backup passphrase - a clear with a wrong password is 403 and changes nothing"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"not the current password"}'
+      status: 403
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a clear with no current_password is VALIDATION required"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: current_password, rule: required}}
+    cookies: {}
+
+- name: "backup passphrase - a clear is refused while off-site storage is set, 409 BACKUP_PASSPHRASE_USED_BY_OFFSITE"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_USED_BY_OFFSITE}
+    cookies: {}
+
+- name: "backup passphrase - a refused clear leaves the passphrase set"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 409
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a clear after the off-site storage is removed is 204"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 204
+    cookies: {}
+
+- name: "backup passphrase - a clear over a settings file that cannot be read is 409 BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+  issue: "377"
+  given:
+    - *login
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_SETTINGS_UNREADABLE}
+    cookies: {}
+
+- name: "backup passphrase - a save of off-site storage with none set is 409 BACKUP_PASSPHRASE_NOT_SET"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_NOT_SET}
+    cookies: {}
+
+- name: "backup passphrase - a save with none set stores nothing"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 409
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false}
+    cookies: {}
+
+- name: "backup passphrase - a save with none set is refused before the destination is listed"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://unreachable.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_NOT_SET}
+    cookies: {}
+
+- name: "backup passphrase - a save with none set is refused before a missing key is judged"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_NOT_SET}
+    cookies: {}
+
+- name: "backup passphrase - a save with none set is the password's refusal first when the password is wrong"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "backup passphrase - a save after a clear is 409 BACKUP_PASSPHRASE_NOT_SET"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_NOT_SET}
+    cookies: {}
+
+- name: "backup passphrase - a save no longer takes a passphrase"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: "backup passphrase - a passphrase with no destination is not off-site storage"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false}
+    cookies: {}
+
+- name: "backup passphrase - a passphrase with no destination leaves the connection test at 409 BACKUP_OFFSITE_NOT_SET"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /offsite/test
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_NOT_SET}
+    cookies: {}
+
+- name: "backup passphrase - a passphrase with no destination leaves the list at off-site not_set"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json: {items: [], offsite_state: not_set}
+    cookies: {}
+
+- name: "backup passphrase - a save with a passphrase set is answered without any passphrase"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {configured: true, endpoint: 'https://s3.fake.example.test', bucket_name: afloat-backups, region: auto, path_style: true, access_key_id_set: true, secret_access_key_set: true}
+    cookies: {}
+
+- name: "backup passphrase - a removal keeps the passphrase and its generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a removal leaves the destination not configured"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /offsite
+  expect:
+    status: 200
+    body_json: {configured: false, access_key_id_set: false, secret_access_key_set: false}
+    cookies: {}
+
+- name: "backup passphrase - a destination after a removal, under the same passphrase, keeps the generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /offsite/remove
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.second.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "backup passphrase - a new passphrase with a destination set raises the generation"
+  issue: "377"
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 2}
+    cookies: {}
+
+- name: "backup passphrase - GET /backups/passphrase with no session is refused"
+  issue: "377"
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "backup passphrase - PUT /backups/passphrase with no session is refused"
+  issue: "377"
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "backup passphrase - POST /backups/passphrase/clear with no session is refused"
+  issue: "377"
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "backup passphrase - PUT /backups/passphrase from another origin is blocked before anything is looked at"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+
+- name: "backup passphrase - POST /backups/passphrase/clear from another origin is blocked before anything is looked at"
+  issue: "377"
+  given:
+    - *login
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}

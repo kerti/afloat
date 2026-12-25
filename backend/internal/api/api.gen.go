@@ -124,6 +124,9 @@ const (
 	BACKUPOFFSITENOTSET             ErrorCode = "BACKUP_OFFSITE_NOT_SET"
 	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
 	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
+	BACKUPPASSPHRASENOTSET          ErrorCode = "BACKUP_PASSPHRASE_NOT_SET"
+	BACKUPPASSPHRASEUSEDBYMAIL      ErrorCode = "BACKUP_PASSPHRASE_USED_BY_MAIL"
+	BACKUPPASSPHRASEUSEDBYOFFSITE   ErrorCode = "BACKUP_PASSPHRASE_USED_BY_OFFSITE"
 	BACKUPRETRY                     ErrorCode = "BACKUP_RETRY"
 	BACKUPTOOLARGE                  ErrorCode = "BACKUP_TOO_LARGE"
 	BACKUPTOTALSMISMATCH            ErrorCode = "BACKUP_TOTALS_MISMATCH"
@@ -170,6 +173,12 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPOFFSITESETTINGSUNREADABLE:
 		return true
 	case BACKUPOFFSITEUNREACHABLE:
+		return true
+	case BACKUPPASSPHRASENOTSET:
+		return true
+	case BACKUPPASSPHRASEUSEDBYMAIL:
+		return true
+	case BACKUPPASSPHRASEUSEDBYOFFSITE:
 		return true
 	case BACKUPRETRY:
 		return true
@@ -592,6 +601,15 @@ type BackupLocation string
 //
 // Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
 type BackupName = string
+
+// BackupPassphrase Whether the Household has a Backup passphrase, and its key generation:
+// N in the `k<N>` of an encrypted file's name, which goes up by one each
+// time the passphrase changes. **Never the passphrase.** `key_generation`
+// is `0` until a passphrase has first been set, and survives a clear.
+type BackupPassphrase struct {
+	KeyGeneration int  `json:"key_generation"`
+	Set           bool `json:"set"`
+}
 
 // Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 // `commitment` is money committed before the Period starts, a `daily`
@@ -1480,7 +1498,12 @@ type Error struct {
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
 	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-	// of the ten `OffsiteCategory` values.
+	// of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
+	// no `args`) is a save of off-site storage while the Household has no Backup
+	// passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+	// `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
+	// Backup passphrase while off-site storage is set, and while any Member has
+	// Backups by mail on; the first is checked first.
 	Code ErrorCode `json:"code"`
 }
 
@@ -1553,7 +1576,12 @@ type Error struct {
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and
 // `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-// of the ten `OffsiteCategory` values.
+// of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
+// no `args`) is a save of off-site storage while the Household has no Backup
+// passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+// `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
+// Backup passphrase while off-site storage is set, and while any Member has
+// Backups by mail on; the first is checked first.
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -2041,8 +2069,9 @@ type OffsiteFailure struct {
 	Since time.Time `json:"since"`
 }
 
-// OffsiteSettings The Household's off-site storage settings. The three secrets are never
-// returned, only whether each is set. `bucket_name` is S3's own word for the
+// OffsiteSettings The Household's off-site storage settings. The two keys are never
+// returned, only whether each is set. The Backup passphrase is not part of
+// them (`BackupPassphrase`). `bucket_name` is S3's own word for the
 // container the Backups go in, kept because the storage's API and an
 // operator's console both say it; the Household's screens call it the
 // storage's name.
@@ -2056,8 +2085,7 @@ type OffsiteSettings struct {
 	Configured bool `json:"configured"`
 
 	// Endpoint Omitted when not configured.
-	Endpoint      *string `json:"endpoint,omitempty"`
-	PassphraseSet bool    `json:"passphrase_set"`
+	Endpoint *string `json:"endpoint,omitempty"`
 
 	// PathStyle Omitted when not configured.
 	PathStyle *bool `json:"path_style,omitempty"`
@@ -2458,18 +2486,23 @@ type SaveOffsiteRequest struct {
 	// `http://` for a loopback or private address only.
 	Endpoint string `json:"endpoint"`
 
-	// Passphrase At least 12 characters, used exactly as typed, and not starting or
-	// ending with whitespace (`VALIDATION`, `field: passphrase`,
-	// `rule: pattern`). Left out, the stored one is kept. A new one starts
-	// a new key generation.
-	Passphrase *string `json:"passphrase,omitempty"`
-
 	// PathStyle Path-style addressing, which most self-hosted storage needs.
 	PathStyle bool   `json:"path_style"`
 	Region    string `json:"region"`
 
 	// SecretAccessKey Left out, the stored one is kept.
 	SecretAccessKey *string `json:"secret_access_key,omitempty"`
+}
+
+// SetBackupPassphraseRequest defines model for SetBackupPassphraseRequest.
+type SetBackupPassphraseRequest struct {
+	CurrentPassword string `json:"current_password"`
+
+	// Passphrase At least 12 characters, used exactly as typed, and not starting or
+	// ending with whitespace (`VALIDATION`, `field: passphrase`,
+	// `rule: pattern`). A different one starts a new key generation; the
+	// same one changes nothing.
+	Passphrase string `json:"passphrase"`
 }
 
 // Share One figure's share of another, as a whole percent rounded toward zero
@@ -3061,6 +3094,12 @@ type LocalRegisterJSONRequestBody = LocalRegisterRequest
 // DownloadBackupJSONRequestBody defines body for DownloadBackup for application/json ContentType.
 type DownloadBackupJSONRequestBody = DownloadBackupRequest
 
+// SetBackupPassphraseJSONRequestBody defines body for SetBackupPassphrase for application/json ContentType.
+type SetBackupPassphraseJSONRequestBody = SetBackupPassphraseRequest
+
+// ClearBackupPassphraseJSONRequestBody defines body for ClearBackupPassphrase for application/json ContentType.
+type ClearBackupPassphraseJSONRequestBody = CurrentPasswordRequest
+
 // UpdateBudgetJSONRequestBody defines body for UpdateBudget for application/json ContentType.
 type UpdateBudgetJSONRequestBody = UpdateBudgetRequest
 
@@ -3147,6 +3186,15 @@ type ServerInterface interface {
 	// DownloadBackup Download one of the Household's Backups.
 	// (POST /backups/download)
 	DownloadBackup(w http.ResponseWriter, r *http.Request)
+	// GetBackupPassphrase Whether the Household has a Backup passphrase, and its key generation.
+	// (GET /backups/passphrase)
+	GetBackupPassphrase(w http.ResponseWriter, r *http.Request)
+	// SetBackupPassphrase Set or change the Household's Backup passphrase.
+	// (PUT /backups/passphrase)
+	SetBackupPassphrase(w http.ResponseWriter, r *http.Request)
+	// ClearBackupPassphrase Clear the Household's Backup passphrase.
+	// (POST /backups/passphrase/clear)
+	ClearBackupPassphrase(w http.ResponseWriter, r *http.Request)
 	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
 	GetBudget(w http.ResponseWriter, r *http.Request, params GetBudgetParams)
@@ -3329,6 +3377,24 @@ func (_ Unimplemented) TakeBackup(w http.ResponseWriter, r *http.Request) {
 // DownloadBackup Download one of the Household's Backups.
 // (POST /backups/download)
 func (_ Unimplemented) DownloadBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBackupPassphrase Whether the Household has a Backup passphrase, and its key generation.
+// (GET /backups/passphrase)
+func (_ Unimplemented) GetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetBackupPassphrase Set or change the Household's Backup passphrase.
+// (PUT /backups/passphrase)
+func (_ Unimplemented) SetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClearBackupPassphrase Clear the Household's Backup passphrase.
+// (POST /backups/passphrase/clear)
+func (_ Unimplemented) ClearBackupPassphrase(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3712,6 +3778,48 @@ func (siw *ServerInterfaceWrapper) DownloadBackup(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DownloadBackup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBackupPassphrase operation middleware
+func (siw *ServerInterfaceWrapper) GetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBackupPassphrase(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetBackupPassphrase operation middleware
+func (siw *ServerInterfaceWrapper) SetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBackupPassphrase(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearBackupPassphrase operation middleware
+func (siw *ServerInterfaceWrapper) ClearBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearBackupPassphrase(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4839,6 +4947,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/offsite/status", wrapper.GetOffsiteStatus)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/backups/passphrase", wrapper.GetBackupPassphrase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/backups/passphrase", wrapper.SetBackupPassphrase)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/backups/passphrase/clear", wrapper.ClearBackupPassphrase)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/onboarding/options", wrapper.GetOnboardingOptions)
 	})
 	r.Group(func(r chi.Router) {
@@ -5724,6 +5841,293 @@ func (response DownloadBackup429JSONResponse) VisitDownloadBackupResponse(w http
 type DownloadBackup500JSONResponse struct{ InternalErrorJSONResponse }
 
 func (response DownloadBackup500JSONResponse) VisitDownloadBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupPassphraseRequestObject struct {
+}
+
+type GetBackupPassphraseResponseObject interface {
+	VisitGetBackupPassphraseResponse(w http.ResponseWriter) error
+}
+
+type GetBackupPassphrase200JSONResponse BackupPassphrase
+
+func (response GetBackupPassphrase200JSONResponse) VisitGetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupPassphrase401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetBackupPassphrase401JSONResponse) VisitGetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupPassphrase403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetBackupPassphrase403JSONResponse) VisitGetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBackupPassphrase500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetBackupPassphrase500JSONResponse) VisitGetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphraseRequestObject struct {
+	Body *SetBackupPassphraseJSONRequestBody
+}
+
+type SetBackupPassphraseResponseObject interface {
+	VisitSetBackupPassphraseResponse(w http.ResponseWriter) error
+}
+
+type SetBackupPassphrase200JSONResponse BackupPassphrase
+
+func (response SetBackupPassphrase200JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetBackupPassphrase400JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetBackupPassphrase401JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetBackupPassphrase403JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetBackupPassphrase409JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SetBackupPassphrase429JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBackupPassphrase500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SetBackupPassphrase500JSONResponse) VisitSetBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphraseRequestObject struct {
+	Body *ClearBackupPassphraseJSONRequestBody
+}
+
+type ClearBackupPassphraseResponseObject interface {
+	VisitClearBackupPassphraseResponse(w http.ResponseWriter) error
+}
+
+type ClearBackupPassphrase204Response struct {
+}
+
+func (response ClearBackupPassphrase204Response) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ClearBackupPassphrase400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ClearBackupPassphrase400JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphrase401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ClearBackupPassphrase401JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphrase403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ClearBackupPassphrase403JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphrase409JSONResponse struct{ ConflictJSONResponse }
+
+func (response ClearBackupPassphrase409JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphrase429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response ClearBackupPassphrase429JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearBackupPassphrase500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response ClearBackupPassphrase500JSONResponse) VisitClearBackupPassphraseResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
@@ -8985,6 +9389,15 @@ type StrictServerInterface interface {
 	// DownloadBackup Download one of the Household's Backups.
 	// (POST /backups/download)
 	DownloadBackup(ctx context.Context, request DownloadBackupRequestObject) (DownloadBackupResponseObject, error)
+	// GetBackupPassphrase Whether the Household has a Backup passphrase, and its key generation.
+	// (GET /backups/passphrase)
+	GetBackupPassphrase(ctx context.Context, request GetBackupPassphraseRequestObject) (GetBackupPassphraseResponseObject, error)
+	// SetBackupPassphrase Set or change the Household's Backup passphrase.
+	// (PUT /backups/passphrase)
+	SetBackupPassphrase(ctx context.Context, request SetBackupPassphraseRequestObject) (SetBackupPassphraseResponseObject, error)
+	// ClearBackupPassphrase Clear the Household's Backup passphrase.
+	// (POST /backups/passphrase/clear)
+	ClearBackupPassphrase(ctx context.Context, request ClearBackupPassphraseRequestObject) (ClearBackupPassphraseResponseObject, error)
 	// GetBudget The Household's Budget for one Budget Period, the current one unless another is named.
 	// (GET /budget)
 	GetBudget(ctx context.Context, request GetBudgetRequestObject) (GetBudgetResponseObject, error)
@@ -9424,6 +9837,92 @@ func (sh *strictHandler) DownloadBackup(w http.ResponseWriter, r *http.Request) 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DownloadBackupResponseObject); ok {
 		if err := validResponse.VisitDownloadBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBackupPassphrase operation middleware
+func (sh *strictHandler) GetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+	var request GetBackupPassphraseRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBackupPassphrase(ctx, request.(GetBackupPassphraseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBackupPassphrase")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBackupPassphraseResponseObject); ok {
+		if err := validResponse.VisitGetBackupPassphraseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBackupPassphrase operation middleware
+func (sh *strictHandler) SetBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+	var request SetBackupPassphraseRequestObject
+
+	var body SetBackupPassphraseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetBackupPassphrase(ctx, request.(SetBackupPassphraseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBackupPassphrase")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBackupPassphraseResponseObject); ok {
+		if err := validResponse.VisitSetBackupPassphraseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClearBackupPassphrase operation middleware
+func (sh *strictHandler) ClearBackupPassphrase(w http.ResponseWriter, r *http.Request) {
+	var request ClearBackupPassphraseRequestObject
+
+	var body ClearBackupPassphraseJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ClearBackupPassphrase(ctx, request.(ClearBackupPassphraseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClearBackupPassphrase")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClearBackupPassphraseResponseObject); ok {
+		if err := validResponse.VisitClearBackupPassphraseResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

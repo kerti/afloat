@@ -34,17 +34,33 @@ const (
 )
 
 func (f *fixture) goodSave() SaveInput {
-	access, secret, pass := testAccessKey, testSecretKey, testPassphrase
+	access, secret := testAccessKey, testSecretKey
 	return SaveInput{
 		Endpoint: "https://s3.fake.example.test", Bucket: "afloat-backups", Region: "auto", PathStyle: true,
-		AccessKey: &access, SecretKey: &secret, Passphrase: &pass,
+		AccessKey: &access, SecretKey: &secret,
 	}
 }
 
 func (f *fixture) offsite() *Offsite { return f.svc.Offsite() }
 
+// setPassphrase sets the Household's Backup passphrase, which a save of off-site
+// storage needs to find already there (#377, R4).
+func (f *fixture) setPassphrase(p string) PassphraseState {
+	f.t.Helper()
+	st, err := f.offsite().SetPassphrase(f.hid, p)
+	if err != nil {
+		f.t.Fatalf("SetPassphrase: %v", err)
+	}
+	return st
+}
+
+// saveOffsite saves the destination, setting the test passphrase first when the
+// Household has none yet.
 func (f *fixture) saveOffsite(in SaveInput) offsite.Settings {
 	f.t.Helper()
+	if st, err := f.offsite().Passphrase(f.hid); err == nil && !st.Set {
+		f.setPassphrase(testPassphrase)
+	}
 	s, err := f.offsite().Save(context.Background(), f.hid, in)
 	if err != nil {
 		f.t.Fatalf("Save: %v", err)
@@ -418,7 +434,7 @@ func TestAChangedDestinationDropsWhatWasRememberedAndListsAgain(t *testing.T) {
 		t.Errorf("status after the change = %+v, want the old destination's state dropped at once", st)
 	}
 	if saved.KeyGeneration != 2 {
-		t.Errorf("key generation = %d, want 2: a changed destination takes the next one", saved.KeyGeneration)
+		t.Errorf("key generation = %d, want 2: the fake holds one store whatever the bucket, so the listing finds objects at 1 (M15)", saved.KeyGeneration)
 	}
 	lists := f.lists()
 	f.offsite().Pass(context.Background())
@@ -482,12 +498,18 @@ func TestRemovingStopsUploadsKeepsTheGenerationAndTouchesNothingRemote(t *testin
 	if st := f.offsite().Status(f.hid); st.State != OffsiteNotSet {
 		t.Errorf("state after removal = %s, want not_set", st.State)
 	}
-	if got := f.readSettingsFile(); strings.Contains(got, testAccessKey) || strings.Contains(got, testSecretKey) || strings.Contains(got, testPassphrase) {
-		t.Errorf("the settings file still holds a secret after removal: %s", got)
+	if got := f.readSettingsFile(); strings.Contains(got, testAccessKey) || strings.Contains(got, testSecretKey) {
+		t.Errorf("the settings file still holds a key after removal: %s", got)
 	}
+	// Remove clears the destination only: the passphrase and N stay (R1).
 	s, err := f.offsite().Settings(f.hid)
-	if err != nil || !s.IsEmpty() || s.KeyGeneration != 1 {
-		t.Errorf("settings after removal = %+v, %v; want empty at generation 1", s, err)
+	if err != nil || s != (offsite.Settings{Passphrase: testPassphrase, KeyGeneration: 1}) {
+		t.Errorf("settings after removal = %+v, %v; want only the passphrase at generation 1", s, err)
+	}
+	if got := f.readSettingsFile(); strings.Contains(got, "endpoint") || strings.Contains(got, "bucket") || strings.Contains(got, "region") ||
+		strings.Contains(got, "path_style") || strings.Contains(got, "access_key") || strings.Contains(got, "secret_key") ||
+		!strings.Contains(got, `"passphrase":"`+testPassphrase+`","key_generation":1`) {
+		t.Errorf("the entry after removal is not the flat passphrase-only shape: %s", got)
 	}
 	f.makeBackups(1)
 	f.runUploader()
@@ -500,15 +522,48 @@ func TestRemovingStopsUploadsKeepsTheGenerationAndTouchesNothingRemote(t *testin
 	}
 }
 
-func TestSettingThemAgainAfterARemovalStartsANewKeyGeneration(t *testing.T) {
-	f := newFixture(t)
-	f.saveOffsite(f.goodSave())
-	if err := f.offsite().Remove(f.hid); err != nil {
-		t.Fatal(err)
-	}
-	if again := f.saveOffsite(f.goodSave()); again.KeyGeneration != 2 {
-		t.Errorf("generation after remove and set = %d, want 2: a bucket never meets two passphrases under one N", again.KeyGeneration)
-	}
+// M15: N is max(stored N, highest N found + 1), so a Remove then a new destination
+// under the same passphrase keeps N, and a destination that holds objects at N
+// or above takes the next one (a bucket never meets two passphrases under one N).
+func TestSettingADestinationAgainAfterARemovalKeepsTheKeyGenerationUnlessTheListingFindsObjectsAtItOrAbove(t *testing.T) {
+	t.Run("an empty destination keeps N", func(t *testing.T) {
+		f := newFixture(t)
+		f.saveOffsite(f.goodSave())
+		if err := f.offsite().Remove(f.hid); err != nil {
+			t.Fatal(err)
+		}
+		in := f.goodSave()
+		in.Endpoint = "https://s3.second.example.test" // another destination, which holds nothing
+		if again := f.saveOffsite(in); again.KeyGeneration != 1 || again.Passphrase != testPassphrase {
+			t.Errorf("after remove and a new destination = %+v, want generation 1 under the same passphrase", again)
+		}
+	})
+	t.Run("a destination holding objects at N takes N+1", func(t *testing.T) {
+		f := newFixture(t)
+		made := f.makeBackups(1)
+		f.saveOffsite(f.goodSave())
+		f.runUploader()
+		if _, ok := f.s3.Object(ObjectKey(made[0].Name, 1)); !ok {
+			t.Fatalf("setup: nothing at generation 1: %v", f.s3.Objects())
+		}
+		if err := f.offsite().Remove(f.hid); err != nil {
+			t.Fatal(err)
+		}
+		if again := f.saveOffsite(f.goodSave()); again.KeyGeneration != 2 {
+			t.Errorf("generation after remove and the same destination = %d, want 2: its own objects sit at 1", again.KeyGeneration)
+		}
+	})
+	t.Run("a destination holding objects above N takes the one past them", func(t *testing.T) {
+		f := newFixture(t)
+		f.saveOffsite(f.goodSave())
+		if err := f.offsite().Remove(f.hid); err != nil {
+			t.Fatal(err)
+		}
+		f.s3.Seed(ObjectKey(Name{HouseholdID: f.hid, TakenAt: testNow, Kind: KindManual, FormatVersion: 1, Hash12: "cccccccccccc"}, 6), []byte("x"))
+		if again := f.saveOffsite(f.goodSave()); again.KeyGeneration != 7 {
+			t.Errorf("generation = %d, want 7", again.KeyGeneration)
+		}
+	})
 }
 
 // ---- save: the key generation, the shape, the secrets ----
@@ -553,7 +608,7 @@ func TestOnlyAChangedEndpointOrBucketListsAndOnlyAChangedPassphraseRaisesTheGene
 
 	// Nothing changed, and a blank secret: kept, no listing, same generation.
 	same := f.goodSave()
-	same.AccessKey, same.SecretKey, same.Passphrase = nil, nil, nil
+	same.AccessKey, same.SecretKey = nil, nil
 	if got := f.saveOffsite(same); got != first {
 		t.Errorf("a save of the same settings = %+v, want %+v unchanged (blank secrets keep the stored ones)", got, first)
 	}
@@ -572,27 +627,27 @@ func TestOnlyAChangedEndpointOrBucketListsAndOnlyAChangedPassphraseRaisesTheGene
 		t.Errorf("after new keys = %+v", got)
 	}
 	// The same passphrase typed again is not a change.
-	samePass := moved
-	pass := testPassphrase
-	samePass.Passphrase = &pass
-	if got := f.saveOffsite(samePass); got.KeyGeneration != 1 {
-		t.Errorf("the same passphrase raised the generation to %d", got.KeyGeneration)
+	if st := f.setPassphrase(testPassphrase); st.KeyGeneration != 1 {
+		t.Errorf("the same passphrase raised the generation to %d", st.KeyGeneration)
 	}
-	// A new one is.
-	changed := moved
+	// A new one is, and the next save keeps what it found.
 	np := "a different passphrase entirely"
-	changed.Passphrase = &np
+	if st := f.setPassphrase(np); st != (PassphraseState{Set: true, KeyGeneration: 2}) {
+		t.Errorf("after a new passphrase = %+v, want set at generation 2", st)
+	}
+	changed := moved
 	if got := f.saveOffsite(changed); got.KeyGeneration != 2 || got.Passphrase != np {
-		t.Errorf("after a new passphrase = %+v, want generation 2", got)
+		t.Errorf("a save after a new passphrase = %+v, want generation 2 and the new passphrase", got)
 	}
 	if f.lists() != lists {
 		t.Errorf("%d listings after the first save, want none: only a first save or a changed endpoint or bucket lists", f.lists()-lists)
 	}
-	// A changed endpoint lists once and takes the next generation.
+	// A changed endpoint lists once; N is max(stored N, highest found + 1), so an
+	// empty destination keeps it.
 	moved2 := changed
 	moved2.Endpoint = "https://s3.other.example.test"
-	if got := f.saveOffsite(moved2); got.KeyGeneration != 3 || f.lists() != lists+1 {
-		t.Errorf("after a new endpoint = generation %d, %d listings; want 3 and one", got.KeyGeneration, f.lists()-lists)
+	if got := f.saveOffsite(moved2); got.KeyGeneration != 2 || f.lists() != lists+1 {
+		t.Errorf("after a new endpoint = generation %d, %d listings; want 2 and one", got.KeyGeneration, f.lists()-lists)
 	}
 }
 
@@ -610,6 +665,8 @@ func TestAListingThatFailsRefusesTheSaveWithACategoryAndStoresNothing(t *testing
 		fakes3.HostBadPassphrase: offsite.CategoryBadPassphrase,
 	} {
 		f := newFixture(t)
+		f.setPassphrase(testPassphrase)
+		before := f.readSettingsFile()
 		in := f.goodSave()
 		in.Endpoint = "https://" + host
 		_, err := f.offsite().Save(context.Background(), f.hid, in)
@@ -617,7 +674,7 @@ func TestAListingThatFailsRefusesTheSaveWithACategoryAndStoresNothing(t *testing
 		if !errors.As(err, &un) || un.Reason != reason {
 			t.Errorf("%s: err = %v, want unreachable with reason %s", host, err, reason)
 		}
-		if _, statErr := os.Stat(f.settingsFile()); !errors.Is(statErr, os.ErrNotExist) {
+		if f.readSettingsFile() != before {
 			t.Errorf("%s: a refused save wrote the settings file", host)
 		}
 	}
@@ -625,10 +682,10 @@ func TestAListingThatFailsRefusesTheSaveWithACategoryAndStoresNothing(t *testing
 
 func TestAFirstSaveWithASecretMissingIsRefusedAndALaterOneKeepsTheStoredSecret(t *testing.T) {
 	f := newFixture(t)
+	f.setPassphrase(testPassphrase)
 	for field, mutate := range map[string]func(*SaveInput){
 		"access_key": func(in *SaveInput) { in.AccessKey = nil },
 		"secret_key": func(in *SaveInput) { in.SecretKey = nil },
-		"passphrase": func(in *SaveInput) { in.Passphrase = nil },
 	} {
 		in := f.goodSave()
 		mutate(&in)
@@ -645,12 +702,12 @@ func TestAFirstSaveWithASecretMissingIsRefusedAndALaterOneKeepsTheStoredSecret(t
 
 func TestAShapeRefusalNamesTheFieldAndTheRule(t *testing.T) {
 	f := newFixture(t)
+	f.setPassphrase(testPassphrase)
+	before := f.readSettingsFile()
 	for name, c := range map[string]struct {
 		mutate      func(*SaveInput)
 		field, rule string
 	}{
-		"a passphrase under 12 characters":   {func(in *SaveInput) { p := "short"; in.Passphrase = &p }, "passphrase", "min"},
-		"a passphrase with a trailing space": {func(in *SaveInput) { p := "a long passphrase "; in.Passphrase = &p }, "passphrase", "pattern"},
 		"a key with a space in it":           {func(in *SaveInput) { k := "AKIA FAKE"; in.AccessKey = &k }, "access_key", "pattern"},
 		"a link-local endpoint":              {func(in *SaveInput) { in.Endpoint = "https://169.254.169.254" }, "endpoint", "pattern"},
 		"plain http to a public address":     {func(in *SaveInput) { in.Endpoint = "http://8.8.8.8" }, "endpoint", "pattern"},
@@ -667,7 +724,7 @@ func TestAShapeRefusalNamesTheFieldAndTheRule(t *testing.T) {
 			t.Errorf("%s: err = %v, want %s %s", name, err, c.field, c.rule)
 		}
 	}
-	if _, err := os.Stat(f.settingsFile()); !errors.Is(err, os.ErrNotExist) {
+	if f.readSettingsFile() != before {
 		t.Error("a refused save wrote the settings file")
 	}
 }
@@ -918,6 +975,7 @@ func TestNoLogOrErrorHoldsAKeyThePassphraseASignedHeaderOrAProvidersBody(t *test
 		OffsiteDir: f.offsiteDir, // the real client, over loopback http, which is allowed
 	})
 
+	f.setPassphrase(testPassphrase)
 	// Seed the file directly: a save would list, and the listing is refused.
 	in := f.goodSave()
 	in.Endpoint = srv.URL

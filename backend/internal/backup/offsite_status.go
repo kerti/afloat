@@ -95,7 +95,7 @@ func (o *Offsite) Live(householdID uuid.UUID) OffsiteLive {
 func (o *Offsite) Press(householdID uuid.UUID, created bool, e Entry) {
 	o.cfg.Lock()
 	s, err := o.settings.Get(householdID.String())
-	if err == nil && !s.IsEmpty() {
+	if err == nil && s.HasDestination() {
 		o.mu.Lock()
 		p := o.presses[householdID]
 		if p == nil {

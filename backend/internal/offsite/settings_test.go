@@ -543,3 +543,110 @@ func TestConcurrentSetsOfDifferentHouseholdsAllLand(t *testing.T) {
 		}
 	}
 }
+
+// The Household's entry may hold a passphrase and no destination (ADR 0009,
+// M14, #377 R1): a flat shape, the destination's keys absent.
+func TestAPassphraseOnlyEntryIsValidAndRoundTrips(t *testing.T) {
+	entry := Settings{Passphrase: goodPassphrase, KeyGeneration: 2}
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("Validate = %v, want a passphrase-only entry valid", err)
+	}
+	if entry.IsEmpty() || entry.HasDestination() {
+		t.Errorf("IsEmpty = %v, HasDestination = %v; want a passphrase and no destination", entry.IsEmpty(), entry.HasDestination())
+	}
+	dir := settingsDir(t)
+	if err := saveOne(dir, entry); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, SettingsFileName)) //nolint:gosec // the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(raw)); got != wrapped(`{"passphrase":"`+goodPassphrase+`","key_generation":2}`) {
+		t.Errorf("file = %s, want the flat passphrase-only shape", got)
+	}
+	got, err := loadOne(dir)
+	if err != nil || got != entry {
+		t.Errorf("load = %+v, %v; want %+v", got, err, entry)
+	}
+}
+
+func TestAPassphraseOnlyEntryIsHeldToThePassphraseRulesAndNeedsAGeneration(t *testing.T) {
+	var fe *FieldError
+	for name, p := range map[string]string{
+		"too short":       "eleven char",
+		"trailing space":  goodPassphrase + " ",
+		"leading newline": "\n" + goodPassphrase,
+	} {
+		if err := (Settings{Passphrase: p, KeyGeneration: 1}).Validate(); !errors.As(err, &fe) || fe.Field != "passphrase" {
+			t.Errorf("%s: err = %v, want a FieldError for passphrase", name, err)
+		}
+	}
+	dir := settingsDir(t)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"no generation":      wrapped(`{"passphrase":"` + goodPassphrase + `"}`),
+		"a short passphrase": wrapped(`{"passphrase":"short","key_generation":1}`),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, SettingsFileName), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadOne(dir); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: err = %v, want ErrInvalidSettings", name, err)
+		}
+	}
+}
+
+// The destination rules apply whenever any destination field is set, and a
+// destination with no passphrase is never an entry (R1, R4).
+func TestADestinationFieldBringsEveryDestinationRuleAndAPassphrase(t *testing.T) {
+	cases := map[string]Settings{
+		"a destination and no passphrase": func() Settings { s := goodSettings(); s.Passphrase = ""; return s }(),
+		"an endpoint alone":               {Endpoint: "https://s3.example.com", Passphrase: goodPassphrase, KeyGeneration: 1},
+		"a bucket alone":                  {Bucket: "bk1", Passphrase: goodPassphrase, KeyGeneration: 1},
+		"a region alone":                  {Region: "auto", Passphrase: goodPassphrase, KeyGeneration: 1},
+		"keys alone":                      {AccessKey: "a", SecretKey: "b", Passphrase: goodPassphrase, KeyGeneration: 1},
+		"a secret key alone":              {SecretKey: "b", Passphrase: goodPassphrase, KeyGeneration: 1},
+	}
+	for name, s := range cases {
+		var fe *FieldError
+		if err := s.Validate(); !errors.As(err, &fe) {
+			t.Errorf("%s: Validate = %v, want a FieldError", name, err)
+		}
+		if !s.HasDestination() {
+			t.Errorf("%s: HasDestination = false", name)
+		}
+		// And a file holding it is refused whole, as a partial entry always was.
+		dir := settingsDir(t)
+		if err := saveOne(dir, s); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadOne(dir); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("%s: load err = %v, want ErrInvalidSettings", name, err)
+		}
+	}
+	var fe *FieldError
+	if err := cases["a destination and no passphrase"].Validate(); !errors.As(err, &fe) || fe.Field != "passphrase" || fe.Rule() != "required" {
+		t.Errorf("destination without a passphrase: %v, want passphrase required", err)
+	}
+}
+
+func TestPathStyleAloneIsNotADestination(t *testing.T) {
+	if (Settings{PathStyle: true, KeyGeneration: 1}).HasDestination() {
+		t.Error("HasDestination = true for the path-style flag alone")
+	}
+}
+
+// What is stored now keeps reading as before (#377: migration of existing entries).
+func TestAnEntryWithADestinationReadsAsItAlwaysDid(t *testing.T) {
+	dir := settingsDir(t)
+	if err := saveOne(dir, goodSettings()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadOne(dir)
+	if err != nil || got != goodSettings() || !got.HasDestination() {
+		t.Errorf("load = %+v, %v", got, err)
+	}
+}

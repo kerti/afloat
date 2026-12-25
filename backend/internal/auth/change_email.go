@@ -13,8 +13,9 @@ import (
 )
 
 // ChangeLocalEmail changes the signed-in User's sign-in address, behind their
-// current password. The change takes effect at once and is not verified: there
-// is no mail transport (PRD §4). No session is touched, because a session is
+// current password. The change takes effect at once and is not verified: a
+// mail transport exists only to send Backups and alerts (ADR 0009), never to
+// confirm an address. No session is touched, because a session is
 // keyed on the User's id and not on the address; what stops a stolen cookie
 // from swapping the handle is the current-password gate.
 //
@@ -82,12 +83,28 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 		if held {
 			return db.User{}, errEmailTaken
 		}
-		return q.UpdateUserEmail(ctx, db.UpdateUserEmailParams{
+		row, err := q.UpdateUserEmail(ctx, db.UpdateUserEmailParams{
 			Email:       email,
 			UserID:      user.ID,
 			HouseholdID: user.HouseholdID,
 			Now:         sqlite.Instant{Time: now, Valid: true},
 		})
+		if err != nil {
+			return db.User{}, err
+		}
+		// L5 (ADR 0009, #378): what was mailed to the old address, and how a send
+		// to it failed, mean nothing for the new one, so the Member's last-mailed
+		// marks and last failure are forgotten, in this transaction so the address
+		// and the marks never disagree. It writes the mail table only: a write
+		// through `users` beyond the address itself would be a second change of the
+		// Household's hash. It clears on every successful write, a resubmitted
+		// address included, rather than comparing against a copy of the address
+		// read before the transaction; the cost is one more mail to the same
+		// mailbox, and the settings themselves are never touched.
+		if err := q.ClearMailMarksForUser(ctx, db.ClearMailMarksForUserParams{UserID: user.ID, HouseholdID: user.HouseholdID}); err != nil {
+			return db.User{}, fmt.Errorf("clear mail marks: %w", err)
+		}
+		return row, nil
 	})
 	switch {
 	case isEmailTaken(err):

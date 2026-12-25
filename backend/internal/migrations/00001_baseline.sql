@@ -2,7 +2,8 @@
 -- domain tables as their slices land in step 9, edited in place until
 -- v1.0 (BOOTSTRAP.md §7.1).
 -- Households, Users, credentials, sessions, onboarding handshakes, invitations,
--- login backoff, Pockets, Categories, Budgets, Expenses. A database already at
+-- login backoff, Pockets, Categories, Budgets, Expenses, and the per-User mail
+-- settings. A database already at
 -- version 1 does not gain a table or a constraint added here, so delete the
 -- file (or run `make db-reset`) after pulling one, or the binary refuses to
 -- start (the boot-time schema check, docs/adr/go/0005).
@@ -32,7 +33,8 @@
 --   * Soft delete on Household-scoped domain data. Instance-local auth state
 --     (credentials, sessions, onboarding_handshakes, invitations,
 --     login_attempts) hard-deletes:
---     revocation IS the row delete. A table no operation deletes from
+--     revocation IS the row delete. mail_settings is instance-local too but is
+--     not auth state: its rows are updated in place and never deleted. A table no operation deletes from
 --     (budgets, monthly_budgets, allocations) has no deleted_at: a column nothing sets is
 --     a filter every read must remember.
 --   * Rows only the server creates, never addressed by id on the wire (the
@@ -632,9 +634,80 @@ CREATE INDEX expenses_household_owner_idx
     ON expenses (household_id, owner_user_id)
     WHERE owner_user_id IS NOT NULL;
 
+-- ---------------------------------------------------------------------------
+-- mail_settings
+-- ---------------------------------------------------------------------------
+
+-- A User's mail settings and the marks that go with them (ADR 0009, #378, M1):
+-- Backup alerts, Backups by mail, which Backup was last mailed to them and when,
+-- and their last mail failure. INSTANCE-LOCAL, not auth state, never in a Backup
+-- (it is on the coverage test's exclusion list), and never columns of `users`:
+-- the change hash covers every column of `users`, `updated_at` included, so a
+-- mark written through that row would change the hash with no change of data
+-- and the scheduler would mail a Backup it had just mailed. A write here never
+-- touches `users`.
+--
+-- A User with no row has the defaults (alerts on, Backups by mail off, no
+-- marks), so nothing is backfilled and a row is made by the first write. Rows
+-- are updated in place and NEVER deleted: no hard-delete exemption is needed or
+-- claimed, and the foreign key to `users` has no cascade, so a hard delete of a
+-- User who has a row is refused. household_id is here so every statement filters
+-- it in SQL (BOOTSTRAP.md section 4), and the composite foreign key makes a row
+-- naming a User of another Household impossible by construction.
+--
+-- The marks move only when a send succeeds (#380), or are cleared (a change of
+-- the User's email, a change of the Backup passphrase). No instant defaults to
+-- the database's clock: the application's is passed in (ADR 0006 R2).
+CREATE TABLE mail_settings (
+    user_id            TEXT PRIMARY KEY NOT NULL,
+    household_id       TEXT NOT NULL,
+    -- Covers only the off-site alert and its recovery (ADR 0009, M5).
+    backup_alerts      INTEGER NOT NULL DEFAULT 1,
+    backups_by_mail    TEXT NOT NULL DEFAULT 'off',
+    -- The Backup last mailed to this User: the 12 hex digits of its change hash,
+    -- as its file name carries them (hash12), and the instant it was mailed.
+    -- Both or neither.
+    last_mailed_hash12 TEXT,
+    last_mailed_at     TEXT,
+    -- The last failed send: its code and instant, cleared by the next success.
+    -- Both or neither. The code is the mailer's own word for why (internal/email),
+    -- never the relay's reply, an address or a host.
+    last_failure_code  TEXT,
+    last_failure_at    TEXT,
+
+    FOREIGN KEY (household_id, user_id) REFERENCES users (household_id, id),
+    CONSTRAINT mail_settings_user_id_uuid
+        CHECK (user_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT mail_settings_household_id_uuid
+        CHECK (household_id GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+    CONSTRAINT mail_settings_backup_alerts_boolean
+        CHECK (backup_alerts IN (0, 1)),
+    CONSTRAINT mail_settings_backups_by_mail_known
+        CHECK (backups_by_mail IN ('off', 'daily', 'weekly')),
+    CONSTRAINT mail_settings_last_mailed_hash12_shape
+        CHECK (last_mailed_hash12 IS NULL
+               OR (length(last_mailed_hash12) = 12 AND last_mailed_hash12 NOT GLOB '*[^0-9a-f]*')),
+    CONSTRAINT mail_settings_last_mailed_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', last_mailed_at) IS last_mailed_at),
+    CONSTRAINT mail_settings_last_mailed_both_or_neither
+        CHECK ((last_mailed_hash12 IS NULL) = (last_mailed_at IS NULL)),
+    CONSTRAINT mail_settings_last_failure_code_not_blank
+        CHECK (last_failure_code IS NULL OR trim(last_failure_code) <> ''),
+    CONSTRAINT mail_settings_last_failure_at_instant
+        CHECK (strftime('%Y-%m-%dT%H:%M:%fZ', last_failure_at) IS last_failure_at),
+    CONSTRAINT mail_settings_last_failure_both_or_neither
+        CHECK ((last_failure_code IS NULL) = (last_failure_at IS NULL))
+) STRICT;
+
+-- A passphrase clear asks whether any Member of the Household has Backups by
+-- mail on, and the passphrase change clears every Member's marks: both by
+-- household_id.
+CREATE INDEX mail_settings_household_idx ON mail_settings (household_id);
+
 -- +goose Down
 -- Reverse order of creation, so foreign keys drop before their targets.
 
+DROP TABLE IF EXISTS mail_settings;
 DROP TABLE IF EXISTS expenses;
 DROP TABLE IF EXISTS allocations;
 DROP TABLE IF EXISTS monthly_budgets;

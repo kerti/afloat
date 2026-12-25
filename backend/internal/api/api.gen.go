@@ -97,6 +97,27 @@ func (e BackupLocation) Valid() bool {
 	}
 }
 
+// Defines values for BackupsByMail.
+const (
+	MailDaily  BackupsByMail = "daily"
+	MailOff    BackupsByMail = "off"
+	MailWeekly BackupsByMail = "weekly"
+)
+
+// Valid indicates whether the value is a known member of the BackupsByMail enum.
+func (e BackupsByMail) Valid() bool {
+	switch e {
+	case MailDaily:
+		return true
+	case MailOff:
+		return true
+	case MailWeekly:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Bucket.
 const (
 	Commitment Bucket = "commitment"
@@ -128,6 +149,7 @@ const (
 	BACKUPPASSPHRASEUSEDBYMAIL      ErrorCode = "BACKUP_PASSPHRASE_USED_BY_MAIL"
 	BACKUPPASSPHRASEUSEDBYOFFSITE   ErrorCode = "BACKUP_PASSPHRASE_USED_BY_OFFSITE"
 	BACKUPRETRY                     ErrorCode = "BACKUP_RETRY"
+	BACKUPSBYMAILNEEDSPASSPHRASE    ErrorCode = "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE"
 	BACKUPTOOLARGE                  ErrorCode = "BACKUP_TOO_LARGE"
 	BACKUPTOTALSMISMATCH            ErrorCode = "BACKUP_TOTALS_MISMATCH"
 	BACKUPUNKNOWNMEMBER             ErrorCode = "BACKUP_UNKNOWN_MEMBER"
@@ -147,6 +169,7 @@ const (
 	INVALIDJSONBODY                 ErrorCode = "INVALID_JSON_BODY"
 	INVITATIONNOLONGERVALID         ErrorCode = "INVITATION_NO_LONGER_VALID"
 	LASTPOCKET                      ErrorCode = "LAST_POCKET"
+	MAILNOTENABLED                  ErrorCode = "MAIL_NOT_ENABLED"
 	NAMETAKEN                       ErrorCode = "NAME_TAKEN"
 	NOTAVAILABLEINDEMO              ErrorCode = "NOT_AVAILABLE_IN_DEMO"
 	NOTFOUND                        ErrorCode = "NOT_FOUND"
@@ -181,6 +204,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPPASSPHRASEUSEDBYOFFSITE:
 		return true
 	case BACKUPRETRY:
+		return true
+	case BACKUPSBYMAILNEEDSPASSPHRASE:
 		return true
 	case BACKUPTOOLARGE:
 		return true
@@ -219,6 +244,8 @@ func (e ErrorCode) Valid() bool {
 	case INVITATIONNOLONGERVALID:
 		return true
 	case LASTPOCKET:
+		return true
+	case MAILNOTENABLED:
 		return true
 	case NAMETAKEN:
 		return true
@@ -610,6 +637,11 @@ type BackupPassphrase struct {
 	KeyGeneration int  `json:"key_generation"`
 	Set           bool `json:"set"`
 }
+
+// BackupsByMail How often the caller wants the Household's newest Backup mailed to them,
+// encrypted under the Household's Backup passphrase (ADR 0009). `off` by
+// default.
+type BackupsByMail string
 
 // Bucket Which side of the Monthly Budget a Category is on (CONTEXT.md): a
 // `commitment` is money committed before the Period starts, a `daily`
@@ -1504,6 +1536,12 @@ type Error struct {
 	// `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
 	// Backup passphrase while off-site storage is set, and while any Member has
 	// Backups by mail on; the first is checked first.
+	//
+	// **Mail** (docs/adr/go/0009, #378). `MAIL_NOT_ENABLED` (`409`, no `args`)
+	// is `GET` or `PUT /me/mail` while the instance sends no mail (the
+	// operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
+	// no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
+	// Household has no Backup passphrase (M6: a code naming what was refused).
 	Code ErrorCode `json:"code"`
 }
 
@@ -1582,6 +1620,12 @@ type Error struct {
 // `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
 // Backup passphrase while off-site storage is set, and while any Member has
 // Backups by mail on; the first is checked first.
+//
+// **Mail** (docs/adr/go/0009, #378). `MAIL_NOT_ENABLED` (`409`, no `args`)
+// is `GET` or `PUT /me/mail` while the instance sends no mail (the
+// operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
+// no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
+// Household has no Backup passphrase (M6: a code naming what was refused).
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -1850,6 +1894,48 @@ type LocalRegisterRequest struct {
 // Locale Both locales are real from day one (PRD N12a); the frontend owns every
 // user-facing string.
 type Locale string
+
+// MailFailure The caller's last failed mail and when. Cleared by the next success, and
+// by a change of the account email.
+type MailFailure struct {
+	// At When it failed, an instant in UTC.
+	At time.Time `json:"at"`
+
+	// Code Why it failed, one word of the server's own and never the relay's
+	// reply, an address or a host: today the mailer's codes (`dial`,
+	// `timeout`, `greeting`, `starttls`, `auth_unsupported`, `auth`,
+	// `mail_from`, `rcpt`, `data`, `invalid_message`, `canceled`,
+	// `unknown`). The set may grow with the send, so a client shows a
+	// plain generic line for a code it does not know.
+	//
+	//
+	// Example: dial
+	Code string `json:"code"`
+}
+
+// MailSettings The caller's own mail settings and marks (ADR 0009). Never another
+// User's, and never an address: mail goes to the account email as it is at
+// the moment of sending.
+type MailSettings struct {
+	// BackupAlerts Whether the caller is mailed the off-site alert and its recovery. On
+	// by default. It covers **only** those two: the Restore alerts and the
+	// too-large alert go to every Member whatever this says.
+	BackupAlerts bool `json:"backup_alerts"`
+
+	// BackupsByMail How often the caller wants the Household's newest Backup mailed to them,
+	// encrypted under the Household's Backup passphrase (ADR 0009). `off` by
+	// default.
+	BackupsByMail BackupsByMail `json:"backups_by_mail"`
+
+	// LastFailure The caller's last failed mail and when. Cleared by the next success, and
+	// by a change of the account email.
+	LastFailure *MailFailure `json:"last_failure,omitempty"`
+
+	// LastMailedAt When a Backup was last mailed to the caller, an instant in UTC.
+	// Omitted when none has been, or after a change of the
+	// account email or of the Household's Backup passphrase cleared it.
+	LastMailedAt *time.Time `json:"last_mailed_at,omitempty"`
+}
 
 // Me The User's own fields (PRD S4) and, nested, their Household's settings
 // (PRD S3) that the client needs to render anything. One call, because
@@ -2505,6 +2591,21 @@ type SetBackupPassphraseRequest struct {
 	Passphrase string `json:"passphrase"`
 }
 
+// SetMailSettingsRequest defines model for SetMailSettingsRequest.
+type SetMailSettingsRequest struct {
+	BackupAlerts bool `json:"backup_alerts"`
+
+	// BackupsByMail How often the caller wants the Household's newest Backup mailed to them,
+	// encrypted under the Household's Backup passphrase (ADR 0009). `off` by
+	// default.
+	BackupsByMail BackupsByMail `json:"backups_by_mail"`
+
+	// CurrentPassword Required only when `backups_by_mail` goes from `off` to `daily` or
+	// `weekly` (`VALIDATION`, `field: current_password`, `rule: required`
+	// when it is missing or empty); otherwise ignored.
+	CurrentPassword *string `json:"current_password,omitempty"`
+}
+
 // Share One figure's share of another, as a whole percent rounded toward zero
 // (so 99.6% is `"99"`, and `"100"` only once the whole is reached), sent
 // as a string of an integer: `"75"`, never a JSON number, never a decimal
@@ -3127,6 +3228,9 @@ type LookupInvitationJSONRequestBody = InvitationLookupRequest
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = UpdateMeRequest
 
+// SetMyMailSettingsJSONRequestBody defines body for SetMyMailSettings for application/json ContentType.
+type SetMyMailSettingsJSONRequestBody = SetMailSettingsRequest
+
 // SaveOffsiteSettingsJSONRequestBody defines body for SaveOffsiteSettings for application/json ContentType.
 type SaveOffsiteSettingsJSONRequestBody = SaveOffsiteRequest
 
@@ -3261,6 +3365,12 @@ type ServerInterface interface {
 	// UpdateMe Change the signed-in User's own settings.
 	// (PATCH /me)
 	UpdateMe(w http.ResponseWriter, r *http.Request)
+	// GetMyMailSettings The signed-in User's own mail settings and marks.
+	// (GET /me/mail)
+	GetMyMailSettings(w http.ResponseWriter, r *http.Request)
+	// SetMyMailSettings Set the signed-in User's own mail settings.
+	// (PUT /me/mail)
+	SetMyMailSettings(w http.ResponseWriter, r *http.Request)
 	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
 	// (GET /offsite)
 	GetOffsiteSettings(w http.ResponseWriter, r *http.Request)
@@ -3527,6 +3637,18 @@ func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
 // UpdateMe Change the signed-in User's own settings.
 // (PATCH /me)
 func (_ Unimplemented) UpdateMe(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetMyMailSettings The signed-in User's own mail settings and marks.
+// (GET /me/mail)
+func (_ Unimplemented) GetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetMyMailSettings Set the signed-in User's own mail settings.
+// (PUT /me/mail)
+func (_ Unimplemented) SetMyMailSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4400,6 +4522,34 @@ func (siw *ServerInterfaceWrapper) UpdateMe(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// GetMyMailSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyMailSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMyMailSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMyMailSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOffsiteSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetOffsiteSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -4831,6 +4981,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/me", wrapper.UpdateMe)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/me/mail", wrapper.GetMyMailSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/me/mail", wrapper.SetMyMailSettings)
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/household", wrapper.UpdateHousehold)
@@ -7696,6 +7852,198 @@ func (response UpdateMe500JSONResponse) VisitUpdateMeResponse(w http.ResponseWri
 	return err
 }
 
+type GetMyMailSettingsRequestObject struct {
+}
+
+type GetMyMailSettingsResponseObject interface {
+	VisitGetMyMailSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetMyMailSettings200JSONResponse MailSettings
+
+func (response GetMyMailSettings200JSONResponse) VisitGetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyMailSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetMyMailSettings401JSONResponse) VisitGetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyMailSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetMyMailSettings403JSONResponse) VisitGetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyMailSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetMyMailSettings409JSONResponse) VisitGetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyMailSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response GetMyMailSettings500JSONResponse) VisitGetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettingsRequestObject struct {
+	Body *SetMyMailSettingsJSONRequestBody
+}
+
+type SetMyMailSettingsResponseObject interface {
+	VisitSetMyMailSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetMyMailSettings200JSONResponse MailSettings
+
+func (response SetMyMailSettings200JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMyMailSettings400JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMyMailSettings401JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMyMailSettings403JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetMyMailSettings409JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SetMyMailSettings429JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyMailSettings500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SetMyMailSettings500JSONResponse) VisitSetMyMailSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOffsiteSettingsRequestObject struct {
 }
 
@@ -9464,6 +9812,12 @@ type StrictServerInterface interface {
 	// UpdateMe Change the signed-in User's own settings.
 	// (PATCH /me)
 	UpdateMe(ctx context.Context, request UpdateMeRequestObject) (UpdateMeResponseObject, error)
+	// GetMyMailSettings The signed-in User's own mail settings and marks.
+	// (GET /me/mail)
+	GetMyMailSettings(ctx context.Context, request GetMyMailSettingsRequestObject) (GetMyMailSettingsResponseObject, error)
+	// SetMyMailSettings Set the signed-in User's own mail settings.
+	// (PUT /me/mail)
+	SetMyMailSettings(ctx context.Context, request SetMyMailSettingsRequestObject) (SetMyMailSettingsResponseObject, error)
 	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
 	// (GET /offsite)
 	GetOffsiteSettings(ctx context.Context, request GetOffsiteSettingsRequestObject) (GetOffsiteSettingsResponseObject, error)
@@ -10538,6 +10892,61 @@ func (sh *strictHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMeResponseObject); ok {
 		if err := validResponse.VisitUpdateMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyMailSettings operation middleware
+func (sh *strictHandler) GetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetMyMailSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMyMailSettings(ctx, request.(GetMyMailSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyMailSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyMailSettingsResponseObject); ok {
+		if err := validResponse.VisitGetMyMailSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMyMailSettings operation middleware
+func (sh *strictHandler) SetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetMyMailSettingsRequestObject
+
+	var body SetMyMailSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetMyMailSettings(ctx, request.(SetMyMailSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMyMailSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMyMailSettingsResponseObject); ok {
+		if err := validResponse.VisitSetMyMailSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

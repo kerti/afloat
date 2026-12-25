@@ -44,6 +44,9 @@ const SettingsProfilePage = lazy(() =>
 const SettingsSignInPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsSignInPage })),
 );
+const SettingsMailPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsMailPage })),
+);
 const SettingsHouseholdPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsHouseholdPage })),
 );
@@ -90,6 +93,10 @@ export function App() {
           <Route
             path={routes.settingsSignIn}
             element={<RequireSession>{(me) => <SettingsSignInPage me={me} />}</RequireSession>}
+          />
+          <Route
+            path={routes.settingsMail}
+            element={<RequireSession>{(me) => <SettingsMailPage me={me} />}</RequireSession>}
           />
           <Route
             path={routes.settingsHousehold}

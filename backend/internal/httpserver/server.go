@@ -250,6 +250,14 @@ func (s *Server) TestOffsiteSettings(ctx context.Context, r api.TestOffsiteSetti
 	return s.backup.TestOffsiteSettings(ctx, r)
 }
 
+func (s *Server) GetMyMailSettings(ctx context.Context, r api.GetMyMailSettingsRequestObject) (api.GetMyMailSettingsResponseObject, error) {
+	return s.backup.GetMyMailSettings(ctx, r)
+}
+
+func (s *Server) SetMyMailSettings(ctx context.Context, r api.SetMyMailSettingsRequestObject) (api.SetMyMailSettingsResponseObject, error) {
+	return s.backup.SetMyMailSettings(ctx, r)
+}
+
 func (s *Server) GetBackupPassphrase(ctx context.Context, r api.GetBackupPassphraseRequestObject) (api.GetBackupPassphraseResponseObject, error) {
 	return s.backup.GetBackupPassphrase(ctx, r)
 }

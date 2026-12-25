@@ -90,6 +90,17 @@ type LoginAttempt struct {
 	UpdatedAt    sqlite.Instant
 }
 
+type MailSetting struct {
+	UserID           uuid.UUID
+	HouseholdID      uuid.UUID
+	BackupAlerts     bool
+	BackupsByMail    string
+	LastMailedHash12 *string
+	LastMailedAt     sqlite.Instant
+	LastFailureCode  *string
+	LastFailureAt    sqlite.Instant
+}
+
 type MonthlyBudget struct {
 	HouseholdID   uuid.UUID
 	YearMonth     string

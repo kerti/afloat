@@ -27,10 +27,27 @@ type PasswordVerifier interface {
 type Handlers struct {
 	svc      *Service
 	password PasswordVerifier
+	// mailEnabled is whether the instance sends mail (ADR 0009): the operator has
+	// set an SMTP host. While it is false the mail settings are not there to read
+	// or write (409 MAIL_NOT_ENABLED), the same fact GET /me reports.
+	mailEnabled bool
 }
 
-func NewHandlers(svc *Service, password PasswordVerifier) *Handlers {
-	return &Handlers{svc: svc, password: password}
+// HandlerOption configures Handlers.
+type HandlerOption func(*Handlers)
+
+// WithMailEnabled says whether the instance sends mail. The demo passes false
+// whatever is configured, as it does to the auth handlers (#223).
+func WithMailEnabled(enabled bool) HandlerOption {
+	return func(h *Handlers) { h.mailEnabled = enabled }
+}
+
+func NewHandlers(svc *Service, password PasswordVerifier, opts ...HandlerOption) *Handlers {
+	h := &Handlers{svc: svc, password: password}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
 }
 
 // ListBackups answers the Household's Backups, newest first, and the status

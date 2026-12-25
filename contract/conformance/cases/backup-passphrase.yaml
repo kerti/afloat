@@ -5,8 +5,8 @@
 # passphrase is never in an answer. With no destination the Household's entry
 # holds only {passphrase, key_generation}; Remove keeps both; a save of off-site
 # storage needs a passphrase already set. The refusal for Backups by mail
-# (BACKUP_PASSPHRASE_USED_BY_MAIL) is in the contract and is built, with its
-# case, by #378, since nothing can trigger it before then.
+# (BACKUP_PASSPHRASE_USED_BY_MAIL) was in the contract from #377 and is built by
+# #378, whose cases (mail-settings.yaml) are the ones that can trigger it.
 
 - name: "backup passphrase - a Household with none reads set false at generation 0"
   issue: "377"

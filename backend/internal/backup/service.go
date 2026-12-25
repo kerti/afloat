@@ -81,7 +81,7 @@ func NewService(d Deps) *Service {
 		q: d.Querier, tx: d.Beginner, store: store, now: now, version: d.AppVersion,
 		locks:   map[uuid.UUID]*sync.Mutex{},
 		stager:  newStager(d.Dir, now),
-		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Now: now, Dial: d.OffsiteDial}),
+		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Querier: d.Querier, Now: now, Dial: d.OffsiteDial}),
 	}
 }
 

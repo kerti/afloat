@@ -1,0 +1,141 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+
+	"github.com/kerti/afloat/backend/internal/api"
+	"github.com/kerti/afloat/backend/internal/auth"
+	"github.com/kerti/afloat/backend/internal/sqlite"
+)
+
+// The signed-in Member's own mail settings (ADR 0009, #378; L1 to L5): GET and
+// PUT /me/mail. Only the caller's, from the session: no User id is read from
+// the request, and every query filters the Household in SQL.
+
+func mailWire(m MailSettings) api.MailSettings {
+	out := api.MailSettings{BackupAlerts: m.BackupAlerts, BackupsByMail: api.BackupsByMail(m.BackupsByMail)}
+	if !m.LastMailedAt.IsZero() {
+		at := m.LastMailedAt
+		out.LastMailedAt = &at
+	}
+	if m.LastFailure != nil {
+		out.LastFailure = &api.MailFailure{Code: m.LastFailure.Code, At: m.LastFailure.At}
+	}
+	return out
+}
+
+// GetMyMailSettings answers the caller's settings and marks, the defaults for a
+// Member with no row. 409 MAIL_NOT_ENABLED while the instance sends no mail.
+func (h *Handlers) GetMyMailSettings(ctx context.Context, _ api.GetMyMailSettingsRequestObject) (api.GetMyMailSettingsResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.GetMyMailSettings401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	if !h.mailEnabled {
+		return api.GetMyMailSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.MAILNOTENABLED},
+		}, nil
+	}
+	m, err := h.svc.MailSettings(ctx, user.HouseholdID, user.ID)
+	if err != nil {
+		slog.Error("read mail settings", sqlite.ErrAttr(err))
+		return api.GetMyMailSettings500JSONResponse{
+			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		}, nil
+	}
+	return api.GetMyMailSettings200JSONResponse(mailWire(m)), nil
+}
+
+// SetMyMailSettings writes the caller's two settings. In this order, each
+// reachable only if the earlier passed: the body's shape (the validator's),
+// MAIL_NOT_ENABLED (a fact about the instance, so it never spends an attempt at
+// the password), the current password when Backups by mail goes from off to on,
+// then the state: an unreadable settings file, then a Household with no Backup
+// passphrase. A refusal writes nothing.
+func (h *Handlers) SetMyMailSettings(ctx context.Context, request api.SetMyMailSettingsRequestObject) (api.SetMyMailSettingsResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.SetMyMailSettings401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	body := request.Body
+	if body == nil {
+		return api.SetMyMailSettings400JSONResponse{
+			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+		}, nil
+	}
+	if !h.mailEnabled {
+		return api.SetMyMailSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.MAILNOTENABLED},
+		}, nil
+	}
+	in := MailInput{BackupAlerts: body.BackupAlerts, BackupsByMail: MailMode(body.BackupsByMail)}
+
+	needs, err := h.svc.MailNeedsPassword(ctx, user.HouseholdID, user.ID, in.BackupsByMail)
+	if err != nil {
+		slog.Error("set mail settings: read the current mode", sqlite.ErrAttr(err))
+		return setMailInternal(), nil
+	}
+	verified := false
+	if needs {
+		if body.CurrentPassword == nil || *body.CurrentPassword == "" {
+			return mailPasswordRequired(), nil
+		}
+		result := h.password.VerifyCurrentPassword(ctx, "turn on Backups by mail", user.ID, *body.CurrentPassword)
+		switch result.Outcome {
+		case auth.CurrentPasswordThrottled:
+			retryAfter := result.RetryAfter
+			return api.SetMyMailSettings429JSONResponse{
+				TooManyRequestsJSONResponse: api.TooManyRequestsJSONResponse{
+					Body:    api.Error{Code: api.TOOMANYATTEMPTS},
+					Headers: api.TooManyRequestsResponseHeaders{RetryAfter: &retryAfter},
+				},
+			}, nil
+		case auth.CurrentPasswordWrong:
+			return api.SetMyMailSettings403JSONResponse{
+				ForbiddenJSONResponse: api.ForbiddenJSONResponse{Code: api.INVALIDCURRENTPASSWORD},
+			}, nil
+		case auth.CurrentPasswordUnavailable:
+			return setMailInternal(), nil
+		}
+		verified = true
+	}
+
+	m, err := h.svc.SetMailSettings(ctx, user.HouseholdID, user.ID, in, verified)
+	switch {
+	case errors.Is(err, ErrMailPasswordRequired):
+		// The mode changed under the request between the question and the write.
+		return mailPasswordRequired(), nil
+	case errors.Is(err, ErrOffsiteNeedsAttention):
+		slog.Warn("backup: turning on Backups by mail found the settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
+		return api.SetMyMailSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSUNREADABLE},
+		}, nil
+	case errors.Is(err, ErrBackupsByMailNeedsPassphrase):
+		return api.SetMyMailSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPSBYMAILNEEDSPASSPHRASE},
+		}, nil
+	case err != nil:
+		slog.Error("set mail settings", sqlite.ErrAttr(err))
+		return setMailInternal(), nil
+	}
+	return api.SetMyMailSettings200JSONResponse(mailWire(m)), nil
+}
+
+func mailPasswordRequired() api.SetMyMailSettingsResponseObject {
+	args := map[string]any{"field": "current_password", "rule": "required"}
+	return api.SetMyMailSettings400JSONResponse{
+		BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.VALIDATION, Args: &args},
+	}
+}
+
+func setMailInternal() api.SetMyMailSettingsResponseObject {
+	return api.SetMyMailSettings500JSONResponse{
+		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}
+}

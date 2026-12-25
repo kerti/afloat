@@ -9,6 +9,7 @@ import { HouseholdSection } from "@/components/settings/HouseholdSection";
 import { MembersSection } from "@/components/settings/MembersSection";
 import { OffsiteSection } from "@/components/settings/OffsiteSection";
 import { PocketsSection } from "@/components/settings/PocketsSection";
+import { MailSection } from "@/components/settings/MailSection";
 import { ProfileSection, SignInSection } from "@/components/settings/YouSection";
 import { PageTitle } from "@/components/Text";
 import { routes } from "@/lib/routes";
@@ -53,6 +54,7 @@ export function SettingsPage({ me }: { me: Me }) {
             state={me.email}
           />
         )}
+        {me.mail_enabled && <IndexRow to={routes.settingsMail} label={t("mail.title")} />}
       </IndexGroup>
       <IndexGroup
         id="settings-household"
@@ -144,6 +146,15 @@ export function SettingsSignInPage({ me }: { me: Me }) {
   return (
     <SettingsSubPage id="sign-in" title={t("settings.user.signIn.title")}>
       <SignInSection me={me} />
+    </SettingsSubPage>
+  );
+}
+
+export function SettingsMailPage({ me }: { me: Me }) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSubPage id="mail" title={t("mail.title")}>
+      <MailSection me={me} />
     </SettingsSubPage>
   );
 }

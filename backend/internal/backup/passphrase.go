@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -49,7 +50,7 @@ func (o *Offsite) Passphrase(householdID uuid.UUID) (PassphraseState, error) {
 // does) so the next one uploads under the new N. The same passphrase changes
 // nothing and writes nothing. Setting one after a clear is a change, since only
 // the current passphrase is stored and objects may exist under the earlier one.
-func (o *Offsite) SetPassphrase(householdID uuid.UUID, passphrase string) (PassphraseState, error) {
+func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, passphrase string) (PassphraseState, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -65,9 +66,23 @@ func (o *Offsite) SetPassphrase(householdID uuid.UUID, passphrase string) (Passp
 	next.Passphrase = passphrase
 	next.KeyGeneration = stored.KeyGeneration + 1
 
-	// TODO(#378): clear every Member's last-mailed marks here (ADR 0009, M16), so
-	// the next pass mails each Member with Backups by mail on the newest Backup
-	// under the new passphrase. The marks do not exist until #378.
+	// M16: a different passphrase clears both last-mailed marks of every Member of
+	// the Household, so the next pass mails each Member with Backups by mail on the
+	// newest Backup under the new one. The passphrase is in a file and the marks
+	// are in the database, so the two cannot be one act, and the marks go FIRST.
+	// If clearing them fails nothing has changed and the caller is told, and the
+	// same value later is still a change, so a retry clears them. If the file
+	// write fails after it, the marks are cleared against a passphrase that did
+	// not change: the next pass mails once more under the old one, which is
+	// correctly encrypted and costs one mail. The other order has a worse
+	// failure: a new passphrase with the old marks, so a Member is mailed
+	// nothing until the data changes, and a retry finds the passphrase already
+	// set and clears nothing. The Household's lock is held throughout, so a send
+	// that reads the passphrase and writes the marks under it (#380) cannot
+	// interleave.
+	if err := o.q.ClearMailedMarksForHousehold(ctx, householdID); err != nil {
+		return PassphraseState{}, fmt.Errorf("backup: clear the last-mailed marks: %w", err)
+	}
 
 	o.cfg.Lock()
 	err = o.settings.Set(householdID.String(), next)
@@ -94,9 +109,13 @@ func (o *Offsite) SetPassphrase(householdID uuid.UUID, passphrase string) (Passp
 // generation, so the entry is left at `{key_generation: N}`. The password has
 // been checked by the caller. In this order (R3): an unreadable settings file
 // (ErrOffsiteNeedsAttention), off-site storage set (ErrPassphraseUsedByOffsite),
-// nothing to clear (nil, nothing written), then the refusal while any Member has
-// Backups by mail on (#378). It is never one act that clears and removes.
-func (o *Offsite) ClearPassphrase(householdID uuid.UUID) error {
+// nothing to clear (nil, nothing written), then the refusal while any live Member
+// has Backups by mail on (ErrPassphraseUsedByMail, M17), counted only while the
+// instance sends mail (mailEnabled): with mail off the setting can send nothing
+// and cannot be turned off, so it must not hold the passphrase hostage (ruled
+// 25 Dec 2026 on #378; a Member left on with no passphrase is #380's to refuse
+// at send time). It is never one act that clears and removes.
+func (o *Offsite) ClearPassphrase(ctx context.Context, householdID uuid.UUID, mailEnabled bool) error {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -109,10 +128,18 @@ func (o *Offsite) ClearPassphrase(householdID uuid.UUID) error {
 		return nil
 	}
 
-	// TODO(#378): refuse with ErrPassphraseUsedByMail (BACKUP_PASSPHRASE_USED_BY_MAIL,
-	// ADR 0009, M17) while any Member of the Household has Backups by mail on. The
-	// setting that can trigger it does not exist until #378, so there is no check
-	// here and none is faked.
+	// M17: Backups by mail cannot work without a passphrase. The count and the
+	// write are under the Household's lock, which a turn-on of Backups by mail
+	// also holds while it checks for the passphrase.
+	if mailEnabled {
+		members, err := o.q.CountMembersWithBackupsByMail(ctx, householdID)
+		if err != nil {
+			return fmt.Errorf("backup: count the Members with Backups by mail on: %w", err)
+		}
+		if members > 0 {
+			return ErrPassphraseUsedByMail
+		}
+	}
 
 	o.cfg.Lock()
 	err = o.settings.Set(householdID.String(), offsite.Settings{KeyGeneration: stored.KeyGeneration})

@@ -1,0 +1,783 @@
+# The signed-in Member's own mail settings (#378; ADR 0009, *Per-Member
+# settings*; maintainer rulings L1 to L5 on #378). GET and PUT /me/mail, only the
+# caller's own, from the session. Both are 409 MAIL_NOT_ENABLED unless an SMTP
+# host is set (the `mail-enabled` profile). The current password is needed only
+# when Backups by mail goes from off to daily or weekly, and is checked on the
+# one key every password-asking write shares. Turning it on needs a Backup
+# passphrase (BACKUPS_BY_MAIL_NEEDS_PASSPHRASE). A write never touches `users`. A
+# change of the account email clears that Member's marks (L5); a different Backup
+# passphrase clears every Member's last-mailed marks (M16); a clear of the
+# passphrase is refused while a Member has Backups by mail on (M17).
+
+- name: "mail settings - with no SMTP host a read is 409 MAIL_NOT_ENABLED"
+  issue: "378"
+  profile: default
+  given:
+    - &login
+      request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 409
+    body_json: {code: MAIL_NOT_ENABLED}
+    cookies: {}
+
+- name: "mail settings - with no SMTP host a write is 409 MAIL_NOT_ENABLED"
+  issue: "378"
+  profile: default
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":false,"backups_by_mail":"off"}'
+  expect:
+    status: 409
+    body_json: {code: MAIL_NOT_ENABLED}
+    cookies: {}
+
+- name: "mail settings - with no SMTP host a turn-on is MAIL_NOT_ENABLED before the password is looked at"
+  issue: "378"
+  profile: default
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"not the current password"}'
+  expect:
+    status: 409
+    body_json: {code: MAIL_NOT_ENABLED}
+    cookies: {}
+
+- name: "mail settings - a Member with no row reads the defaults"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off}
+    cookies: {}
+
+- name: "mail settings - a read makes no row"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM mail_settings
+        rows: [{n: 0}]
+
+- name: "mail settings - the alerts switch needs no password and is answered in the read's shape"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":false,"backups_by_mail":"off"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: false, backups_by_mail: off}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM mail_settings
+        rows: [{n: 1}]
+
+- name: "mail settings - what was written is read back"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":false,"backups_by_mail":"off"}'
+      status: 200
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 200
+    body_json: {backup_alerts: false, backups_by_mail: off}
+    cookies: {}
+
+- name: "mail settings - turning on with no current_password is VALIDATION required"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily"}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: current_password, rule: required}}
+    cookies: {}
+
+- name: "mail settings - turning on with an empty current_password is VALIDATION required"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"weekly","current_password":""}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: current_password, rule: required}}
+    cookies: {}
+
+- name: "mail settings - turning on with a wrong password is 403 INVALID_CURRENT_PASSWORD"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "mail settings - turning on with no Backup passphrase is 409 BACKUPS_BY_MAIL_NEEDS_PASSPHRASE"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUPS_BY_MAIL_NEEDS_PASSPHRASE}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM mail_settings
+        rows: [{n: 0}]
+
+- name: "mail settings - a wrong password with no Backup passphrase is the password's refusal first"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "mail settings - turning on with the password and a passphrase set is answered with the mode"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"weekly","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: weekly}
+    cookies: {}
+
+- name: "mail settings - weekly to daily needs no password"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"weekly","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: daily}
+    cookies: {}
+
+- name: "mail settings - turning off needs no password"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"off"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off}
+    cookies: {}
+
+- name: "mail settings - a password sent with a change that needs none is ignored and arms no backoff"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"weekly","current_password":"not the current password"}'
+      status: 200
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 2}
+    cookies: {}
+
+- name: "mail settings - a failed turn-on throttles a passphrase set: one key for every operation that asks the password"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"not the current password"}'
+      status: 403
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "mail settings - a failed passphrase clear throttles a turn-on"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"not the current password"}'
+      status: 403
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    body_json: {code: TOO_MANY_ATTEMPTS}
+    cookies: {}
+
+- name: "mail settings - an unknown mode is refused by the contract"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"hourly"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: "mail settings - a User id in the body is refused: nothing takes another Member's id"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"off","user_id":"0192f0a0-0000-7000-8000-0000000000b1"}'
+  expect:
+    status: 400
+    body_json: {code: INVALID_JSON_BODY}
+    cookies: {}
+
+- name: "mail settings - a missing backups_by_mail is VALIDATION required"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true}'
+  expect:
+    status: 400
+    body_json: {code: VALIDATION, args: {field: backups_by_mail, rule: required}}
+    cookies: {}
+
+- name: "mail settings - a write never touches users"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":false,"backups_by_mail":"weekly"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: false, backups_by_mail: weekly}
+    cookies: {}
+    rows:
+      - sql: SELECT updated_at FROM users WHERE id = '0192f0a0-0000-7000-8000-0000000000a1'
+        rows: [{updated_at: "2026-01-01T00:00:00.000Z"}]
+
+- name: "mail settings - a write is for the caller's row only"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - sql: INSERT INTO mail_settings (user_id, household_id, backup_alerts, backups_by_mail) VALUES ('0192f0a0-0000-7000-8000-0000000000b1', '0192f0a0-0000-7000-8000-000000000001', 0, 'off')
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"off"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off}
+    cookies: {}
+    rows:
+      - sql: SELECT backup_alerts FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000b1'
+        rows: [{backup_alerts: 0}]
+
+- name: "mail settings - the marks are read back as the last-mailed instant and the last failure"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - sql: INSERT INTO mail_settings (user_id, household_id, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-20T01:02:03.456Z", last_failure: {code: dial, at: "2026-12-21T04:05:06.789Z"}}
+    cookies: {}
+
+- name: "mail settings - GET with no session is refused"
+  issue: "378"
+  profile: mail-enabled
+  request:
+    method: GET
+    path: /me/mail
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "mail settings - PUT with no session is refused"
+  issue: "378"
+  profile: mail-enabled
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":true,"backups_by_mail":"off"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "mail settings - a change of the account email clears the Member's marks and keeps their settings (L5)"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - sql: INSERT INTO mail_settings (user_id, household_id, backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 0, 'off', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: POST
+    path: /auth/local/change-email
+    headers:
+      Content-Type: application/json
+    body: '{"email":"alice.new@example.com","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json_at: {email: alice.new@example.com}
+    rows:
+      - sql: SELECT backup_alerts, backups_by_mail, (last_mailed_hash12 IS NULL) AS h, (last_mailed_at IS NULL) AS a, (last_failure_code IS NULL) AS c, (last_failure_at IS NULL) AS f FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+        rows: [{backup_alerts: 0, backups_by_mail: 'off', h: 1, a: 1, c: 1, f: 1}]
+
+- name: "mail settings - a refused change of the account email leaves the marks (L5)"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - sql: INSERT INTO mail_settings (user_id, household_id, backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 0, 'off', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: POST
+    path: /auth/local/change-email
+    headers:
+      Content-Type: application/json
+    body: '{"email":"bob@example.com","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: EMAIL_TAKEN}
+    rows:
+      - sql: SELECT (last_mailed_hash12 IS NULL) AS h, (last_failure_code IS NULL) AS c FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+        rows: [{h: 0, c: 0}]
+
+- name: "mail settings - a different Backup passphrase clears every Member's last-mailed marks and keeps the failure (M16)"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - sql: INSERT INTO mail_settings (user_id, household_id, backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 0, 'off', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase two","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 2}
+    rows:
+      - sql: SELECT (last_mailed_hash12 IS NULL) AS h, (last_mailed_at IS NULL) AS a, last_failure_code AS c FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+        rows: [{h: 1, a: 1, c: dial}]
+
+- name: "mail settings - the same Backup passphrase clears nothing (M16)"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - sql: INSERT INTO mail_settings (user_id, household_id, backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 0, 'off', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: PUT
+    path: /backups/passphrase
+    headers:
+      Content-Type: application/json
+    body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    rows:
+      - sql: SELECT (last_mailed_hash12 IS NULL) AS h, (last_mailed_at IS NULL) AS a FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+        rows: [{h: 0, a: 0}]
+
+- name: "mail settings - a clear of the Backup passphrase is refused while a Member has Backups by mail on, 409 BACKUP_PASSPHRASE_USED_BY_MAIL (M17)"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_USED_BY_MAIL}
+    cookies: {}
+
+- name: "mail settings - a refused clear leaves the passphrase set"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: POST
+        path: /backups/passphrase/clear
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 409
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1}
+    cookies: {}
+
+- name: "mail settings - a clear is 204 once Backups by mail is off"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"off"}'
+      status: 200
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 204
+    body_empty: true
+    cookies: {}
+
+- name: "mail settings - the off-site refusal comes before the mail one"
+  issue: "378"
+  profile: mail-enabled
+  given:
+    - *login
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /me/mail
+        headers:
+          Content-Type: application/json
+        body: '{"backup_alerts":true,"backups_by_mail":"daily","current_password":"conformance-correct-horse"}'
+      status: 200
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /backups/passphrase/clear
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_PASSPHRASE_USED_BY_OFFSITE}
+    cookies: {}
+

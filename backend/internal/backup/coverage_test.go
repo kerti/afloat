@@ -28,9 +28,10 @@ var inBackup = map[string]reflect.Type{
 	"expenses":        reflect.TypeFor[Expense](),
 }
 
-// notInBackup is the exclusion list: instance-local auth state (BOOTSTRAP.md §4),
-// never a Household's data and never in a Backup (backup-format.md).
-var notInBackup = []string{"credentials", "sessions", "invitations", "onboarding_handshakes", "login_attempts"}
+// notInBackup is the exclusion list: instance-local auth state (BOOTSTRAP.md §4)
+// and a User's mail settings and marks (ADR 0009, M1: instance-local, not auth
+// state): never a Household's data and never in a Backup (backup-format.md).
+var notInBackup = []string{"credentials", "sessions", "invitations", "onboarding_handshakes", "login_attempts", "mail_settings"}
 
 // notAColumn are columns a row does not carry in the file because the envelope
 // does: a Household's own id is household_id, and every other table's

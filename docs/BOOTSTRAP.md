@@ -445,6 +445,10 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
     rule's sense: `POST /offsite/remove` forgets the Household's destination and keys on this instance and
     touches no Household row. **The Backups already uploaded stay where they are**: Afloat never deletes
     off-site (`docs/adr/go/0007`, Q10).
+  - *A second clarification (#378, `docs/adr/go/0009`):* a User's **mail settings and marks** are
+    instance-local too, in one table of their own (`mail_settings`, keyed on the User, with `household_id`,
+    never columns of `users`) and in no Backup. It is **not auth state and claims no exemption: its rows
+    are updated in place and never deleted**, and a write to it never touches `users`.
 - **Tenancy:** every query touching Household-scoped data filters `household_id` **in SQL**, not only
   in middleware. **Two named exceptions:** the two Invitation token lookups (§5.1.2), and the **Backup
   scheduler's one query that lists every Household's id** (#243, G3; `docs/adr/go/0007`). Every query after

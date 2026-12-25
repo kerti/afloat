@@ -253,6 +253,11 @@ export interface paths {
          *     §4). Login by the new address works immediately and by the old does
          *     not. An address a live User already holds is `409` `EMAIL_TAKEN`, the
          *     caller's own address in any case is not. No session is touched.
+         *
+         *     A successful change also clears the caller's own mail marks (ADR 0009,
+         *     L5 on #378): the Backup last mailed to them, when, and their last mail
+         *     failure, which belong to the old address. Their mail settings stay. It
+         *     is one transaction with the change, and writes the mail table only.
          */
         post: operations["changeLocalEmail"];
         delete?: never;
@@ -323,6 +328,75 @@ export interface paths {
          *     the client derives nothing from it.
          */
         patch: operations["updateMe"];
+        trace?: never;
+    };
+    "/me/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in User's own mail settings and marks.
+         * @description Whether the caller wants Backup alerts, how often (if at all) they want
+         *     the newest Backup by mail, when one was last mailed to them, and their
+         *     last mail failure (ADR 0009, *Per-Member settings*; rulings L1 to L5 on
+         *     #378). **Only the caller's own**, taken from the session: there is no
+         *     User id anywhere in this resource, so nobody can read or subscribe
+         *     another Member's mailbox.
+         *
+         *     A User with no stored settings has the defaults: `backup_alerts: true`,
+         *     `backups_by_mail: off`, no `last_mailed_at`, no `last_failure`. Nothing
+         *     is backfilled; the first write makes the row. The settings are
+         *     instance-local and in no Backup, and a write to them never touches the
+         *     User's own row (so it never changes a Household's change hash).
+         *
+         *     **`409 MAIL_NOT_ENABLED` while the instance sends no mail** (the same
+         *     condition `GET /me`'s `mail_enabled` reports): there are no settings to
+         *     show, and the client shows none.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
+         */
+        get: operations["getMyMailSettings"];
+        /**
+         * Set the signed-in User's own mail settings.
+         * @description Replaces the two settings, `backup_alerts` and `backups_by_mail`, both
+         *     required. The marks (`last_mailed_at`, `last_failure`) are not
+         *     settable: a send moves them, and a change of the account email or of
+         *     the Household's Backup passphrase clears them. The answer is the same
+         *     shape as `GET /me/mail`. Only the caller's own, from the session.
+         *
+         *     **The current password is required only when `backups_by_mail` goes
+         *     from `off` to `daily` or `weekly`** (L1, ADR 0007 D2); otherwise it is
+         *     ignored, whether or not it is sent. Changing between `daily` and
+         *     `weekly`, turning it off, and the `backup_alerts` switch need none (L2):
+         *     nothing new leaves the server. A password that is needed and missing or
+         *     empty is `400 VALIDATION` with `field: current_password` and
+         *     `rule: required`. When it is needed it is checked and throttled exactly
+         *     as `POST /backups/passphrase` and the off-site writes do, on the one
+         *     `current-password:<user id>` key, so the routes cannot multiply the
+         *     guesses a stolen session gets.
+         *
+         *     In this order, each reachable only if the earlier passed: the body's
+         *     shape (the validator's), `409 MAIL_NOT_ENABLED` (a fact about the
+         *     instance, so it is answered before the password is looked at), the
+         *     current password (when needed), then the state: turning Backups by
+         *     mail on while the Household has no Backup passphrase is
+         *     `409 BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (M6), and when the off-site
+         *     settings file, which holds the passphrase, cannot be read it is
+         *     `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE`. Nothing is written by a
+         *     refusal.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         */
+        put: operations["setMyMailSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/household": {
@@ -2135,7 +2209,7 @@ export interface paths {
          *     read; nothing is written), `409 BACKUP_PASSPHRASE_USED_BY_OFFSITE` (the
          *     Household has off-site storage set: Remove it first), then
          *     `409 BACKUP_PASSPHRASE_USED_BY_MAIL` (any Member of the Household has
-         *     Backups by mail on). There is never one act that clears and removes, and
+         *     Backups by mail on, counted only while the instance sends mail). There is never one act that clears and removes, and
          *     never a destination without a passphrase.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
@@ -3476,6 +3550,67 @@ export interface components {
             /** Format: password */
             current_password: string;
         };
+        /**
+         * @description How often the caller wants the Household's newest Backup mailed to them,
+         *     encrypted under the Household's Backup passphrase (ADR 0009). `off` by
+         *     default.
+         * @enum {string}
+         */
+        BackupsByMail: "off" | "daily" | "weekly";
+        /**
+         * @description The caller's last failed mail and when. Cleared by the next success, and
+         *     by a change of the account email.
+         */
+        MailFailure: {
+            /**
+             * @description Why it failed, one word of the server's own and never the relay's
+             *     reply, an address or a host: today the mailer's codes (`dial`,
+             *     `timeout`, `greeting`, `starttls`, `auth_unsupported`, `auth`,
+             *     `mail_from`, `rcpt`, `data`, `invalid_message`, `canceled`,
+             *     `unknown`). The set may grow with the send, so a client shows a
+             *     plain generic line for a code it does not know.
+             * @example dial
+             */
+            code: string;
+            /**
+             * Format: date-time
+             * @description When it failed, an instant in UTC.
+             */
+            at: string;
+        };
+        /**
+         * @description The caller's own mail settings and marks (ADR 0009). Never another
+         *     User's, and never an address: mail goes to the account email as it is at
+         *     the moment of sending.
+         */
+        MailSettings: {
+            /**
+             * @description Whether the caller is mailed the off-site alert and its recovery. On
+             *     by default. It covers **only** those two: the Restore alerts and the
+             *     too-large alert go to every Member whatever this says.
+             */
+            backup_alerts: boolean;
+            backups_by_mail: components["schemas"]["BackupsByMail"];
+            /**
+             * Format: date-time
+             * @description When a Backup was last mailed to the caller, an instant in UTC.
+             *     Omitted when none has been, or after a change of the
+             *     account email or of the Household's Backup passphrase cleared it.
+             */
+            last_mailed_at?: string;
+            last_failure?: components["schemas"]["MailFailure"];
+        };
+        SetMailSettingsRequest: {
+            backup_alerts: boolean;
+            backups_by_mail: components["schemas"]["BackupsByMail"];
+            /**
+             * Format: password
+             * @description Required only when `backups_by_mail` goes from `off` to `daily` or
+             *     `weekly` (`VALIDATION`, `field: current_password`, `rule: required`
+             *     when it is missing or empty); otherwise ignored.
+             */
+            current_password?: string;
+        };
         CurrentPasswordRequest: {
             /** Format: password */
             current_password: string;
@@ -3829,9 +3964,15 @@ export interface components {
          *     `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
          *     Backup passphrase while off-site storage is set, and while any Member has
          *     Backups by mail on; the first is checked first.
+         *
+         *     **Mail** (docs/adr/go/0009, #378). `MAIL_NOT_ENABLED` (`409`, no `args`)
+         *     is `GET` or `PUT /me/mail` while the instance sends no mail (the
+         *     operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
+         *     no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
+         *     Household has no Backup passphrase (M6: a code naming what was refused).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "INTERNAL";
     };
     responses: {
         /**
@@ -3938,7 +4079,12 @@ export interface components {
          *     Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE`:
          *     a clear of the Backup passphrase while off-site storage is set.
          *     `BACKUP_PASSPHRASE_USED_BY_MAIL`: a clear of it while any Member of the
-         *     Household has Backups by mail on (no `args`).
+         *     Household has Backups by mail on and the instance sends mail (no `args`).
+         *     `MAIL_NOT_ENABLED`: `GET` or `PUT /me/mail` while the instance sends no
+         *     mail (no `args`). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE`: a `PUT /me/mail`
+         *     that turns Backups by mail on while the Household has no Backup
+         *     passphrase (no `args`), and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` the same write when
+         *     the settings file that holds the passphrase cannot be read.
          */
         Conflict: {
             headers: {
@@ -4343,6 +4489,60 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getMyMailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's mail settings and marks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setMyMailSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMailSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The caller's mail settings and marks, as they now stand. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };

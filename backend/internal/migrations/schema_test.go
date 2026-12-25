@@ -107,6 +107,12 @@ func expenseInsert(id, household, amount, extraCols, extraVals string) string {
 		VALUES ('` + id + `', '` + household + `', '2026-11-23', ` + ts + `, ` + amount + `, 'IDR', '` + p1 + `', ` + ts + `, ` + ts + extraVals + `)`
 }
 
+// mailInsert is the INSERT of a mail_settings row of u1 in hh; extra columns come
+// as two parallel strings, as the inserts above.
+func mailInsert(user, household, extraCols, extraVals string) string {
+	return `INSERT INTO mail_settings (user_id, household_id` + extraCols + `) VALUES ('` + user + `', '` + household + `'` + extraVals + `)`
+}
+
 // seeded is a clean database holding one Household and one User with a
 // credential: what most statements below need to exist first.
 func seeded(t *testing.T) *testutil.TestDB {
@@ -348,6 +354,47 @@ func TestSchemaRefuses(t *testing.T) {
 			fkViolation, ""},
 		{"a hard delete of a Category an Expense references", pocketInsert(p1, hh, "OVO") + `;` + categoryInsert(c1, hh, "Food", "daily") + `;` + expenseInsert(e1, hh, "1", ", category_id", ", '"+c1+"'") + `;DELETE FROM categories WHERE id = '` + c1 + `'`,
 			fkViolation, ""},
+		// A User's mail settings and marks (ADR 0009, #378).
+		{"alerts that are not a boolean", mailInsert(u1, hh, ", backup_alerts", ", 2"),
+			checkViolation, "mail_settings_backup_alerts_boolean"},
+		{"an unknown mail mode", mailInsert(u1, hh, ", backups_by_mail", ", 'hourly'"),
+			checkViolation, "mail_settings_backups_by_mail_known"},
+		{"a mail mode in the wrong case", mailInsert(u1, hh, ", backups_by_mail", ", 'Daily'"),
+			checkViolation, "mail_settings_backups_by_mail_known"},
+		{"a last-mailed hash of 11 digits", mailInsert(u1, hh, ", last_mailed_hash12, last_mailed_at", ", '0123456789a', "+ts),
+			checkViolation, "mail_settings_last_mailed_hash12_shape"},
+		{"a last-mailed hash in upper case", mailInsert(u1, hh, ", last_mailed_hash12, last_mailed_at", ", '0123456789AB', "+ts),
+			checkViolation, "mail_settings_last_mailed_hash12_shape"},
+		{"a last-mailed hash that is not hex", mailInsert(u1, hh, ", last_mailed_hash12, last_mailed_at", ", '0123456789ag', "+ts),
+			checkViolation, "mail_settings_last_mailed_hash12_shape"},
+		{"a last-mailed instant that is not one", mailInsert(u1, hh, ", last_mailed_hash12, last_mailed_at", ", '0123456789ab', '2026-11-23'"),
+			checkViolation, "mail_settings_last_mailed_at_instant"},
+		{"a last-mailed hash with no instant", mailInsert(u1, hh, ", last_mailed_hash12", ", '0123456789ab'"),
+			checkViolation, "mail_settings_last_mailed_both_or_neither"},
+		{"a last-mailed instant with no hash", mailInsert(u1, hh, ", last_mailed_at", ", "+ts),
+			checkViolation, "mail_settings_last_mailed_both_or_neither"},
+		{"a failure code with no instant", mailInsert(u1, hh, ", last_failure_code", ", 'dial'"),
+			checkViolation, "mail_settings_last_failure_both_or_neither"},
+		{"a failure instant with no code", mailInsert(u1, hh, ", last_failure_at", ", "+ts),
+			checkViolation, "mail_settings_last_failure_both_or_neither"},
+		{"a blank failure code", mailInsert(u1, hh, ", last_failure_code, last_failure_at", ", '  ', "+ts),
+			checkViolation, "mail_settings_last_failure_code_not_blank"},
+		{"a failure instant that is not one", mailInsert(u1, hh, ", last_failure_code, last_failure_at", ", 'dial', 'yesterday'"),
+			checkViolation, "mail_settings_last_failure_at_instant"},
+		{"mail settings for a user id that is not a UUID", mailInsert("not-a-uuid", hh, "", ""),
+			checkViolation, "mail_settings_user_id_uuid"},
+		{"mail settings for a User that does not exist", mailInsert("019212e0-0000-7000-8000-0000000000a3", hh, "", ""),
+			fkViolation, ""},
+		// The composite foreign key: a row naming a User under another Household is
+		// impossible by construction, whichever column is the wrong one.
+		{"mail settings for a User under another Household", householdInsert(hhOther, "Other", "", "") + `;` + mailInsert(u1, hhOther, "", ""),
+			fkViolation, ""},
+		{"a second row for one User", mailInsert(u1, hh, "", "") + `;` + mailInsert(u1, hh, "", ""),
+			primaryKeyViolation, "mail_settings.user_id"},
+		// No row is deleted and nothing cascades: a User with settings cannot be
+		// hard-deleted from under them. (Users are soft-deleted.)
+		{"a hard delete of a User who has mail settings", mailInsert(u1, hh, "", "") + `;DELETE FROM users WHERE id = '` + u1 + `'`,
+			fkViolation, ""},
 		// Users are soft-deleted, so a live one always holds its Household.
 		{"household delete under live users", `DELETE FROM households WHERE id = '` + hh + `'`,
 			fkViolation, ""},
@@ -449,6 +496,10 @@ func TestSchemaAccepts(t *testing.T) {
 		{"a leap day and the far future", pocketInsert(p1, hh, "OVO") + `;` + expenseInsert(e1, hh, "1", "", "") + `;UPDATE expenses SET occurred_on = '2028-02-29'` + `;UPDATE expenses SET occurred_on = '2999-01-01'`},
 		{"an inactive, soft-deleted Pocket still referenced by a deleted Expense", pocketInsertWith(p1, hh, "OVO", ", active, deleted_at", ", 0, "+ts) + `;` +
 			expenseInsert(e1, hh, "1", ", deleted_at", ", "+ts)},
+		{"mail settings with nothing but the User", mailInsert(u1, hh, "", "")},
+		{"mail settings, every mark set", mailInsert(u1, hh, ", backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at",
+			", 0, 'weekly', '0123456789ab', "+ts+", 'dial', "+ts)},
+		{"mail settings for a User who is soft-deleted", mailInsert(u1, hh, "", "") + `;UPDATE users SET deleted_at = ` + ts + ` WHERE id = '` + u1 + `'`},
 		{"login_attempts row", `INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES ('ip:203.0.113.7', 3, ` + ts + `, ` + ts + `)`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -503,6 +554,8 @@ func TestNoColumnDefaultsAnIdOrAnInstant(t *testing.T) {
 		"households.reporting_currency": true, "households.period_start_day": true, "households.day_starts_at": true,
 		"households.allowance_mode": true, "users.locale": true, "users.time_zone": true, "users.appearance": true,
 		"pockets.active": true, "categories.active": true, "expenses.ownership": true, "login_attempts.failure_count": true,
+		// A User with no mail row has these (ADR 0009, #378); no instant is among them.
+		"mail_settings.backup_alerts": true, "mail_settings.backups_by_mail": true,
 	}
 	for rows.Next() {
 		var table, column, dflt string
@@ -653,5 +706,34 @@ func TestBudgetStorage(t *testing.T) {
 	mustExec(t, tdb, allocationInsert(hh, c1, "money(3000000)"))
 	if got := scalar(t, tdb, `SELECT moneystr(allocation) FROM allocations`); got != "3000000.0000" {
 		t.Errorf("allocation = %s, want 3000000.0000", got)
+	}
+}
+
+// A User with no mail row has the defaults, and a row made with nothing but the
+// User carries them: alerts on, Backups by mail off, no mark (ADR 0009, #378).
+func TestMailSettingsDefaults(t *testing.T) {
+	tdb := seeded(t)
+	mustExec(t, tdb, mailInsert(u1, hh, "", ""))
+	if got := scalar(t, tdb, `SELECT backup_alerts || ' / ' || backups_by_mail || ' / ' || (last_mailed_hash12 IS NULL) || (last_mailed_at IS NULL) || (last_failure_code IS NULL) || (last_failure_at IS NULL)
+		FROM mail_settings WHERE user_id = '`+u1+`'`); got != "1 / off / 1111" {
+		t.Errorf("mail_settings defaults = %q, want 1 / off / 1111", got)
+	}
+}
+
+// The table is the ruled one: the two settings and the marks, keyed on the User,
+// with household_id, and no updated_at or deleted_at (a row is updated in place
+// and never deleted). A column added later should be a decision.
+func TestMailSettingsHasExactlyTheRuledColumns(t *testing.T) {
+	tdb := seeded(t)
+	got := scalar(t, tdb, `SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_table_info('mail_settings') ORDER BY name)`)
+	want := "backup_alerts,backups_by_mail,household_id,last_failure_at,last_failure_code,last_mailed_at,last_mailed_hash12,user_id"
+	if got != want {
+		t.Errorf("mail_settings columns = %s, want %s", got, want)
+	}
+	// Never columns of users: the change hash covers every one of them.
+	for _, column := range []string{"backup_alerts", "backups_by_mail", "last_mailed_hash12", "last_mailed_at", "last_failure_code", "last_failure_at"} {
+		if n := scalar(t, tdb, `SELECT count(*) FROM pragma_table_info('users') WHERE name = '`+column+`'`); n != "0" {
+			t.Errorf("users has a %s column: a mail setting is never a column of users (ADR 0009, M1)", column)
+		}
 	}
 }

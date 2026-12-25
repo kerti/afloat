@@ -602,6 +602,32 @@ no-confirm rule (§ Feedback); Uruni has no members screen.
 - **A failed list** shows the section's `ErrorState` with Retry and never blocks the page's title
   and way back. A one-User Household still shows the section.
 
+## Settings > Mail
+
+**Confirmed by the maintainer on the phone (25 Dec 2026, #378).** Precedents: the Backups page and
+its Backup passphrase part (below); Settings save by control kind (§ Forms); ADR 0009 (Per-Member
+settings, M6, M11, M20) and #378's rulings L1 to L6.
+
+- **Its own Settings page** at `/settings/mail`, the Mail row of the You group: a Member's own
+  mailbox, so it sits with You, not on the Household-wide Backups page. Shown only while mail is
+  on; a deep link with mail off is one `MutedText` line and makes no request.
+- **Backup alerts is a `CheckboxRow`** (a checkbox, never a switch), saving on change. Its hint says
+  it covers only the off-site alert and its recovery, and that Restore and too-large alerts always
+  go to every Member.
+- **Backups by mail is a `Select`** (Off, Daily, Weekly; id *Mati*, *Harian*, *Mingguan*) saving on
+  change. **Off to Daily or Weekly opens a URL-driven dialog** (`?mail=daily|weekly`): a body naming
+  the address and the frequency, Your password, and [Turn on] (*Nyalakan*) alone in the footer, as
+  the passphrase's Clear dialog; one toast. Daily to weekly and anything to Off save at once, with
+  no dialog and no password (L2). A stale parameter is dropped.
+- **With no Backup passphrase, Daily and Weekly are disabled** (on a positive "not set" only) with
+  a hint saying why and a `TextLink` to Settings > Backups. **A disabled `SelectItem` is dimmed**
+  (`data-[disabled]:opacity-50`, the shared component's rule).
+- **Each control sends the other's value as shown**, so two quick changes, one to each, never undo
+  each other.
+- **"Last mailed to you: <time>."** and **the last failure** ("The last Backup mailed to you, at
+  <time>, didn't go through: <reason>.") are `MutedText`, never `role=alert`, each absent when
+  there is none; `formatInstant` as Backups. No promise of a retry in the copy.
+
 ## Settings > Backups
 
 **Confirmed by the maintainer on the phone preview (23 Dec 2026, #326).**
@@ -812,10 +838,11 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
     **one card** (`listSurface`, `divide-y`) of rows. A **row** (`IndexRow`,
     `components/IndexGroup.tsx`) is an `li` holding one link, at least 44px, with a hover and press
     fill, an inset focus ring, the name on the left that **never wraps**, a short **state** on the
-    right (muted, one line, cut with an ellipsis) and the `RowChevron`. The You group has two rows:
-    **Profile** (name, language, appearance, time zone) and **Sign-in** (email and password; id
+    right (muted, one line, cut with an ellipsis) and the `RowChevron`. The You group has up to three rows:
+    **Profile** (name, language, appearance, time zone), **Sign-in** (email and password; id
     *Profil*, *Cara masuk*; the second only where local sign-in is on, shown on a positive answer as
-    its forms were; Google sign-in's settings, if it brings any, join it there). The states: Profile
+    its forms were; Google sign-in's settings, if it brings any, join it there) and **Mail** (id
+    *Email*; only while `GET /me` says `mail_enabled`, with no state text, § Settings > Mail, #378). The states: Profile
     your name, Sign-in the email signed in with, Household the Household's name, Members `n
     Members`, Pockets `n Pockets` (the active ones, as the Pockets page lists them by default;
     plural-aware, id-ID `n anggota`, `n kantong`). **A state whose read is loading or has failed is

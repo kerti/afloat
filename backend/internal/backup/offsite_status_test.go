@@ -480,10 +480,7 @@ func TestAChangedDestinationAndARemovalDropWhatWasRemembered(t *testing.T) {
 			f.saveOffsite(in)
 		},
 		"a changed passphrase": func(f *fixture) {
-			in := f.goodSave()
-			np := "a different passphrase entirely"
-			in.Passphrase = &np
-			f.saveOffsite(in)
+			f.setPassphrase("a different passphrase entirely")
 		},
 		"a removal": func(f *fixture) {
 			if err := f.offsite().Remove(f.hid); err != nil {
@@ -669,6 +666,9 @@ func TestTheLiveStateIsEachHouseholdsOwn(t *testing.T) {
 	f.tdb.CreatePocket(t, other, "Other cash")
 	f.makeBackups(1)
 	f.saveOffsite(f.goodSave())
+	if _, err := f.offsite().SetPassphrase(other, testPassphrase); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.offsite().Save(context.Background(), other, f.goodSave()); err != nil {
 		t.Fatal(err)
 	}
@@ -1104,7 +1104,7 @@ func TestAChangeOfDestinationClearsAnAnsweredPress(t *testing.T) {
 		f := answered(t)
 		in := f.goodSave()
 		sk := "a-rotated-secret-key"
-		in.SecretKey, in.Passphrase = &sk, nil // blank keeps the passphrase
+		in.SecretKey = &sk
 		f.saveOffsite(in)
 		f.wantButton(ButtonUploadedFresh, "")
 	})

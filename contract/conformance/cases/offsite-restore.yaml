@@ -213,13 +213,21 @@
   issue: "328"
   given:
     - *login
+    - &passphrase
+      request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
     - &save
       request:
         method: PUT
         path: /offsite
         headers:
           Content-Type: application/json
-        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
       status: 200
   request:
     method: GET
@@ -278,6 +286,7 @@
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-notes.txt
         body_file: backup/offsite-object.json.gz
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-035000-manual-fv1-eeeeeeeeeeee.k3.json.gz.age
@@ -313,6 +322,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
@@ -348,6 +358,7 @@
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
         body_file: backup/age-wf18.age
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k2.json.gz.age
@@ -372,6 +383,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-ffffffffffff.k1.json.gz.age
@@ -396,6 +408,7 @@
   given:
     - *login
     - *object-gen1
+    - *passphrase
     - *save
   request:
     method: POST
@@ -413,6 +426,7 @@
   given:
     - *login
     - *object-gen1
+    - *passphrase
     - *save
   request:
     method: POST
@@ -430,6 +444,7 @@
   given:
     - *login
     - *object-gen1
+    - *passphrase
     - *save
   request:
     method: POST
@@ -447,6 +462,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
@@ -466,6 +482,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
@@ -485,6 +502,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
   request:
     method: POST
@@ -501,6 +519,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
     - offsite_object:
         key: afloat-0192f0a0-0000-7000-8000-0000000000aa-20261219-030000-manual-fv1-5442e2f68287.k1.json.gz.age
@@ -521,6 +540,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
   request:
     method: POST
@@ -537,6 +557,7 @@
   issue: "328"
   given:
     - *login
+    - *passphrase
     - *save
   request:
     method: POST

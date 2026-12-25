@@ -11,6 +11,8 @@ import {
   changeEmail,
   changePassword,
   downloadBackup,
+  clearBackupPassphrase,
+  getBackupPassphrase,
   getOffsiteSettings,
   inspectOffsiteBackup,
   inspectStoredBackup,
@@ -20,6 +22,7 @@ import {
   getOffsiteStatus,
   removeOffsiteSettings,
   saveOffsiteSettings,
+  setBackupPassphrase,
   testOffsiteSettings,
   restoreBackup,
   takeBackup,
@@ -59,6 +62,7 @@ import {
   type Backup,
   type BackupList,
   type RestorePreview,
+  type BackupPassphrase,
   type OffsiteBackupList,
   type OffsiteSettings,
   type OffsiteStatus,
@@ -706,6 +710,45 @@ export function useSaveOffsiteSettings() {
       qc.setQueryData(offsiteSettingsKey, settings);
       return invalidateOffsite(qc);
     },
+  });
+}
+
+export const backupPassphraseKey = ["backup-passphrase"] as const;
+
+// Whether the Household has a Backup passphrase (GET /backups/passphrase): a
+// boolean and a generation, never the passphrase, so the cache holds nothing to
+// leak.
+export function useBackupPassphrase() {
+  return useQuery<BackupPassphrase, ApiError>({
+    queryKey: backupPassphraseKey,
+    queryFn: getBackupPassphrase,
+  });
+}
+
+// The passphrase the person typed rides in the variables: gcTime 0 so the
+// mutation leaves the cache the moment its observer lets go, and networkMode
+// "always" so an offline click does not pause it with the secret held.
+export function useSetBackupPassphrase() {
+  const qc = useQueryClient();
+  return useMutation<BackupPassphrase, ApiError, { passphrase: string; password: string }>({
+    mutationFn: ({ passphrase, password }) => setBackupPassphrase(passphrase, password),
+    gcTime: 0,
+    networkMode: "always",
+    onSuccess: (answer) => {
+      qc.setQueryData(backupPassphraseKey, answer);
+      // A change stops the uploader's run and drops what it remembered.
+      return invalidateOffsite(qc);
+    },
+  });
+}
+
+export function useClearBackupPassphrase() {
+  const qc = useQueryClient();
+  return useMutation<void, ApiError, string>({
+    mutationFn: clearBackupPassphrase,
+    gcTime: 0,
+    networkMode: "always",
+    onSuccess: () => qc.invalidateQueries({ queryKey: backupPassphraseKey }),
   });
 }
 

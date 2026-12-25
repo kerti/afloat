@@ -21,6 +21,7 @@ import { Section } from "@/components/Form";
 import { ErrorState, Loading } from "@/components/states";
 import { EmptyState, MutedText } from "@/components/Text";
 import { FailingLine, PressLine } from "@/components/settings/OffsiteSection";
+import { PassphrasePart } from "@/components/settings/PassphrasePart";
 import { Button } from "@/components/ui/button";
 import { backupFileMaxBytes, mergeBackups, type ListedBackup } from "@/lib/backups";
 import { formatInstant } from "@/lib/dates";
@@ -45,6 +46,9 @@ import { useBackupWords } from "@/lib/useBackupWords";
 // listed beside the local ones, and a row only the destination holds restores
 // through the same preview, password and Restore. An encrypted file
 // (?unlock=file) asks for its passphrase first, in a form of its own.
+//
+// The Backup passphrase (#377) has its own part at the foot of the page
+// (PassphrasePart), with dialogs of its own (?passphrase=).
 const FILE = "file";
 
 type Staged = { key: string; preview: RestorePreview };
@@ -299,6 +303,7 @@ export function BackupsSection({ me }: { me: Me }) {
             data-testid="backup-file"
             onChange={onPick}
           />
+          <PassphrasePart offsiteState={offsiteState} />
         </>
       )}
       {detailBackup && !downloadBackup && !restoring && (

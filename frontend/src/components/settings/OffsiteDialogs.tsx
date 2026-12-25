@@ -8,7 +8,7 @@ import { CheckboxRow } from "@/components/CheckboxRow";
 import { Field, Form } from "@/components/Form";
 import { PasswordField } from "@/components/settings/BackupDialogs";
 import { passwordCodes } from "@/lib/backups";
-import { BodyText, FieldError, FieldHint, WarningText } from "@/components/Text";
+import { FieldError, FieldHint, WarningText } from "@/components/Text";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,29 +21,22 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 // The two forms of the off-site storage page (#329; ADR 0007, Off-site
-// storage). Every secret the person types (the two keys, the passphrase, their
-// password) lives in the state of the form that asked for it and in the one
-// request that sends it: not in the query cache (`gcTime: 0` on both writes),
-// not in a URL, a toast, a log or storage, and gone when the dialog closes or
-// the save answers. The API never returns one, so a field for a secret that is
-// already stored starts blank and a blank one keeps it.
+// storage). Every secret the person types (the two keys, their password) lives
+// in the state of the form that asked for it and in the one request that sends
+// it: not in the query cache (`gcTime: 0` on both writes), not in a URL, a
+// toast, a log or storage, and gone when the dialog closes or the save answers.
+// The API never returns one, so a field for a secret that is already stored
+// starts blank and a blank one keeps it. The passphrase is not part of this form
+// since #377: it is the Household's Backup passphrase, set on its own page
+// section (PassphraseDialogs).
 
-type FieldName =
-  | "endpoint"
-  | "bucket_name"
-  | "region"
-  | "access_key_id"
-  | "secret_access_key"
-  | "passphrase"
-  | "passphrase_again";
+type FieldName = "endpoint" | "bucket_name" | "region" | "access_key_id" | "secret_access_key";
 
 const endpointPattern = /^https?:\/\/\S+$/;
 const bucketPattern = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const regionPattern = /^[A-Za-z0-9._-]+$/;
-const passphraseMin = 12;
 
-// What the person typed. The passphrase is never trimmed (used exactly as
-// typed), so a stray space is the person's to remove.
+// What the person typed.
 type Values = {
   endpoint: string;
   bucket_name: string;
@@ -51,8 +44,6 @@ type Values = {
   path_style: boolean;
   access_key_id: string;
   secret_access_key: string;
-  passphrase: string;
-  passphrase_again: string;
   current_password: string;
 };
 
@@ -63,8 +54,6 @@ const toForm = (s: OffsiteSettings): Values => ({
   path_style: s.path_style ?? false,
   access_key_id: "",
   secret_access_key: "",
-  passphrase: "",
-  passphrase_again: "",
   current_password: "",
 });
 
@@ -86,16 +75,6 @@ function check(t: TFunction, field: FieldName, f: Values, stored: OffsiteSetting
       return f.secret_access_key.trim() === "" && !stored.secret_access_key_set
         ? t("offsite.errors.secretKey")
         : null;
-    case "passphrase":
-      if (f.passphrase === "") {
-        return stored.passphrase_set ? null : t("offsite.errors.passphraseRequired");
-      }
-      if (f.passphrase !== f.passphrase.trim()) return t("offsite.errors.passphraseSpace");
-      return [...f.passphrase].length < passphraseMin ? t("offsite.errors.passphraseShort") : null;
-    case "passphrase_again":
-      return f.passphrase !== "" && f.passphrase_again !== f.passphrase
-        ? t("offsite.errors.passphraseMismatch")
-        : null;
   }
 }
 
@@ -105,8 +84,6 @@ const fields: FieldName[] = [
   "region",
   "access_key_id",
   "secret_access_key",
-  "passphrase",
-  "passphrase_again",
 ];
 
 // A refusal that names one of this form's fields shows under it, in this
@@ -121,7 +98,6 @@ function serverField(err: ApiError | null): FieldName | "current_password" | nul
 }
 
 function serverMessage(t: TFunction, err: ApiError, field: FieldName | "current_password") {
-  const rule = err.args.rule;
   switch (field) {
     case "endpoint":
       return t("offsite.errors.endpoint");
@@ -133,19 +109,15 @@ function serverMessage(t: TFunction, err: ApiError, field: FieldName | "current_
       return t("offsite.errors.accessKey");
     case "secret_access_key":
       return t("offsite.errors.secretKey");
-    case "passphrase":
-      if (rule === "pattern") return t("offsite.errors.passphraseSpace");
-      if (rule === "min") return t("offsite.errors.passphraseShort");
-      if (rule === "required") return t("offsite.errors.passphraseRequired");
-      return errorMessage(t, err);
     default:
       return errorMessage(t, err);
   }
 }
 
 // One text field with its label, optional hint and error. `secret` makes it a
-// password-type input that no browser is to fill or remember.
-function OffsiteField({
+// password-type input that no browser is to fill or remember. The Backup
+// passphrase's form uses it too.
+export function OffsiteField({
   id,
   label,
   value,
@@ -200,7 +172,7 @@ function OffsiteField({
 }
 
 // Set up, or change, the Household's off-site storage: one dialog, since it has
-// nine fields (a proposal the maintainer is to confirm on the phone preview).
+// several fields (a proposal the maintainer is to confirm on the phone preview).
 // The password confirms the change (D2). `onDone` is told whether this was the
 // first save.
 export function OffsiteSetupDialog({
@@ -248,8 +220,7 @@ export function OffsiteSetupDialog({
     form.region.trim() !== stored.region ||
     form.path_style !== stored.path_style ||
     form.access_key_id !== "" ||
-    form.secret_access_key !== "" ||
-    form.passphrase !== "";
+    form.secret_access_key !== "";
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -267,7 +238,6 @@ export function OffsiteSetupDialog({
     if (form.access_key_id.trim() !== "") body.access_key_id = form.access_key_id.trim();
     if (form.secret_access_key.trim() !== "")
       body.secret_access_key = form.secret_access_key.trim();
-    if (form.passphrase !== "") body.passphrase = form.passphrase;
     onStart();
     save
       .mutateAsync(body)
@@ -369,40 +339,6 @@ export function OffsiteSetupDialog({
             disabled={save.isPending}
             error={shown("secret_access_key")}
           />
-          <OffsiteField
-            id="offsite-passphrase"
-            label={t("offsite.form.passphrase")}
-            hint={
-              settings.passphrase_set
-                ? t("offsite.form.passphraseSetHint")
-                : t("offsite.form.passphraseHint")
-            }
-            placeholder={kept(settings.passphrase_set)}
-            secret
-            newSecret
-            value={form.passphrase}
-            onChange={(v) => {
-              set("passphrase", v);
-              if (v === "") set("passphrase_again", "");
-            }}
-            onBlur={() => form.passphrase !== "" && touch("passphrase")}
-            disabled={save.isPending}
-            error={shown("passphrase")}
-          />
-          {form.passphrase !== "" && (
-            <OffsiteField
-              id="offsite-passphrase-again"
-              label={t("offsite.form.passphraseAgain")}
-              secret
-              newSecret
-              value={form.passphrase_again}
-              onChange={(v) => set("passphrase_again", v)}
-              onBlur={() => form.passphrase_again !== "" && touch("passphrase_again")}
-              disabled={save.isPending}
-              error={shown("passphrase_again")}
-            />
-          )}
-          <BodyText>{t("offsite.passphraseWarning")}</BodyText>
           <PasswordField
             id="offsite-password"
             value={form.current_password}
@@ -425,9 +361,9 @@ export function OffsiteSetupDialog({
   );
 }
 
-// Remove the settings: the password, then the keys and passphrase are
-// forgotten and uploads stop. Nothing at the destination is touched (the
-// copy says so).
+// Remove the settings: the password, then the destination and its keys are
+// forgotten and uploads stop. The Backup passphrase stays, and nothing at the
+// destination is touched (the copy says so).
 export function OffsiteRemoveDialog({
   onClose,
   onStart,

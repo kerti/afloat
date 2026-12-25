@@ -394,6 +394,11 @@ export function defaultHandlers(state: State = { signedIn: false, me: alice }) {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       return HttpResponse.json({ items: [], offsite_state: "not_set" });
     }),
+    // The Backups page's passphrase part reads whether one is set.
+    http.get("/api/backups/passphrase", () => {
+      if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
+      return HttpResponse.json({ set: false, key_generation: 0 });
+    }),
     http.get("/api/users", () => {
       if (!state.signedIn) return HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 });
       return HttpResponse.json({

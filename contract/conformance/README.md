@@ -171,8 +171,9 @@ object in the fake destination, which the uploader would otherwise have written
 `passphrase` is named, those bytes encrypted with it (age, a passphrase recipient,
 as the uploader writes), so a fixture stays a plain Backup and not a ciphertext
 that differs on every run. The destination is emptied before every case, and the
-key generation a save chooses is one past the highest the destination holds when it
-is saved, so the order of the steps is part of the case.
+key generation a save chooses is the larger of the stored one and one past the
+highest the destination holds when it is saved (ADR 0009, M15), so the order of
+the steps is part of the case.
 
 A `request` step may `save` values of its JSON answer — `save: {handle: handle}`,
 a name and a dotted path — and every request after it (the case's own included)

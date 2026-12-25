@@ -50,6 +50,7 @@ export type BackupList = components["schemas"]["BackupList"];
 export type RestorePreview = components["schemas"]["RestorePreview"];
 export type RestoreResult = components["schemas"]["RestoreResult"];
 export type OffsiteSettings = components["schemas"]["OffsiteSettings"];
+export type BackupPassphrase = components["schemas"]["BackupPassphrase"];
 export type SaveOffsiteRequest = components["schemas"]["SaveOffsiteRequest"];
 export type OffsiteTestResult = components["schemas"]["OffsiteTestResult"];
 export type OffsiteCheck = components["schemas"]["OffsiteCheck"];
@@ -126,6 +127,9 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_OFFSITE_UNREACHABLE: true,
   BACKUP_OFFSITE_NOT_SET: true,
   BACKUP_OFFSITE_SETTINGS_UNREADABLE: true,
+  BACKUP_PASSPHRASE_NOT_SET: true,
+  BACKUP_PASSPHRASE_USED_BY_OFFSITE: true,
+  BACKUP_PASSPHRASE_USED_BY_MAIL: true,
   INTERNAL: true,
 };
 export const errorCodes = Object.keys(errorCodeKnown) as ErrorCode[];
@@ -559,6 +563,34 @@ export async function saveOffsiteSettings(body: SaveOffsiteRequest): Promise<Off
       body: JSON.stringify(body),
     })
   ).json() as Promise<OffsiteSettings>;
+}
+
+// Whether the Household has a Backup passphrase, and its key generation: never
+// the passphrase itself.
+export async function getBackupPassphrase(): Promise<BackupPassphrase> {
+  return (await request("/backups/passphrase")).json() as Promise<BackupPassphrase>;
+}
+
+// The passphrase the person typed rides in this body and is kept nowhere.
+export async function setBackupPassphrase(
+  passphrase: string,
+  currentPassword: string,
+): Promise<BackupPassphrase> {
+  return (
+    await request("/backups/passphrase", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase, current_password: currentPassword }),
+    })
+  ).json() as Promise<BackupPassphrase>;
+}
+
+export async function clearBackupPassphrase(currentPassword: string): Promise<void> {
+  await request("/backups/passphrase/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current_password: currentPassword }),
+  });
 }
 
 export async function removeOffsiteSettings(currentPassword: string): Promise<void> {

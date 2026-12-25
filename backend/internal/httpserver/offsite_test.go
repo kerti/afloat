@@ -26,7 +26,7 @@ const (
 func offsiteBody(extra map[string]any) string {
 	body := map[string]any{
 		"endpoint": "https://s3.fake.example.test", "bucket_name": "afloat-backups", "region": "auto", "path_style": true,
-		"access_key_id": offsiteAccessKey, "secret_access_key": offsiteSecretKey, "passphrase": offsitePassphrase,
+		"access_key_id": offsiteAccessKey, "secret_access_key": offsiteSecretKey,
 		"current_password": backupsPassword,
 	}
 	for k, v := range extra {
@@ -53,8 +53,25 @@ func (f backupsFixture) settingsBytes() string {
 	return string(raw)
 }
 
+// passphraseBody is the body of PUT /backups/passphrase.
+func passphraseBody(passphrase, password string) string {
+	raw, _ := json.Marshal(map[string]string{"passphrase": passphrase, "current_password": password})
+	return string(raw)
+}
+
+// passphraseSet sets the Household's Backup passphrase through the route, which
+// a save of off-site storage needs to find already there.
+func (f backupsFixture) passphraseSet(t *testing.T, passphrase string) {
+	t.Helper()
+	if rec := f.send(http.MethodPut, "/backups/passphrase", passphraseBody(passphrase, backupsPassword)); rec.Code != http.StatusOK {
+		t.Fatalf("setup: set the passphrase = %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// saved sets the passphrase and then the destination, as the screens do.
 func (f backupsFixture) saved(t *testing.T) {
 	t.Helper()
+	f.passphraseSet(t, offsitePassphrase)
 	if rec := f.send(http.MethodPut, "/offsite", offsiteBody(nil)); rec.Code != http.StatusOK {
 		t.Fatalf("setup: save = %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -77,16 +94,16 @@ type offsiteWireSettings struct {
 	PathStyle          *bool   `json:"path_style"`
 	AccessKeyIDSet     bool    `json:"access_key_id_set"`
 	SecretAccessKeySet bool    `json:"secret_access_key_set"`
-	PassphraseSet      bool    `json:"passphrase_set"`
 }
 
 func TestTheOffsiteSettingsAreReadWithABooleanForEachSecretAndNeverASecret(t *testing.T) {
 	f := newBackupsFixture(t)
 	rec := f.send(http.MethodGet, "/offsite", "")
-	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"access_key_id_set":false,"configured":false,"passphrase_set":false,"secret_access_key_set":false}` {
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"access_key_id_set":false,"configured":false,"secret_access_key_set":false}` {
 		t.Fatalf("before any save = %d %s", rec.Code, rec.Body.String())
 	}
 
+	f.passphraseSet(t, offsitePassphrase)
 	put := f.send(http.MethodPut, "/offsite", offsiteBody(nil))
 	if put.Code != http.StatusOK {
 		t.Fatalf("save = %d (%s)", put.Code, put.Body.String())
@@ -97,7 +114,7 @@ func TestTheOffsiteSettingsAreReadWithABooleanForEachSecretAndNeverASecret(t *te
 	readBody := get.Body.String()
 	got := decodeJSON[offsiteWireSettings](t, get)
 	if !got.Configured || *got.Endpoint != "https://s3.fake.example.test" || *got.BucketName != "afloat-backups" ||
-		*got.Region != "auto" || !*got.PathStyle || !got.AccessKeyIDSet || !got.SecretAccessKeySet || !got.PassphraseSet {
+		*got.Region != "auto" || !*got.PathStyle || !got.AccessKeyIDSet || !got.SecretAccessKeySet {
 		t.Errorf("settings = %+v", got)
 	}
 	if put.Body.String() != readBody {
@@ -109,14 +126,14 @@ func TestASaveLeavingASecretOutKeepsTheStoredOne(t *testing.T) {
 	f := newBackupsFixture(t)
 	f.saved(t)
 	rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{
-		"region": "eu-west-1", "access_key_id": nil, "secret_access_key": nil, "passphrase": nil,
+		"region": "eu-west-1", "access_key_id": nil, "secret_access_key": nil,
 	}))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("save without secrets = %d (%s)", rec.Code, rec.Body.String())
 	}
 	got := decodeJSON[offsiteWireSettings](t, rec)
-	if *got.Region != "eu-west-1" || !got.AccessKeyIDSet || !got.SecretAccessKeySet || !got.PassphraseSet {
-		t.Errorf("settings after = %+v, want the new region and every secret still set", got)
+	if *got.Region != "eu-west-1" || !got.AccessKeyIDSet || !got.SecretAccessKeySet {
+		t.Errorf("settings after = %+v, want the new region and every key still set", got)
 	}
 	// The stored secrets are what the next upload and test use.
 	if rec := f.send(http.MethodPost, "/offsite/test", ""); rec.Code != http.StatusOK ||
@@ -125,9 +142,11 @@ func TestASaveLeavingASecretOutKeepsTheStoredOne(t *testing.T) {
 	}
 }
 
-func TestAFirstSaveMissingASecretIsRequiredAndStoresNothing(t *testing.T) {
+func TestAFirstSaveMissingAKeyIsRequiredAndStoresNothing(t *testing.T) {
 	f := newBackupsFixture(t)
-	for field, wire := range map[string]string{"access_key_id": "access_key_id", "secret_access_key": "secret_access_key", "passphrase": "passphrase"} {
+	f.passphraseSet(t, offsitePassphrase)
+	before := f.settingsBytes()
+	for field, wire := range map[string]string{"access_key_id": "access_key_id", "secret_access_key": "secret_access_key"} {
 		rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{field: nil}))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s missing = %d (%s)", field, rec.Code, rec.Body.String())
@@ -139,19 +158,19 @@ func TestAFirstSaveMissingASecretIsRequiredAndStoresNothing(t *testing.T) {
 			t.Errorf("%s missing: args = %v, want field %s rule required", field, env.Args, wire)
 		}
 	}
-	if f.settingsBytes() != "" {
+	if f.settingsBytes() != before {
 		t.Error("a refused save wrote the settings file")
 	}
 }
 
 func TestASaveIsRefusedByShapeBeforeAnythingIsListedOrStored(t *testing.T) {
 	f := newBackupsFixture(t)
+	f.passphraseSet(t, offsitePassphrase)
+	before := f.settingsBytes()
 	for name, c := range map[string]struct {
 		extra       map[string]any
 		field, rule string
 	}{
-		"a passphrase of 11 characters":         {map[string]any{"passphrase": "elevenchars"}, "passphrase", "min"},
-		"a passphrase ending in a space":        {map[string]any{"passphrase": "a long passphrase "}, "passphrase", "pattern"},
 		"a link-local endpoint":                 {map[string]any{"endpoint": "https://169.254.169.254"}, "endpoint", "pattern"},
 		"plain http to a public address":        {map[string]any{"endpoint": "http://8.8.8.8"}, "endpoint", "pattern"},
 		"the EC2 metadata address over IPv6":    {map[string]any{"endpoint": "https://[fd00:ec2::254]"}, "endpoint", "pattern"},
@@ -170,7 +189,7 @@ func TestASaveIsRefusedByShapeBeforeAnythingIsListedOrStored(t *testing.T) {
 			t.Errorf("%s: args = %v, want %s %s", name, env.Args, c.field, c.rule)
 		}
 	}
-	if len(f.s3.Calls()) != 0 || f.settingsBytes() != "" {
+	if len(f.s3.Calls()) != 0 || f.settingsBytes() != before {
 		t.Errorf("a refused save reached the destination %v or the file", f.s3.Calls())
 	}
 }
@@ -183,6 +202,8 @@ func TestAnUnreachableDestinationIsA502WithACategoryAndStoresNothing(t *testing.
 		fakes3.HostBadPassphrase: "bad_passphrase",
 	} {
 		f := newBackupsFixture(t)
+		f.passphraseSet(t, offsitePassphrase)
+		before := f.settingsBytes()
 		rec := f.send(http.MethodPut, "/offsite", offsiteBody(map[string]any{"endpoint": "https://" + host}))
 		if rec.Code != http.StatusBadGateway {
 			t.Fatalf("%s = %d (%s)", host, rec.Code, rec.Body.String())
@@ -193,7 +214,7 @@ func TestAnUnreachableDestinationIsA502WithACategoryAndStoresNothing(t *testing.
 		if env.Args["reason"] != reason || len(env.Args) != 1 {
 			t.Errorf("%s: args = %v, want only reason %s", host, env.Args, reason)
 		}
-		if f.settingsBytes() != "" {
+		if f.settingsBytes() != before {
 			t.Errorf("%s: a refused save wrote the settings file", host)
 		}
 	}
@@ -252,13 +273,17 @@ func TestRemoveForgetsTheSettingsIsIdempotentAndTouchesNothingRemote(t *testing.
 	if rec := f.send(http.MethodPost, "/offsite/remove", `{"current_password":"`+backupsPassword+`"}`); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
 		t.Fatalf("remove = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if got := decodeJSON[offsiteWireSettings](t, f.send(http.MethodGet, "/offsite", "")); got.Configured || got.PassphraseSet {
+	if got := decodeJSON[offsiteWireSettings](t, f.send(http.MethodGet, "/offsite", "")); got.Configured {
 		t.Errorf("settings after a removal = %+v", got)
 	}
-	for _, secret := range []string{offsiteAccessKey, offsiteSecretKey, offsitePassphrase} {
+	for _, secret := range []string{offsiteAccessKey, offsiteSecretKey} {
 		if strings.Contains(f.settingsBytes(), secret) {
 			t.Errorf("the file still holds %q after a removal", secret)
 		}
+	}
+	// The Backup passphrase and its generation stay (R1).
+	if got := decodeJSON[wirePassphrase](t, f.send(http.MethodGet, "/backups/passphrase", "")); !got.Set || got.KeyGeneration != 1 {
+		t.Errorf("the passphrase after a removal = %+v, want set at generation 1", got)
 	}
 	if len(f.s3.Calls()) != calls || strings.Join(f.s3.Objects(), ",") != strings.Join(objects, ",") {
 		t.Error("a removal reached the destination")
@@ -276,9 +301,11 @@ func TestTheOffsiteRoutesShareTheCurrentPasswordBackoff(t *testing.T) {
 		t.Fatalf("setup: save with a wrong password = %d", rec.Code)
 	}
 	for name, r := range map[string]struct{ method, path, body string }{
-		"remove": {http.MethodPost, "/offsite/remove", `{"current_password":"` + backupsPassword + `"}`},
-		"save":   {http.MethodPut, "/offsite", offsiteBody(nil)},
-		"change": {http.MethodPost, "/auth/local/change-password", `{"current_password":"` + backupsPassword + `","new_password":"tikus putih di lumbung"}`},
+		"remove":               {http.MethodPost, "/offsite/remove", `{"current_password":"` + backupsPassword + `"}`},
+		"save":                 {http.MethodPut, "/offsite", offsiteBody(nil)},
+		"set the passphrase":   {http.MethodPut, "/backups/passphrase", passphraseBody(offsitePassphrase, backupsPassword)},
+		"clear the passphrase": {http.MethodPost, "/backups/passphrase/clear", `{"current_password":"` + backupsPassword + `"}`},
+		"change":               {http.MethodPost, "/auth/local/change-password", `{"current_password":"` + backupsPassword + `","new_password":"tikus putih di lumbung"}`},
 	} {
 		rec := f.send(r.method, r.path, r.body)
 		if rec.Code != http.StatusTooManyRequests {
@@ -354,6 +381,10 @@ func TestEveryOffsiteRouteNeedsASessionAndTheWritingOnesTheSameOrigin(t *testing
 		"save":   {http.MethodPut, "/offsite", offsiteBody(nil)},
 		"remove": {http.MethodPost, "/offsite/remove", `{"current_password":"x"}`},
 		"test":   {http.MethodPost, "/offsite/test", ""},
+
+		"read the passphrase":  {http.MethodGet, "/backups/passphrase", ""},
+		"set the passphrase":   {http.MethodPut, "/backups/passphrase", passphraseBody(offsitePassphrase, "x")},
+		"clear the passphrase": {http.MethodPost, "/backups/passphrase/clear", `{"current_password":"x"}`},
 	} {
 		t.Run(name+" without a session", func(t *testing.T) {
 			rec := f.send(r.method, r.path, r.body, func(req *http.Request) { req.Header.Del("Cookie") })

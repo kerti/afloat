@@ -59,9 +59,13 @@ const tempPattern = SettingsFileName + ".*.tmp"
 // other error from Load is the file being unreadable.
 var ErrInvalidSettings = errors.New("offsite: the settings file is not valid")
 
-// Settings is the whole of the file. Every field but KeyGeneration is empty when
-// the Household has switched the feature off, and the file then holds only
-// {"key_generation":N}, which is why those fields are omitempty.
+// Settings is a Household's entry in the file: its destination (the endpoint,
+// bucket, region, path style and the two keys), which is set or absent as a
+// whole, and its Backup passphrase with the key generation (ADR 0009, #377). The
+// entry is flat. With a destination it holds every field; after a Remove it holds
+// {"passphrase":"...","key_generation":N}; with neither, {"key_generation":N},
+// which is why the fields but KeyGeneration are omitempty. A destination never
+// stands without a passphrase.
 type Settings struct {
 	Endpoint   string `json:"endpoint,omitempty"`
 	Bucket     string `json:"bucket,omitempty"`
@@ -71,9 +75,10 @@ type Settings struct {
 	SecretKey  string `json:"secret_key,omitempty"`
 	Passphrase string `json:"passphrase,omitempty"`
 
-	// KeyGeneration is N in an off-site backup's name: which passphrase it was
-	// locked with. It goes up by one whenever the passphrase changes and outlives
-	// removal. 0 means "never chosen", which only an empty file can hold.
+	// KeyGeneration is N in an encrypted file's name: which passphrase it was
+	// locked with. It goes up by one whenever the passphrase changes, and
+	// outlives a Remove and a clear of the passphrase. 0 means "never chosen",
+	// which only an entry with no passphrase can hold.
 	KeyGeneration int `json:"key_generation"`
 }
 
@@ -82,11 +87,19 @@ func DirFor(dbPath string) string {
 	return filepath.Join(filepath.Dir(dbPath), SettingsDirName)
 }
 
-// IsEmpty reports whether nothing is configured: the state of a fresh instance
-// and of one whose settings were removed. PathStyle alone does not count.
+// HasDestination reports whether any field of the destination is set. It is what
+// "off-site storage is set" means: a passphrase alone is not a destination.
+// PathStyle alone does not count.
+func (s Settings) HasDestination() bool {
+	return s.Endpoint != "" || s.Bucket != "" || s.Region != "" ||
+		s.AccessKey != "" || s.SecretKey != ""
+}
+
+// IsEmpty reports whether neither a destination nor a passphrase is set: the
+// state of a fresh instance and of one whose passphrase was cleared. PathStyle
+// alone does not count.
 func (s Settings) IsEmpty() bool {
-	return s.Endpoint == "" && s.Bucket == "" && s.Region == "" &&
-		s.AccessKey == "" && s.SecretKey == "" && s.Passphrase == ""
+	return !s.HasDestination() && s.Passphrase == ""
 }
 
 // Config is the client configuration these settings describe.
@@ -137,16 +150,22 @@ var (
 	errNoGeneration       = errors.New("offsite: key generation is missing")
 )
 
-// Validate is the shape check that Save runs and Load repeats: every field
-// present, the endpoint and bucket well formed, an IP-literal endpoint allowed by
-// the address rules for its scheme, and the passphrase held to ValidatePassphrase.
+// Validate is the shape check that Save runs and Load repeats: with a
+// destination, every field present, the endpoint and bucket well formed, an
+// IP-literal endpoint allowed by the address rules for its scheme, and a
+// passphrase; the passphrase held to ValidatePassphrase whenever there is one.
 // It makes no network call, so a name that resolves somewhere forbidden is
 // caught where the client dials it, not here. It returns a *FieldError, or nil.
-// An empty Settings is valid (the feature is off); a partial one is not. It does
-// not look at KeyGeneration: Save chooses that after the shape is known good.
+// An empty Settings is valid, and so is a passphrase with no destination; a
+// partial destination is not, and neither is a destination with no passphrase.
+// It does not look at KeyGeneration: the caller chooses that after the shape is
+// known good.
 func (s Settings) Validate() error {
-	if s.IsEmpty() {
-		return nil
+	if !s.HasDestination() {
+		if s.Passphrase == "" {
+			return nil
+		}
+		return CheckPassphrase(s.Passphrase)
 	}
 	if s.Endpoint == "" {
 		return &FieldError{"endpoint", errEndpointRequired}
@@ -184,20 +203,28 @@ func (s Settings) Validate() error {
 	if hasSpaceOrControl(s.SecretKey) {
 		return &FieldError{"secret_key", errKeysShape}
 	}
-	if s.Passphrase == "" {
+	return CheckPassphrase(s.Passphrase)
+}
+
+// CheckPassphrase is the Backup passphrase's shape check as a *FieldError naming
+// the field: required when empty, then ValidatePassphrase's rules. The one check
+// behind a destination's entry, a passphrase-only entry and a Member's
+// set of the passphrase.
+func CheckPassphrase(p string) error {
+	if p == "" {
 		return &FieldError{"passphrase", errPassphraseRequired}
 	}
-	if err := ValidatePassphrase(s.Passphrase); err != nil {
+	if err := ValidatePassphrase(p); err != nil {
 		return &FieldError{"passphrase", err}
 	}
 	return nil
 }
 
-// RequireComplete is Validate for a save: the same checks, and an empty Settings
-// is refused too, since a save sets the feature up and Remove is what switches it
-// off.
+// RequireComplete is Validate for a save of the destination: the same checks, and
+// a Settings with no destination is refused too, since a save sets the
+// destination up and Remove is what switches it off.
 func (s Settings) RequireComplete() error {
-	if s.IsEmpty() {
+	if !s.HasDestination() {
 		return &FieldError{"endpoint", errEndpointRequired}
 	}
 	return s.Validate()

@@ -550,9 +550,7 @@ func TestAWrongPassphraseIsNotDamageAndAnOlderGenerationAsksForItsOwn(t *testing
 	f.seed(e, 1, olderPassphrase)
 	// The Member has since changed the passphrase: generation 2 is the saved one.
 	next := testPassphrase + " second"
-	in := f.goodSave()
-	in.Passphrase = &next
-	if got := f.saveOffsite(in); got.KeyGeneration != 2 {
+	if got := f.setPassphrase(next); got.KeyGeneration != 2 {
 		t.Fatalf("generation = %d, want 2", got.KeyGeneration)
 	}
 	spy := f.spy()
@@ -888,9 +886,7 @@ func TestNoPassphraseReachesALogOrAnError(t *testing.T) {
 	e := f.offsiteWithBackups(1)[0]
 	f.seed(e, 1, olderPassphrase)
 	next := testPassphrase + " second"
-	in := f.goodSave()
-	in.Passphrase = &next
-	f.saveOffsite(in)
+	f.setPassphrase(next)
 
 	var seen []string
 	note := func(err error) {

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import type { ApiError, Me, OffsiteCheck, OffsiteStatus, OffsiteTestResult } from "@/api/client";
 import { errorMessage, offsiteCategory } from "@/api/errors";
 import {
+  useBackupPassphrase,
   useBackups,
   useOffsiteSettings,
   useOffsiteStatus,
@@ -15,6 +16,7 @@ import { ListCard } from "@/components/List";
 import { OffsiteRemoveDialog, OffsiteSetupDialog } from "@/components/settings/OffsiteDialogs";
 import { ErrorState, Loading } from "@/components/states";
 import { BodyText, MutedText } from "@/components/Text";
+import { TextLink } from "@/components/TextLink";
 import { Button } from "@/components/ui/button";
 import { formatInstant } from "@/lib/dates";
 import { toastError, toastPlain } from "@/lib/plainToast";
@@ -33,6 +35,7 @@ export function OffsiteSection({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const settings = useOffsiteSettings();
+  const passphrase = useBackupPassphrase();
   const backups = useBackups();
   const test = useTestOffsiteSettings();
   const dialog = useDialogParam("offsite");
@@ -54,6 +57,11 @@ export function OffsiteSection({ me }: { me: Me }) {
   const data = settings.data;
   const configured = data?.configured === true;
   const needsAttention = state === "needs_attention";
+  // Off-site storage needs the Household's Backup passphrase first (#377, R4):
+  // the page says so and points to where it is set, so the save is never met
+  // with a refusal. Unknown (the read failed) leaves the way in open, and the
+  // server's own refusal is worded if it comes.
+  const needsPassphrase = passphrase.data?.set === false && !needsAttention;
   const kind =
     (dialog.value === "setup" || dialog.value === "remove" ? dialog.value : null) ?? pinned;
 
@@ -62,7 +70,9 @@ export function OffsiteSection({ me }: { me: Me }) {
   const stale =
     data !== undefined &&
     dialog.value !== null &&
-    (dialog.value === "remove" ? !configured : dialog.value !== "setup");
+    (dialog.value === "remove"
+      ? !configured
+      : dialog.value !== "setup" || (needsPassphrase && !configured));
   const clear = dialog.clear;
   useEffect(() => {
     if (stale && pinned === null) clear();
@@ -98,7 +108,7 @@ export function OffsiteSection({ me }: { me: Me }) {
     <Section id="offsite" labelledBy="offsite-heading" description={t("offsite.body")}>
       {settings.error ? (
         <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
-      ) : !data ? (
+      ) : !data || (!configured && passphrase.isPending) ? (
         <Loading />
       ) : (
         <>
@@ -106,7 +116,13 @@ export function OffsiteSection({ me }: { me: Me }) {
           {!configured ? (
             <>
               {!needsAttention && <MutedText>{t("offsite.notSet")}</MutedText>}
-              {!needsAttention && (
+              {needsPassphrase && (
+                <MutedText>
+                  {t("offsite.needsPassphrase")}{" "}
+                  <TextLink to={routes.settingsBackups}>{t("offsite.passphraseLink")}</TextLink>
+                </MutedText>
+              )}
+              {!needsAttention && !needsPassphrase && (
                 <Button className="w-full" onClick={() => dialog.open("setup")}>
                   {t("offsite.setUp")}
                 </Button>
@@ -127,9 +143,6 @@ export function OffsiteSection({ me }: { me: Me }) {
                 <FigureRow label={t("offsite.view.secretKey")}>
                   {word(data.secret_access_key_set)}
                 </FigureRow>
-                <FigureRow label={t("offsite.view.passphrase")}>
-                  {word(data.passphrase_set)}
-                </FigureRow>
               </ListCard>
               {status.data?.last_offsite_at && (
                 <MutedText>
@@ -138,6 +151,7 @@ export function OffsiteSection({ me }: { me: Me }) {
               )}
               {state === "failing" && <FailingLine status={status.data} me={me} />}
               <BodyText>{t("offsite.passphraseWarning")}</BodyText>
+              <TextLink to={routes.settingsBackups}>{t("offsite.passphraseChange")}</TextLink>
               <Button className="w-full" onClick={() => dialog.open("setup")}>
                 {t("offsite.change")}
               </Button>

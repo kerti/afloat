@@ -772,8 +772,9 @@ export function useSetBackupPassphrase() {
     networkMode: "always",
     onSuccess: (answer) => {
       qc.setQueryData(backupPassphraseKey, answer);
-      // A change stops the uploader's run and drops what it remembered.
-      return invalidateOffsite(qc);
+      // A change stops the uploader's run and drops what it remembered, and
+      // clears every Member's last-mailed mark (M16), so the Mail page refetches.
+      return Promise.all([invalidateOffsite(qc), qc.invalidateQueries({ queryKey: myMailKey })]);
     },
   });
 }

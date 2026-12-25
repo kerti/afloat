@@ -137,6 +137,15 @@ func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.
 	}
 	defer s.offsite.lock(householdID)()
 
+	// The passphrase is read before the transaction, so the file read never
+	// holds the one connection; the Household lock keeps it from changing until
+	// the write commits. Its error is reported in the order below.
+	var st PassphraseState
+	var stErr error
+	if in.BackupsByMail != MailOff {
+		st, stErr = s.offsite.Passphrase(householdID)
+	}
+
 	tx, err := s.tx.Begin(ctx)
 	if err != nil {
 		return MailSettings{}, fmt.Errorf("backup: begin mail settings write: %w", err)
@@ -154,9 +163,8 @@ func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.
 		if !passwordVerified {
 			return MailSettings{}, ErrMailPasswordRequired
 		}
-		st, err := s.offsite.Passphrase(householdID)
-		if err != nil {
-			return MailSettings{}, err
+		if stErr != nil {
+			return MailSettings{}, stErr
 		}
 		if !st.Set {
 			return MailSettings{}, ErrBackupsByMailNeedsPassphrase

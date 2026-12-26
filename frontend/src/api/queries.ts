@@ -27,6 +27,7 @@ import {
   sendMyBackupNow,
   testOffsiteSettings,
   restoreBackup,
+  undoRestore,
   takeBackup,
   commitOnboardingChoice,
   createCategory,
@@ -836,6 +837,13 @@ export function useTestOffsiteSettings() {
 export function useRestoreBackup() {
   return useMutation<RestoreResult, ApiError, { handle: string; password: string }>({
     mutationFn: ({ handle, password }) => restoreBackup(handle, password),
+    gcTime: 0,
+  });
+}
+
+export function useUndoRestore() {
+  return useMutation<RestoreResult, ApiError, { name: string; currentPassword: string }>({
+    mutationFn: ({ name, currentPassword }) => undoRestore(name, currentPassword),
     gcTime: 0,
   });
 }

@@ -956,3 +956,338 @@
         rows: [{n: 0}]
       - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 1}]
+
+# Undo last restore (#374). The offer is on GET /backups while the rows are the
+# ones the last Restore loaded; POST /restore/undo restores the pre-restore Backup
+# that Restore wrote.
+- name: restore undo - a list with no Restore to undo has no undo
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json_at:
+      offsite_state: not_set
+    body_absent: [undo]
+    cookies: {}
+
+- name: restore undo - with no session is refused
+  issue: "374"
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: restore undo - from another origin is blocked before the password is looked at
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+      Sec-Fetch-Site: cross-site
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"not the password"}'
+  expect:
+    status: 403
+    body_json: {code: CROSS_SITE_REQUEST_BLOCKED}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+- name: restore undo - with no password is a body that did not validate
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz"}'
+  expect:
+    status: 400
+    body_json_at:
+      code: VALIDATION
+      args.field: current_password
+    cookies: {}
+
+- name: restore undo - when nothing was ever restored is 409 RESTORE_UNDO_UNAVAILABLE
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: RESTORE_UNDO_UNAVAILABLE}
+    cookies: {}
+
+- name: restore undo - with nothing to undo, a wrong password is still the answer
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: restore undo - a wrong password is refused before anything is looked at, counts one failure and writes nothing
+  issue: "374"
+  given: &restored
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Later', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/stored
+        headers:
+          Content-Type: application/json
+        body: '{"name":"{{name}}"}'
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+      save: {undo: pre_restore_backup.name}
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{undo}}","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
+        rows: [{pocket_display_name: Cash}]
+      - sql: SELECT key, failure_count FROM login_attempts
+        rows: [{key: "current-password:0192f0a0-0000-7000-8000-0000000000a1", failure_count: 1}]
+
+- name: restore undo - a new session is offered the undo of an earlier one's Restore
+  issue: "374"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+      save: {undo: pre_restore_backup.name}
+    - request:
+        method: POST
+        path: /auth/logout
+      status: 204
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json_at:
+      undo.taken_at: "2026-12-19T03:04:05Z"
+      undo.restored_at: "2026-12-19T03:04:05Z"
+    cookies: {}
+
+- name: restore undo - gives back the rows from before the Restore and signs nobody out
+  issue: "374"
+  given: *restored
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json_at:
+      pre_restore_backup.kind: pre_restore
+      pre_restore_backup.location: server
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
+        rows: [{pocket_display_name: Cash}, {pocket_display_name: Later}]
+      - sql: SELECT count(*) AS n FROM sessions
+        rows: [{n: 1}]
+
+- name: restore undo - after the rows have changed is 409 RESTORE_UNDO_UNAVAILABLE and changes nothing
+  issue: "374"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+      save: {undo: pre_restore_backup.name}
+    - sql: UPDATE pockets SET pocket_display_name = 'Renamed since'
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: RESTORE_UNDO_UNAVAILABLE}
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets
+        rows: [{pocket_display_name: Renamed since}]
+
+- name: restore undo - with no name is a body that did not validate, before the password
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"not the current password"}'
+  expect:
+    status: 400
+    body_json_at:
+      code: VALIDATION
+      args.field: name
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+- name: restore undo - with a name that is no Backup's is a body that did not validate, before the password
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"../settings.json","current_password":"not the current password"}'
+  expect:
+    status: 400
+    body_json_at:
+      code: VALIDATION
+      args.field: name
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM login_attempts
+        rows: [{n: 0}]
+
+- name: restore undo - the same request again is 409 and leaves the undone rows and the undo's own offer
+  issue: "374"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Mine, not the file''s', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/upload
+        headers:
+          Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+        body_file: backup/restore-valid.bin
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+      save: {undo: pre_restore_backup.name}
+    - request:
+        method: POST
+        path: /restore/undo
+        headers:
+          Content-Type: application/json
+        body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: RESTORE_UNDO_UNAVAILABLE}
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets
+        rows: [{pocket_display_name: "Mine, not the file's"}]

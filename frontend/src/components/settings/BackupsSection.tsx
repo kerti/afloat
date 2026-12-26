@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { Cloud, CloudCheck, HardDrives } from "@phosphor-icons/react";
-import type { ApiError, Me, RestorePreview } from "@/api/client";
+import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
 import { errorMessage } from "@/api/errors";
 import {
   backupsKey,
@@ -33,6 +33,7 @@ import {
   DownloadDialog,
   FilePassphraseDialog,
   RestoreDialog,
+  UndoRestoreDialog,
 } from "@/components/settings/BackupDialogs";
 import { useBackupWords } from "@/lib/useBackupWords";
 
@@ -47,6 +48,9 @@ import { useBackupWords } from "@/lib/useBackupWords";
 // through the same preview, password and Restore. An encrypted file
 // (?unlock=file) asks for its passphrase first, in a form of its own.
 //
+// Undo last Restore (#374; ?undo=restore) is there only while the list carries
+// the offer.
+//
 // The Backup passphrase (#377) has its own part at the foot of the page
 // (PassphrasePart), with dialogs of its own (?passphrase=).
 const FILE = "file";
@@ -56,7 +60,9 @@ type Staged = { key: string; preview: RestorePreview };
 // A dialog whose request is running (or has run and not been closed): history
 // can take its param away, but nothing closes it while the request runs, so
 // the page keeps it up until the dialog itself is closed or done.
-type Pinned = { kind: "detail" | "download" | "restore" | "unlock"; key: string };
+type Pinned =
+  | { kind: "detail" | "download" | "restore" | "unlock"; key: string }
+  | { kind: "undo"; offer: RestoreUndo };
 
 export function BackupsSection({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
@@ -78,6 +84,7 @@ export function BackupsSection({ me }: { me: Me }) {
   const download = useDialogParam("download");
   const restore = useDialogParam("restore");
   const unlock = useDialogParam("unlock");
+  const undo = useDialogParam("undo");
   const fileInput = useRef<HTMLInputElement>(null);
   // The staged preview of the Restore on screen. It lingers after its dialog
   // closes (the param decides what shows) and the next inspect replaces it.
@@ -103,10 +110,18 @@ export function BackupsSection({ me }: { me: Me }) {
   const listed = backups.data ? mergeBackups(backups.data.items, offsite.data?.items) : undefined;
   const items = backups.data && !(offsiteOn && offsite.isPending) ? listed : undefined;
   const find = (name: string | null) => items?.find((b) => b.name === name);
-  const pin = (kind: Pinned["kind"]) => (pinned?.kind === kind ? pinned.key : null);
+  const pin = (kind: Exclude<Pinned["kind"], "undo">) =>
+    pinned?.kind === kind ? pinned.key : null;
   const detailBackup = find(detail.value) ?? find(pin("detail"));
   const downloadBackup = find(download.value) ?? find(pin("download"));
   const restoring = staged !== null && (staged.key === restore.value || pinned?.kind === "restore");
+
+  const offer = backups.data?.undo;
+  // The offer a request was confirmed with, name and time together, outlasts a
+  // refetch that takes it away or brings another: the dialog never words one
+  // Backup and sends another.
+  const undoing =
+    pinned?.kind === "undo" ? pinned.offer : undo.value === "restore" ? offer : undefined;
 
   // A link to a Backup that is not there (retention swept it, a stale link)
   // drops the param rather than showing an empty dialog.
@@ -114,10 +129,16 @@ export function BackupsSection({ me }: { me: Me }) {
   const staleDownload = items && download.value !== null && !find(download.value);
   const staleRestore = restore.value !== null && (staged === null || staged.key !== restore.value);
   const staleUnlock = unlock.value !== null && locked === null && pinned?.kind !== "unlock";
+  const staleUndo =
+    backups.data !== undefined &&
+    undo.value !== null &&
+    (undo.value !== "restore" || !offer) &&
+    pinned?.kind !== "undo";
   const clearDetail = detail.clear;
   const clearDownload = download.clear;
   const clearRestore = restore.clear;
   const clearUnlock = unlock.clear;
+  const clearUndo = undo.clear;
   useEffect(() => {
     if (staleDetail) clearDetail();
   }, [staleDetail, clearDetail]);
@@ -130,6 +151,9 @@ export function BackupsSection({ me }: { me: Me }) {
   useEffect(() => {
     if (staleUnlock) clearUnlock();
   }, [staleUnlock, clearUnlock]);
+  useEffect(() => {
+    if (staleUndo) clearUndo();
+  }, [staleUndo, clearUndo]);
 
   function openDetail(name: string) {
     setInspectErr(null);
@@ -254,6 +278,11 @@ export function BackupsSection({ me }: { me: Me }) {
             <MutedText>{t("offsite.needsAttention")}</MutedText>
           )}
           {offsite.error && <MutedText>{t("backups.offsiteListFailed")}</MutedText>}
+          {offer && (
+            <Button className="w-full" variant="outline" onClick={() => undo.open("restore")}>
+              {t("backups.undo")}
+            </Button>
+          )}
           {listed && listed.length === 0 ? (
             <EmptyState>{t("backups.empty")}</EmptyState>
           ) : (
@@ -357,6 +386,19 @@ export function BackupsSection({ me }: { me: Me }) {
             setStaged(null);
             setPinned(null);
             restore.clear();
+          }}
+        />
+      )}
+      {undoing && (
+        <UndoRestoreDialog
+          me={me}
+          offer={undoing}
+          onClose={closeWith(undo.close)}
+          onStart={() => setPinned({ kind: "undo", offer: undoing })}
+          onDone={afterDialogs}
+          onGone={() => {
+            closeWith(undo.close)();
+            void qc.invalidateQueries({ queryKey: backupsKey });
           }}
         />
       )}

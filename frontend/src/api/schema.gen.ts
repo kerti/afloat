@@ -1689,10 +1689,25 @@ export interface paths {
          * @description The Backups held on this server for the caller's Household, newest first
          *     (`taken_at`, then `name`), each labelled with where it lives. **Never
          *     paginated**: the server keeps at most 7 scheduled, 3 manual and 3
-         *     pre-restore Backups for a Household. Read from the files on the volume,
-         *     so it costs no database read and needs no password: a list hands over no
-         *     Expense. The Household is the caller's own, from the session; nothing in
-         *     the request names one.
+         *     pre-restore Backups for a Household, and there can be a fourth
+         *     pre-restore one: an older one that retention spares because the last
+         *     Restore's undo goes back to it. The Backups are
+         *     read from the files on the volume, and the list needs no password: it
+         *     hands over no Expense. The Household is the caller's own, from the
+         *     session; nothing in the request names one.
+         *
+         *     `undo` is there while the Household's last Restore can be undone (`POST
+         *     /restore/undo`): from a Restore until the Household's settings, Pockets,
+         *     Categories, Budget rows, Monthly Budgets, allocations or Expenses
+         *     differ from what that Restore loaded. A change to a User (a language or
+         *     theme change, a new User) does not end it, and nor does a Budget Period
+         *     the server opened on its own since that Restore (the first read of the
+         *     current Period, `GET /dashboard` or `GET /budget`), while it holds
+         *     exactly what was carried forward into it; anything a User set, in any
+         *     Period, ends it. It is omitted otherwise, and once ended it does not
+         *     come back. Saying so reads the Household's rows,
+         *     and only while the server holds a record of a Restore; if that read
+         *     fails, the list is answered without `undo`.
          *
          *     `last_backup_at` is the first instant of the one plain line Settings shows
          *     ("Last Backup: ..., off-site ..."), and is omitted when there is none. The
@@ -1980,13 +1995,64 @@ export interface paths {
          *     every Member stay as they are now, and `BACKUP_EMAIL_TAKEN` is the
          *     operator command's and never this operation's.
          *
-         *     A mistaken Restore is undone by restoring the pre-restore Backup, which
-         *     the answer names.
+         *     A mistaken Restore is undone by `POST /restore/undo` while nothing has
+         *     changed since (`undo` on `GET /backups` says whether), and by restoring
+         *     the pre-restore Backup, which the answer names, for as long as it is
+         *     kept.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
          */
         post: operations["restoreBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/restore/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo the Household's last Restore.
+         * @description Restores the pre-restore Backup that the Household's last Restore wrote,
+         *     the one `undo` names on `GET /backups`, so the Household goes back to how
+         *     it was just before that Restore. It takes no handle, and a staged handle
+         *     the caller holds from an inspect is left as it is.
+         *
+         *     **`name` says which undo is meant**: the `undo.name` the caller was
+         *     shown. An undo leaves an `undo` of its own, so without it a request
+         *     repeated after a lost answer, or a second User confirming the same one,
+         *     would undo the undo. A `name` that is not the Backup the current `undo`
+         *     names is refused, whatever it is, and the current `undo` stays.
+         *
+         *     It **is a Restore**, with everything `POST /restore` does and promises:
+         *     a new pre-restore Backup of the current state first, one write
+         *     transaction, the totals proof, no column of a User written, sessions left
+         *     valid, and the same refusals. So it leaves an `undo` of its own, which
+         *     undoes the undo.
+         *
+         *     **The current password is required**, checked and throttled as
+         *     `POST /auth/local/change-password` does. Validation runs in this order:
+         *     the body's shape, then the password, then whether the Restore can still
+         *     be undone. When it cannot, for whatever reason (`name` is not the current
+         *     `undo`'s, the Household never restored, its rows have changed since, the pre-restore Backup is no
+         *     longer on the server, or a write landed while the undo was starting), the
+         *     answer is one code, `409 RESTORE_UNDO_UNAVAILABLE`, and nothing is
+         *     changed. The way back is then to restore the pre-restore Backup from the
+         *     list. `409 BACKUP_RETRY` is left for an undo that still can be done and
+         *     was not, which changed nothing.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         */
+        post: operations["undoRestore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3620,6 +3686,24 @@ export interface components {
              */
             last_backup_at?: string;
             offsite_state: components["schemas"]["OffsiteState"];
+            undo?: components["schemas"]["RestoreUndo"];
+        };
+        /**
+         * @description The offer to undo the Household's last Restore (`POST /restore/undo`),
+         *     present on `GET /backups` only while it holds.
+         */
+        RestoreUndo: {
+            name: components["schemas"]["BackupName"];
+            /**
+             * Format: date-time
+             * @description When that Backup was taken: the time of the data an undo brings back.
+             */
+            taken_at: string;
+            /**
+             * Format: date-time
+             * @description When the Restore it undoes was made.
+             */
+            restored_at: string;
         };
         DownloadBackupRequest: {
             name: components["schemas"]["BackupName"];
@@ -3802,6 +3886,11 @@ export interface components {
         };
         RestoreRequest: {
             handle: string;
+            /** Format: password */
+            current_password: string;
+        };
+        RestoreUndoRequest: {
+            name: components["schemas"]["BackupName"];
             /** Format: password */
             current_password: string;
         };
@@ -4035,9 +4124,9 @@ export interface components {
          *     consumed or revoked while it ran. A path that matches no route at all is
          *     not this: it answers a bare `404`.
          *
-         *     **Backups** (docs/adr/go/0007-backups.md; every code but the first is
-         *     prefixed `BACKUP_`, and none carries a row's content or another
-         *     Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+         *     **Backups** (docs/adr/go/0007-backups.md; every code but the first and
+         *     `RESTORE_UNDO_UNAVAILABLE` is prefixed `BACKUP_`, and none carries a
+         *     row's content or another Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
          *     operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
          *     `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
          *     (`422`) carries `{format_version, supported_format_version}`, integers.
@@ -4053,6 +4142,9 @@ export interface components {
          *     `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
          *     Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
          *     (`404`, no `args`) is a Restore handle that no longer works.
+         *     `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+         *     Restore that cannot be undone from there, for whatever reason; it
+         *     changes nothing.
          *     `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
          *     no `args`; the second is a save or a removal that finds the Household's
          *     settings file unreadable) and
@@ -4078,7 +4170,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4123,8 +4215,8 @@ export interface components {
          *     and so is the commit at the onboarding gate for a handshake opened
          *     before the flag was set. Joining by an Invitation is never refused.
          *     `INVALID_CURRENT_PASSWORD`: the current password sent with
-         *     a password or email change, a Backup download, a Restore or a change to
-         *     the off-site storage settings is not the User's.
+         *     a password or email change, a Backup download, a Restore, an undo of one
+         *     or a change to the off-site storage settings is not the User's.
          *     `NOT_AVAILABLE_IN_DEMO`: the instance is the held public demo
          *     (`AFLOAT_DEMO`), where off-site storage, Restore and a Backup's upload
          *     and download are refused, because every visitor shares one login.
@@ -4177,7 +4269,9 @@ export interface components {
          *     another Household's row holds (no `args`). `BACKUP_EMAIL_TAKEN`: it holds
          *     an email a different live User holds. `BACKUP_RETRY`: a write landed
          *     while the Restore was starting, or its deadline passed, and nothing was
-         *     changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
+         *     changed. `RESTORE_UNDO_UNAVAILABLE`: an undo of the last Restore that can
+         *     no longer be made, or never could; nothing was changed (no `args`).
+         *     `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
          *     `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
          *     settings, or a set or a clear of the Backup passphrase, that finds the
          *     settings file unreadable, which is never written over (no `args`).
@@ -4209,7 +4303,8 @@ export interface components {
          * @description Login backoff (per-IP and per-email), registration's per-IP backoff (a
          *     join shares it, because it reaches the same hash), or
          *     the current-password backoff of a password or email change, a Backup
-         *     download, a Restore or a change to the off-site storage settings (the
+         *     download, a Restore, an undo of one or a change to the off-site storage
+         *     settings (the
          *     same `TOO_MANY_ATTEMPTS` as elsewhere). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
          *     footgun. `SEND_NOW_TOO_SOON` is Send a Backup now inside the gap since a
          *     Backup was last mailed to the caller, with `Retry-After` too.
@@ -5765,6 +5860,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["UnprocessableBackup"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    undoRestore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description The last Restore is undone. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["UnprocessableBackup"];
             429: components["responses"]["TooManyRequests"];

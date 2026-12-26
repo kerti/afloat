@@ -350,6 +350,14 @@ hard-deletes Household rows (BOOTSTRAP §4). The operator's `afloat restore` loa
 lost the Household, and refuses one that still holds it; a Restore in the app refuses a Backup that holds a Member the instance
 never had. _Avoid_: Recover, Rollback, Import (template-based spreadsheet ingest, PRD §4.1).
 
+**Undo last Restore**: The one step back to the **pre-restore** Backup that the Household's last Restore wrote,
+offered only while nothing a Restore writes has changed since: the Household's settings, Pockets, Categories,
+Budget rows, Monthly Budgets, allocations or Expenses. A change to a Member does not end it, and nor does a
+Budget Period Afloat opened on its own at its first read, holding exactly what was carried forward. It is itself a
+Restore, after the Member's password, so it can be undone in turn. Once the offer is over, the way back is to
+restore the pre-restore Backup from the list. _Avoid_: Revert, Rollback; it is not **Put back**, which undoes a
+delete.
+
 **Database copy**: The operator's copy of the **whole instance** database, every Household and the sign-in
 state included, which the app makes with `VACUUM INTO` before an upgrade so the previous version can be run
 again. It is for the operator only, never listed in Settings, never uploaded, and is **not a Backup** and

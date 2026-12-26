@@ -50,9 +50,11 @@ func NewHandlers(svc *Service, password PasswordVerifier, opts ...HandlerOption)
 	return h
 }
 
-// ListBackups answers the Household's Backups, newest first, and the status
-// line's instants. It is read from the files' names alone: no row, no open file,
-// no password, because a list hands over no Expense (ADR 0007, D2). The off-site
+// ListBackups answers the Household's Backups, newest first, the status line's
+// instants and the offer to undo the last Restore. The list is read from the
+// files' names alone, with no password, because a list hands over no Expense
+// (ADR 0007, D2); only the offer, and only while there is a record of a Restore,
+// reads the Household's rows (UndoOffer). The off-site
 // labels and the status line are the uploader's memory: until this process has
 // listed the Household's destination every Backup reads "server" and the instant
 // is omitted, so the label never claims a copy this process has not seen.
@@ -63,6 +65,8 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
 		}, nil
 	}
+	// The offer first, so that the Backup it names is in the list read after it.
+	offer, offered := h.svc.UndoOffer(ctx, user.HouseholdID)
 	entries, err := h.svc.List(user.HouseholdID)
 	if err != nil {
 		slog.Error("list backups", sqlite.ErrAttr(err))
@@ -78,6 +82,9 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 			b.Location = api.ServerAndOffsite
 		}
 		out.Items = append(out.Items, b)
+		if offered && b.Name == offer.Name {
+			out.Undo = &api.RestoreUndo{Name: offer.Name, TakenAt: offer.TakenAt, RestoredAt: offer.RestoredAt}
+		}
 	}
 	if at, ok := Status(entries); ok {
 		out.LastBackupAt = &at

@@ -696,6 +696,19 @@ O5, O6).
 - **Times** are `formatInstant` (`lib/dates.ts`): the signed-in Member's `time_zone`, never the
   device clock, long date and 24 h time ("17 December 2026, 15:30", "17 Desember 2026, 15:30").
 
+### Undo last Restore
+
+**Confirmed by the maintainer on the phone (26 Dec 2026, #374).** Precedents: the Restore dialog
+above; #374's rulings U4 and U5.
+
+- **The button** "Undo last Restore" is a full-width outline `Button` right under the status and
+  failure lines and above the list, shown to every Member only while the list carries the offer.
+- **It opens a URL-driven dialog** (`?undo=restore`): one sentence naming the Household and the time
+  of the data that comes back, Your password, and [Undo Restore]. No table of counts. It closes,
+  waits and reports success as the Restore dialog does. A `?undo=` with no offer is dropped.
+- **A refused undo** (`RESTORE_UNDO_UNAVAILABLE`) closes the dialog, reads the list again and raises
+  an error toast.
+
 ### Backup passphrase
 
 **Confirmed by the maintainer on the phone (25 Dec 2026, #377).** Precedents: the off-site form's

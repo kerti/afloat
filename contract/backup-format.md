@@ -320,6 +320,9 @@ Household's name answers the same `404` as an unknown one. Stamps are **UTC**.
   `checksum=<64 lower-case hex digits, or empty>`: the version a `serve` boot last got all the way through, the
   version a database copy was last taken for, and the SHA-256 of the database file as that copy was taken (ADR
   0007, the database copy before an upgrade). It is replaced atomically and is not a Backup.
+- `afloat-last-restore-<household_id>.json` in `AFLOAT_BACKUP_DIR` is the record of a Household's last Restore, from
+  which the offer to undo it is made (ADR 0007, *Undo last restore*). It is not a Backup, and it is the app's own:
+  its fields are no part of this format.
 - **A temporary file carries the `.afloat-tmp-` prefix, which no listing, retention pass or name check
   matches**, so a file half-written when the process died is never taken for a Backup, and is swept at
   boot. A Backup's final name is given by a rename, after the file is synced.
@@ -327,7 +330,7 @@ Household's name answers the same `404` as an unknown one. Stamps are **UTC**.
 A name is valid when it matches
 `^afloat-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9]{8}-[0-9]{6}-(scheduled|manual|pre-restore)-fv[0-9]{1,4}-[0-9a-f]{12}\.json\.gz$`
 (`BackupName` in the contract). Retention (7 scheduled, 3 manual, 3 pre-restore, per Household) is applied
-only to names that match.
+only to names that match; it spares the one pre-restore Backup the last Restore's record names.
 
 ## Refusals
 

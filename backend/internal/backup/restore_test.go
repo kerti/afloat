@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1397,5 +1398,26 @@ func TestAStoredBackupOverACapIsTooLarge(t *testing.T) {
 				t.Errorf("a refused file stayed staged: %v", got)
 			}
 		})
+	}
+}
+
+// expires_at is UTC and whole seconds, as every instant of the Backup routes is,
+// whatever zone the server's clock is in (#353).
+func TestAnInspectAnswersItsExpiryInUTC(t *testing.T) {
+	f := newFixture(t)
+	f.rich()
+	e := f.takeStored()
+	f.clock.Set(time.Date(2026, 12, 23, 10, 3, 44, 596039000, time.FixedZone("WIB", 7*3600)))
+
+	in, err := f.svc.InspectStored(context.Background(), f.who(), e.FileName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(previewWire(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"expires_at":"2026-12-23T03:18:44Z"`; !strings.Contains(string(raw), want) {
+		t.Errorf("answer = %s, want %s", raw, want)
 	}
 }

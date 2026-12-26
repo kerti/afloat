@@ -329,6 +329,29 @@ func TestASecondPressWhilePendingReArmsItAndClearsTheLastButton(t *testing.T) {
 		// "uploaded since the press" is anything put since it.
 		f.wantButton(ButtonUploadedExisting, "")
 	})
+	// #372: the first press's Backup is still a fresh one when the run that answers
+	// comes after a re-arm, and another run put it.
+	t.Run("a Backup the first press wrote stays fresh across a re-arm", func(t *testing.T) {
+		f := newFixture(t)
+		f.saveOffsite(f.goodSave())
+		f.runUploader()
+		f.change(f.hid)
+		if _, created := f.take(f.hid); !created { // 201, first press
+			t.Fatal("the first press wrote no Backup")
+		}
+		release, wait := f.holdARun()
+		if _, created := f.take(f.hid); created { // 200, second press
+			t.Fatal("the second press wrote a Backup")
+		}
+		release()
+		wait()
+		if got := f.live(); !got.Pending || got.Button != nil {
+			t.Fatalf("live after the run in flight = %+v, want it not to have answered", got)
+		}
+		f.clock.Advance(time.Second)
+		f.pass()
+		f.wantButton(ButtonUploadedFresh, "")
+	})
 }
 
 // Pending never sticks: whatever ends the run that was to answer it answers it.

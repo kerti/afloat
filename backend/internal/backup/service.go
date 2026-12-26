@@ -151,7 +151,7 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 		return Entry{}, false, err
 	}
 	if windowed {
-		if last, ok := NewestOfKind(entries, KindScheduled); ok && now.Sub(last.Name.TakenAt) < ScheduledWindow-WindowTolerance {
+		if last, ok := holdsWindow(entries, now); ok {
 			return last, false, nil
 		}
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/kerti/afloat/backend/internal/db"
 	"github.com/kerti/afloat/backend/internal/offsite"
 )
 
@@ -53,6 +54,10 @@ var ErrOffsiteNotSet = errors.New("backup: the Household has no off-site storage
 // ErrPassphraseNotSet is a save of off-site storage while the Household has no
 // Backup passphrase: there is never a destination without one (#377, R4).
 var ErrPassphraseNotSet = errors.New("backup: the Household has no Backup passphrase")
+
+// ErrPassphraseUsedByMail is a clear of the Backup passphrase while any Member
+// of the Household has Backups by mail on (ADR 0009, M17).
+var ErrPassphraseUsedByMail = errors.New("backup: the Backup passphrase is used by Backups by mail")
 
 // ErrPassphraseUsedByOffsite is a clear of the Backup passphrase while off-site
 // storage is set (ADR 0009, M17). The Member removes off-site storage first.
@@ -122,6 +127,8 @@ type OffsiteDeps struct {
 	// Dir is the settings directory, beside the database (offsite.DirFor).
 	Dir   string
 	Store *Store
+	// Querier reads and clears the Members' mail marks (ADR 0009, M16 and M17).
+	Querier db.Querier
 	// Now is the application's clock, passed in and never read from the system.
 	Now  func() time.Time
 	Dial Dialer
@@ -132,6 +139,7 @@ type OffsiteDeps struct {
 type Offsite struct {
 	settings *offsite.SettingsFile
 	store    *Store
+	q        db.Querier
 	now      func() time.Time
 	dial     Dialer
 
@@ -175,6 +183,7 @@ func NewOffsite(d OffsiteDeps) *Offsite {
 	return &Offsite{
 		settings: offsite.NewSettingsFile(d.Dir),
 		store:    d.Store,
+		q:        d.Querier,
 		now:      now,
 		dial:     dial,
 		dests:    map[uuid.UUID]*destination{},

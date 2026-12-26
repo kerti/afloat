@@ -47,7 +47,7 @@ func (f *fixture) offsite() *Offsite { return f.svc.Offsite() }
 // storage needs to find already there (#377, R4).
 func (f *fixture) setPassphrase(p string) PassphraseState {
 	f.t.Helper()
-	st, err := f.offsite().SetPassphrase(f.hid, p)
+	st, err := f.offsite().SetPassphrase(context.Background(), f.hid, p)
 	if err != nil {
 		f.t.Fatalf("SetPassphrase: %v", err)
 	}

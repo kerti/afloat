@@ -51,6 +51,9 @@ export type RestorePreview = components["schemas"]["RestorePreview"];
 export type RestoreResult = components["schemas"]["RestoreResult"];
 export type OffsiteSettings = components["schemas"]["OffsiteSettings"];
 export type BackupPassphrase = components["schemas"]["BackupPassphrase"];
+export type MailSettings = components["schemas"]["MailSettings"];
+export type BackupsByMail = components["schemas"]["BackupsByMail"];
+export type SetMailSettingsRequest = components["schemas"]["SetMailSettingsRequest"];
 export type SaveOffsiteRequest = components["schemas"]["SaveOffsiteRequest"];
 export type OffsiteTestResult = components["schemas"]["OffsiteTestResult"];
 export type OffsiteCheck = components["schemas"]["OffsiteCheck"];
@@ -130,6 +133,8 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_PASSPHRASE_NOT_SET: true,
   BACKUP_PASSPHRASE_USED_BY_OFFSITE: true,
   BACKUP_PASSPHRASE_USED_BY_MAIL: true,
+  MAIL_NOT_ENABLED: true,
+  BACKUPS_BY_MAIL_NEEDS_PASSPHRASE: true,
   INTERNAL: true,
 };
 export const errorCodes = Object.keys(errorCodeKnown) as ErrorCode[];
@@ -583,6 +588,24 @@ export async function setBackupPassphrase(
       body: JSON.stringify({ passphrase, current_password: currentPassword }),
     })
   ).json() as Promise<BackupPassphrase>;
+}
+
+// The caller's own mail settings and marks (GET /me/mail). A 409
+// MAIL_NOT_ENABLED while the server's mail is off.
+export async function getMyMailSettings(): Promise<MailSettings> {
+  return (await request("/me/mail")).json() as Promise<MailSettings>;
+}
+
+// `current_password` rides only when Backups by mail goes from off to on, and
+// is kept nowhere.
+export async function setMyMailSettings(body: SetMailSettingsRequest): Promise<MailSettings> {
+  return (
+    await request("/me/mail", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json() as Promise<MailSettings>;
 }
 
 export async function clearBackupPassphrase(currentPassword: string): Promise<void> {

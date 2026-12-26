@@ -203,7 +203,9 @@
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE": "Afloat tidak dapat membaca berkas pengaturan cadangan di luar server, jadi tidak ada yang diubah. Pengelola server perlu memperbaiki berkas itu di server.",
     "BACKUP_PASSPHRASE_NOT_SET": "Atur frasa sandi cadangan lebih dulu. Cadangan di luar server memerlukannya.",
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE": "Cadangan di luar server memakai frasa sandi ini. Hapus dulu pengaturan cadangan di luar server.",
-    "BACKUP_PASSPHRASE_USED_BY_MAIL": "Cadangan lewat email memakai frasa sandi ini. Matikan dulu cadangan lewat email untuk setiap Anggota."
+    "BACKUP_PASSPHRASE_USED_BY_MAIL": "Cadangan lewat email memakai frasa sandi ini. Matikan dulu cadangan lewat email untuk setiap Anggota.",
+    "MAIL_NOT_ENABLED": "Email belum diatur di server ini.",
+    "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE": "Atur frasa sandi cadangan lebih dulu. Cadangan lewat email memerlukannya."
   },
   "register": {
     "title": "Buat akun Anda",
@@ -698,6 +700,52 @@
       "submit": "Hapus",
       "submitting": "Menghapus…",
       "done": "Frasa sandi cadangan dihapus."
+    }
+  },
+  "mail": {
+    "title": "Email",
+    "body": "Yang dikirim Afloat kepada Anda lewat email. Dikirim ke {{email}}, email yang Anda pakai untuk masuk.",
+    "off": "Email belum diatur di server ini, jadi tidak ada yang bisa dipilih di sini.",
+    "alerts": {
+      "label": "Peringatan cadangan",
+      "hint": "Mengirim email kepada Anda saat cadangan tidak bisa sampai ke penyimpanan di luar server, dan lagi saat sudah bisa. Hanya kedua hal itu. Peringatan tentang pemulihan, atau cadangan yang terlalu besar, selalu dikirim ke setiap anggota."
+    },
+    "mode": {
+      "label": "Cadangan lewat email",
+      "off": "Mati",
+      "daily": "Harian",
+      "weekly": "Mingguan",
+      "hint": "Afloat mengirim salinan terenkripsi dari data rumah tangga Anda lewat email. Hanya frasa sandi cadangan yang bisa membukanya."
+    },
+    "noPassphrase": "Cadangan lewat email memerlukan frasa sandi cadangan.",
+    "passphraseLink": "Atur frasa sandi cadangan",
+    "lastMailed": "Terakhir dikirim kepada Anda: {{time}}.",
+    "failure": {
+      "line": "Cadangan terakhir yang dikirim kepada Anda, pada {{time}}, tidak berhasil: {{reason}}.",
+      "reason": {
+        "dial": "server email tidak dapat dihubungi",
+        "timeout": "server email terlalu lama menjawab",
+        "greeting": "server email tidak menyapa Afloat seperti yang diharapkan",
+        "starttls": "server email tidak mau beralih ke sambungan aman",
+        "auth_unsupported": "server email tidak punya cara masuk yang dapat dipakai Afloat",
+        "auth": "server email menolak proses masuk Afloat",
+        "mail_from": "server email menolak alamat pengirim",
+        "rcpt": "server email menolak alamat Anda",
+        "data": "server email menolak pesannya",
+        "invalid_message": "pesannya tidak dapat disusun",
+        "canceled": "pengiriman terhenti",
+        "unknown": "terjadi kesalahan lain"
+      }
+    },
+    "turnOn": {
+      "title": "Nyalakan cadangan lewat email",
+      "body": {
+        "daily": "Afloat akan mengirim cadangan ke {{email}} setiap hari. Cadangan dienkripsi dengan frasa sandi cadangan, jadi simpan frasa sandi itu dengan aman.",
+        "weekly": "Afloat akan mengirim cadangan ke {{email}} setiap minggu. Cadangan dienkripsi dengan frasa sandi cadangan, jadi simpan frasa sandi itu dengan aman."
+      },
+      "submit": "Nyalakan",
+      "submitting": "Menyalakan…",
+      "done": "Cadangan lewat email menyala."
     }
   }
 }

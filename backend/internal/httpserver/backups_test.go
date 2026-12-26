@@ -51,6 +51,13 @@ type backupsFixture struct {
 
 func newBackupsFixture(t *testing.T) backupsFixture {
 	t.Helper()
+	return newBackupsFixtureWith(t)
+}
+
+// newBackupsFixtureWith is the fixture with the Backup handlers' options: a test
+// of the mail settings turns mail on.
+func newBackupsFixtureWith(t *testing.T, opts ...backup.HandlerOption) backupsFixture {
+	t.Helper()
 	tdb := testutil.NewTestDB(t)
 	f := backupsFixture{tdb: tdb, dir: t.TempDir(), s3: fakes3.New(), offsite: filepath.Join(t.TempDir(), "offsite")}
 	f.mine = tdb.CreateHousehold(t, "Mine")
@@ -85,7 +92,7 @@ func newBackupsFixture(t *testing.T) backupsFixture {
 		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
 		Auth:           authHandlers,
 		Household:      household.New(household.Deps{Querier: tdb.Queries, Beginner: tdb.Pool}),
-		Backup:         backup.NewHandlers(f.svc, authHandlers),
+		Backup:         backup.NewHandlers(f.svc, authHandlers, opts...),
 		HandlerTimeout: testHandlerTimeout,
 	})
 	return f

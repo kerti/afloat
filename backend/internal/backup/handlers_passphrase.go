@@ -74,7 +74,7 @@ func (h *Handlers) SetBackupPassphrase(ctx context.Context, request api.SetBacku
 		return setPassphraseInternal(), nil
 	}
 
-	st, err := h.svc.Offsite().SetPassphrase(user.HouseholdID, body.Passphrase)
+	st, err := h.svc.Offsite().SetPassphrase(ctx, user.HouseholdID, body.Passphrase)
 	var field *offsite.FieldError
 	switch {
 	case errors.As(err, &field):
@@ -103,7 +103,7 @@ func setPassphraseInternal() api.SetBackupPassphraseResponseObject {
 // ClearBackupPassphrase forgets the Household's Backup passphrase and keeps its
 // key generation. The password is checked first, and a wrong one changes
 // nothing; clearing what is not set is a 204 too. The refusals follow it in the
-// order of ClearPassphrase: the file, off-site storage, then (#378) mail.
+// order of ClearPassphrase: the file, off-site storage, then mail.
 func (h *Handlers) ClearBackupPassphrase(ctx context.Context, request api.ClearBackupPassphraseRequestObject) (api.ClearBackupPassphraseResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -136,7 +136,7 @@ func (h *Handlers) ClearBackupPassphrase(ctx context.Context, request api.ClearB
 		return clearPassphraseInternal(), nil
 	}
 
-	err := h.svc.Offsite().ClearPassphrase(user.HouseholdID)
+	err := h.svc.Offsite().ClearPassphrase(ctx, user.HouseholdID, h.mailEnabled)
 	switch {
 	case errors.Is(err, ErrOffsiteNeedsAttention):
 		slog.Warn("backup: a clear of the Backup passphrase found the settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
@@ -147,7 +147,10 @@ func (h *Handlers) ClearBackupPassphrase(ctx context.Context, request api.ClearB
 		return api.ClearBackupPassphrase409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPPASSPHRASEUSEDBYOFFSITE},
 		}, nil
-	// #378 adds the case for ErrPassphraseUsedByMail, BACKUP_PASSPHRASE_USED_BY_MAIL.
+	case errors.Is(err, ErrPassphraseUsedByMail):
+		return api.ClearBackupPassphrase409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPPASSPHRASEUSEDBYMAIL},
+		}, nil
 	case err != nil:
 		slog.Error("clear the Backup passphrase", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
 		return clearPassphraseInternal(), nil

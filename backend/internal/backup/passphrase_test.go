@@ -90,7 +90,7 @@ func TestAPassphraseIsHeldToTheRulesAfterTheFileIsRead(t *testing.T) {
 		"a leading space":     {" a long passphrase", "pattern"},
 		"empty":               {"", "required"},
 	} {
-		_, err := f.offsite().SetPassphrase(f.hid, c.p)
+		_, err := f.offsite().SetPassphrase(context.Background(), f.hid, c.p)
 		var fe *offsite.FieldError
 		if !errors.As(err, &fe) || fe.Field != "passphrase" || fe.Rule() != c.rule {
 			t.Errorf("%s: err = %v, want passphrase %s", name, err, c.rule)
@@ -101,7 +101,7 @@ func TestAPassphraseIsHeldToTheRulesAfterTheFileIsRead(t *testing.T) {
 	}
 
 	f.breakSettingsFile()
-	_, err := f.offsite().SetPassphrase(f.hid, "a long passphrase ")
+	_, err := f.offsite().SetPassphrase(context.Background(), f.hid, "a long passphrase ")
 	if !errors.Is(err, ErrOffsiteNeedsAttention) {
 		t.Errorf("an unreadable file with a bad passphrase: err = %v, want the file's refusal first", err)
 	}
@@ -172,7 +172,7 @@ func TestClearingLeavesTheEntryAtItsGenerationAndASetAfterItTakesTheNext(t *test
 	f := newFixture(t)
 	f.setPassphrase(testPassphrase)
 	f.setPassphrase(secondPassphrase)
-	if err := f.offsite().ClearPassphrase(f.hid); err != nil {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"households":{"` + f.hid.String() + `":{"key_generation":2}}}`
@@ -191,16 +191,16 @@ func TestClearingLeavesTheEntryAtItsGenerationAndASetAfterItTakesTheNext(t *test
 
 func TestClearingWhatIsNotSetIsNothingAndWritesNothing(t *testing.T) {
 	f := newFixture(t)
-	if err := f.offsite().ClearPassphrase(f.hid); err != nil {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); err != nil {
 		t.Errorf("clear with nothing set: %v", err)
 	}
 	if _, err := os.Stat(f.settingsFile()); !errors.Is(err, os.ErrNotExist) {
 		t.Error("clearing nothing wrote the settings file")
 	}
 	f.setPassphrase(testPassphrase)
-	_ = f.offsite().ClearPassphrase(f.hid)
+	_ = f.offsite().ClearPassphrase(context.Background(), f.hid, true)
 	before := f.readSettingsFile()
-	if err := f.offsite().ClearPassphrase(f.hid); err != nil || f.readSettingsFile() != before {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); err != nil || f.readSettingsFile() != before {
 		t.Errorf("clearing twice: %v, file changed = %v", err, f.readSettingsFile() != before)
 	}
 }
@@ -210,7 +210,7 @@ func TestClearingIsRefusedWhileOffsiteStorageIsSet(t *testing.T) {
 	f := newFixture(t)
 	f.saveOffsite(f.goodSave())
 	before := f.readSettingsFile()
-	if err := f.offsite().ClearPassphrase(f.hid); !errors.Is(err, ErrPassphraseUsedByOffsite) {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); !errors.Is(err, ErrPassphraseUsedByOffsite) {
 		t.Errorf("clear with off-site set: err = %v, want ErrPassphraseUsedByOffsite", err)
 	}
 	if f.readSettingsFile() != before {
@@ -220,7 +220,7 @@ func TestClearingIsRefusedWhileOffsiteStorageIsSet(t *testing.T) {
 	if err := f.offsite().Remove(f.hid); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.offsite().ClearPassphrase(f.hid); err != nil {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); err != nil {
 		t.Errorf("clear after Remove: %v", err)
 	}
 	if st := f.passphraseState(); st != (PassphraseState{KeyGeneration: 1}) {
@@ -231,7 +231,7 @@ func TestClearingIsRefusedWhileOffsiteStorageIsSet(t *testing.T) {
 func TestClearingWithAnUnreadableFileIsTheFilesRefusalAndWritesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.breakSettingsFile()
-	if err := f.offsite().ClearPassphrase(f.hid); !errors.Is(err, ErrOffsiteNeedsAttention) {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); !errors.Is(err, ErrOffsiteNeedsAttention) {
 		t.Errorf("err = %v, want ErrOffsiteNeedsAttention", err)
 	}
 	if f.readSettingsFile() != `{"households": not json` {
@@ -239,8 +239,8 @@ func TestClearingWithAnUnreadableFileIsTheFilesRefusalAndWritesNothing(t *testin
 	}
 }
 
-// The clear refused for mail (M17, ErrPassphraseUsedByMail) lands with #378,
-// which adds the Member's setting that can trigger it.
+// The clear refused for mail (M17, ErrPassphraseUsedByMail) is tested in
+// mail_test.go, beside the setting that triggers it.
 
 // ---- a save of the destination needs a passphrase (R4) ----
 
@@ -275,7 +275,7 @@ func TestASaveWithNoPassphraseIsRefusedAndStoresAndListsNothing(t *testing.T) {
 
 	// After a clear, too: the entry holds only N.
 	f.setPassphrase(testPassphrase)
-	if err := f.offsite().ClearPassphrase(f.hid); err != nil {
+	if err := f.offsite().ClearPassphrase(context.Background(), f.hid, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.offsite().Save(context.Background(), f.hid, f.goodSave()); !errors.Is(err, ErrPassphraseNotSet) {

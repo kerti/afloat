@@ -666,7 +666,7 @@ func TestTheLiveStateIsEachHouseholdsOwn(t *testing.T) {
 	f.tdb.CreatePocket(t, other, "Other cash")
 	f.makeBackups(1)
 	f.saveOffsite(f.goodSave())
-	if _, err := f.offsite().SetPassphrase(other, testPassphrase); err != nil {
+	if _, err := f.offsite().SetPassphrase(context.Background(), other, testPassphrase); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.offsite().Save(context.Background(), other, f.goodSave()); err != nil {

@@ -200,8 +200,7 @@ export function PassphraseSetDialog({
 
 // Clear the Backup passphrase: the password, then it is forgotten. Backups
 // already sent stay encrypted under it, which the copy says. The server refuses
-// while off-site storage is set (and, from #378, while any Member has Backups by
-// mail on), and the answer is worded above the footer.
+// while off-site storage is set, and while any Member has Backups by mail on, and the answer is worded above the footer.
 export function PassphraseClearDialog({
   onClose,
   onStart,

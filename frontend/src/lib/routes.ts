@@ -14,6 +14,7 @@ export const routes = {
   // Settings tab lit.
   settingsProfile: "/settings/profile",
   settingsSignIn: "/settings/sign-in",
+  settingsMail: "/settings/mail",
   settingsHousehold: "/settings/household",
   settingsMembers: "/settings/members",
   settingsPockets: "/settings/pockets",

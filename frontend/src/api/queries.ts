@@ -23,6 +23,7 @@ import {
   removeOffsiteSettings,
   saveOffsiteSettings,
   setBackupPassphrase,
+  setMyMailSettings,
   testOffsiteSettings,
   restoreBackup,
   takeBackup,
@@ -40,6 +41,7 @@ import {
   getDashboard,
   getExpense,
   getMe,
+  getMyMailSettings,
   getOnboardingOptions,
   listExpenses,
   listInvitations,
@@ -61,6 +63,8 @@ import {
   type AuthMethods,
   type Backup,
   type BackupList,
+  type MailSettings,
+  type SetMailSettingsRequest,
   type RestorePreview,
   type BackupPassphrase,
   type OffsiteBackupList,
@@ -271,7 +275,13 @@ export function useChangeEmail() {
   const qc = useQueryClient();
   return useMutation<Me, ApiError, ChangeEmailRequest>({
     mutationFn: changeEmail,
-    onSuccess: () => qc.invalidateQueries({ queryKey: meKey }),
+    // A changed address clears the caller's last-mailed and last-failure marks
+    // (ADR 0009, L5), so the mail settings are read again.
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: meKey }),
+        qc.invalidateQueries({ queryKey: myMailKey }),
+      ]),
   });
 }
 
@@ -713,6 +723,32 @@ export function useSaveOffsiteSettings() {
   });
 }
 
+export const myMailKey = ["my-mail"] as const;
+
+// The caller's own mail settings (GET /me/mail), read only while the server's
+// mail is on: with it off the route answers 409 MAIL_NOT_ENABLED.
+export function useMyMailSettings(enabled: boolean) {
+  return useQuery<MailSettings, ApiError>({
+    queryKey: myMailKey,
+    queryFn: getMyMailSettings,
+    enabled,
+  });
+}
+
+// networkMode "always" and gcTime 0: a turn-on carries the password, which an
+// offline click must not pause and keep.
+export function useSetMyMailSettings() {
+  const qc = useQueryClient();
+  return useMutation<MailSettings, ApiError, SetMailSettingsRequest>({
+    mutationFn: setMyMailSettings,
+    gcTime: 0,
+    networkMode: "always",
+    onSuccess: (settings) => {
+      qc.setQueryData(myMailKey, settings);
+    },
+  });
+}
+
 export const backupPassphraseKey = ["backup-passphrase"] as const;
 
 // Whether the Household has a Backup passphrase (GET /backups/passphrase): a
@@ -736,8 +772,9 @@ export function useSetBackupPassphrase() {
     networkMode: "always",
     onSuccess: (answer) => {
       qc.setQueryData(backupPassphraseKey, answer);
-      // A change stops the uploader's run and drops what it remembered.
-      return invalidateOffsite(qc);
+      // A change stops the uploader's run and drops what it remembered, and
+      // clears every Member's last-mailed mark (M16), so the Mail page refetches.
+      return Promise.all([invalidateOffsite(qc), qc.invalidateQueries({ queryKey: myMailKey })]);
     },
   });
 }

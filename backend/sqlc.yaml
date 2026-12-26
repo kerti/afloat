@@ -90,6 +90,10 @@ sql:
             go_type: "github.com/google/uuid.UUID"
           - column: "credentials.user_id"
             go_type: "github.com/google/uuid.UUID"
+          - column: "mail_settings.user_id"
+            go_type: "github.com/google/uuid.UUID"
+          - column: "mail_settings.household_id"
+            go_type: "github.com/google/uuid.UUID"
           - column: "sessions.user_id"
             go_type: "github.com/google/uuid.UUID"
           - column: "invitations.id"
@@ -197,7 +201,13 @@ sql:
             go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
           - column: "expenses.deleted_at"
             go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "mail_settings.last_mailed_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
+          - column: "mail_settings.last_failure_at"
+            go_type: "github.com/kerti/afloat/backend/internal/sqlite.Instant"
           # Booleans: INTEGER 0 or 1.
+          - column: "mail_settings.backup_alerts"
+            go_type: bool
           - column: "pockets.active"
             go_type: bool
           - column: "categories.active"

@@ -257,7 +257,7 @@ func TestClearAsksThePasswordBeforeTheOffsiteRefusal(t *testing.T) {
 
 // R3: with off-site storage set the clear is refused first, and Remove first is
 // the way out. The mail refusal (BACKUP_PASSPHRASE_USED_BY_MAIL, checked second)
-// lands with #378, which adds the setting that can trigger it.
+// is tested in mail_test.go.
 func TestClearIsRefusedWhileOffsiteStorageIsSet(t *testing.T) {
 	f := newBackupsFixture(t)
 	f.saved(t)

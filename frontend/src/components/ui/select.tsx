@@ -64,7 +64,7 @@ function SelectItem({
   return (
     <SelectPrimitive.Item
       className={cn(
-        "flex min-h-11 cursor-default items-center rounded-sm px-3 text-base outline-none select-none data-[highlighted]:bg-muted data-[state=checked]:font-medium",
+        "flex min-h-11 cursor-default items-center rounded-sm px-3 text-base outline-none select-none data-[highlighted]:bg-muted data-[state=checked]:font-medium data-[disabled]:opacity-50",
         className,
       )}
       {...props}

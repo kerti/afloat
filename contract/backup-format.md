@@ -19,7 +19,7 @@ its own settings, its Users, and the six data tables. **Soft-deleted rows are in
 included, so a Restore gives back exactly the state the Backup holds (ADR 0007, G7).
 
 **Never in a Backup:** `credentials`, `sessions`, `invitations`, `onboarding_handshakes`,
-`login_attempts` (instance-local auth state, `BOOTSTRAP.md` §4), a password hash of any kind, and any
+`login_attempts` (instance-local auth state, `BOOTSTRAP.md` §4), a User's mail settings and marks (instance-local, not auth state, never in a Backup: ADR 0009), a password hash of any kind, and any
 off-site setting (ADR 0007, Q10). A User row carries the columns listed below and nothing that proves
 who they are.
 

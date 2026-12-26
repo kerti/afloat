@@ -58,6 +58,14 @@ type Querier interface {
 	// commits, then finds the row gone and gets no row, so only one of them can found.
 	ClaimOnboardingHandshake(ctx context.Context, arg ClaimOnboardingHandshakeParams) (OnboardingHandshake, error)
 	ClearLoginAttempts(ctx context.Context, keys []string) error
+	// A change of the account email forgets what was mailed to the old address and
+	// how a send to it failed (ADR 0009, L5 on #378). No row, nothing to clear.
+	ClearMailMarksForUser(ctx context.Context, arg ClearMailMarksForUserParams) error
+	// A change of the Backup passphrase clears both last-mailed marks of every
+	// Member of the Household, so the next pass mails each the newest Backup under
+	// the new passphrase (ADR 0009, M16). The failure is left: it says why the last
+	// send failed, and a passphrase does not change that.
+	ClearMailedMarksForHousehold(ctx context.Context, householdID uuid.UUID) error
 	// The consume: single use, decided here and not by the cheap check. Zero rows is
 	// a concurrent join, a revoke or the clock having won. Run inside the join's
 	// transaction, so a later failure puts accepted_at back with the rest.
@@ -111,6 +119,9 @@ type Querier interface {
 	// allocations alike, whole Period or one Category. A standing default (Q-17) or an
 	// annual plan (Q-20) would be consulted here, first, and no stored row would change.
 	CopySource(ctx context.Context, arg CopySourceParams) (string, error)
+	// Does any live Member of the Household have Backups by mail on? A clear of the
+	// Backup passphrase asks (ADR 0009, M17). A deleted User is not a Member.
+	CountMembersWithBackupsByMail(ctx context.Context, householdID uuid.UUID) (int64, error)
 	// How many live Expenses of the Household have no Category: the figure behind
 	// "Needs a category (N)", independent of the page and the filter. Derived on
 	// every read (N5), never stored. Served by the same partial index.
@@ -298,6 +309,15 @@ type Querier interface {
 	// (ADR 0006 R2): a window is "active" when this is after now, and the seconds
 	// left are the difference, both worked out in the caller (auth/backoff.go).
 	GetLoginBackoff(ctx context.Context, keys []string) (sqlite.Instant, error)
+	// A User's mail settings and marks (docs/adr/go/0009, #378). Every statement
+	// filters household_id in SQL, as every Household-scoped query does
+	// (BOOTSTRAP.md section 4), and both ids come from the authenticated User, never
+	// from the request. None of them touches users: the change hash covers every
+	// column of users, updated_at included, so a write here that moved it would make
+	// the scheduler mail a Backup it had just mailed (ADR 0009, M1).
+	//
+	// A User with no row has the defaults. No row is ever deleted.
+	GetMailSettings(ctx context.Context, arg GetMailSettingsParams) (MailSetting, error)
 	// The name a deleted Pocket will be put back under: the one it holds. Any state,
 	// scoped to the Household, like GetPocketState.
 	GetPocketName(ctx context.Context, arg GetPocketNameParams) (string, error)
@@ -793,6 +813,10 @@ type Querier interface {
 	// report zero rows, which the caller reads as "not live".
 	UpsertAllocation(ctx context.Context, arg UpsertAllocationParams) (int64, error)
 	UpsertCredential(ctx context.Context, arg UpsertCredentialParams) error
+	// The one write of the two settings. It leaves the marks alone: a row made here
+	// has none, and a row that exists keeps its own. household_id in the conflict
+	// branch is the same filter, so a row of another Household is never rewritten.
+	UpsertMailSettings(ctx context.Context, arg UpsertMailSettingsParams) (MailSetting, error)
 	// One statement per field, keyed by the Period, so two writers of different
 	// fields both land (BOOTSTRAP.md section 4) and a second change overwrites the first.
 	// updated_at moves only when the amount does (#194), so resending it is a no-op.

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net"
@@ -17,12 +18,6 @@ import (
 	"strings"
 	"time"
 )
-
-// defaultSendTimeout bounds a Send whose context carries no deadline of its
-// own. Without it a hung relay (a dead peer, one that accepts the connection
-// and never answers) would block the caller for ever, since neither the dial
-// nor the smtp.Client calls time out on their own.
-const defaultSendTimeout = 30 * time.Second
 
 // SMTPConfig configures an SMTPMailer. In development it points at Mailpit (no
 // auth, no TLS); in production at the operator's relay.
@@ -57,7 +52,11 @@ type SMTPMailer struct {
 	// display-name From keeps that form in the From: header but must be reduced
 	// to the bare address here, or the relay answers 501 (Balances #192).
 	envelope string
-	timeout  time.Duration
+	// idle and overall are SendIdleTimeout and SendTimeout; a test shortens them.
+	// Without them a hung relay (a dead peer, one that accepts the connection and
+	// never answers) would block the caller for ever, since neither the dial nor
+	// the smtp.Client calls time out on their own.
+	idle, overall time.Duration
 	// dial is net.Dialer's DialContext; a test replaces it to stand in for a
 	// relay whose address never answers the TCP handshake.
 	dial func(ctx context.Context, network, address string) (net.Conn, error)
@@ -97,7 +96,7 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 		return nil, errors.New("smtp: from address is not an email address")
 	}
 	var d net.Dialer
-	return &SMTPMailer{cfg: cfg, envelope: addr.Address, timeout: defaultSendTimeout, dial: d.DialContext}, nil
+	return &SMTPMailer{cfg: cfg, envelope: addr.Address, idle: SendIdleTimeout, overall: SendTimeout, dial: d.DialContext}, nil
 }
 
 // Send is smtp.SendMail's sequence (dial, EHLO, opportunistic STARTTLS, AUTH,
@@ -110,38 +109,39 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return err
 	}
-	body, err := buildMultipartMessage(m.cfg.From, rcpt, msg)
+	wire, err := buildMessage(m.cfg.From, rcpt, msg)
 	if err != nil {
 		return &SendError{CodeInvalidMessage}
 	}
 
-	// The deadline is set before the dial so that it bounds the dial too: a relay
-	// whose SYN goes unanswered would otherwise hold the caller for the OS's
-	// connect timeout before the 30 s even began.
-	deadline := time.Now().Add(m.timeout)
-	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
-		deadline = dl
+	// The overall limit starts before the dial, and the idle one bounds the dial
+	// too: a relay whose SYN goes unanswered would otherwise hold the caller for
+	// the OS's connect timeout.
+	limit := time.Now().Add(m.overall)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(limit) {
+		limit = dl
 	}
-	dialCtx, cancelDial := context.WithDeadline(ctx, deadline)
-	conn, err := m.dial(dialCtx, "tcp", net.JoinHostPort(m.cfg.Host, fmt.Sprint(m.cfg.Port)))
+	dialCtx, cancelDial := context.WithDeadline(ctx, earliest(time.Now().Add(m.idle), limit))
+	raw, err := m.dial(dialCtx, "tcp", net.JoinHostPort(m.cfg.Host, fmt.Sprint(m.cfg.Port)))
 	cancelDial()
 	if err != nil {
 		return failed(ctx, CodeDial, err)
 	}
-
-	if err := conn.SetDeadline(deadline); err != nil {
-		_ = conn.Close()
-		return failed(ctx, CodeDial, err)
+	if b, ok := raw.(interface{ SetWriteBuffer(int) error }); ok {
+		// Best effort: a connection that will not have it still sends.
+		_ = b.SetWriteBuffer(sendBuffer)
 	}
+	conn := &progressConn{Conn: raw, idle: m.idle, limit: limit}
 
-	// The deadline bounds the worst case; a context cancelled sooner (the request
-	// that asked for this send hung up) aborts the connection at once.
+	// The limits bound the worst case; a context cancelled sooner (the server
+	// stopping) aborts the connection at once. The raw connection is closed, under
+	// any TLS, so nothing more is written on the way out.
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = conn.Close()
+			_ = raw.Close()
 		case <-done:
 		}
 	}()
@@ -152,6 +152,13 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 		return failed(ctx, CodeGreeting, err)
 	}
 	defer client.Close() //nolint:errcheck // best-effort cleanup; the outcome is already decided
+
+	// EHLO, by the name net/smtp would use on its own. Asked for here because
+	// left to Extension it drops the error, and a relay silent at this step would
+	// read as one that offers no AUTH.
+	if err := client.Hello("localhost"); err != nil {
+		return failed(ctx, CodeGreeting, err)
+	}
 
 	// Opportunistic: used when offered, and verified. A relay that offers it and
 	// then fails the handshake is an error, never a silent downgrade to clear
@@ -185,9 +192,11 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return failed(ctx, CodeData, err)
 	}
-	if _, err := w.Write(body); err != nil {
-		_ = w.Close()
-		return failed(ctx, CodeData, err)
+	// Closing w ends DATA, and the relay then has a whole message to deliver. A
+	// write that failed must not reach it: the connection is dropped instead
+	// (the deferred Close), so a truncated file is never delivered as whole.
+	if code, err := wire.writeTo(w); err != nil {
+		return failed(ctx, code, err)
 	}
 	if err := w.Close(); err != nil {
 		return failed(ctx, CodeData, err)
@@ -239,39 +248,106 @@ func validate(msg Message) (*mail.Address, error) {
 	return addr, nil
 }
 
-func buildMultipartMessage(from string, to *mail.Address, msg Message) ([]byte, error) {
-	boundary, err := randomBoundary()
+// wireMessage is a message ready for DATA: everything before the first
+// attachment's bytes, then each attachment's headers and content, then the end.
+// The attachments are streamed, so only their headers are held here.
+type wireMessage struct {
+	head        []byte
+	attachments []wireAttachment
+	tail        string
+}
+
+type wireAttachment struct {
+	header  string
+	content io.Reader
+}
+
+// writeTo writes the message, and says with the code which side failed: an
+// attachment that could not be read, or the connection to the relay.
+func (m wireMessage) writeTo(w io.Writer) (Code, error) {
+	if _, err := w.Write(m.head); err != nil {
+		return CodeData, err
+	}
+	for _, a := range m.attachments {
+		if _, err := io.WriteString(w, a.header); err != nil {
+			return CodeData, err
+		}
+		src := &sourceReader{r: a.content}
+		if err := writeBase64(w, src); err != nil {
+			if src.err != nil {
+				return CodeAttachment, src.err
+			}
+			return CodeData, err
+		}
+	}
+	if _, err := io.WriteString(w, m.tail); err != nil {
+		return CodeData, err
+	}
+	return "", nil
+}
+
+// buildMessage lays a message out. With nothing attached it is
+// multipart/alternative, the text and the HTML; with attachments that
+// alternative is the first part of a multipart/mixed, and each attachment one of
+// its other parts.
+func buildMessage(from string, to *mail.Address, msg Message) (wireMessage, error) {
+	alternative, err := randomBoundary()
 	if err != nil {
-		return nil, err
+		return wireMessage{}, err
+	}
+	contentType := `multipart/alternative; boundary="` + alternative + `"`
+	var out wireMessage
+	var mixed string
+	if len(msg.Attachments) > 0 {
+		if mixed, err = randomBoundary(); err != nil {
+			return wireMessage{}, err
+		}
+		for _, a := range msg.Attachments {
+			header, ok := attachmentHeader(a)
+			if !ok {
+				return wireMessage{}, errors.New("smtp: an attachment cannot be sent")
+			}
+			header = "--" + mixed + "\r\n" + header
+			out.attachments = append(out.attachments, wireAttachment{header: header, content: a.Content})
+		}
+		out.tail = "--" + mixed + "--\r\n"
 	}
 
 	var buf bytes.Buffer
+	outer := contentType
+	if mixed != "" {
+		outer = `multipart/mixed; boundary="` + mixed + `"`
+	}
 	headers := []string{
 		"From: " + from,
 		"To: " + toHeader(to),
 		// Q-encoded when it is not ASCII, unchanged when it is.
 		"Subject: " + mime.QEncoding.Encode("utf-8", msg.Subject),
 		"MIME-Version: 1.0",
-		`Content-Type: multipart/alternative; boundary="` + boundary + `"`,
+		"Content-Type: " + outer,
 	}
 	for _, h := range headers {
 		buf.WriteString(h)
 		buf.WriteString("\r\n")
 	}
 	buf.WriteString("\r\n")
+	if mixed != "" {
+		buf.WriteString("--" + mixed + "\r\nContent-Type: " + contentType + "\r\n\r\n")
+	}
 
 	// Plain first and HTML last: the last alternative a client can show is the
 	// one it prefers.
 	if msg.Text != "" {
-		writePart(&buf, boundary, "text/plain; charset=utf-8", msg.Text)
+		writePart(&buf, alternative, "text/plain; charset=utf-8", msg.Text)
 	}
 	if msg.HTML != "" {
-		writePart(&buf, boundary, "text/html; charset=utf-8", msg.HTML)
+		writePart(&buf, alternative, "text/html; charset=utf-8", msg.HTML)
 	}
 	buf.WriteString("--")
-	buf.WriteString(boundary)
+	buf.WriteString(alternative)
 	buf.WriteString("--\r\n")
-	return buf.Bytes(), nil
+	out.head = buf.Bytes()
+	return out, nil
 }
 
 // toHeader is the bare address, or with a display name the form String gives,

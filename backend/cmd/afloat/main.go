@@ -112,9 +112,8 @@ func run() error {
 		return fmt.Errorf("mail: %w", err)
 	}
 	logMail(slog.Default(), mail)
-	// Nothing sends yet: the Backup alerts and Backups by mail (#379, #380) take
-	// it from here. The demo (#223) must pass NewMailer a Mail that is off.
-	_ = mailer
+	// Backups by mail take it from here (#380); the Backup alerts (#379) will too.
+	// The demo (#223) must pass NewMailer a Mail that is off.
 
 	// Cancelled on SIGINT/SIGTERM, which starts graceful shutdown below.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -161,6 +160,10 @@ func run() error {
 	// so a straggler corrupts nothing, and a cancelled context aborts the PUT in
 	// flight.
 	backups := app.NewBackups(cfg, sqlDB, time.Now)
+	// With mail off nothing is configured, so nothing is ever due.
+	if mail.Enabled {
+		backups.ConfigureMail(app.MailConfig(mail, mailer))
+	}
 	schedCtx, stopSched := context.WithCancel(ctx)
 	schedDone := make(chan struct{})
 	go func() {
@@ -172,12 +175,20 @@ func run() error {
 		defer close(uploadDone)
 		backups.Offsite().Run(schedCtx)
 	}()
+	// The mailer too, woken by each scheduler pass, in a goroutine of its own so
+	// that SMTP never holds the scheduler. It does read the database, so it is
+	// joined before the database closes; a cancelled context aborts its send.
+	mailDone := make(chan struct{})
+	go func() {
+		defer close(mailDone)
+		backups.RunMail(schedCtx)
+	}()
 	defer func() {
 		stopSched()
 		budget, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 		awaitStopped(budget, slog.Default(), cfg.ShutdownTimeout,
-			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone})
+			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone}, stopper{"mail sender", mailDone})
 	}()
 
 	srv := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))

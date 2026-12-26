@@ -31,8 +31,8 @@ const (
 
 func (m MailMode) valid() bool { return m == MailOff || m == MailDaily || m == MailWeekly }
 
-// MailFailure is a Member's last failed mail: its code (the mailer's own word,
-// never the relay's reply) and the instant.
+// MailFailure is a Member's last failed mail: its code (the mailer's own word or
+// the send's, never the relay's reply) and the instant.
 type MailFailure struct {
 	Code string
 	At   time.Time
@@ -41,7 +41,7 @@ type MailFailure struct {
 // MailSettings is one Member's settings and the marks the app keeps for them.
 // LastMailedAt is the zero time when no Backup has been mailed to them, and
 // LastFailure is nil after a success. The mark of which Backup was last mailed
-// (its hash12) is the send's to read (#380) and is not part of the answer.
+// (its hash12) is the send's alone (mailsend.go) and is not part of the answer.
 type MailSettings struct {
 	BackupAlerts  bool
 	BackupsByMail MailMode

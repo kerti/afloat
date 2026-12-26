@@ -54,6 +54,8 @@ export type BackupPassphrase = components["schemas"]["BackupPassphrase"];
 export type MailSettings = components["schemas"]["MailSettings"];
 export type BackupsByMail = components["schemas"]["BackupsByMail"];
 export type SetMailSettingsRequest = components["schemas"]["SetMailSettingsRequest"];
+export type CurrentPasswordRequest = components["schemas"]["CurrentPasswordRequest"];
+export type SendNowResult = components["schemas"]["SendNowResult"];
 export type SaveOffsiteRequest = components["schemas"]["SaveOffsiteRequest"];
 export type OffsiteTestResult = components["schemas"]["OffsiteTestResult"];
 export type OffsiteCheck = components["schemas"]["OffsiteCheck"];
@@ -135,6 +137,11 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_PASSPHRASE_USED_BY_MAIL: true,
   MAIL_NOT_ENABLED: true,
   BACKUPS_BY_MAIL_NEEDS_PASSPHRASE: true,
+  SEND_NOW_NEEDS_PASSPHRASE: true,
+  SEND_NOW_NO_BACKUP: true,
+  SEND_NOW_TOO_SOON: true,
+  SEND_NOW_FAILED: true,
+  SEND_NOW_IN_PROGRESS: true,
   INTERNAL: true,
 };
 export const errorCodes = Object.keys(errorCodeKnown) as ErrorCode[];
@@ -606,6 +613,17 @@ export async function setMyMailSettings(body: SetMailSettingsRequest): Promise<M
       body: JSON.stringify(body),
     })
   ).json() as Promise<MailSettings>;
+}
+
+// Waits for the send, which can take minutes: no timeout of the client's own.
+export async function sendMyBackupNow(body: CurrentPasswordRequest): Promise<SendNowResult> {
+  return (
+    await request("/me/mail/send-now", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  ).json() as Promise<SendNowResult>;
 }
 
 export async function clearBackupPassphrase(currentPassword: string): Promise<void> {

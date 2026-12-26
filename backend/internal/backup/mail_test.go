@@ -47,8 +47,7 @@ func (f *fixture) setMail(uid uuid.UUID, alerts bool, mode MailMode) MailSetting
 	return got
 }
 
-// putMarks writes the marks the way #380's send will, around the code under
-// test: the columns exist now and the queries that move them come with the send.
+// putMarks writes marks straight into the row, around the code under test.
 func (f *fixture) putMarks(uid uuid.UUID) {
 	f.t.Helper()
 	f.exec(`UPDATE mail_settings SET last_mailed_hash12 = ?1, last_mailed_at = ?2, last_failure_code = 'dial', last_failure_at = ?3 WHERE user_id = ?4`,

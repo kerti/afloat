@@ -399,6 +399,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/mail/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a Backup now, by mail, to the signed-in User.
+         * @description Mails the Household's newest scheduled or manual Backup (never a
+         *     pre-restore one, never one dated in the future) to the **caller's own**
+         *     account email, encrypted with the Household's Backup passphrase (ADR
+         *     0009, *Backups by mail*; rulings P1 to P3 on #380). No User id or
+         *     address is taken from the request. It is sent whether or not it changed
+         *     since the last one mailed, and whatever the caller's `backups_by_mail`
+         *     says. It **never takes a Backup**.
+         *
+         *     The request **waits for the send**. `200` answers the shape of
+         *     `GET /me/mail`, the marks as they now stand, plus `attached`:
+         *     `false` means the encrypted file is over the operator's size limit
+         *     (`AFLOAT_MAIL_MAX_ATTACHMENT_MB`) and the mail went without it, saying
+         *     so. A success moves both last-mailed marks and clears the last failure.
+         *     If the Household's passphrase or the caller's account email changed while
+         *     the mail was sending, no mark is written.
+         *
+         *     **The current password is required every time**, checked and throttled as
+         *     `POST /auth/local/change-password` does, on the one
+         *     `current-password:<user id>` key. In this order, each reachable only if
+         *     the earlier passed: the body's shape (the validator's),
+         *     `409 MAIL_NOT_ENABLED`, the current password, `409 SEND_NOW_IN_PROGRESS`
+         *     (a send to the caller is still going on, see below), then
+         *     `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` (the settings file, which holds
+         *     the passphrase, cannot be read), `409 SEND_NOW_NEEDS_PASSPHRASE` (the
+         *     Household has no Backup passphrase), `409 SEND_NOW_NO_BACKUP` (there is
+         *     no scheduled or manual Backup), `429 SEND_NOW_TOO_SOON` (less than
+         *     `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES` has passed since a Backup was last
+         *     mailed to the caller, a scheduled mail counting too; `0` is no limit;
+         *     `Retry-After` carries the wait in seconds) and `502 SEND_NOW_FAILED`
+         *     (the send failed; `args.reason` is one of `MailFailure.code`'s words).
+         *
+         *     A send may take up to 5 minutes: it fails with `timeout` after 30
+         *     seconds without progress, or after 5 minutes in all. A second press
+         *     while one is still sending to the caller (a scheduled mail included)
+         *     waits 15 seconds for it, and if it has not ended is
+         *     `409 SEND_NOW_IN_PROGRESS` (no `args`, no `Retry-After`), whatever the
+         *     gap says: nothing was sent or recorded for that press.
+         *
+         *     The gap also counts the last mail the mail server took for the caller,
+         *     which the server remembers until it restarts, so a change of email or
+         *     passphrase, which clears `last_mailed_at`, does not reset it. A failed
+         *     send does not count.
+         *
+         *     A passphrase changed while the Backup was being encrypted sends nothing
+         *     and is `502 SEND_NOW_FAILED` (`backup_not_prepared`, not recorded), and
+         *     one cleared meanwhile is `409 SEND_NOW_NEEDS_PASSPHRASE`.
+         *
+         *     A failed send is recorded as the caller's last failure; a refusal is not.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: send`).** The request is
+         *     the ordinary 1 MiB. The handler is cut off at 6 minutes and the write
+         *     deadline moves with it, so a shorter `AFLOAT_HTTP_WRITE_TIMEOUT` does
+         *     not lose the answer of a mail that is still sending. The send does not
+         *     stop when the client goes away.
+         *
+         *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
+         *     password is looked at.
+         */
+        post: operations["sendMyBackupNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/household": {
         parameters: {
             query?: never;
@@ -3564,11 +3640,15 @@ export interface components {
         MailFailure: {
             /**
              * @description Why it failed, one word of the server's own and never the relay's
-             *     reply, an address or a host: today the mailer's codes (`dial`,
+             *     reply, an address or a host: the mailer's codes (`dial`,
              *     `timeout`, `greeting`, `starttls`, `auth_unsupported`, `auth`,
              *     `mail_from`, `rcpt`, `data`, `invalid_message`, `canceled`,
-             *     `unknown`). The set may grow with the send, so a client shows a
-             *     plain generic line for a code it does not know.
+             *     `unknown`) and the send's own, `no_passphrase` (Backups by mail is on
+             *     and the Household has no Backup passphrase), `settings_unreadable`
+             *     (the settings file that holds the passphrase cannot be read) and
+             *     `backup_not_prepared` (the Backup's file could not be read or
+             *     encrypted). The set may grow, so a client shows a plain generic line
+             *     for a code it does not know.
              * @example dial
              */
             code: string;
@@ -3599,6 +3679,25 @@ export interface components {
              */
             last_mailed_at?: string;
             last_failure?: components["schemas"]["MailFailure"];
+        };
+        /**
+         * @description The caller's mail settings and marks after Send a Backup now, as
+         *     `GET /me/mail` answers them, plus whether the Backup was attached.
+         */
+        SendNowResult: {
+            backup_alerts: boolean;
+            backups_by_mail: components["schemas"]["BackupsByMail"];
+            /**
+             * Format: date-time
+             * @description When a Backup was last mailed to the caller, an instant in UTC.
+             */
+            last_mailed_at?: string;
+            last_failure?: components["schemas"]["MailFailure"];
+            /**
+             * @description `false` when the encrypted file was over the size limit: the mail
+             *     went without it and says so.
+             */
+            attached: boolean;
         };
         SetMailSettingsRequest: {
             backup_alerts: boolean;
@@ -3970,9 +4069,16 @@ export interface components {
          *     operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
          *     no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
          *     Household has no Backup passphrase (M6: a code naming what was refused).
+         *     **Send a Backup now** (#380), `POST /me/mail/send-now`, answers
+         *     `MAIL_NOT_ENABLED` too, and has codes of its own:
+         *     `SEND_NOW_IN_PROGRESS` (a send to the caller is still going on),
+         *     `SEND_NOW_NEEDS_PASSPHRASE` and `SEND_NOW_NO_BACKUP` (`409`, no `args`),
+         *     `SEND_NOW_TOO_SOON` (`429`, no `args`; `Retry-After` carries the wait)
+         *     and `SEND_NOW_FAILED` (`502`, `args.reason`, one of `MailFailure.code`'s
+         *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4080,11 +4186,16 @@ export interface components {
          *     a clear of the Backup passphrase while off-site storage is set.
          *     `BACKUP_PASSPHRASE_USED_BY_MAIL`: a clear of it while any Member of the
          *     Household has Backups by mail on and the instance sends mail (no `args`).
-         *     `MAIL_NOT_ENABLED`: `GET` or `PUT /me/mail` while the instance sends no
-         *     mail (no `args`). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE`: a `PUT /me/mail`
+         *     `MAIL_NOT_ENABLED`: `GET` or `PUT /me/mail`, or Send a Backup now, while
+         *     the instance sends no mail (no `args`). `SEND_NOW_NEEDS_PASSPHRASE`: Send
+         *     a Backup now while the Household has no Backup passphrase, and
+         *     `SEND_NOW_NO_BACKUP` while it has no scheduled or manual Backup (no
+         *     `args`). `SEND_NOW_IN_PROGRESS`: Send a Backup now while a send to the
+         *     caller, a scheduled one included, does not end within its wait (no
+         *     `args`). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE`: a `PUT /me/mail`
          *     that turns Backups by mail on while the Household has no Backup
-         *     passphrase (no `args`), and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` the same write when
-         *     the settings file that holds the passphrase cannot be read.
+         *     passphrase (no `args`), and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` the same write, and
+         *     Send a Backup now, when the settings file that holds the passphrase cannot be read.
          */
         Conflict: {
             headers: {
@@ -4100,7 +4211,8 @@ export interface components {
          *     the current-password backoff of a password or email change, a Backup
          *     download, a Restore or a change to the off-site storage settings (the
          *     same `TOO_MANY_ATTEMPTS` as elsewhere). `Retry-After` carries the wait in seconds. Backoff, never a hard lockout — a hard lock is a self-host
-         *     footgun.
+         *     footgun. `SEND_NOW_TOO_SOON` is Send a Backup now inside the gap since a
+         *     Backup was last mailed to the caller, with `Retry-After` too.
          */
         TooManyRequests: {
             headers: {
@@ -4167,6 +4279,9 @@ export interface components {
          * @description `BACKUP_OFFSITE_UNREACHABLE`: the Household's off-site storage could not
          *     be reached or refused the request. `args.reason` is a category, never the
          *     provider's own words or body: one of the ten `OffsiteCategory` values.
+         *     `SEND_NOW_FAILED`: Send a Backup now could not prepare the Backup, or the
+         *     mail server did not take the mail. `args.reason` is one of
+         *     `MailFailure.code`'s words, never the mail server's own.
          */
         BadGateway: {
             headers: {
@@ -4544,6 +4659,37 @@ export interface operations {
             409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    sendMyBackupNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CurrentPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The mail was accepted by the mail server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendNowResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            500: components["responses"]["InternalError"];
+            502: components["responses"]["BadGateway"];
         };
     };
     updateHousehold: {

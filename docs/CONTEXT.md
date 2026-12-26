@@ -446,6 +446,7 @@ JSON. Blank means not yet in the UI.
 | Backup | cadangan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional |
 | Restore (a Backup) | pulihkan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
 | Take a Backup now | cadangkan sekarang | Backups page (#326), approved 23 Dec 2026; Uruni's word; the progress form is "mencadangkan" |
+| Send a Backup now | kirim cadangan sekarang | Mail page (#380), approved 26 Dec 2026 |
 | Restore from a file | pulihkan dari berkas | Backups page (#326), approved 23 Dec 2026 |
 | Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243); used on the off-site page and Settings row (#329), approved 23 Dec 2026 |
 | The ten off-site failure categories | as Uruni's, lower-case mid-sentence (e.g. "akses ditolak; periksa kunci akses dan kunci rahasia") | `offsite.category` (#329), approved 23 Dec 2026 |

@@ -207,7 +207,14 @@
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE": "Off-site storage uses this passphrase. Remove off-site storage first.",
     "BACKUP_PASSPHRASE_USED_BY_MAIL": "Backups by mail use this passphrase. Turn off Backups by mail for every Member first.",
     "MAIL_NOT_ENABLED": "Mail isn't set up on this server.",
-    "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE": "Set a Backup passphrase first. Backups by mail need one."
+    "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE": "Set a Backup passphrase first. Backups by mail need one.",
+    "SEND_NOW_NEEDS_PASSPHRASE": "Set a Backup passphrase first. Mailing a Backup needs one.",
+    "SEND_NOW_NO_BACKUP": "There is no Backup yet. Take one on the Backups page.",
+    "SEND_NOW_TOO_SOON_one": "A Backup was mailed to you a short while ago. Try again in {{count}} minute.",
+    "SEND_NOW_TOO_SOON_other": "A Backup was mailed to you a short while ago. Try again in {{count}} minutes.",
+    "SEND_NOW_TOO_SOON_soon": "A Backup was mailed to you a short while ago. Try again shortly.",
+    "SEND_NOW_FAILED": "The Backup didn't go through: {{reason}}.",
+    "SEND_NOW_IN_PROGRESS": "A Backup is already on its way to you. Wait for it to finish."
   },
   "register": {
     "title": "Create your account",
@@ -737,9 +744,12 @@
         "auth": "the mail server refused Afloat's sign-in",
         "mail_from": "the mail server refused the sender address",
         "rcpt": "the mail server refused your address",
-        "data": "the mail server refused the message",
+        "data": "the mail server refused the message, which may be too large for it",
         "invalid_message": "the message couldn't be put together",
         "canceled": "the send was interrupted",
+        "no_passphrase": "your Household has no Backup passphrase",
+        "settings_unreadable": "the server couldn't read the file that holds the passphrase, so whoever runs the server needs to fix it",
+        "backup_not_prepared": "the Backup couldn't be prepared",
         "unknown": "something else went wrong"
       }
     },
@@ -752,6 +762,16 @@
       "submit": "Turn on",
       "submitting": "Turning on…",
       "done": "Backups by mail are on."
+    },
+    "send": {
+      "button": "Send a Backup now",
+      "title": "Send a Backup now",
+      "body": "Afloat will mail your latest Backup to {{email}}. It is encrypted with the Backup passphrase, so keep that safe.",
+      "wait": "This can take a few minutes.",
+      "submit": "Send",
+      "submitting": "Sending…",
+      "done": "Sent a Backup.",
+      "doneNotAttached": "Sent the mail, but the Backup was too large to attach."
     }
   }
 }

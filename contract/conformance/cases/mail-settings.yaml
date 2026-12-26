@@ -781,3 +781,171 @@
     body_json: {code: BACKUP_PASSPHRASE_USED_BY_OFFSITE}
     cookies: {}
 
+
+# Send a Backup now (#380; ruling P2): POST /me/mail/send-now. The mailer is the
+# harness's own fake, which takes every mail but one to an address holding
+# "refused", so no case connects anywhere. The Backup clock is fixed, so the
+# marks and the gap are exact.
+
+- name: "send now - with no SMTP host it is 409 MAIL_NOT_ENABLED before the password is looked at"
+  issue: "380"
+  profile: default
+  given:
+    - *login
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"not the current password"}'
+  expect:
+    status: 409
+    body_json: {code: MAIL_NOT_ENABLED}
+    cookies: {}
+
+- name: "send now - no session is 401"
+  issue: "380"
+  profile: mail-enabled
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 401
+    body_json: {code: UNAUTHORIZED}
+    cookies: {}
+
+- name: "send now - a wrong password is 403 before anything about the Household is said"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
+- name: "send now - with no Backup passphrase it is 409 SEND_NOW_NEEDS_PASSPHRASE"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: SEND_NOW_NEEDS_PASSPHRASE}
+    cookies: {}
+    rows:
+      - sql: SELECT count(*) AS n FROM mail_settings
+        rows: [{n: 0}]
+
+- name: "send now - with no Backup it is 409 SEND_NOW_NO_BACKUP"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+    - &passphrase
+      request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: SEND_NOW_NO_BACKUP}
+    cookies: {}
+
+- name: "send now - a Backup is mailed, the marks move and the answer is the settings plus attached"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+    - *passphrase
+    - &takeBackup
+      request:
+        method: POST
+        path: /backups
+      status: 201
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-19T03:04:05Z", attached: true}
+    cookies: {}
+    rows:
+      - sql: SELECT backup_alerts, backups_by_mail, length(last_mailed_hash12) AS hash, last_mailed_at, last_failure_code FROM mail_settings
+        rows: [{backup_alerts: 1, backups_by_mail: off, hash: 12, last_mailed_at: "2026-12-19T03:04:05.000Z", last_failure_code: null}]
+
+- name: "send now - a second press inside the gap is 429 SEND_NOW_TOO_SOON with Retry-After"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+    - *passphrase
+    - *takeBackup
+    - request:
+        method: POST
+        path: /me/mail/send-now
+        headers:
+          Content-Type: application/json
+        body: '{"current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 429
+    headers:
+      Retry-After: "600"
+    body_json: {code: SEND_NOW_TOO_SOON}
+    cookies: {}
+
+- name: "send now - a mail the relay refuses is 502 SEND_NOW_FAILED with its reason, kept as the last failure"
+  issue: "380"
+  profile: mail-enabled
+  given:
+    - *login
+    - *passphrase
+    - *takeBackup
+    - sql: UPDATE users SET email = 'refused@example.test' WHERE email = 'alice@example.com'
+  request:
+    method: POST
+    path: /me/mail/send-now
+    headers:
+      Content-Type: application/json
+    body: '{"current_password":"conformance-correct-horse"}'
+  expect:
+    status: 502
+    body_json: {code: SEND_NOW_FAILED, args: {reason: rcpt}}
+    cookies: {}
+    rows:
+      - sql: SELECT last_mailed_hash12, last_mailed_at, last_failure_code FROM mail_settings
+        rows: [{last_mailed_hash12: null, last_mailed_at: null, last_failure_code: rcpt}]

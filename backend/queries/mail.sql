@@ -52,3 +52,47 @@ JOIN users u ON u.id = m.user_id AND u.household_id = m.household_id
 WHERE m.household_id = sqlc.arg(household_id)
   AND m.backups_by_mail <> 'off'
   AND u.deleted_at IS NULL;
+
+-- Who is mailed Backups (ADR 0009, *Backups by mail*): the live Members of the
+-- Household with a frequency on. A deleted User is not a Member.
+-- name: ListBackupMailRecipients :many
+SELECT m.*
+FROM mail_settings m
+JOIN users u ON u.id = m.user_id AND u.household_id = m.household_id
+WHERE m.household_id = sqlc.arg(household_id)
+  AND m.backups_by_mail <> 'off'
+  AND u.deleted_at IS NULL
+ORDER BY m.user_id;
+
+-- Where a mail to one Member goes and how it is written: the account email at
+-- the moment of sending, and the Member's own locale and time zone. A deleted
+-- User has no row here, so they are never mailed.
+-- name: GetMailAddressee :one
+SELECT email, locale, time_zone
+FROM users
+WHERE id = sqlc.arg(user_id) AND household_id = sqlc.arg(household_id) AND deleted_at IS NULL;
+
+-- A send that succeeded moves both last-mailed marks and clears the failure. A
+-- Member who sent a Backup now without ever setting anything has no row yet, and
+-- the columns' defaults are the Member's defaults. household_id in the conflict
+-- branch is the same filter. Never touches users.
+-- name: RecordMailSent :exec
+INSERT INTO mail_settings (user_id, household_id, last_mailed_hash12, last_mailed_at)
+VALUES (sqlc.arg(user_id), sqlc.arg(household_id), sqlc.arg(hash12), CAST(sqlc.arg(mailed_at) AS TEXT_INSTANT))
+ON CONFLICT (user_id) DO UPDATE SET
+    last_mailed_hash12 = excluded.last_mailed_hash12,
+    last_mailed_at     = excluded.last_mailed_at,
+    last_failure_code  = NULL,
+    last_failure_at    = NULL
+WHERE mail_settings.household_id = excluded.household_id;
+
+-- A send that failed leaves the last-mailed marks alone, so the Member stays
+-- due. The code is a word of the server's own, never the relay's. Never touches
+-- users.
+-- name: RecordMailFailure :exec
+INSERT INTO mail_settings (user_id, household_id, last_failure_code, last_failure_at)
+VALUES (sqlc.arg(user_id), sqlc.arg(household_id), sqlc.arg(code), CAST(sqlc.arg(failed_at) AS TEXT_INSTANT))
+ON CONFLICT (user_id) DO UPDATE SET
+    last_failure_code = excluded.last_failure_code,
+    last_failure_at   = excluded.last_failure_at
+WHERE mail_settings.household_id = excluded.household_id;

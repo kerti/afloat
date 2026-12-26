@@ -25,8 +25,9 @@ type Mail struct {
 	From string
 	// MaxAttachmentBytes is AFLOAT_MAIL_MAX_ATTACHMENT_MB in bytes.
 	MaxAttachmentBytes int64
-	// SendNowGap is the least time between two Send a Backup now presses. Zero is
-	// no limit: any Member who has the password may send as often as they ask.
+	// SendNowGap is the least time since a Member's last mail, a scheduled one
+	// included, before Send a Backup now mails them again. Zero is no limit: any
+	// Member who has the password may send as often as they ask.
 	SendNowGap time.Duration
 }
 

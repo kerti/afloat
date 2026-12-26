@@ -24,6 +24,7 @@ import {
   saveOffsiteSettings,
   setBackupPassphrase,
   setMyMailSettings,
+  sendMyBackupNow,
   testOffsiteSettings,
   restoreBackup,
   takeBackup,
@@ -65,6 +66,8 @@ import {
   type BackupList,
   type MailSettings,
   type SetMailSettingsRequest,
+  type CurrentPasswordRequest,
+  type SendNowResult,
   type RestorePreview,
   type BackupPassphrase,
   type OffsiteBackupList,
@@ -745,6 +748,29 @@ export function useSetMyMailSettings() {
     networkMode: "always",
     onSuccess: (settings) => {
       qc.setQueryData(myMailKey, settings);
+    },
+  });
+}
+
+// Carries the password, so as useSetMyMailSettings. Never retried: a second
+// request would be a second mail.
+export function useSendMyBackupNow() {
+  const qc = useQueryClient();
+  return useMutation<SendNowResult, ApiError, CurrentPasswordRequest>({
+    mutationFn: sendMyBackupNow,
+    gcTime: 0,
+    networkMode: "always",
+    retry: false,
+    onSuccess: (result) => {
+      // `attached` is this send's answer, not one of the settings.
+      const settings: MailSettings & { attached?: boolean } = { ...result };
+      delete settings.attached;
+      qc.setQueryData<MailSettings>(myMailKey, settings);
+    },
+    // A failed send is recorded as the last failure; a refusal is not. Not
+    // returned: the dialog's message must not wait for this read.
+    onError: (err) => {
+      if (err.code === "SEND_NOW_FAILED") void qc.invalidateQueries({ queryKey: myMailKey });
     },
   });
 }

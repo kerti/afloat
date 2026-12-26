@@ -740,10 +740,7 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 	// same name (age's fresh file key makes the bytes differ), so nothing new is
 	// claimed. A copy with no known age is left alone.
 	refreshAt := o.now()
-	if i := slices.IndexFunc(entries, func(e Entry) bool {
-		return e.Name.Kind != KindPreRestore && !e.Name.TakenAt.After(refreshAt)
-	}); i >= 0 {
-		target := entries[i]
+	if target, ok := newestPresent(entries, refreshAt); ok {
 		if modified, ok := modifiedAt[target.FileName()]; ok && !modified.IsZero() && refreshAt.Sub(modified) > RefreshAfter {
 			err := o.upload(runCtx, client, target, s)
 			switch {

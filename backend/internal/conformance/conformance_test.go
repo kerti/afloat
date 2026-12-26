@@ -26,6 +26,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/app"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/conformance"
+	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
@@ -127,7 +128,8 @@ var profileEnv = map[string]map[string]string{
 	conformance.ProfileFoundingDisabled: {
 		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "true",
 	},
-	// The host is the reserved .test name, and nothing in a run sends.
+	// The host is the reserved .test name, and nothing connects to it: this
+	// profile's mailer is fakeMailer.
 	conformance.ProfileMailEnabled: {
 		"AFLOAT_AUTO_MIGRATE": "false", "AFLOAT_AUTH_LOCAL_ENABLED": "true", "AFLOAT_AUTH_GOOGLE_ENABLED": "false", "AFLOAT_FOUNDING_DISABLED": "false",
 		"AFLOAT_SMTP_HOST": "smtp.example.test", "AFLOAT_SMTP_PORT": "587", "AFLOAT_EMAIL_FROM_ADDRESS": "afloat@example.test",
@@ -168,9 +170,23 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		// The real http.Server settings (header cap, timeouts, OPTIONS *),
 		// with the listener httptest owns.
 		backups := app.NewBackupsWith(cfg, sqlDB, func() time.Time { return backupClock }, s3.Dial)
+		mail, err := cfg.ParseMail()
+		if err != nil {
+			t.Fatalf("%s: mail config: %v", profile, err)
+		}
+		// Again before every case: the database is emptied under a running
+		// server, and what it remembers of mail sent (P8) is forgotten as a
+		// restart would forget it.
+		configureMail := func() {
+			if mail.Enabled {
+				backups.ConfigureMail(app.MailConfig(mail, fakeMailer{}))
+			}
+		}
+		configureMail()
 		drain := func(ctx context.Context) {
 			backups.Offsite().Kick(seedHousehold)
 			backups.Offsite().Pass(ctx)
+			configureMail()
 		}
 		hs := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
 		srv.Config = hs
@@ -182,6 +198,23 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		}
 	}
 	return servers, harnessDB
+}
+
+// fakeMailer stands in for the relay: it takes every mail, reading what is
+// attached, and refuses one addressed to anything holding "refused", as a relay
+// that will not take a recipient does.
+type fakeMailer struct{}
+
+func (fakeMailer) Send(_ context.Context, msg email.Message) error {
+	for _, a := range msg.Attachments {
+		if _, err := io.Copy(io.Discard, a.Content); err != nil {
+			return &email.SendError{Code: email.CodeAttachment}
+		}
+	}
+	if strings.Contains(msg.To, "refused") {
+		return &email.SendError{Code: email.CodeRcpt}
+	}
+	return nil
 }
 
 // response is everything observable about one answer.

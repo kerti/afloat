@@ -302,7 +302,7 @@ func TestADeadlineBoundsASendWithNoContextDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.timeout = 150 * time.Millisecond
+	m.idle = 150 * time.Millisecond
 
 	start := time.Now()
 	err = m.Send(context.Background(), hello)
@@ -314,13 +314,13 @@ func TestADeadlineBoundsASendWithNoContextDeadline(t *testing.T) {
 	}
 }
 
-func TestTheDefaultTimeoutIsThirtySeconds(t *testing.T) {
+func TestTheDefaultTimeoutsAreThirtySecondsIdleAndFiveMinutesInAll(t *testing.T) {
 	m, err := NewSMTPMailer(SMTPConfig{Host: "h", Port: 25, From: fakeFrom})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.timeout != 30*time.Second {
-		t.Errorf("timeout = %s, want 30s", m.timeout)
+	if m.idle != 30*time.Second || m.overall != 5*time.Minute {
+		t.Errorf("idle = %s, overall = %s, want 30s without progress and 5m in all", m.idle, m.overall)
 	}
 }
 
@@ -394,7 +394,7 @@ func TestANonASCIISubjectIsEncodedAndACRLFBodyKeepsOneCR(t *testing.T) {
 func TestTheDeadlineBoundsTheDial(t *testing.T) {
 	s := newFakeServer(t, nil)
 	m := testMailer(t, s, nil)
-	m.timeout = 150 * time.Millisecond
+	m.idle = 150 * time.Millisecond
 	// A relay whose SYN goes unanswered: the dial returns only when its context
 	// ends, as net.Dialer does.
 	m.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {

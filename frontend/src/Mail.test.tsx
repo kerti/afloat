@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
+import { onlineManager } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { components } from "@/api/schema.gen";
 import { alice, defaultHandlers, envelope, server } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { createQueryClient } from "@/api/queryClient";
 import { selectPick } from "@/test/pickers";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
@@ -23,13 +25,24 @@ const m = enGB.mail;
 const PASSWORD = "correct-horse";
 const mailAlice = { ...alice, mail_enabled: true };
 
-type Fail = { code: ErrorCode; status: number; args?: Record<string, unknown> };
+type Fail = {
+  code: ErrorCode;
+  status: number;
+  args?: Record<string, unknown>;
+  retryAfter?: number;
+};
 type World = {
   mail: MailSettings;
   passphrase: BackupPassphrase;
   password: string;
   puts: SetBody[];
   gets: number;
+  sends: { current_password: string }[];
+  // What Send a Backup now answers instead of succeeding.
+  sendAnswer?: Fail;
+  attached: boolean;
+  // A send waits on this before answering.
+  held?: Promise<void>;
   // The next write answers this instead of applying.
   answer?: Fail;
   readAnswer?: Fail;
@@ -40,10 +53,16 @@ const world = (over: Partial<World> = {}): World => ({
   password: PASSWORD,
   puts: [],
   gets: 0,
+  sends: [],
+  attached: true,
   ...over,
 });
 
-const fail = (a: Fail) => HttpResponse.json(envelope(a.code, a.args), { status: a.status });
+const fail = (a: Fail) =>
+  HttpResponse.json(envelope(a.code, a.args), {
+    status: a.status,
+    headers: a.retryAfter === undefined ? undefined : { "Retry-After": String(a.retryAfter) },
+  });
 
 function use(w: World, me: typeof alice = mailAlice) {
   server.use(
@@ -69,6 +88,26 @@ function use(w: World, me: typeof alice = mailAlice) {
         backups_by_mail: body.backups_by_mail,
       };
       return HttpResponse.json(w.mail);
+    }),
+    http.post("/api/me/mail/send-now", async ({ request }) => {
+      const body = (await request.json()) as { current_password: string };
+      w.sends.push(body);
+      await w.held;
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      if (w.sendAnswer) {
+        const a = w.sendAnswer;
+        if (a.code === "SEND_NOW_FAILED") {
+          w.mail = {
+            ...w.mail,
+            last_failure: { code: String(a.args?.reason), at: "2026-12-26T01:00:00.000Z" },
+          };
+        }
+        return fail(a);
+      }
+      w.mail = { ...w.mail, last_mailed_at: "2026-12-26T02:00:00.000Z" };
+      return HttpResponse.json({ ...w.mail, attached: w.attached });
     }),
     http.get("/api/backups/passphrase", () => HttpResponse.json(w.passphrase)),
     http.get("/api/backups", () => HttpResponse.json({ items: [], offsite_state: "not_set" })),
@@ -399,6 +438,278 @@ describe("the Mail page", () => {
       ).toBeVisible();
     });
   });
+
+  describe("Send a Backup now", () => {
+    const sendButton = () => screen.findByRole("button", { name: m.send.button });
+
+    async function submit(u: ReturnType<typeof user>, password = PASSWORD) {
+      await u.click(await sendButton());
+      const d = within(await screen.findByRole("dialog"));
+      await u.type(d.getByLabelText(enGB.backups.password), password);
+      await u.click(d.getByRole("button", { name: m.send.submit }));
+      return d;
+    }
+
+    function hold(w: World) {
+      let release!: () => void;
+      w.held = new Promise<void>((r) => (release = r));
+      return () => release();
+    }
+
+    it.each(["off", "daily", "weekly"] as const)("is offered with frequency %s", async (v) => {
+      use(world({ mail: { backup_alerts: true, backups_by_mail: v } }));
+      renderApp("/settings/mail");
+
+      expect(await sendButton()).toBeEnabled();
+    });
+
+    it("is disabled with no Backup passphrase, with only the hint already there", async () => {
+      use(world({ passphrase: { set: false, key_generation: 0 } }));
+      renderApp("/settings/mail");
+
+      await waitFor(async () => expect(await sendButton()).toBeDisabled());
+      expect(screen.getAllByRole("link", { name: m.passphraseLink })).toHaveLength(1);
+    });
+
+    it("is enabled while it cannot tell whether a passphrase is set", async () => {
+      use(world());
+      server.use(
+        http.get("/api/backups/passphrase", async () => {
+          await delay("infinite");
+          return new HttpResponse();
+        }),
+      );
+      renderApp("/settings/mail");
+
+      expect(await sendButton()).toBeEnabled();
+    });
+
+    it("opens by URL, naming the address", async () => {
+      use(world());
+      const view = renderApp("/settings/mail?mail=now");
+
+      const d = within(await screen.findByRole("dialog"));
+      expect(d.getByRole("heading", { name: m.send.title })).toBeVisible();
+      expect(d.getByText(m.send.body.replace("{{email}}", alice.email))).toBeVisible();
+      expect(d.queryByText(m.send.wait)).toBeNull();
+      expect(view.param("mail")).toBe("now");
+    });
+
+    it("drops the link when no passphrase is set", async () => {
+      use(world({ passphrase: { set: false, key_generation: 0 } }));
+      const view = renderApp("/settings/mail?mail=now");
+
+      await mode();
+      await waitFor(() => expect(view.param("mail")).toBeNull());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("mails it: one toast, the cache updated, the password kept nowhere", async () => {
+      const w = world();
+      use(w);
+      const u = user();
+      const view = renderApp("/settings/mail");
+
+      await submit(u);
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(view.param("mail")).toBeNull());
+      expect(w.sends).toEqual([{ current_password: PASSWORD }]);
+      expect(toastMock).toHaveBeenCalledTimes(1);
+      expect(toastMock.mock.calls[0]![0]).toBe(m.send.done);
+      expect(
+        await screen.findByText(m.lastMailed.replace("{{time}}", "26 December 2026, 09:00")),
+      ).toBeVisible();
+      expect(view.client.getQueryData(["my-mail"])).toEqual(w.mail);
+      await waitFor(() => expect(view.client.getMutationCache().getAll()).toHaveLength(0));
+      const everywhere =
+        JSON.stringify(
+          view.client
+            .getQueryCache()
+            .getAll()
+            .map((q) => q.state),
+        ) +
+        JSON.stringify(toastMock.mock.calls) +
+        (view.getByTestId("location").textContent ?? "") +
+        document.documentElement.outerHTML;
+      expect(everywhere).not.toContain(PASSWORD);
+    });
+
+    it("says so when the Backup was too large to attach", async () => {
+      use(world({ attached: false }));
+      const u = user();
+      renderApp("/settings/mail");
+
+      await submit(u);
+
+      await waitFor(() => expect(toastMock).toHaveBeenCalledTimes(1));
+      expect(toastMock.mock.calls[0]![0]).toBe(m.send.doneNotAttached);
+    });
+
+    it("shows a wrong password under its field", async () => {
+      use(world());
+      const u = user();
+      renderApp("/settings/mail");
+
+      const d = await submit(u, "nope");
+
+      expect(await d.findByRole("alert")).toHaveTextContent(enGB.errors.INVALID_CURRENT_PASSWORD);
+      expect(d.getByLabelText(enGB.backups.password)).toHaveAccessibleDescription(
+        enGB.errors.INVALID_CURRENT_PASSWORD,
+      );
+      expect(toastMock).not.toHaveBeenCalled();
+    });
+
+    const tooSoon = enGB.errors.SEND_NOW_TOO_SOON_other;
+    const failed = (reason: keyof typeof m.failure.reason) =>
+      enGB.errors.SEND_NOW_FAILED.replace("{{reason}}", m.failure.reason[reason]);
+
+    it.each<[string, Fail, () => string]>([
+      [
+        "no passphrase",
+        { code: "SEND_NOW_NEEDS_PASSPHRASE", status: 409 },
+        () => enGB.errors.SEND_NOW_NEEDS_PASSPHRASE,
+      ],
+      [
+        "no Backup",
+        { code: "SEND_NOW_NO_BACKUP", status: 409 },
+        () => enGB.errors.SEND_NOW_NO_BACKUP,
+      ],
+      [
+        "too soon, with the wait in minutes, rounded up",
+        { code: "SEND_NOW_TOO_SOON", status: 429, retryAfter: 90 },
+        () => tooSoon.replace("{{count}}", "2"),
+      ],
+      [
+        "too soon, with no wait",
+        { code: "SEND_NOW_TOO_SOON", status: 429 },
+        () => enGB.errors.SEND_NOW_TOO_SOON_soon,
+      ],
+      [
+        "in progress",
+        { code: "SEND_NOW_IN_PROGRESS", status: 409 },
+        () => enGB.errors.SEND_NOW_IN_PROGRESS,
+      ],
+      [
+        "failed for a known reason",
+        { code: "SEND_NOW_FAILED", status: 502, args: { reason: "dial" } },
+        () => failed("dial"),
+      ],
+      [
+        "failed for a reason it does not know",
+        { code: "SEND_NOW_FAILED", status: 502, args: { reason: "from_the_future" } },
+        () => failed("unknown"),
+      ],
+    ])("words a refusal above the footer: %s", async (_, answer, text) => {
+      use(world({ sendAnswer: answer }));
+      const u = user();
+      renderApp("/settings/mail");
+
+      const d = await submit(u);
+
+      expect(await d.findByRole("alert")).toHaveTextContent(text());
+      expect(d.getByLabelText(enGB.backups.password)).not.toHaveAccessibleDescription();
+      expect(toastMock).not.toHaveBeenCalled();
+      expect(d.queryAllByRole("link")).toHaveLength(answer.code === "SEND_NOW_NO_BACKUP" ? 1 : 0);
+    });
+
+    it("links to the Backups page, to take one, when there is no Backup", async () => {
+      use(world({ sendAnswer: { code: "SEND_NOW_NO_BACKUP", status: 409 } }));
+      const u = user();
+      const view = renderApp("/settings/mail");
+      const d = await submit(u);
+
+      const link = await d.findByRole("link", { name: enGB.backups.take });
+      expect(link).toHaveAttribute("href", "/settings/backups");
+      await u.click(link);
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(await screen.findByRole("button", { name: enGB.backups.take })).toBeInTheDocument();
+      // Back is the Mail page, not a dialog with nothing left to say.
+      void view.navigate(-1);
+      expect(await sendButton()).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(view.param("mail")).toBeNull();
+    });
+
+    it("sends once, never retrying, and reads the new last failure", async () => {
+      const w = world({
+        sendAnswer: { code: "SEND_NOW_FAILED", status: 502, args: { reason: "auth" } },
+      });
+      use(w);
+      const u = user();
+      // The app's own client, with its default retries.
+      renderApp("/settings/mail", createQueryClient());
+
+      await submit(u);
+
+      expect(
+        await screen.findByText(
+          m.failure.line
+            .replace("{{time}}", "26 December 2026, 08:00")
+            .replace("{{reason}}", m.failure.reason.auth),
+        ),
+      ).toBeInTheDocument();
+      expect(w.sends).toHaveLength(1);
+    });
+
+    it("stays up while sending: not closed, not lost to Back, sent once", async () => {
+      const w = world();
+      use(w);
+      const release = hold(w);
+      const u = user();
+      const view = renderApp("/settings/mail");
+
+      const d = await submit(u);
+
+      expect(await d.findByText(m.send.wait)).toBeVisible();
+      expect(d.getByText(m.send.wait).closest('[role="status"]')).not.toBeNull();
+      const pending = d.getByRole("button", { name: m.send.submitting });
+      expect(pending).toBeDisabled();
+      await u.click(pending);
+      await u.type(d.getByLabelText(enGB.backups.password), "{Enter}");
+      await u.click(d.getByRole("button", { name: enGB.dialog.close }));
+      await u.keyboard("{Escape}");
+      expect(screen.getByRole("dialog")).toBeVisible();
+
+      void view.navigate(-1);
+      await waitFor(() => expect(view.param("mail")).toBeNull());
+      expect(screen.getByRole("dialog")).toBeVisible();
+      expect(w.sends).toHaveLength(1);
+
+      release();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(toastMock).toHaveBeenCalledTimes(1);
+      expect(w.sends).toHaveLength(1);
+    });
+
+    it("sends even while the browser says it is offline, so no paused request holds the password", async () => {
+      const w = world();
+      use(w);
+      const u = user();
+      renderApp("/settings/mail");
+      await u.click(await sendButton());
+      const d = within(await screen.findByRole("dialog"));
+      await u.type(d.getByLabelText(enGB.backups.password), PASSWORD);
+
+      onlineManager.setOnline(false);
+      try {
+        await u.click(d.getByRole("button", { name: m.send.submit }));
+        await waitFor(() => expect(w.sends).toHaveLength(1));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      } finally {
+        onlineManager.setOnline(true);
+      }
+    });
+  });
+
+  it.each(["no_passphrase", "settings_unreadable", "backup_not_prepared"])(
+    "has its own words for the failure %s, in both languages",
+    (code) => {
+      expect(m.failure.reason).toHaveProperty(code);
+      expect(idID.mail.failure.reason).toHaveProperty(code);
+    },
+  );
 
   it("words the page in id-ID too, with the same reasons", () => {
     expect(Object.keys(idID.mail.failure.reason).sort()).toEqual(

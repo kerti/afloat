@@ -97,6 +97,12 @@ func NewMailer(m config.Mail) (email.Mailer, error) {
 	})
 }
 
+// MailConfig is what the Backup service needs to mail Backups, from the judged
+// mail settings and the Mailer NewMailer built from them.
+func MailConfig(m config.Mail, mailer email.Mailer) backup.MailConfig {
+	return backup.MailConfig{Mailer: mailer, MaxAttachmentBytes: m.MaxAttachmentBytes, SendNowGap: m.SendNowGap}
+}
+
 // NewHandler is the whole HTTP stack over sqlDB, which must already be open and
 // prepared (PrepareSchema), with a Backup service of its own. `serve` builds the
 // service itself (NewBackups) and uses NewHandlerWith, so the scheduler and the

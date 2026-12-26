@@ -19,7 +19,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/httperr"
 )
 
-// The transfer routes: the operations that move a Backup, which break four
+// The transfer routes: the operations that move a Backup, which can break four
 // limits every other route lives under (#321, G8, docs/adr/go/0007-backups.md):
 // the 1 MiB body cap, AFLOAT_HTTP_READ_TIMEOUT, AFLOAT_HTTP_WRITE_TIMEOUT with the handler
 // Timeout at the same value, and the validator's habit of reading a body whole.
@@ -48,6 +48,10 @@ const (
 	// transferFetch has the server fetch a Backup from off-site storage while
 	// the request waits.
 	transferFetch transferKind = "fetch"
+	// transferSend has the server mail a Backup while the request waits. It has a
+	// fetch's limits: the wait is for another server, and an operator's shorter
+	// AFLOAT_HTTP_WRITE_TIMEOUT must not lose the answer of a mail still being sent.
+	transferSend transferKind = "send"
 )
 
 // routeLimits is what one transfer route is held to, in the units the standard
@@ -90,7 +94,7 @@ func limitsFor(kind transferKind) routeLimits {
 		// The write deadline is the contract's number and not the handler's
 		// bound plus a grace: the answer must be written within it.
 		l.writeDeadline = backup.DownloadWriteDeadline
-	case transferFetch:
+	case transferFetch, transferSend:
 	}
 	return l
 }
@@ -121,7 +125,7 @@ func transferOperationsOf(spec *openapi3.T) (map[string]transferKind, error) {
 			}
 			kind, _ := raw.(string)
 			switch k := transferKind(kind); k {
-			case transferUpload, transferDownload, transferFetch:
+			case transferUpload, transferDownload, transferFetch, transferSend:
 				ops[method+" "+path] = k
 			default:
 				return nil, fmt.Errorf("%s %s: unknown %s %q", method, path, transferExtension, kind)
@@ -183,6 +187,7 @@ func transferLimitsMiddleware() func(http.Handler) http.Handler {
 			transferUpload:   withTransferLimits(transferUpload, next),
 			transferDownload: withTransferLimits(transferDownload, next),
 			transferFetch:    withTransferLimits(transferFetch, next),
+			transferSend:     withTransferLimits(transferSend, next),
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if kind, ok := transferKindOf(r); ok {

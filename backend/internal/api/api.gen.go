@@ -174,6 +174,11 @@ const (
 	NOTAVAILABLEINDEMO              ErrorCode = "NOT_AVAILABLE_IN_DEMO"
 	NOTFOUND                        ErrorCode = "NOT_FOUND"
 	POCKETINUSE                     ErrorCode = "POCKET_IN_USE"
+	SENDNOWFAILED                   ErrorCode = "SEND_NOW_FAILED"
+	SENDNOWINPROGRESS               ErrorCode = "SEND_NOW_IN_PROGRESS"
+	SENDNOWNEEDSPASSPHRASE          ErrorCode = "SEND_NOW_NEEDS_PASSPHRASE"
+	SENDNOWNOBACKUP                 ErrorCode = "SEND_NOW_NO_BACKUP"
+	SENDNOWTOOSOON                  ErrorCode = "SEND_NOW_TOO_SOON"
 	TOOMANYATTEMPTS                 ErrorCode = "TOO_MANY_ATTEMPTS"
 	UNAUTHORIZED                    ErrorCode = "UNAUTHORIZED"
 	VALIDATION                      ErrorCode = "VALIDATION"
@@ -254,6 +259,16 @@ func (e ErrorCode) Valid() bool {
 	case NOTFOUND:
 		return true
 	case POCKETINUSE:
+		return true
+	case SENDNOWFAILED:
+		return true
+	case SENDNOWINPROGRESS:
+		return true
+	case SENDNOWNEEDSPASSPHRASE:
+		return true
+	case SENDNOWNOBACKUP:
+		return true
+	case SENDNOWTOOSOON:
 		return true
 	case TOOMANYATTEMPTS:
 		return true
@@ -1542,6 +1557,13 @@ type Error struct {
 	// operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
 	// no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
 	// Household has no Backup passphrase (M6: a code naming what was refused).
+	// **Send a Backup now** (#380), `POST /me/mail/send-now`, answers
+	// `MAIL_NOT_ENABLED` too, and has codes of its own:
+	// `SEND_NOW_IN_PROGRESS` (a send to the caller is still going on),
+	// `SEND_NOW_NEEDS_PASSPHRASE` and `SEND_NOW_NO_BACKUP` (`409`, no `args`),
+	// `SEND_NOW_TOO_SOON` (`429`, no `args`; `Retry-After` carries the wait)
+	// and `SEND_NOW_FAILED` (`502`, `args.reason`, one of `MailFailure.code`'s
+	// words).
 	Code ErrorCode `json:"code"`
 }
 
@@ -1626,6 +1648,13 @@ type Error struct {
 // operator has set no SMTP host). `BACKUPS_BY_MAIL_NEEDS_PASSPHRASE` (`409`,
 // no `args`) is a `PUT /me/mail` that turns Backups by mail on while the
 // Household has no Backup passphrase (M6: a code naming what was refused).
+// **Send a Backup now** (#380), `POST /me/mail/send-now`, answers
+// `MAIL_NOT_ENABLED` too, and has codes of its own:
+// `SEND_NOW_IN_PROGRESS` (a send to the caller is still going on),
+// `SEND_NOW_NEEDS_PASSPHRASE` and `SEND_NOW_NO_BACKUP` (`409`, no `args`),
+// `SEND_NOW_TOO_SOON` (`429`, no `args`; `Retry-After` carries the wait)
+// and `SEND_NOW_FAILED` (`502`, `args.reason`, one of `MailFailure.code`'s
+// words).
 type ErrorCode string
 
 // Expense What the Household spent (PRD E1 to E10). `amount` may be negative: a
@@ -1902,11 +1931,15 @@ type MailFailure struct {
 	At time.Time `json:"at"`
 
 	// Code Why it failed, one word of the server's own and never the relay's
-	// reply, an address or a host: today the mailer's codes (`dial`,
+	// reply, an address or a host: the mailer's codes (`dial`,
 	// `timeout`, `greeting`, `starttls`, `auth_unsupported`, `auth`,
 	// `mail_from`, `rcpt`, `data`, `invalid_message`, `canceled`,
-	// `unknown`). The set may grow with the send, so a client shows a
-	// plain generic line for a code it does not know.
+	// `unknown`) and the send's own, `no_passphrase` (Backups by mail is on
+	// and the Household has no Backup passphrase), `settings_unreadable`
+	// (the settings file that holds the passphrase cannot be read) and
+	// `backup_not_prepared` (the Backup's file could not be read or
+	// encrypted). The set may grow, so a client shows a plain generic line
+	// for a code it does not know.
 	//
 	//
 	// Example: dial
@@ -2580,6 +2613,27 @@ type SaveOffsiteRequest struct {
 	SecretAccessKey *string `json:"secret_access_key,omitempty"`
 }
 
+// SendNowResult The caller's mail settings and marks after Send a Backup now, as
+// `GET /me/mail` answers them, plus whether the Backup was attached.
+type SendNowResult struct {
+	// Attached `false` when the encrypted file was over the size limit: the mail
+	// went without it and says so.
+	Attached     bool `json:"attached"`
+	BackupAlerts bool `json:"backup_alerts"`
+
+	// BackupsByMail How often the caller wants the Household's newest Backup mailed to them,
+	// encrypted under the Household's Backup passphrase (ADR 0009). `off` by
+	// default.
+	BackupsByMail BackupsByMail `json:"backups_by_mail"`
+
+	// LastFailure The caller's last failed mail and when. Cleared by the next success, and
+	// by a change of the account email.
+	LastFailure *MailFailure `json:"last_failure,omitempty"`
+
+	// LastMailedAt When a Backup was last mailed to the caller, an instant in UTC.
+	LastMailedAt *time.Time `json:"last_mailed_at,omitempty"`
+}
+
 // SetBackupPassphraseRequest defines model for SetBackupPassphraseRequest.
 type SetBackupPassphraseRequest struct {
 	CurrentPassword string `json:"current_password"`
@@ -3231,6 +3285,9 @@ type UpdateMeJSONRequestBody = UpdateMeRequest
 // SetMyMailSettingsJSONRequestBody defines body for SetMyMailSettings for application/json ContentType.
 type SetMyMailSettingsJSONRequestBody = SetMailSettingsRequest
 
+// SendMyBackupNowJSONRequestBody defines body for SendMyBackupNow for application/json ContentType.
+type SendMyBackupNowJSONRequestBody = CurrentPasswordRequest
+
 // SaveOffsiteSettingsJSONRequestBody defines body for SaveOffsiteSettings for application/json ContentType.
 type SaveOffsiteSettingsJSONRequestBody = SaveOffsiteRequest
 
@@ -3371,6 +3428,9 @@ type ServerInterface interface {
 	// SetMyMailSettings Set the signed-in User's own mail settings.
 	// (PUT /me/mail)
 	SetMyMailSettings(w http.ResponseWriter, r *http.Request)
+	// SendMyBackupNow Send a Backup now, by mail, to the signed-in User.
+	// (POST /me/mail/send-now)
+	SendMyBackupNow(w http.ResponseWriter, r *http.Request)
 	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
 	// (GET /offsite)
 	GetOffsiteSettings(w http.ResponseWriter, r *http.Request)
@@ -3649,6 +3709,12 @@ func (_ Unimplemented) GetMyMailSettings(w http.ResponseWriter, r *http.Request)
 // SetMyMailSettings Set the signed-in User's own mail settings.
 // (PUT /me/mail)
 func (_ Unimplemented) SetMyMailSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SendMyBackupNow Send a Backup now, by mail, to the signed-in User.
+// (POST /me/mail/send-now)
+func (_ Unimplemented) SendMyBackupNow(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4550,6 +4616,20 @@ func (siw *ServerInterfaceWrapper) SetMyMailSettings(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// SendMyBackupNow operation middleware
+func (siw *ServerInterfaceWrapper) SendMyBackupNow(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendMyBackupNow(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOffsiteSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetOffsiteSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -4987,6 +5067,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/me/mail", wrapper.SetMyMailSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/me/mail/send-now", wrapper.SendMyBackupNow)
 	})
 	r.Group(func(r chi.Router) {
 		r.Patch(options.BaseURL+"/household", wrapper.UpdateHousehold)
@@ -8044,6 +8127,135 @@ func (response SetMyMailSettings500JSONResponse) VisitSetMyMailSettingsResponse(
 	return err
 }
 
+type SendMyBackupNowRequestObject struct {
+	Body *SendMyBackupNowJSONRequestBody
+}
+
+type SendMyBackupNowResponseObject interface {
+	VisitSendMyBackupNowResponse(w http.ResponseWriter) error
+}
+
+type SendMyBackupNow200JSONResponse SendNowResult
+
+func (response SendMyBackupNow200JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SendMyBackupNow400JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SendMyBackupNow401JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SendMyBackupNow403JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SendMyBackupNow409JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response SendMyBackupNow429JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response SendMyBackupNow500JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendMyBackupNow502JSONResponse struct{ BadGatewayJSONResponse }
+
+func (response SendMyBackupNow502JSONResponse) VisitSendMyBackupNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadGatewayJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOffsiteSettingsRequestObject struct {
 }
 
@@ -9818,6 +10030,9 @@ type StrictServerInterface interface {
 	// SetMyMailSettings Set the signed-in User's own mail settings.
 	// (PUT /me/mail)
 	SetMyMailSettings(ctx context.Context, request SetMyMailSettingsRequestObject) (SetMyMailSettingsResponseObject, error)
+	// SendMyBackupNow Send a Backup now, by mail, to the signed-in User.
+	// (POST /me/mail/send-now)
+	SendMyBackupNow(ctx context.Context, request SendMyBackupNowRequestObject) (SendMyBackupNowResponseObject, error)
 	// GetOffsiteSettings The Household's off-site storage settings, without a secret.
 	// (GET /offsite)
 	GetOffsiteSettings(ctx context.Context, request GetOffsiteSettingsRequestObject) (GetOffsiteSettingsResponseObject, error)
@@ -10947,6 +11162,37 @@ func (sh *strictHandler) SetMyMailSettings(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMyMailSettingsResponseObject); ok {
 		if err := validResponse.VisitSetMyMailSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendMyBackupNow operation middleware
+func (sh *strictHandler) SendMyBackupNow(w http.ResponseWriter, r *http.Request) {
+	var request SendMyBackupNowRequestObject
+
+	var body SendMyBackupNowJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SendMyBackupNow(ctx, request.(SendMyBackupNowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendMyBackupNow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendMyBackupNowResponseObject); ok {
+		if err := validResponse.VisitSendMyBackupNowResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -148,6 +148,9 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 		"inspectOffsiteBackup": {
 			bytesInWords(backup.UploadMaxBytes), durationInWords(backup.TransferHandlerBound), "1 MiB",
 		},
+		"sendMyBackupNow": {
+			durationInWords(backup.TransferHandlerBound), "1 MiB",
+		},
 		"takeBackup": {
 			bytesInWords(backup.BackupFileMaxBytes), bytesInWords(backup.ExpandedMaxBytes), rowsInWords(backup.RowsMaxPerTable),
 		},
@@ -169,7 +172,7 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 	}
 }
 
-// The operations the contract marks as transfers are the three the server gives
+// The operations the contract marks as transfers are the four the server gives
 // limits to, each of the kind it names.
 func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	spec, err := api.GetSpec()
@@ -189,6 +192,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 		"downloadBackup POST /backups/download":              transferDownload,
 		"inspectUploadedBackup POST /restore/inspect/upload": transferUpload,
 		"inspectOffsiteBackup POST /restore/inspect/offsite": transferFetch,
+		"sendMyBackupNow POST /me/mail/send-now":             transferSend,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("the contract marks %v, the server knows %v", got, want)
@@ -200,7 +204,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	}
 	// The server's own table, read from the same contract, is what mounts them.
 	ops := transferOperations()
-	for _, k := range []string{"POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite"} {
+	for _, k := range []string{"POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite", "POST /me/mail/send-now"} {
 		if _, ok := ops[k]; !ok {
 			t.Errorf("transferOperations has no %s: %v", k, ops)
 		}
@@ -406,13 +410,13 @@ func TestABodyPastOneMiBOnAJSONRouteAnswersWhatItDid(t *testing.T) {
 // the same path, or the same method on another, keeps them.
 func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 	routes := transferRoutes()
-	for _, p := range []string{"POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite"} {
+	for _, p := range []string{"POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite", "POST /api/me/mail/send-now"} {
 		if _, ok := routes[p]; !ok {
 			t.Errorf("transferRoutes lacks %s: %v", p, routes)
 		}
 	}
-	if len(routes) != 3 {
-		t.Errorf("transferRoutes = %v, want exactly three", routes)
+	if len(routes) != 4 {
+		t.Errorf("transferRoutes = %v, want exactly four", routes)
 	}
 
 	var read int64
@@ -599,6 +603,12 @@ func TestWhatEachKindOfTransferIsGiven(t *testing.T) {
 	up := limitsFor(transferUpload)
 	down := limitsFor(transferDownload)
 	fetch := limitsFor(transferFetch)
+	send := limitsFor(transferSend)
+	// A send waits for a mail server, so it is bounded as a fetch is and not by
+	// AFLOAT_HTTP_WRITE_TIMEOUT.
+	if send != fetch {
+		t.Errorf("send = %+v, want a fetch's limits %+v", send, fetch)
+	}
 
 	if up.bodyMax != backup.UploadMaxBytes || up.readDeadline != backup.UploadReadDeadline || up.handlerBound != backup.TransferHandlerBound {
 		t.Errorf("upload = %+v", up)

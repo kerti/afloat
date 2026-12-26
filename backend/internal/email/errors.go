@@ -20,6 +20,7 @@ const (
 	CodeMailFrom        Code = "mail_from"        // the relay refused the sender
 	CodeRcpt            Code = "rcpt"             // the relay refused the recipient
 	CodeData            Code = "data"             // the relay refused or dropped the message body
+	CodeAttachment      Code = "attachment"       // an attachment could not be read to its end
 	CodeUnknown         Code = "unknown"          // an error that did not come from a Mailer
 )
 

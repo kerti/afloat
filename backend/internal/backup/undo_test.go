@@ -559,6 +559,38 @@ func TestAPastDeadlineKeepsTheEarlierOffer(t *testing.T) {
 
 // The race: a write lands after the undo checked the offer and before its
 // transaction.
+// failingCommitTx fails at the commit itself, after the record was removed.
+type failingCommitTx struct{ txguard.Tx }
+
+func (t failingCommitTx) Commit() error {
+	_ = t.Rollback()
+	return context.DeadlineExceeded
+}
+
+type failingCommitBeginner struct{ Beginner }
+
+func (b failingCommitBeginner) Begin(ctx context.Context) (txguard.Tx, error) {
+	tx, err := b.Beginner.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return failingCommitTx{tx}, nil
+}
+
+func TestAnUndoWhoseCommitFailsIsUnavailableNotARetry(t *testing.T) {
+	f := newFixture(t)
+	f.restored()
+	want := f.mustOffer("after a Restore")
+	f.svc.tx = failingCommitBeginner{f.svc.tx}
+	if _, err := f.svc.UndoRestore(context.Background(), f.hid, want.Name); !errors.Is(err, ErrUndoUnavailable) {
+		t.Fatalf("an undo whose commit failed = %v, want ErrUndoUnavailable", err)
+	}
+	f.mustNotOffer("after the failed commit")
+	if !f.holdsPreRestore(want.Name) {
+		t.Error("the Backup to go back to is gone")
+	}
+}
+
 func TestAWriteWhileAnUndoStartsRefusesItAndChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	f.restored()

@@ -184,6 +184,11 @@ func (s *Service) UndoRestore(ctx context.Context, householdID uuid.UUID, name s
 		if now, lookErr := s.liveRestoredHash(ctx, householdID, rec.restoredAt); lookErr == nil && now != rec.loadedHash {
 			return over()
 		}
+		// A commit that failed had already removed the record: nothing changed, and
+		// nothing is left to try again.
+		if _, _, ok, lookErr := s.recordOfLastRestore(householdID); lookErr == nil && !ok {
+			return Entry{}, ErrUndoUnavailable
+		}
 	}
 	if err != nil {
 		return Entry{}, err

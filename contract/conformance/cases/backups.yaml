@@ -1034,6 +1034,20 @@
     body_json: {code: RESTORE_UNDO_UNAVAILABLE}
     cookies: {}
 
+- name: restore undo - with nothing to undo, a wrong password is still the answer
+  issue: "374"
+  given: *restore-signed-in
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"not the current password"}'
+  expect:
+    status: 403
+    body_json: {code: INVALID_CURRENT_PASSWORD}
+    cookies: {}
+
 - name: restore undo - a wrong password is refused before anything is looked at, counts one failure and writes nothing
   issue: "374"
   given: &restored

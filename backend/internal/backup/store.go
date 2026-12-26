@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -131,10 +132,14 @@ func Newest(entries []Entry) (Entry, bool) {
 	return Entry{}, false
 }
 
-// NewestOfKind is the newest Backup of one kind.
-func NewestOfKind(entries []Entry, kind Kind) (Entry, bool) {
+// holdsWindow is the newest scheduled Backup taken inside the window that ends
+// now, less its tolerance. One dated after now does not hold it: a clock that ran
+// ahead stamped it, and letting it block would stop scheduled Backups until time
+// caught up with it (#396).
+func holdsWindow(entries []Entry, now time.Time) (Entry, bool) {
 	for _, e := range entries {
-		if e.Name.Kind == kind {
+		age := now.Sub(e.Name.TakenAt)
+		if e.Name.Kind == KindScheduled && age >= 0 && age < ScheduledWindow-WindowTolerance {
 			return e, true
 		}
 	}

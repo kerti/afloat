@@ -230,6 +230,35 @@ func TestTheScheduledWindowIsTwentyFourHoursLessTheToleranceAtItsEdge(t *testing
 	}
 }
 
+// A scheduled Backup dated after now was stamped by a clock that ran ahead: it
+// cannot have been taken in the window, so it holds nothing, and one behind it
+// that was taken in the window still does (#396).
+func TestAScheduledBackupDatedInTheFutureDoesNotHoldTheWindow(t *testing.T) {
+	f := newFixture(t)
+	start := time.Date(2026, 12, 19, 3, 0, 0, 0, time.UTC)
+	f.clock.Set(start.AddDate(0, 1, 0))
+	if _, wrote := f.scheduled(f.hid); !wrote {
+		t.Fatal("the scheduled Backup of the clock that ran ahead was not written")
+	}
+
+	f.clock.Set(start)
+	f.change(f.hid)
+	e, wrote := f.scheduled(f.hid)
+	if !wrote || !e.Name.TakenAt.Equal(start) {
+		t.Fatalf("wrote = %v, taken at %s; want a scheduled Backup at the corrected clock", wrote, e.Name.TakenAt)
+	}
+
+	f.change(f.hid)
+	f.clock.Advance(time.Hour)
+	if _, wrote := f.scheduled(f.hid); wrote {
+		t.Fatal("a second scheduled Backup was written inside the window of the first")
+	}
+	f.clock.Set(start.Add(24 * time.Hour))
+	if _, wrote := f.scheduled(f.hid); !wrote {
+		t.Error("no scheduled Backup was written a day on")
+	}
+}
+
 // Unchanged writes nothing, however old the newest is; and an upgrade alone (a
 // different app version, a later clock) is not a change.
 func TestAnUnchangedHouseholdWritesNothing(t *testing.T) {

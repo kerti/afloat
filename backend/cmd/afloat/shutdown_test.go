@@ -45,6 +45,27 @@ func TestShutdownNamesTheSlowGoroutinesInOrder(t *testing.T) {
 	}
 }
 
+// The Alerts are closed only once what can start one has stopped, and are waited
+// for.
+func TestAlertsAreClosedAfterTheUploaderAndWaitedFor(t *testing.T) {
+	first, inFlight, asked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	done := closeAfter(first, func() <-chan struct{} { close(asked); return inFlight })
+	select {
+	case <-asked:
+		t.Fatal("closed before the uploader had stopped")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(first)
+	<-asked
+	select {
+	case <-done:
+		t.Fatal("done with an alert still in flight")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(inFlight)
+	<-done
+}
+
 // One that stops within the budget is waited for, not abandoned.
 func TestShutdownWaitsForAGoroutineThatStopsInTime(t *testing.T) {
 	budget, cancel := context.WithTimeout(context.Background(), 5*time.Second)

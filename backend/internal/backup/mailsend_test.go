@@ -90,6 +90,13 @@ func (m *fakeMailer) all() []sentMail {
 	return slices.Clone(m.sent)
 }
 
+// forget drops what has been sent so far.
+func (m *fakeMailer) forget() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sent = nil
+}
+
 func (m *fakeMailer) recipients() []string {
 	var out []string
 	for _, s := range m.all() {

@@ -160,6 +160,13 @@ func prepareUsers(f *File, household uuid.UUID) ([]db.LoadInsertUserParams, []Me
 	return users, members, nil
 }
 
+// TakenAt is when the file's Backup was taken. ReadLoadable has judged it, so it
+// parses.
+func (l *Loadable) TakenAt() time.Time {
+	t, _ := sqlite.ParseInstant(l.file.TakenAt)
+	return t
+}
+
 // HouseholdID is the Household the file holds.
 func (l *Loadable) HouseholdID() uuid.UUID { return l.household }
 

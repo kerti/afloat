@@ -37,6 +37,14 @@ type staging struct {
 	path      string
 	household uuid.UUID
 	expiresAt time.Time
+	// from is where the file came from, for the Restore Alert.
+	from stagedFrom
+}
+
+// stagedFrom is the Backup a staged file is: when it was taken and where from.
+type stagedFrom struct {
+	takenAt time.Time
+	source  alertSource
 }
 
 // Stager holds the staged Backups. The staging files are on the volume and the
@@ -128,7 +136,7 @@ func (s *Stager) remove(path string) {
 // register makes the staged file at path the Member's one, in place of the
 // last, and gives the handle for it. The handle is 32 random bytes: a secret in
 // effect, because it names the file a Restore will load.
-func (s *Stager) register(member, household uuid.UUID, path string) (handle string, expiresAt time.Time, err error) {
+func (s *Stager) register(member, household uuid.UUID, path string, from stagedFrom) (handle string, expiresAt time.Time, err error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", time.Time{}, fmt.Errorf("backup: mint a handle: %w", err)
@@ -143,7 +151,7 @@ func (s *Stager) register(member, household uuid.UUID, path string) (handle stri
 	if old, ok := s.staged[member]; ok {
 		s.remove(old.path)
 	}
-	s.staged[member] = &staging{handle: handle, path: path, household: household, expiresAt: expiresAt}
+	s.staged[member] = &staging{handle: handle, path: path, household: household, expiresAt: expiresAt, from: from}
 	return handle, expiresAt, nil
 }
 

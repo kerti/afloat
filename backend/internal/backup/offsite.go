@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/offsite"
 )
 
@@ -119,6 +120,7 @@ type destination struct {
 	// not counted (ADR 0007, S3).
 	lastOffsite time.Time
 	// failure is the streak the destination's runs are in, nil after a clean run.
+	// Its Since is the streak file's, which outlives this memory.
 	failure *OffsiteFailure
 }
 
@@ -150,6 +152,11 @@ type Offsite struct {
 	// cheaper work factor in the same format, and encrypt_test.go holds the
 	// default. The connection test's probe is internal/offsite's own.
 	encrypt encryptFunc
+
+	// streaks is the failure streaks kept on disk, and alerts who sends their
+	// mails; nil sends none.
+	streaks *streaks
+	alerts  offsiteAlerts
 
 	// cfg makes "read the settings and register the run" one step against "write
 	// the settings and cancel the run": a run that read the old destination is
@@ -190,6 +197,7 @@ func NewOffsite(d OffsiteDeps) *Offsite {
 	}
 	return &Offsite{
 		settings: offsite.NewSettingsFile(d.Dir),
+		streaks:  loadStreaks(d.Dir),
 		store:    d.Store,
 		q:        d.Querier,
 		now:      now,
@@ -390,8 +398,12 @@ func (o *Offsite) Remove(householdID uuid.UUID) error {
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		o.forget(householdID)
 		o.forgetPress(householdID)
+		// The streak ends with no mail, and a run or a send in flight cannot put
+		// it back: nothing is configured, so nothing failed or recovered.
+		o.streaks.drop(householdID)
 	}
 	o.cfg.Unlock()
+	o.streaks.save()
 	if err != nil {
 		if !errors.Is(err, offsite.ErrNotDurable) {
 			return fmt.Errorf("backup: remove the off-site settings: %w", err)
@@ -614,7 +626,13 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 		// and a press waiting for this run is answered if the file cannot be read
 		// (pending never sticks) or forgotten if nothing is set any more.
 		o.answerUnstarted(id, err != nil)
+		// A file that reads and holds no destination has none to have been
+		// failing. One that cannot be read says nothing, and the streak stays.
+		if err == nil && !listOnly {
+			o.streaks.drop(id)
+		}
 		o.cfg.Unlock()
+		o.streaks.save()
 		if err != nil {
 			slog.Warn("backup: off-site is off, the settings file needs attention", "household_id", id, "err", err)
 		}
@@ -635,6 +653,13 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 	}
 	o.mu.Unlock()
 	o.cfg.Unlock()
+	// After the press is answered: the streak file, and the Alert when one is due.
+	defer func() {
+		if !listOnly {
+			o.alertAfterRun(id, res)
+		}
+		o.streaks.save()
+	}()
 	// Whatever ends the run, its answer to a press and its place in running are
 	// settled in one step: a clean end, a failure, a cancelled run and a panic that
 	// unwinds through here all leave the press answered and nothing pending.
@@ -663,10 +688,7 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 		res.failed, res.category = true, category
 		update(func(d *destination) {
 			now := o.now()
-			since := now
-			if d.failure != nil {
-				since = d.failure.Since
-			}
+			since := o.streaks.failed(id, fp, category, now)
 			d.failure = &OffsiteFailure{Category: category, Since: since, At: now}
 		})
 	}
@@ -763,11 +785,94 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 			}
 		}
 	}
-	update(func(d *destination) { d.failure = nil })
+	update(func(d *destination) {
+		d.failure = nil
+		o.streaks.succeeded(id, o.now())
+	})
 	res.clean = true
 	if res.uploaded > 0 {
 		slog.Info("backup: off-site run finished", "household_id", id, "uploaded", res.uploaded)
 	}
+}
+
+// offsiteAlerts sends the mails of a failure streak (the Service). Both run on
+// an Alert's own goroutine, never the uploader's: the uploader takes no database
+// connection and waits on no mail.
+type offsiteAlerts interface {
+	alertMailer() email.Mailer
+	goAlert(name string, fn func(context.Context)) bool
+	offsiteFailing(ctx context.Context, householdID uuid.UUID, since time.Time, category offsite.Category, first func()) (accepted bool)
+	offsiteRecovered(ctx context.Context, householdID uuid.UUID, at time.Time, first func()) (done bool)
+}
+
+// alertAfterRun sends what a finished full run leaves due: the Alert of a streak
+// old enough after a failure, or the recovery mail still owed after a clean one.
+// A run whose destination was replaced meanwhile says nothing.
+func (o *Offsite) alertAfterRun(householdID uuid.UUID, res *runResult) {
+	o.mu.Lock()
+	current := o.dests[householdID] == res.d
+	o.mu.Unlock()
+	if !current || o.alerts == nil || o.alerts.alertMailer() == nil {
+		return
+	}
+	switch {
+	case res.failed:
+		e, since, category, ok := o.streaks.claimFailing(householdID, o.now())
+		if !ok {
+			return
+		}
+		if !o.alerts.goAlert("offsite_failing", func(ctx context.Context) {
+			o.sendFailing(ctx, householdID, e, since, category)
+		}) {
+			o.streaks.failingSent(householdID, e, false)
+		}
+	case res.clean:
+		e, at, ok := o.streaks.claimRecovery(householdID)
+		if !ok {
+			return
+		}
+		if !o.alerts.goAlert("offsite_recovered", func(ctx context.Context) {
+			o.sendRecovered(ctx, householdID, e, at)
+		}) {
+			o.streaks.recoverySent(householdID, e, false)
+		}
+	}
+}
+
+// sendFailing sends the Alert, unless the streak was ended meanwhile, and marks
+// it if it went. A recovery that happened while it was sending follows it, so
+// the two arrive in order. The mark is on disk as soon as one Member's mail is
+// accepted, so a restart during the others' does not alert twice.
+func (o *Offsite) sendFailing(ctx context.Context, householdID uuid.UUID, e *streak, since time.Time, category offsite.Category) {
+	accepted := false
+	func() {
+		defer func() {
+			o.streaks.failingSent(householdID, e, accepted)
+			o.streaks.save()
+		}()
+		accepted = o.streaks.current(householdID, e) && o.alerts.offsiteFailing(ctx, householdID, since, category, func() {
+			o.streaks.markAlerted(householdID, e)
+			o.streaks.save()
+		})
+	}()
+	if !accepted {
+		return
+	}
+	if next, at, ok := o.streaks.claimRecovery(householdID); ok {
+		o.sendRecovered(ctx, householdID, next, at)
+	}
+}
+
+func (o *Offsite) sendRecovered(ctx context.Context, householdID uuid.UUID, e *streak, at time.Time) {
+	done := false
+	defer func() {
+		o.streaks.recoverySent(householdID, e, done)
+		o.streaks.save()
+	}()
+	done = o.streaks.owesRecovery(householdID, e) && o.alerts.offsiteRecovered(ctx, householdID, at, func() {
+		o.streaks.recoverySent(householdID, e, true)
+		o.streaks.save()
+	})
 }
 
 // newestHeld is the newest Backup a run knows the destination holds under the

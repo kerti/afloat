@@ -96,3 +96,17 @@ ON CONFLICT (user_id) DO UPDATE SET
     last_failure_code = excluded.last_failure_code,
     last_failure_at   = excluded.last_failure_at
 WHERE mail_settings.household_id = excluded.household_id;
+
+-- Who an Alert goes to (ADR 0009, *Alerts*): every live Member of the Household,
+-- with where the mail goes, how it is written and their Backup alerts switch. A
+-- Member with no row has the default, which is on. The Restore alerts ignore the
+-- switch; the off-site alert and its recovery honour it. A deleted User is not a
+-- Member.
+-- name: ListAlertRecipients :many
+SELECT u.email, u.locale, u.time_zone,
+       CAST(COALESCE(m.backup_alerts, 1) AS INTEGER) AS backup_alerts
+FROM users u
+LEFT JOIN mail_settings m ON m.user_id = u.id AND m.household_id = u.household_id
+WHERE u.household_id = sqlc.arg(household_id)
+  AND u.deleted_at IS NULL
+ORDER BY u.email;

@@ -80,11 +80,10 @@ var mailCatalogs = map[string]mailCatalog{
 	},
 }
 
-// backupMail is the text of a mail about one Backup, for a recipient of this
-// locale and time zone: with the file attached, or saying it is too large to be.
-// The caller adds the address and the file. A locale the catalogs do not know is
-// en-GB, and a time zone that cannot be loaded is UTC.
-func backupMail(locale, timeZone string, taken time.Time, attached bool, size int64, asked bool) (email.Message, error) {
+// mailReader is how a recipient reads: their locale and its catalog, en-GB when
+// the catalogs do not know it, and their time zone, UTC when it cannot be
+// loaded.
+func mailReader(locale, timeZone string) (string, mailCatalog, *time.Location) {
 	c, ok := mailCatalogs[locale]
 	if !ok {
 		locale, c = fallbackLocale, mailCatalogs[fallbackLocale]
@@ -93,6 +92,14 @@ func backupMail(locale, timeZone string, taken time.Time, attached bool, size in
 	if err != nil || timeZone == "" {
 		loc = time.UTC
 	}
+	return locale, c, loc
+}
+
+// backupMail is the text of a mail about one Backup, for a recipient of this
+// locale and time zone: with the file attached, or saying it is too large to be.
+// The caller adds the address and the file.
+func backupMail(locale, timeZone string, taken time.Time, attached bool, size int64, asked bool) (email.Message, error) {
+	locale, c, loc := mailReader(locale, timeZone)
 	when := c.instant(taken.In(loc))
 
 	subject, page := c.Subject, email.Page{

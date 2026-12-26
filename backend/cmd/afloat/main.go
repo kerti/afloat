@@ -112,8 +112,8 @@ func run() error {
 		return fmt.Errorf("mail: %w", err)
 	}
 	logMail(slog.Default(), mail)
-	// Backups by mail take it from here (#380); the Backup alerts (#379) will too.
-	// The demo (#223) must pass NewMailer a Mail that is off.
+	// Backups by mail (#380) and the Alerts (#379) take it from here. The demo
+	// (#223) must pass NewMailer a Mail that is off.
 
 	// Cancelled on SIGINT/SIGTERM, which starts graceful shutdown below.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -187,8 +187,13 @@ func run() error {
 		stopSched()
 		budget, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
+		// Alerts in flight, waited for before the database closes. A request
+		// starts them, and those are over, and so does the uploader, so no more
+		// are taken only once it has stopped.
+		alertsDone := closeAfter(uploadDone, backups.CloseAlerts)
 		awaitStopped(budget, slog.Default(), cfg.ShutdownTimeout,
-			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone}, stopper{"mail sender", mailDone})
+			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone}, stopper{"mail sender", mailDone},
+			stopper{"alert mail sender", alertsDone})
 	}()
 
 	srv := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))
@@ -236,6 +241,18 @@ func run() error {
 type stopper struct {
 	name string
 	done <-chan struct{}
+}
+
+// closeAfter calls stop once first has closed, and returns a channel that closes
+// when what stop returned has.
+func closeAfter(first <-chan struct{}, stop func() <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-first
+		<-stop()
+	}()
+	return done
 }
 
 // awaitStopped waits for each goroutine in turn until the budget runs out, and

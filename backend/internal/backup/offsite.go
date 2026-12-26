@@ -122,6 +122,9 @@ type destination struct {
 	failure *OffsiteFailure
 }
 
+// encryptFunc is offsite.Encrypt's shape.
+type encryptFunc func(ctx context.Context, dst io.Writer, src io.Reader, passphrase string) error
+
 // OffsiteDeps is what Offsite is built from.
 type OffsiteDeps struct {
 	// Dir is the settings directory, beside the database (offsite.DirFor).
@@ -142,6 +145,11 @@ type Offsite struct {
 	q        db.Querier
 	now      func() time.Time
 	dial     Dialer
+	// encrypt is offsite.Encrypt, for what is uploaded and what is mailed. It has
+	// no option or setting: only a test of this package replaces it, with a
+	// cheaper work factor in the same format, and encrypt_test.go holds the
+	// default. The connection test's probe is internal/offsite's own.
+	encrypt encryptFunc
 
 	// cfg makes "read the settings and register the run" one step against "write
 	// the settings and cancel the run": a run that read the old destination is
@@ -186,6 +194,7 @@ func NewOffsite(d OffsiteDeps) *Offsite {
 		q:        d.Querier,
 		now:      now,
 		dial:     dial,
+		encrypt:  offsite.Encrypt,
 		dests:    map[uuid.UUID]*destination{},
 		running:  map[uuid.UUID]context.CancelFunc{},
 		locks:    map[uuid.UUID]*sync.Mutex{},
@@ -804,7 +813,7 @@ func (o *Offsite) upload(ctx context.Context, client offsite.Store, e Entry, s o
 
 	sum := sha256.New()
 	counted := &countingWriter{w: io.MultiWriter(tmp, sum)}
-	if err := offsite.Encrypt(ctx, counted, src, s.Passphrase); err != nil {
+	if err := o.encrypt(ctx, counted, src, s.Passphrase); err != nil {
 		return err
 	}
 	return client.Put(ctx, ObjectKey(e.Name, s.KeyGeneration), tmp, counted.n, hex.EncodeToString(sum.Sum(nil)))

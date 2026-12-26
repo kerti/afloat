@@ -398,7 +398,7 @@ func TestPendingNeverSticks(t *testing.T) {
 		f := newFixture(t)
 		f.makeBackups(1)
 		var boom atomic.Bool
-		f.svc = NewService(Deps{
+		f.svc = f.newService(Deps{
 			Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 			OffsiteDir: f.offsiteDir,
 			OffsiteDial: func(c offsite.Config) (offsite.Store, error) {
@@ -541,7 +541,7 @@ func TestEachOfTheTenCategoriesIsAFailuresCategoryAndALocalErrorIsOther(t *testi
 	t.Run("an error that is not the destination's", func(t *testing.T) {
 		f := newFixture(t)
 		f.saveOffsite(f.goodSave())
-		f.svc = NewService(Deps{
+		f.svc = f.newService(Deps{
 			Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 			OffsiteDir:  f.offsiteDir,
 			OffsiteDial: func(offsite.Config) (offsite.Store, error) { return nil, errors.New("no client") },

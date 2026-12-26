@@ -21,7 +21,13 @@ above 0x7F fails a guard test.
   (Go and TypeScript) and the env-var docs gate. `make check` is
   `make check-backend` plus the frontend surface, and CI runs those two halves as two jobs, so a new
   surface goes into `check-backend` or `check-frontend` (never `check`'s own recipe, which no CI job
-  runs), in the same commit that creates it.
+  runs), in the same commit that creates it. A step that passes says one line; one that fails also prints
+  the lines that mark the failure and the last 60 lines of its output, so a red CI run says why.
+- **Backup tests encrypt cheaply.** A real scrypt derivation (work factor 17) costs over a second under
+  `-race`, enough to push `internal/backup` past `go test`'s 10-minute package limit (#392), so
+  `fixture.newService` swaps in `internal/testutil/cheapscrypt`: the same age format at a factor that costs
+  next to nothing. A new test there builds its Service through the fixture; `encrypt_test.go` holds
+  production's default at 17, and only tests import the cheap package.
 - **The conformance cases** (`contract/conformance/`, issue #28) run inside `go test ./...` (`backend/internal/conformance`,
   #276), so `make check` and CI's `check-backend` run them with everything else: the real server, built by the
   same assembly as the binary (`internal/app`), one per profile, served by `httptest` on a port the OS picks,

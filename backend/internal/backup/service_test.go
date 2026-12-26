@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
@@ -74,10 +75,19 @@ func newFixture(t *testing.T) *fixture {
 }
 
 func (f *fixture) service(version string) *Service {
-	return NewService(Deps{
+	return f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: version,
 		OffsiteDir: f.offsiteDir, OffsiteDial: f.s3.Dial,
 	})
+}
+
+// newService is NewService as every test of this package builds one, unless it
+// asks about the production factor: what it uploads and mails is encrypted at a
+// cheap scrypt work factor. This is the one place that says so.
+func (f *fixture) newService(d Deps) *Service {
+	svc := NewService(d)
+	svc.offsite.encrypt = cheapscrypt.Encrypt
+	return svc
 }
 
 // change makes the Household's rows differ from what any Backup holds.
@@ -679,7 +689,7 @@ func TestAFailingHouseholdDoesNotStopThePass(t *testing.T) {
 	f.tdb.CreatePocket(t, b, "Cash")
 	// Households are visited in id order, so make the failing one first: ids are
 	// UUIDv7, in the order they were made, and f.hid was made before b.
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: failingFor{Beginner: f.tdb.Pool, hid: f.hid},
 		Dir: f.dir, Now: f.clock.Now, AppVersion: "v",
 	})

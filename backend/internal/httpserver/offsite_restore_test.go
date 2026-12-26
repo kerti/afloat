@@ -21,6 +21,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/testutil"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
@@ -149,7 +150,7 @@ func (f backupsFixture) upload(t *testing.T, passphrase *string, file []byte) *h
 func sealedBy(t *testing.T, plain []byte, pass string) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := offsite.Encrypt(context.Background(), &out, bytes.NewReader(plain), pass); err != nil {
+	if err := cheapscrypt.Encrypt(context.Background(), &out, bytes.NewReader(plain), pass); err != nil {
 		t.Fatal(err)
 	}
 	return out.Bytes()

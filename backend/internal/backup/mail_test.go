@@ -461,7 +461,7 @@ func TestIfClearingTheMarksFailsThePassphraseIsNotChanged(t *testing.T) {
 	f := newFixture(t)
 	f.setPassphrase(testPassphrase)
 	before := f.readSettingsFile()
-	svc := NewService(Deps{
+	svc := f.newService(Deps{
 		Querier: failingClear{f.tdb.Queries}, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now,
 		OffsiteDir: f.offsiteDir, OffsiteDial: f.s3.Dial,
 	})

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -110,9 +109,6 @@ const (
 type mailing struct {
 	cfg  MailConfig
 	wake chan struct{}
-	// encrypt is offsite.Encrypt. A test that is not about the encryption puts a
-	// cheaper work factor here, in the same age format.
-	encrypt func(ctx context.Context, dst io.Writer, src io.Reader, passphrase string) error
 	// pressWait is sendNowWait; a test shortens it.
 	pressWait time.Duration
 
@@ -128,8 +124,8 @@ type mailing struct {
 func newMailing() mailing {
 	return mailing{
 		wake: make(chan struct{}, 1), guards: map[uuid.UUID]chan struct{}{},
-		accepted: map[uuid.UUID]time.Time{},
-		encrypt:  offsite.Encrypt, pressWait: sendNowWait,
+		accepted:  map[uuid.UUID]time.Time{},
+		pressWait: sendNowWait,
 	}
 }
 
@@ -594,7 +590,7 @@ func (s *Service) prepareMail(ctx context.Context, e Entry, st offsite.Settings)
 		takenAt: e.Name.TakenAt, passphrase: st.Passphrase,
 	}
 	counted := &countingWriter{w: tmp}
-	err = s.mail.encrypt(ctx, counted, src, st.Passphrase)
+	err = s.offsite.encrypt(ctx, counted, src, st.Passphrase)
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}

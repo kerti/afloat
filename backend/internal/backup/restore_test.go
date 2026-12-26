@@ -435,7 +435,7 @@ func (f *fixture) currentHandle(t *testing.T) string {
 // serviceWithHooks is the service over a Beginner whose transactions a test can
 // see into, sharing the fixture's directory and clock.
 func (f *fixture) serviceWithHooks(before func(raw txguard.Tx, query string, args []any)) *Service {
-	return NewService(Deps{
+	return f.newService(Deps{
 		Querier: f.tdb.Queries, Dir: f.dir, Now: f.clock.Now, AppVersion: "test-version",
 		Beginner: testutil.HookBeginner{Inner: f.tdb.Pool, Raw: f.tdb.DB, Tx: testutil.HookTx{Before: before}},
 	})

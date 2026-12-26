@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/offsite"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
@@ -36,11 +37,11 @@ const (
 	strayPassphrase = "a passphrase that opens nothing here"
 )
 
-// sealed is plain encrypted under pass, as the uploader would write it.
+// sealed is plain encrypted under pass, in the uploader's format.
 func sealed(t *testing.T, plain []byte, pass string) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := offsite.Encrypt(context.Background(), &out, bytes.NewReader(plain), pass); err != nil {
+	if err := cheapscrypt.Encrypt(context.Background(), &out, bytes.NewReader(plain), pass); err != nil {
 		t.Fatal(err)
 	}
 	return out.Bytes()
@@ -159,7 +160,7 @@ func (c *countingReader) Read(p []byte) (int, error) {
 
 // serviceOver is a service whose destination is s, whatever the settings say.
 func (f *fixture) serviceOver(s offsite.Store) {
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 		OffsiteDir: f.offsiteDir, OffsiteDial: func(offsite.Config) (offsite.Store, error) { return s, nil },
 	})
@@ -253,7 +254,7 @@ func TestAPagedListingIsFollowedToTheEndAndAPickedObjectIsFetchedOverTheWire(t *
 	f.s3.PageSize = 2
 	srv := httptest.NewServer(f.s3.Handler("afloat-backups"))
 	t.Cleanup(srv.Close)
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 		OffsiteDir: f.offsiteDir, OffsiteDial: DialS3, // the real client, over loopback http, which is allowed
 	})
@@ -330,7 +331,7 @@ func (f *fixture) hostileOverTheWire(t *testing.T) *atomic.Int64 {
 	srv := httptest.NewServer(f.s3.Handler("afloat-backups"))
 	t.Cleanup(srv.Close)
 	var kept atomic.Int64
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 		OffsiteDir: f.offsiteDir,
 		OffsiteDial: func(cfg offsite.Config) (offsite.Store, error) {
@@ -918,7 +919,7 @@ func TestNoPassphraseReachesALogOrAnError(t *testing.T) {
 
 	// A provider that echoes what it was sent, on the real client.
 	srv := echoingProvider(t, 403)
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test", OffsiteDir: f.offsiteDir,
 	})
 	set := offsite.Settings{

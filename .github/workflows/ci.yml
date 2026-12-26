@@ -103,16 +103,6 @@ jobs:
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
-      # make check-backend reports one line per surface and swallows the
-      # detail. On a failure, re-run the parts that can fail, verbosely, so the
-      # log says what broke instead of which target to run locally.
-      - name: Diagnostics
-        if: failure()
-        run: |
-          ./scripts/check-generated.sh || true
-          ./scripts/check-env-docs.sh || true
-          make check-go || true
-
   check-frontend:
     name: check-frontend (mirrors make check-frontend)
     runs-on: ubuntu-latest
@@ -128,8 +118,8 @@ jobs:
       # check-frontend fails rather than installs when node_modules is missing.
       - run: make frontend-install
 
-      # Unlike check-backend, this target prints its own detail, so a failure
-      # needs no diagnostics step.
+      # This target prints its own detail, and check-backend prints the output of
+      # a step that fails, so neither job needs a step to diagnose a failure.
       - run: make check-frontend
 
       # The upload steps' reasoning is check-backend's, above.

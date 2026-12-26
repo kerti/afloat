@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -24,6 +23,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 )
 
 // Backups by mail and Send a Backup now (ADR 0009, *Backups by mail*; rulings P1
@@ -105,33 +105,12 @@ func (m *fakeMailer) tried() int {
 	return m.attempts
 }
 
-// cheapEncrypt writes the same age passphrase format at a work factor that
-// costs next to nothing, which offsite.Decrypt opens all the same. The tests of
-// the send ask who is mailed and what is marked; only the ones that say so run
-// the real derivation.
-func cheapEncrypt(_ context.Context, dst io.Writer, src io.Reader, passphrase string) error {
-	rec, err := age.NewScryptRecipient(passphrase)
-	if err != nil {
-		return err
-	}
-	rec.SetWorkFactor(10)
-	w, err := age.Encrypt(dst, rec)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(w, src); err != nil {
-		return err
-	}
-	return w.Close()
-}
-
 // realEncryption puts the production path back.
-func (f *fixture) realEncryption() { f.svc.mail.encrypt = offsite.Encrypt }
+func (f *fixture) realEncryption() { f.offsite().encrypt = offsite.Encrypt }
 
 func (f *fixture) useMail(maxBytes int64, gap time.Duration) *fakeMailer {
 	f.t.Helper()
 	m := &fakeMailer{}
-	f.svc.mail.encrypt = cheapEncrypt
 	f.svc.ConfigureMail(MailConfig{Mailer: m, MaxAttachmentBytes: maxBytes, SendNowGap: gap})
 	return m
 }
@@ -1166,9 +1145,9 @@ func TestASteppedClockDoesNotLeaveTheRememberedMailRefusingForEver(t *testing.T)
 // duringPreparation runs change once, inside the encryption.
 func (f *fixture) duringPreparation(change func()) {
 	var once sync.Once
-	f.svc.mail.encrypt = func(ctx context.Context, dst io.Writer, src io.Reader, passphrase string) error {
+	f.offsite().encrypt = func(ctx context.Context, dst io.Writer, src io.Reader, passphrase string) error {
 		once.Do(change)
-		return cheapEncrypt(ctx, dst, src, passphrase)
+		return cheapscrypt.Encrypt(ctx, dst, src, passphrase)
 	}
 }
 
@@ -1303,7 +1282,7 @@ func TestWhyABackupCouldNotBePreparedIsLogged(t *testing.T) {
 			f, _, _ := mailFixture(t)
 			uid := f.subscriber("secret.address@example.com", MailDaily)
 			logged := captureLog(t)
-			f.svc.mail.encrypt = func(context.Context, io.Writer, io.Reader, string) error {
+			f.offsite().encrypt = func(context.Context, io.Writer, io.Reader, string) error {
 				return errors.New("no space left on device")
 			}
 			send(f, uid)

@@ -29,6 +29,7 @@ import (
 	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/offsite"
 	"github.com/kerti/afloat/backend/internal/sqlite"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
@@ -331,7 +332,7 @@ func runCase(ctx context.Context, b server, c conformance.Case) (run, error) {
 			}
 			if g.OffsiteObject.Passphrase != "" {
 				var sealed bytes.Buffer
-				if err := offsite.Encrypt(ctx, &sealed, bytes.NewReader(body), g.OffsiteObject.Passphrase); err != nil {
+				if err := cheapscrypt.Encrypt(ctx, &sealed, bytes.NewReader(body), g.OffsiteObject.Passphrase); err != nil {
 					return run{}, fmt.Errorf("given[%d] offsite_object: %w", i, err)
 				}
 				body = sealed.Bytes()

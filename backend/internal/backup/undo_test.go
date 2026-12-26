@@ -50,12 +50,12 @@ func (f *fixture) restored() restored {
 
 func (f *fixture) offer() (UndoOffer, bool) {
 	f.t.Helper()
-	return f.svc.UndoOffer(context.Background(), f.hid)
+	return f.svc.UndoOffer(context.Background(), f.who())
 }
 
 func (f *fixture) undo() (Entry, error) {
 	f.t.Helper()
-	return f.svc.UndoRestore(context.Background(), f.hid, f.named())
+	return f.svc.UndoRestore(context.Background(), f.who(), f.named())
 }
 
 // named is the Backup the record names, whatever it says: what a client shown the
@@ -364,11 +364,11 @@ func TestAnotherHouseholdNeverSeesOrUsesTheOffer(t *testing.T) {
 	f.tdb.CreatePocket(t, other, "Cash")
 	f.restored()
 
-	if o, ok := f.svc.UndoOffer(context.Background(), other); ok {
+	if o, ok := f.svc.UndoOffer(context.Background(), Who{Member: f.userID(), Household: other}); ok {
 		t.Errorf("the neighbour is offered %s", o.Name)
 	}
 	before := f.everything()
-	if _, err := f.svc.UndoRestore(context.Background(), other, f.named()); !errors.Is(err, ErrUndoUnavailable) {
+	if _, err := f.svc.UndoRestore(context.Background(), Who{Member: f.userID(), Household: other}, f.named()); !errors.Is(err, ErrUndoUnavailable) {
 		t.Errorf("the neighbour's undo = %v, want ErrUndoUnavailable", err)
 	}
 	if f.everything() != before {
@@ -582,7 +582,7 @@ func TestAnUndoWhoseCommitFailsIsUnavailableNotARetry(t *testing.T) {
 	f.restored()
 	want := f.mustOffer("after a Restore")
 	f.svc.tx = failingCommitBeginner{f.svc.tx}
-	if _, err := f.svc.UndoRestore(context.Background(), f.hid, want.Name); !errors.Is(err, ErrUndoUnavailable) {
+	if _, err := f.svc.UndoRestore(context.Background(), f.who(), want.Name); !errors.Is(err, ErrUndoUnavailable) {
 		t.Fatalf("an undo whose commit failed = %v, want ErrUndoUnavailable", err)
 	}
 	f.mustNotOffer("after the failed commit")
@@ -693,6 +693,28 @@ func TestAFailedRecordWriteDoesNotFailTheRestoreAndLeavesNoOlderOffer(t *testing
 	f.mustNotOffer("after a failed record write")
 }
 
+// editedRecord is the record with edit made to its fields.
+func editedRecord(t *testing.T, record string, edit func(map[string]any)) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(record), &m); err != nil {
+		t.Fatal(err)
+	}
+	edit(m)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func (f *fixture) editRecord(edit func(map[string]any)) {
+	f.t.Helper()
+	if err := os.WriteFile(f.recordPath(f.hid), []byte(editedRecord(f.t, f.recordBytes(), edit)), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // A process that dies between the commit and the write must not leave the record
 // of an earlier Restore to speak for this one.
 func TestACrashAfterTheCommitLeavesNoOlderRecord(t *testing.T) {
@@ -748,6 +770,18 @@ func TestACorruptOrForeignRecordIsNoOffer(t *testing.T) {
 			return strings.Replace(good, `"loaded_hash"`, `"other"`, 1)
 		},
 		"a huge one": func(_ *fixture, good string) string { return good + strings.Repeat(" ", 1<<20) },
+		"no Member ids": func(_ *fixture, good string) string {
+			return strings.Replace(good, `"member_ids"`, `"other"`, 1)
+		},
+		"an empty list of Member ids": func(f *fixture, good string) string {
+			return editedRecord(f.t, good, func(m map[string]any) { m["member_ids"] = []any{} })
+		},
+		"a Member id that is none": func(f *fixture, good string) string {
+			return editedRecord(f.t, good, func(m map[string]any) { m["member_ids"] = []any{"alice"} })
+		},
+		"a Member id that is not canonical": func(f *fixture, good string) string {
+			return editedRecord(f.t, good, func(m map[string]any) { m["member_ids"] = []any{"0192F0A0-0000-7000-8000-0000000000A1"} })
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -863,7 +897,7 @@ func TestTheSameUndoTwiceIsRefusedTheSecondTime(t *testing.T) {
 	got := f.restored()
 	shown := f.mustOffer("after a Restore").Name
 	undo := func() (Entry, error) {
-		return f.svc.UndoRestore(context.Background(), f.hid, shown)
+		return f.svc.UndoRestore(context.Background(), f.who(), shown)
 	}
 
 	pre, err := undo()
@@ -897,7 +931,7 @@ func TestOfTwoUndosOfOneOfferExactlyOneSucceeds(t *testing.T) {
 		for range 2 {
 			go func() {
 				<-start
-				_, err := f.svc.UndoRestore(context.Background(), f.hid, shown)
+				_, err := f.svc.UndoRestore(context.Background(), f.who(), shown)
 				errs <- err
 			}()
 		}
@@ -939,7 +973,7 @@ func TestAnUndoShownBeforeAnotherRestoreIsRefused(t *testing.T) {
 		t.Fatal("both offers name one Backup: the test proves nothing")
 	}
 	before := f.everything()
-	if _, err := f.svc.UndoRestore(context.Background(), f.hid, shown); !errors.Is(err, ErrUndoUnavailable) {
+	if _, err := f.svc.UndoRestore(context.Background(), f.who(), shown); !errors.Is(err, ErrUndoUnavailable) {
 		t.Fatalf("undo = %v, want ErrUndoUnavailable", err)
 	}
 	if f.everything() != before || before == got.before {
@@ -974,7 +1008,7 @@ func TestAnUndoOfAnotherNameLeavesTheRecord(t *testing.T) {
 			other := sent(f)
 			f.change(f.hid)
 			before := f.everything()
-			if _, err := f.svc.UndoRestore(context.Background(), f.hid, other); !errors.Is(err, ErrUndoUnavailable) {
+			if _, err := f.svc.UndoRestore(context.Background(), f.who(), other); !errors.Is(err, ErrUndoUnavailable) {
 				t.Fatalf("undo = %v, want ErrUndoUnavailable", err)
 			}
 			if f.everything() != before {

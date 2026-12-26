@@ -124,6 +124,7 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_TOTALS_MISMATCH: true,
   BACKUP_TOO_LARGE: true,
   BACKUP_UNKNOWN_MEMBER: true,
+  BACKUP_RESTORER_NOT_MEMBER: true,
   BACKUP_ID_CLASH: true,
   BACKUP_EMAIL_TAKEN: true,
   BACKUP_RETRY: true,

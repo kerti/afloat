@@ -496,7 +496,7 @@ export function UndoRestoreDialog({
         return dropHouseholdCache(qc);
       })
       .catch((e: ApiError) => {
-        if (e.code === "RESTORE_UNDO_UNAVAILABLE") {
+        if (e.code === "RESTORE_UNDO_UNAVAILABLE" || e.code === "BACKUP_RESTORER_NOT_MEMBER") {
           toastError(errorMessage(t, e));
           onGone();
         }

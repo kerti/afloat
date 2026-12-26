@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,18 +79,21 @@ func (s *Service) dropRecord(householdID uuid.UUID, gen uint64) {
 	}
 }
 
-// UndoOffer is the offer to undo the Household's last Restore, while it holds. An
-// offer found to be over takes its record with it, for good. It reads no row when
-// there is no record. It takes no Household lock, so it does not queue behind a
+// UndoOffer is the offer to undo the Household's last Restore, while it holds, as
+// who sees it. A Member who is not in the pre-restore Backup is offered nothing
+// and the offer stays for the others (#373, V3). An offer found to be over takes
+// its record with it, for good. It reads no row when there is no record, or for a
+// Member who is offered nothing. It takes no Household lock, so it does not queue behind a
 // Restore's file work; with a record it reads the rows, which waits for the one
 // database connection and so for a Restore's transaction. A failure to look (the database, the volume) is logged, offers nothing
 // this time and removes nothing.
-func (s *Service) UndoOffer(ctx context.Context, householdID uuid.UUID) (UndoOffer, bool) {
+func (s *Service) UndoOffer(ctx context.Context, who Who) (UndoOffer, bool) {
+	householdID := who.Household
 	rec, gen, ok, err := s.recordOfLastRestore(householdID)
 	if err != nil {
 		logUnexpected("read the last restore", err)
 	}
-	if !ok {
+	if !ok || !slices.Contains(rec.members, who.Member.String()) {
 		return UndoOffer{}, false
 	}
 	// The Backup is looked for after the record was read, never in an earlier
@@ -119,13 +123,16 @@ func (s *Service) UndoOffer(ctx context.Context, householdID uuid.UUID) (UndoOff
 // own, so without the name a repeated request would undo the undo. It is a
 // Restore: a new pre-restore Backup, the same transaction and re-check, and a
 // record of its own, so it can be undone too. The caller has asked for the
-// Member's password first. It holds the Member's staged handle harmless.
+// Member's password first. It holds the Member's staged handle harmless. Whether
+// the Member may is judged by the Backup itself, as any Restore's is, and not by
+// the record's list.
 //
 // The offer is checked on the very rows the new pre-restore Backup holds, and the
 // transaction holds the live rows to those, so a write at any moment after the
 // check ends in a refusal with nothing changed. It returns that new pre-restore
 // Backup.
-func (s *Service) UndoRestore(ctx context.Context, householdID uuid.UUID, name string) (Entry, error) {
+func (s *Service) UndoRestore(ctx context.Context, who Who, name string) (Entry, error) {
+	householdID := who.Household
 	defer s.lock(householdID)()
 
 	rec, gen, ok, err := s.recordOfLastRestore(householdID)
@@ -177,7 +184,7 @@ func (s *Service) UndoRestore(ctx context.Context, householdID uuid.UUID, name s
 		return Entry{}, err
 	}
 
-	pre, err := s.restoreOver(ctx, householdID, file, load, rows)
+	pre, err := s.restoreOver(ctx, who, file, load, rows)
 	if errors.Is(err, ErrRetry) {
 		// The re-check refused, or the deadline passed. If what moved is part of
 		// what a Restore writes, the offer is over.

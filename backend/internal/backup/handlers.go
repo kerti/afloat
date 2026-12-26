@@ -66,7 +66,7 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 		}, nil
 	}
 	// The offer first, so that the Backup it names is in the list read after it.
-	offer, offered := h.svc.UndoOffer(ctx, user.HouseholdID)
+	offer, offered := h.svc.UndoOffer(ctx, Who{Member: user.ID, Household: user.HouseholdID})
 	entries, err := h.svc.List(user.HouseholdID)
 	if err != nil {
 		slog.Error("list backups", sqlite.ErrAttr(err))

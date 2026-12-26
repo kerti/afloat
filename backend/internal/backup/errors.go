@@ -28,6 +28,11 @@ var (
 	// credential, so `afloat restore` is the one way to load such a file.
 	ErrUnknownMember = errors.New("backup: the file holds a Member this Household lacks")
 
+	// ErrRestorerNotMember is BACKUP_RESTORER_NOT_MEMBER: the Member the Restore
+	// is for is not in the file's Users, or is soft-deleted there (#373, V1, V2).
+	// `afloat restore` has no signed-in Member and never answers it.
+	ErrRestorerNotMember = errors.New("backup: the file does not hold the restoring Member")
+
 	// ErrIDClash is BACKUP_ID_CLASH: the file holds an id that another
 	// Household's row holds. It carries nothing, so it cannot be used to probe
 	// another Household's ids.

@@ -180,7 +180,7 @@ func TestTheRestoreTransactionOn160000Rows(t *testing.T) {
 
 	var inTx time.Duration
 	f.timed(&inTx)
-	if _, err := f.svc.replace(ctx, f.hid, file, load, want); err != nil {
+	if _, err := f.svc.replace(ctx, f.who(), file, load, want); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
 	t.Logf("RESTORE TRANSACTION, 160,000 rows (BEGIN IMMEDIATE to COMMIT): %s", inTx.Round(time.Millisecond))

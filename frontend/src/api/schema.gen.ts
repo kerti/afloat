@@ -1705,9 +1705,12 @@ export interface paths {
          *     current Period, `GET /dashboard` or `GET /budget`), while it holds
          *     exactly what was carried forward into it; anything a User set, in any
          *     Period, ends it. It is omitted otherwise, and once ended it does not
-         *     come back. Saying so reads the Household's rows,
-         *     and only while the server holds a record of a Restore; if that read
-         *     fails, the list is answered without `undo`.
+         *     come back. It is also omitted for a caller who is not a Member in the
+         *     pre-restore Backup (`POST /restore/undo` refuses them), which does not
+         *     end it: the other Members still see it. Saying so reads the Household's
+         *     rows, and only while the server holds a record of a Restore and the
+         *     caller is a Member in its Backup; if that read fails, the list is
+         *     answered without `undo`.
          *
          *     `last_backup_at` is the first instant of the one plain line Settings shows
          *     ("Last Backup: ..., off-site ..."), and is omitted when there is none. The
@@ -1865,7 +1868,11 @@ export interface paths {
          *     `household_id` (the caller's own, never taken from the file), the totals
          *     proof, and every row against the rules its create and edit apply. A file
          *     that holds a User this instance lacks is `422 BACKUP_UNKNOWN_MEMBER`
-         *     (load it with the operator's `afloat restore` command).
+         *     (load it with the operator's `afloat restore` command). After that, a
+         *     file that does not hold the signed-in User in its `users`, or holds them
+         *     soft-deleted (`deleted_at` not null), is `422
+         *     BACKUP_RESTORER_NOT_MEMBER`: they were not a Member when the Backup was
+         *     taken, and a Member who was can restore it.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
          */
@@ -1995,6 +2002,13 @@ export interface paths {
          *     every Member stay as they are now, and `BACKUP_EMAIL_TAKEN` is the
          *     operator command's and never this operation's.
          *
+         *     **The caller must be a Member in the file**: in its `users`, with
+         *     `deleted_at` null, else `422 BACKUP_RESTORER_NOT_MEMBER` (no `args`).
+         *     `BACKUP_UNKNOWN_MEMBER` is checked first, and both are checked again
+         *     here, before the pre-restore Backup is written and inside the
+         *     transaction; each changes nothing. `afloat restore` has no signed-in
+         *     User and is not held to it.
+         *
          *     A mistaken Restore is undone by `POST /restore/undo` while nothing has
          *     changed since (`undo` on `GET /backups` says whether), and by restoring
          *     the pre-restore Backup, which the answer names, for as long as it is
@@ -2048,6 +2062,13 @@ export interface paths {
          *     changed. The way back is then to restore the pre-restore Backup from the
          *     list. `409 BACKUP_RETRY` is left for an undo that still can be done and
          *     was not, which changed nothing.
+         *
+         *     **The caller must be a Member in the pre-restore Backup**, by the rule
+         *     of `POST /restore`: a User who joined after it was taken is `422
+         *     BACKUP_RESTORER_NOT_MEMBER`, with nothing changed and nothing written,
+         *     and the `undo` stays for the others. It comes after `409
+         *     RESTORE_UNDO_UNAVAILABLE`, so the order is the body's shape, the
+         *     password, whether the Restore can still be undone, then this.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
@@ -3690,7 +3711,8 @@ export interface components {
         };
         /**
          * @description The offer to undo the Household's last Restore (`POST /restore/undo`),
-         *     present on `GET /backups` only while it holds.
+         *     present on `GET /backups` only while it holds, and only for a caller who
+         *     is a Member in the pre-restore Backup it goes back to.
          */
         RestoreUndo: {
             name: components["schemas"]["BackupName"];
@@ -4133,7 +4155,10 @@ export interface components {
          *     `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
          *     `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
          *     User this instance lacks, which only the operator's `afloat restore`
-         *     loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+         *     loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
+         *     an undo of one, of a Backup that does not hold the signed-in User as a
+         *     Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
+         *     first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
          *     (`422`, no `args`; the second is an `.age` file asking for a scrypt work
          *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
          *     for Take now on a Household over the writer's caps)
@@ -4170,7 +4195,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4354,7 +4379,9 @@ export interface components {
          *     `household_id` is not the caller's), `BACKUP_TOTALS_MISMATCH` (the file's
          *     totals do not add up from its own rows), `BACKUP_UNKNOWN_MEMBER` (it
          *     holds a User this instance lacks, which only the operator's
-         *     `afloat restore` can load), `BACKUP_WRONG_PASSPHRASE` (an `.age` file the
+         *     `afloat restore` can load), `BACKUP_RESTORER_NOT_MEMBER` (it does not
+         *     hold the signed-in User in its `users`, or holds them soft-deleted),
+         *     `BACKUP_WRONG_PASSPHRASE` (an `.age` file the
          *     passphrase does not open, or none was given) and
          *     `BACKUP_WORK_FACTOR_TOO_HIGH` (an `.age` file asking for a scrypt work
          *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` is here

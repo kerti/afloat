@@ -8,16 +8,21 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/term"
 
+	"github.com/kerti/afloat/backend/internal/app"
 	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/db"
+	"github.com/kerti/afloat/backend/internal/email"
 	"github.com/kerti/afloat/backend/internal/sqlite"
 	"github.com/kerti/afloat/backend/internal/txguard"
 )
@@ -42,6 +47,9 @@ type restoreEnv struct {
 	now        func() time.Time
 	// wrapBegin, when set, wraps the transaction opener (nil in the binary).
 	wrapBegin func(inner beginner) beginner
+	// newMailer builds what the Restore Alert goes through; nil is the server's
+	// own (app.NewMailer).
+	newMailer func(config.Mail) (email.Mailer, error)
 }
 
 // restore is `afloat restore <file>`: the operator's way to put a Household back
@@ -156,10 +164,76 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 	counts := loadable.Counts()
 	_, _ = fmt.Fprintf(env.stdout, "Restored the Household with its ids: %d Members, %d Pockets, %d Categories, %d Expenses. Each Member signs in with the password set here.\n",
 		len(loadable.Members()), counts.Pockets, counts.Categories, counts.Expenses)
+	alertOperatorRestore(ctx, env, cfg, db.New(pool), loadable)
 	if !cfg.FoundingDisabled {
 		_, _ = io.WriteString(env.stderr, "afloat restore: AFLOAT_FOUNDING_DISABLED is not set, so anyone who reaches the site can still found a second Household: a restored Household does not close founding. Set it to true if that is not wanted.\n")
 	}
 	return 0
+}
+
+// operatorAlertBound is the most the command spends telling the Members, however
+// many they are and whatever the relay does.
+const operatorAlertBound = 2 * time.Minute
+
+// alertOperatorRestore mails the Restore Alert to every live Member of the
+// Household just loaded (docs/adr/go/0009, *Alerts*): the tripwire has no back
+// door, and it never refuses for mail. The load has committed, so nothing here
+// changes the exit code: whoever was not told, and why, is one line on standard
+// error, without the relay's words or an address.
+func alertOperatorRestore(ctx context.Context, env restoreEnv, cfg config.Config, q db.Querier, loaded *backup.Loadable) {
+	say := func(format string, args ...any) {
+		_, _ = fmt.Fprintf(env.stderr, "afloat restore: "+format+".\n", args...)
+	}
+	noOne := func(format string, args ...any) {
+		say("no one was told about this Restore by mail, because "+format, args...)
+	}
+	// An Alert has no attachment and no gap, so a mistake in either limit does
+	// not keep the Members from being told.
+	cfg.MailMaxAttachmentMB, cfg.MailSendNowGapMinutes = "", ""
+	mail, err := cfg.ParseMail()
+	if err != nil {
+		noOne("the mail settings cannot be used: %s", oneLine(err.Error()))
+		return
+	}
+	if !mail.Enabled {
+		noOne("mail is off (AFLOAT_SMTP_HOST is not set)")
+		return
+	}
+	build := env.newMailer
+	if build == nil {
+		build = app.NewMailer
+	}
+	mailer, err := build(mail)
+	if err != nil {
+		noOne("the mail settings cannot be used: %s", oneLine(err.Error()))
+		return
+	}
+	// Interrupted here, the command still says who was not told and exits with
+	// the load's code: the Restore has committed.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, operatorAlertBound)
+	defer cancel()
+	total, failed, err := backup.AlertRestoreByOperator(ctx, q, mailer, loaded.HouseholdID(), loaded.TakenAt(), env.now())
+	if err != nil {
+		noOne("the Members could not be read")
+		return
+	}
+	if len(failed) == 0 {
+		return
+	}
+	var codes []string
+	for _, c := range failed {
+		if !slices.Contains(codes, string(c)) {
+			codes = append(codes, string(c))
+		}
+	}
+	why := strings.Join(codes, ", ")
+	if len(failed) == total {
+		noOne("the mail could not be sent (%s)", why)
+		return
+	}
+	say("%d of %d Members could not be told about this Restore by mail (%s)", len(failed), total, why)
 }
 
 // readBackupFile opens path and judges it. A file that begins as an age file (told

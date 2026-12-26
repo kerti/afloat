@@ -223,5 +223,5 @@ func (s *Service) InspectOffsite(ctx context.Context, who Who, requested string,
 	// parsed above, so a valid object copied under another Backup's name is refused.
 	// An upload has no name to keep.
 	want, _ := ParseName(requested)
-	return s.inspect(ctx, who, path, want.Hash12)
+	return s.inspect(ctx, who, path, &want)
 }

@@ -184,6 +184,7 @@ func (s *Service) UndoRestore(ctx context.Context, who Who, name string) (Entry,
 		return Entry{}, err
 	}
 
+	by := displayName(rows.Users, who.Member)
 	pre, err := s.restoreOver(ctx, who, file, load, rows)
 	if errors.Is(err, ErrRetry) {
 		// The re-check refused, or the deadline passed. If what moved is part of
@@ -200,7 +201,8 @@ func (s *Service) UndoRestore(ctx context.Context, who Who, name string) (Entry,
 	if err != nil {
 		return Entry{}, err
 	}
-	// A Restore was undone: #379's alert for it goes here (ADR 0009). Restore is
-	// where one was done.
+	s.alertRestore(householdID, restoreEvent{
+		undone: true, at: s.now(), by: by, takenAt: entry.Name.TakenAt, from: alertSource(entry.Name.Kind),
+	})
 	return pre, nil
 }

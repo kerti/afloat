@@ -129,6 +129,56 @@ func (q *Queries) GetMailSettings(ctx context.Context, arg GetMailSettingsParams
 	return i, err
 }
 
+const listAlertRecipients = `-- name: ListAlertRecipients :many
+SELECT u.email, u.locale, u.time_zone,
+       CAST(COALESCE(m.backup_alerts, 1) AS INTEGER) AS backup_alerts
+FROM users u
+LEFT JOIN mail_settings m ON m.user_id = u.id AND m.household_id = u.household_id
+WHERE u.household_id = ?1
+  AND u.deleted_at IS NULL
+ORDER BY u.email
+`
+
+type ListAlertRecipientsRow struct {
+	Email        string
+	Locale       string
+	TimeZone     string
+	BackupAlerts int64
+}
+
+// Who an Alert goes to (ADR 0009, *Alerts*): every live Member of the Household,
+// with where the mail goes, how it is written and their Backup alerts switch. A
+// Member with no row has the default, which is on. The Restore alerts ignore the
+// switch; the off-site alert and its recovery honour it. A deleted User is not a
+// Member.
+func (q *Queries) ListAlertRecipients(ctx context.Context, householdID uuid.UUID) ([]ListAlertRecipientsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAlertRecipients, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAlertRecipientsRow{}
+	for rows.Next() {
+		var i ListAlertRecipientsRow
+		if err := rows.Scan(
+			&i.Email,
+			&i.Locale,
+			&i.TimeZone,
+			&i.BackupAlerts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBackupMailRecipients = `-- name: ListBackupMailRecipients :many
 SELECT m.user_id, m.household_id, m.backup_alerts, m.backups_by_mail, m.last_mailed_hash12, m.last_mailed_at, m.last_failure_code, m.last_failure_at
 FROM mail_settings m

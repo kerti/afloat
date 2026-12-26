@@ -86,7 +86,7 @@ func (s *Service) InspectUploadWith(ctx context.Context, who Who, src io.Reader,
 	if err != nil {
 		return Inspected{}, err
 	}
-	return s.inspect(ctx, who, path, "")
+	return s.inspect(ctx, who, path, nil)
 }
 
 // InspectStored stages one of the Household's own listed Backups, a pre-restore
@@ -104,12 +104,17 @@ func (s *Service) InspectStored(ctx context.Context, who Who, requested string) 
 		// size (ruled 20 Dec 2026, R4); the handler answers it with a 422.
 		return Inspected{}, err
 	}
-	return s.inspect(ctx, who, path, entry.Name.Hash12)
+	return s.inspect(ctx, who, path, &entry.Name)
 }
 
 // inspect judges the staged file at path and, if it is one this Household may
-// restore, makes it the Member's. A file that is refused is removed.
-func (s *Service) inspect(ctx context.Context, who Who, path, hash12 string) (Inspected, error) {
+// restore, makes it the Member's. A file that is refused is removed. stored is
+// the name of the Backup the file is a copy of, nil for an upload.
+func (s *Service) inspect(ctx context.Context, who Who, path string, stored *Name) (Inspected, error) {
+	hash12 := ""
+	if stored != nil {
+		hash12 = stored.Hash12
+	}
 	file, err := s.judge(path, who.Household, hash12)
 	if err != nil {
 		s.stager.remove(path)
@@ -143,7 +148,11 @@ func (s *Service) inspect(ctx context.Context, who Who, path, hash12 string) (In
 		s.stager.remove(path)
 		return Inspected{}, ErrUnreadable
 	}
-	handle, expiresAt, err := s.stager.register(who.Member, who.Household, path)
+	from := stagedFrom{takenAt: takenAt, source: sourceUpload}
+	if stored != nil {
+		from = stagedFrom{takenAt: stored.TakenAt, source: alertSource(stored.Kind)}
+	}
+	handle, expiresAt, err := s.stager.register(who.Member, who.Household, path, from)
 	if err != nil {
 		s.stager.remove(path)
 		return Inspected{}, err
@@ -252,14 +261,24 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 	if err != nil {
 		return Entry{}, err
 	}
+	by := displayName(rows.Users, who.Member)
 	pre, err := s.restoreOver(ctx, who, file, load, rows)
 	if err != nil {
 		return Entry{}, err
 	}
 	s.stager.drop(who.Member, st)
-	// A Restore was done: #379's alert for it goes here (ADR 0009). UndoRestore
-	// is where one was undone.
+	s.alertRestore(who.Household, restoreEvent{at: s.now(), by: by, takenAt: st.from.takenAt, from: st.from.source})
 	return pre, nil
+}
+
+// displayName is the Member's, as the Restore Alert names them.
+func displayName(users []db.User, id uuid.UUID) string {
+	for _, u := range users {
+		if u.ID == id {
+			return u.UserDisplayName
+		}
+	}
+	return ""
 }
 
 // judgeAndPrepare is the file work of a Restore, done before the lock of the

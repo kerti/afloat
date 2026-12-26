@@ -320,9 +320,18 @@ To turn it on, set these in `.env` (the compose file passes them to the app):
 
 The app starts the connection in the clear and switches to TLS (STARTTLS) whenever the relay offers it, checking the relay's certificate; if the relay offers TLS and the handshake fails, the mail is not sent, and the app never falls back to clear text. With a username set, a relay that does not offer TLS is refused: the password is never sent in clear text (except to `localhost`), and the send fails with the code `auth`. Only a relay with no username, such as Mailpit in development, is used in the clear. Use a relay that offers STARTTLS, usually on port 587 (or 25), and a password that is only good for sending. **Port 465 (TLS from the first byte) is not supported**: a relay on it waits for a TLS handshake that never comes, and the send fails with `timeout`.
 
-**A host without a usable port or sender stops the app starting.** It logs one `fatal` line naming the variable (`AFLOAT_SMTP_PORT` or `AFLOAT_EMAIL_FROM_ADDRESS`) and exits; so does a limit that is not a whole number (`AFLOAT_MAIL_MAX_ATTACHMENT_MB` of 0 or less, a negative or non-numeric `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES`), whether or not mail is on. `afloat reset-password` and `afloat restore` do not stop for it.
+**A host without a usable port or sender stops the app starting.** It logs one `fatal` line naming the variable (`AFLOAT_SMTP_PORT` or `AFLOAT_EMAIL_FROM_ADDRESS`) and exits; so does a limit that is not a whole number (`AFLOAT_MAIL_MAX_ATTACHMENT_MB` of 0 or less, a negative or non-numeric `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES`), whether or not mail is on. `afloat reset-password` and `afloat restore` do not stop for it; `afloat restore` says so if it then cannot tell the Members (see [A Backup on a new server](#a-backup-on-a-new-server)).
 
 **What the app logs about mail.** At boot, one line: `"msg":"mail","enabled":true` or `false`, and nothing about the host, the user, the sender or the password. A mail that fails to send is logged by a short code (`dial`, `timeout`, `starttls`, `auth`, `rcpt` and so on), never by the relay's own words, the recipient or a secret, and a failed mail never fails what the person was doing, except **Send a Backup now**, which says that it failed. There is no queue: a scheduled Backup by mail that did not go leaves the Member due, and each hourly pass tries again until one goes; a Member sees their last failure in Settings. The relay's own log is where the reason is.
+
+### Alerts
+
+With mail on, Afloat also sends short mails about the Backups themselves, to the account email of the Members of the Household concerned, in each one's language and time zone. They carry no attachment, no link and nothing about spending.
+
+- **A Restore was done, or undone.** Every Member gets it, whatever their settings: it is how the others learn that the data was replaced. It says who did it, when, and which Backup was used.
+- **Off-site storage has been failing for 24 hours**, and a second mail when it works again. Once for each run of failures, to the Members who left **Backup alerts** on (they are on until a Member turns them off). The server keeps when the failures began in `<data>/offsite/streak.json`, so a restart does not send the mail twice. If that file is damaged the app starts as usual, logs a warning and counts again from the next failure, which can cost one extra mail or one missing "it works again".
+
+Alerts are sent once and are not queued. A failed one is logged by a short code; the off-site pair is tried again at a later hourly run while no Member's mail has gone, and a Restore one is not. Mail that is off sends nothing.
 
 ### Backups by mail
 
@@ -490,6 +499,16 @@ A new server has no Household and no settings, so the app cannot restore into it
    ```
 
    Delete `passwords.txt` (or `lines.txt`) afterwards: it holds the passwords, and the passphrase, in the clear. When founding is not closed (`AFLOAT_FOUNDING_DISABLED` is not `true`), it ends with one more line on standard error saying a restored Household does not close founding; the line is a reminder and changes nothing.
+   **Afloat then tells every Member by mail that their Household was restored**, naming the server's operator at the command line. It needs the mail variables above in the same environment, which `docker compose exec` gives it, and it cannot be turned off for one restore. The Household is loaded whatever happens to the mail, and the exit code is the load's. When someone was not told, one more line on standard error says so and why, for example:
+
+   ```text
+   afloat restore: no one was told about this Restore by mail, because mail is off (AFLOAT_SMTP_HOST is not set).
+   afloat restore: no one was told about this Restore by mail, because the mail could not be sent (dial).
+   afloat restore: 1 of 2 Members could not be told about this Restore by mail (rcpt).
+   ```
+
+   A host set without a usable port or sender is reported the same way, naming the variable. There is no retry: tell them yourself. Sending takes 2 minutes at most.
+
 4. Each Member signs in with the password you set. The file you put in the volume is not one of the app's own Backups (the app lists only files named the way it writes them), so it sits there unused; it is a full copy of the Household, so remove it the same way it went in:
 
    ```sh

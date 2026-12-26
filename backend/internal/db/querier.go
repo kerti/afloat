@@ -362,6 +362,12 @@ type Querier interface {
 	// live Expense by captured_at whose Pocket is active and live. Derived on read;
 	// no row is no default. Served by (household_id, captured_at DESC) WHERE live.
 	LastUsedPocket(ctx context.Context, householdID uuid.UUID) (uuid.UUID, error)
+	// Who an Alert goes to (ADR 0009, *Alerts*): every live Member of the Household,
+	// with where the mail goes, how it is written and their Backup alerts switch. A
+	// Member with no row has the default, which is on. The Restore alerts ignore the
+	// switch; the off-site alert and its recovery honour it. A deleted User is not a
+	// Member.
+	ListAlertRecipients(ctx context.Context, householdID uuid.UUID) ([]ListAlertRecipientsRow, error)
 	// Who is mailed Backups (ADR 0009, *Backups by mail*): the live Members of the
 	// Household with a frequency on. A deleted User is not a Member.
 	ListBackupMailRecipients(ctx context.Context, householdID uuid.UUID) ([]MailSetting, error)

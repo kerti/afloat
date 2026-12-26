@@ -2183,8 +2183,9 @@ type OffsiteCategory string
 // the ten categories of `OffsiteCategory`, never the provider's own words.
 type OffsiteCheck string
 
-// OffsiteFailure The run of failures the destination is in, held in memory: dropped by
-// the next clean run, by a change of destination and by a restart.
+// OffsiteFailure The run of failures the destination is in: dropped by the next clean run
+// and by a change of destination. After a restart it is shown again from
+// the next run that fails, with the same `since`.
 type OffsiteFailure struct {
 	// At When the latest failure ended its run.
 	At time.Time `json:"at"`
@@ -2207,7 +2208,8 @@ type OffsiteFailure struct {
 	// (`OffsiteCategoryNotFound`).
 	Category OffsiteCategory `json:"category"`
 
-	// Since When the first failure of the streak ended its run.
+	// Since When the first failure of the streak ended its run. It is kept on the
+	// server, so a restart does not reset it.
 	Since time.Time `json:"since"`
 }
 
@@ -2251,8 +2253,9 @@ type OffsiteStatus struct {
 	// destination or a removal of the settings clears it.
 	Button *OffsiteButton `json:"button,omitempty"`
 
-	// Failure The run of failures the destination is in, held in memory: dropped by
-	// the next clean run, by a change of destination and by a restart.
+	// Failure The run of failures the destination is in: dropped by the next clean run
+	// and by a change of destination. After a restart it is shown again from
+	// the next run that fails, with the same `since`.
 	Failure *OffsiteFailure `json:"failure,omitempty"`
 
 	// LastOffsiteAt The `taken_at` of the newest Backup the destination is known to hold

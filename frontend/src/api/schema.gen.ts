@@ -2267,8 +2267,9 @@ export interface paths {
          *     With no off-site storage set, or a settings file that cannot be read, it
          *     is the blank answer, `running: false, pending: false` and nothing else,
          *     and a server that has just started answers the same until its first run.
-         *     The state is not persisted, so a restart forgets the `button` and where a
-         *     failure began (`since`); `last_offsite_at` comes back with the first
+         *     A restart forgets the `button`. It does not forget where a run of failures
+         *     began: `since` is kept on the server, and `failure` shows it again from
+         *     the first run that fails. `last_offsite_at` comes back with the first
          *     run's listing, which needs no upload. An operator's hand edit of the
          *     settings file shows at the next run. There is no off-site field on
          *     `GET /health`: that route is unauthenticated, and a per-Household
@@ -4040,14 +4041,16 @@ export interface components {
             at: string;
         };
         /**
-         * @description The run of failures the destination is in, held in memory: dropped by
-         *     the next clean run, by a change of destination and by a restart.
+         * @description The run of failures the destination is in: dropped by the next clean run
+         *     and by a change of destination. After a restart it is shown again from
+         *     the next run that fails, with the same `since`.
          */
         OffsiteFailure: {
             category: components["schemas"]["OffsiteCategory"];
             /**
              * Format: date-time
-             * @description When the first failure of the streak ended its run.
+             * @description When the first failure of the streak ended its run. It is kept on the
+             *     server, so a restart does not reset it.
              */
             since: string;
             /**

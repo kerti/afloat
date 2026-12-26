@@ -475,7 +475,7 @@ func TestRetentionSparesEveryPreRestoreBackupWhileTheRecordCannotBeRead(t *testi
 		f.take(f.hid)
 	}
 
-	if err := f.svc.Store().Retain(f.hid); err == nil {
+	if err := f.svc.Store().Retain(f.hid, ""); err == nil {
 		t.Error("retention did not say that it could not read the record")
 	}
 	if got := f.preRestores(); len(got) != 5 {

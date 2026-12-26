@@ -970,7 +970,7 @@ func TestNoLogOrErrorHoldsAKeyThePassphraseASignedHeaderOrAProvidersBody(t *test
 	f := newFixture(t)
 	f.makeBackups(2)
 	srv := echoingProvider(t, http.StatusForbidden)
-	f.svc = NewService(Deps{
+	f.svc = f.newService(Deps{
 		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 		OffsiteDir: f.offsiteDir, // the real client, over loopback http, which is allowed
 	})

@@ -2,8 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import type { ApiError, BackupsByMail, Me } from "@/api/client";
-import { errorMessage } from "@/api/errors";
-import { useBackupPassphrase, useMyMailSettings, useSetMyMailSettings } from "@/api/queries";
+import { errorMessage, mailFailureReason } from "@/api/errors";
+import {
+  useBackupPassphrase,
+  useMyMailSettings,
+  useSendMyBackupNow,
+  useSetMyMailSettings,
+} from "@/api/queries";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { Field, Form, Section } from "@/components/Form";
 import { PasswordField } from "@/components/settings/BackupDialogs";
@@ -31,26 +36,10 @@ import { useDialogParam } from "@/lib/useDialogParam";
 // group: the alerts they are mailed, and whether a Backup is mailed to them
 // daily or weekly. Shown only where the server's mail is on. Both are choices,
 // so they save on change; turning Backups by mail on from off asks for the
-// password in a dialog (?mail=daily|weekly), and nothing else does.
+// password in a dialog (?mail=daily|weekly). Send a Backup now (#380) asks for
+// it too (?mail=now), whatever the frequency.
 const modes: BackupsByMail[] = ["off", "daily", "weekly"];
 type TurnOn = Exclude<BackupsByMail, "off">;
-
-// The mailer's own codes. A code that is not one of them (the set may grow with
-// the send) reads as the general failure.
-const failureReasons: ReadonlySet<string> = new Set([
-  "dial",
-  "timeout",
-  "greeting",
-  "starttls",
-  "auth_unsupported",
-  "auth",
-  "mail_from",
-  "rcpt",
-  "data",
-  "invalid_message",
-  "canceled",
-  "unknown",
-]);
 
 export function MailSection({ me }: { me: Me }) {
   const { t, i18n } = useTranslation();
@@ -59,9 +48,9 @@ export function MailSection({ me }: { me: Me }) {
   const save = useSetMyMailSettings();
   const navigate = useNavigate();
   const dialog = useDialogParam("mail");
-  // A turn-on whose request is running: history can take its param away, but
+  // A dialog whose request is running: history can take its param away, but
   // the page keeps the dialog up until it is closed or done.
-  const [pinned, setPinned] = useState<TurnOn | null>(null);
+  const [pinned, setPinned] = useState<TurnOn | "now" | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -90,16 +79,25 @@ export function MailSection({ me }: { me: Me }) {
     latestMode.current = shown;
   }, [alerts, shown]);
 
-  const requested = dialog.value === "daily" || dialog.value === "weekly" ? dialog.value : null;
-  // A link to a turn-on that has nothing to do (it is on already, or the param
-  // names no mode) drops the param rather than showing an empty dialog.
+  // Only a positive "not set" disables: while the answer is unknown the
+  // server's own refusal says so.
+  const noPassphrase = passphrase.data?.set === false;
+  const requested =
+    dialog.value === "daily" || dialog.value === "weekly" || dialog.value === "now"
+      ? dialog.value
+      : null;
+  // A link to a dialog that has nothing to do (the turn-on is on already, there
+  // is no passphrase to send with, or the param names neither) drops the param
+  // rather than showing an empty dialog.
   const stale =
-    stored !== undefined && dialog.value !== null && (requested === null || storedMode !== "off");
+    stored !== undefined &&
+    dialog.value !== null &&
+    (requested === null || (requested === "now" ? noPassphrase : storedMode !== "off"));
   const clear = dialog.clear;
   useEffect(() => {
     if (stale && pinned === null) clear();
   }, [stale, pinned, clear]);
-  const turnOn = (stale ? null : requested) ?? pinned;
+  const open = (stale ? null : requested) ?? pinned;
 
   if (!me.mail_enabled) return <MutedText>{t("mail.off")}</MutedText>;
   if (settings.isPending) return <Loading />;
@@ -111,9 +109,6 @@ export function MailSection({ me }: { me: Me }) {
     );
   }
 
-  // Only a positive "not set" disables the on choices: while the answer is
-  // unknown the server's own refusal (BACKUPS_BY_MAIL_NEEDS_PASSPHRASE) says so.
-  const noPassphrase = passphrase.data?.set === false;
   const time = (iso: string) => formatInstant(iso, i18n.language, me.time_zone);
   const failure = stored?.last_failure;
 
@@ -129,6 +124,13 @@ export function MailSection({ me }: { me: Me }) {
   function closeDialog() {
     setPinned(null);
     dialog.close();
+  }
+
+  function finishDialog(message: string) {
+    toastPlain(message);
+    setPinned(null);
+    // Nothing of the dialog's history entry is wanted back.
+    if (mounted.current) void navigate(routes.settingsMail, { replace: true });
   }
 
   return (
@@ -164,6 +166,9 @@ export function MailSection({ me }: { me: Me }) {
           </FieldHint>
         )}
       </Field>
+      <Button className="w-full" disabled={noPassphrase} onClick={() => dialog.open("now")}>
+        {t("mail.send.button")}
+      </Button>
       {stored?.last_mailed_at && (
         <MutedText>{t("mail.lastMailed", { time: time(stored.last_mailed_at) })}</MutedText>
       )}
@@ -171,25 +176,28 @@ export function MailSection({ me }: { me: Me }) {
         <MutedText>
           {t("mail.failure.line", {
             time: time(failure.at),
-            reason: t(
-              `mail.failure.reason.${failureReasons.has(failure.code) ? failure.code : "unknown"}`,
-            ),
+            reason: mailFailureReason(t, failure.code),
           })}
         </MutedText>
       )}
-      {turnOn && (
+      {open === "now" && (
+        <SendNowDialog
+          email={me.email}
+          onClose={closeDialog}
+          onStart={() => setPinned("now")}
+          onDone={(attached) =>
+            finishDialog(t(attached ? "mail.send.done" : "mail.send.doneNotAttached"))
+          }
+        />
+      )}
+      {(open === "daily" || open === "weekly") && (
         <TurnOnDialog
-          mode={turnOn}
+          mode={open}
           email={me.email}
           alerts={storedAlerts}
           onClose={closeDialog}
-          onStart={() => setPinned(turnOn)}
-          onDone={() => {
-            toastPlain(t("mail.turnOn.done"));
-            setPinned(null);
-            // Nothing of the dialog's history entry is wanted back.
-            if (mounted.current) void navigate(routes.settingsMail, { replace: true });
-          }}
+          onStart={() => setPinned(open)}
+          onDone={() => finishDialog(t("mail.turnOn.done"))}
         />
       )}
     </Section>
@@ -261,6 +269,91 @@ function TurnOnDialog({
           <DialogFooter>
             <Button type="submit" disabled={save.isPending || password === ""}>
               {save.isPending ? t("mail.turnOn.submitting") : t("mail.turnOn.submit")}
+            </Button>
+          </DialogFooter>
+        </Form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Send a Backup now: the password, every time, held as TurnOnDialog holds it.
+// The request waits for the mail, so the dialog stays until it answers.
+function SendNowDialog({
+  email,
+  onClose,
+  onStart,
+  onDone,
+}: {
+  email: string;
+  onClose: () => void;
+  onStart: () => void;
+  onDone: (attached: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const send = useSendMyBackupNow();
+  const [password, setPassword] = useState("");
+  const err: ApiError | null = send.error;
+  const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
+  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (send.isPending || password === "") return;
+    onStart();
+    send
+      .mutateAsync({ current_password: password })
+      .then(({ attached }) => {
+        send.reset();
+        onDone(attached);
+      })
+      .catch(() => {
+        // Shown under the field or above the footer, from the mutation's error.
+      });
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !send.isPending && onClose()}>
+      <DialogContent closeLabel={t("dialog.close")}>
+        <Form onSubmit={onSubmit}>
+          <DialogHeader>
+            <DialogTitle>{t("mail.send.title")}</DialogTitle>
+          </DialogHeader>
+          <div>
+            <BodyText>{t("mail.send.body", { email })}</BodyText>
+            {/* Mounted before it is needed, so the wait is announced. */}
+            <div role="status">
+              {send.isPending && <MutedText className="mt-4">{t("mail.send.wait")}</MutedText>}
+            </div>
+          </div>
+          <PasswordField
+            id="mail-send-now-password"
+            value={password}
+            onChange={(v) => {
+              setPassword(v);
+              if (err) send.reset();
+            }}
+            disabled={send.isPending}
+            error={fieldMessage}
+          />
+          {formMessage && (
+            <FieldError>
+              {formMessage}
+              {/* Nothing to send: taking a Backup is on the Backups page (M19). It
+                  replaces the dialog's entry, so Back returns to the Mail page. */}
+              {err?.code === "SEND_NOW_NO_BACKUP" && (
+                <>
+                  {" "}
+                  <TextLink to={routes.settingsBackups} replace>
+                    {t("backups.take")}
+                  </TextLink>
+                </>
+              )}
+            </FieldError>
+          )}
+          <DialogFooter>
+            <Button type="submit" disabled={send.isPending || password === ""}>
+              {send.isPending ? t("mail.send.submitting") : t("mail.send.submit")}
             </Button>
           </DialogFooter>
         </Form>

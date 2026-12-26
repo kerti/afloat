@@ -65,7 +65,8 @@ press of Take a Backup now with off-site storage set leaves `pending: true` on
 `GET /offsite/status` for ever (#363). The uploader's memory outlives a case, as
 the settings file's removal would on a real instance, so the harness gives the
 uploader the one pass it would make (the seed Household, no settings: it forgets
-the press and the destination) before every case.
+the press and the destination) before every case. What a server remembers of mail it has sent, which
+holds the Send a Backup now gap, is forgotten the same way, as a restart forgets it.
 
 `make check-go` runs it with every other package, under `-race`.
 
@@ -267,7 +268,7 @@ is off.
 | `default` | — |
 | `local-disabled` | `AFLOAT_AUTH_LOCAL_ENABLED=false`, `AFLOAT_AUTH_GOOGLE_ENABLED=true` (the backend refuses to boot with no provider), `AFLOAT_AUTO_MIGRATE=false` |
 | `founding-disabled` | `AFLOAT_FOUNDING_DISABLED=true`, `AFLOAT_AUTO_MIGRATE=false` |
-| `mail-enabled` | `AFLOAT_SMTP_HOST`, `AFLOAT_SMTP_PORT` and `AFLOAT_EMAIL_FROM_ADDRESS` set (to a reserved `.test` host nothing connects to), `AFLOAT_AUTO_MIGRATE=false` |
+| `mail-enabled` | `AFLOAT_SMTP_HOST`, `AFLOAT_SMTP_PORT` and `AFLOAT_EMAIL_FROM_ADDRESS` set (to a reserved `.test` host nothing connects to: the server's mailer is the harness's fake, which refuses any address holding `refused`), `AFLOAT_AUTO_MIGRATE=false` |
 
 The other servers share the database, and only the default one's configuration
 migrates it; nothing the `local-disabled` cases do writes a row, and the

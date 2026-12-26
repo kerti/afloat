@@ -57,6 +57,9 @@ func (s *Scheduler) Pass(ctx context.Context) {
 	// tick (ADR 0007). It needs no database, so a tick whose household list
 	// failed still asks, and it never waits for the answer.
 	defer s.svc.offsite.KickAll()
+	// And the mailer, in a goroutine of its own: who is due is decided there,
+	// after this pass has written its Backups (ADR 0009).
+	defer s.svc.KickMail()
 	ids, err := s.svc.HouseholdIDs(ctx)
 	if err != nil {
 		slog.Error("backup: list households", sqlite.ErrAttr(err))

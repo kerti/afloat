@@ -345,32 +345,43 @@ check-frontend:
 	@# bump that breaks them would otherwise stay green until someone ships.
 	@cd frontend && npm run -s build -- --logLevel warn
 
+# A step of check keeps its output in a temporary file, $$log, and says nothing of
+# it while it passes. KEEP_LOG makes the file and has the shell take it away
+# however the recipe ends.
+KEEP_LOG = log=$$(mktemp) || exit 1; trap 'rm -f "$$log"' EXIT; trap 'exit 130' HUP INT TERM
+
+# What a failed step says after its FAIL line: the lines go test, the type checker
+# and vitest mark a failure with, which can sit far above the end (a failing Go
+# package is followed by every later one), and then the last 60 lines.
+SHOW_FAILURE = { grep -aE '^[[:space:]]*(--- FAIL|FAIL|×)|^panic:|_test\.go:[0-9]+:|error TS[0-9]+' "$$log" | head -n 40; \
+	echo '--- the last 60 lines:'; tail -n 60 "$$log"; }
+
 # The backend half of check, one line per surface: CI runs it as its own job
 # beside check-frontend (#185 C), so the two halves cost the longer of the two
 # rather than their sum. The generated-code check covers the frontend's
 # schema.gen.ts too, so this half needs frontend/node_modules as well.
 check-backend:
-	@fail=0; \
+	@$(KEEP_LOG); fail=0; \
 	printf '%-32s' 'generated code'; \
 	if [ ! -e backend/go.mod ]; then echo '- skipped (not scaffolded yet)'; \
-	elif ./scripts/check-generated.sh >/dev/null 2>&1; then echo 'in sync'; \
-	else echo 'FAIL - see: ./scripts/check-generated.sh'; fail=1; fi; \
+	elif ./scripts/check-generated.sh >"$$log" 2>&1; then echo 'in sync'; \
+	else echo 'FAIL - see: ./scripts/check-generated.sh'; $(SHOW_FAILURE); fail=1; fi; \
 	printf '%-32s' 'backend/go.mod'; \
 	if [ ! -e backend/go.mod ]; then echo '- skipped (not scaffolded yet)'; \
-	elif $(MAKE) --no-print-directory check-go >/dev/null 2>&1; then echo 'ok'; \
-	else echo 'FAIL - see: make check-go'; fail=1; fi; \
+	elif $(MAKE) --no-print-directory check-go >"$$log" 2>&1; then echo 'ok'; \
+	else echo 'FAIL - see: make check-go'; $(SHOW_FAILURE); fail=1; fi; \
 	printf '%-32s' 'env var docs'; \
-	if ./scripts/check-env-docs.sh >/dev/null 2>&1; then echo 'in sync'; \
-	else echo 'FAIL - see: ./scripts/check-env-docs.sh'; fail=1; fi; \
+	if ./scripts/check-env-docs.sh >"$$log" 2>&1; then echo 'in sync'; \
+	else echo 'FAIL - see: ./scripts/check-env-docs.sh'; $(SHOW_FAILURE); fail=1; fi; \
 	exit $$fail
 
 check:
-	@fail=0; \
+	@$(KEEP_LOG); fail=0; \
 	$(MAKE) --no-print-directory check-backend || fail=1; \
 	printf '%-32s' 'frontend/package.json'; \
 	if [ ! -e frontend/package.json ]; then echo '- skipped (not scaffolded yet)'; \
-	elif $(MAKE) --no-print-directory check-frontend >/dev/null 2>&1; then echo 'ok'; \
-	else echo 'FAIL - see: make check-frontend'; fail=1; fi; \
+	elif $(MAKE) --no-print-directory check-frontend >"$$log" 2>&1; then echo 'ok'; \
+	else echo 'FAIL - see: make check-frontend'; $(SHOW_FAILURE); fail=1; fi; \
 	if [ $$fail -eq 0 ]; then echo 'all green'; else echo 'FAILED - wire the surface(s) above into check'; exit 1; fi
 
 # The container image (BOOTSTRAP.md 14.4), tagged afloat:local, which the operator

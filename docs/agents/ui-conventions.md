@@ -628,6 +628,30 @@ settings, M6, M11, M20) and #378's rulings L1 to L6.
   <time>, didn't go through: <reason>.") are `MutedText`, never `role=alert`, each absent when
   there is none; `formatInstant` as Backups. No promise of a retry in the copy.
 
+**Send a Backup now: confirmed by the maintainer on the phone (26 Dec 2026, #380).** Precedents:
+"Take a Backup now" (§ Settings > Backups) and the turn-on dialog above.
+
+- **A full-width default `Button`, "Send a Backup now"** (*Kirim cadangan sekarang*), below the
+  frequency `Select` and its hints, whatever the frequency is. **Disabled only on a positive "no
+  passphrase"**, explained by the hint and link already there; every other state is left to the
+  server's refusal.
+- **It opens a URL-driven dialog** (`?mail=now`), shaped as the turn-on: a body naming the address
+  and saying the Backup is encrypted with the Backup passphrase, Your password, and [Send] alone in
+  the footer. A link with no passphrase set drops the parameter.
+- **While sending** (it can take minutes) the button reads "Sending…", the dialog can't be closed,
+  and a `MutedText` line under the body says it can take a few minutes, inside a `role="status"`
+  region mounted before it is needed.
+- **Success is one plain toast**, "Sent a Backup.", or "Sent the mail, but the Backup was too large
+  to attach." A wrong password or `TOO_MANY_ATTEMPTS` shows under the field, every other refusal
+  above the footer; `SEND_NOW_TOO_SOON` gives its wait in minutes, rounded up.
+- **`SEND_NOW_NO_BACKUP` carries a `TextLink` to the Backups page** after its sentence, in the words
+  of "Take a Backup now" (`backups.take`), so the way out is one tap; it replaces the dialog's history
+  entry, so Back returns to the Mail page (ruled 26 Dec 2026; not yet seen on the phone).
+- **Why a mail failed is worded once** (`mail.failure.reason`), mid-sentence, for both the
+  last-failure line and `SEND_NOW_FAILED`; an unknown word reads as the general one.
+- **The request runs even while the browser reports offline** (`networkMode: "always"`), as the
+  other password-carrying requests, and is never retried.
+
 ## Settings > Backups
 
 **Confirmed by the maintainer on the phone preview (23 Dec 2026, #326).**

@@ -22,6 +22,32 @@ export function offsiteCategory(c: unknown): OffsiteCategory {
   return typeof c === "string" && offsiteCategories.has(c) ? (c as OffsiteCategory) : "other";
 }
 
+// The mailer's own codes and the send's. A code that is not one of them (the
+// set may grow) reads as the general failure.
+const mailFailureReasons: ReadonlySet<string> = new Set([
+  "dial",
+  "timeout",
+  "greeting",
+  "starttls",
+  "auth_unsupported",
+  "auth",
+  "mail_from",
+  "rcpt",
+  "data",
+  "invalid_message",
+  "canceled",
+  "no_passphrase",
+  "settings_unreadable",
+  "backup_not_prepared",
+  "unknown",
+]);
+
+// Why a mail failed, mid-sentence, worded once (`mail.failure.reason`).
+export function mailFailureReason(t: TFunction, code: unknown): string {
+  const known = typeof code === "string" && mailFailureReasons.has(code) ? code : "unknown";
+  return t(`mail.failure.reason.${known}`);
+}
+
 // One place that turns an ApiError into the user's language. Codes, not
 // messages, come off the wire (CLAUDE.md rule 7).
 export function errorMessage(t: TFunction, err: ApiError): string {
@@ -44,6 +70,13 @@ export function errorMessage(t: TFunction, err: ApiError): string {
       const reason = err.args.reason === "breached" ? "breached" : "min";
       return t(`errors.WEAK_PASSWORD.${reason}`);
     }
+    case "SEND_NOW_TOO_SOON":
+      return err.retryAfterSeconds === undefined || err.retryAfterSeconds === 0
+        ? t("errors.SEND_NOW_TOO_SOON_soon")
+        : // In minutes, rounded up: the gap is the operator's, set in minutes.
+          t("errors.SEND_NOW_TOO_SOON", { count: Math.ceil(err.retryAfterSeconds / 60) });
+    case "SEND_NOW_FAILED":
+      return t("errors.SEND_NOW_FAILED", { reason: mailFailureReason(t, err.args.reason) });
     case "BACKUP_OFFSITE_UNREACHABLE": {
       // The reason rides in args, one of the contract's ten categories.
       const reason = offsiteCategory(err.args.reason);

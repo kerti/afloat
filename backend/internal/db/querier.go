@@ -309,6 +309,10 @@ type Querier interface {
 	// (ADR 0006 R2): a window is "active" when this is after now, and the seconds
 	// left are the difference, both worked out in the caller (auth/backoff.go).
 	GetLoginBackoff(ctx context.Context, keys []string) (sqlite.Instant, error)
+	// Where a mail to one Member goes and how it is written: the account email at
+	// the moment of sending, and the Member's own locale and time zone. A deleted
+	// User has no row here, so they are never mailed.
+	GetMailAddressee(ctx context.Context, arg GetMailAddresseeParams) (GetMailAddresseeRow, error)
 	// A User's mail settings and marks (docs/adr/go/0009, #378). Every statement
 	// filters household_id in SQL, as every Household-scoped query does
 	// (BOOTSTRAP.md section 4), and both ids come from the authenticated User, never
@@ -358,6 +362,9 @@ type Querier interface {
 	// live Expense by captured_at whose Pocket is active and live. Derived on read;
 	// no row is no default. Served by (household_id, captured_at DESC) WHERE live.
 	LastUsedPocket(ctx context.Context, householdID uuid.UUID) (uuid.UUID, error)
+	// Who is mailed Backups (ADR 0009, *Backups by mail*): the live Members of the
+	// Household with a frequency on. A deleted User is not a Member.
+	ListBackupMailRecipients(ctx context.Context, householdID uuid.UUID) ([]MailSetting, error)
 	// Categories (PRD S8). Tenant-scoped in SQL: every statement filters on the
 	// authenticated User's household_id, never anything the request supplied
 	// (BOOTSTRAP.md section 4). A Category carries no allocation: that is the Budget's
@@ -589,6 +596,15 @@ type Querier interface {
 	// put-backs into one name are serialised by the one writer, so the second finds
 	// the first's row, and the index is only the backstop).
 	PutBackPocket(ctx context.Context, arg PutBackPocketParams) (Pocket, error)
+	// A send that failed leaves the last-mailed marks alone, so the Member stays
+	// due. The code is a word of the server's own, never the relay's. Never touches
+	// users.
+	RecordMailFailure(ctx context.Context, arg RecordMailFailureParams) error
+	// A send that succeeded moves both last-mailed marks and clears the failure. A
+	// Member who sent a Backup now without ever setting anything has no row yet, and
+	// the columns' defaults are the Member's defaults. household_id in the conflict
+	// branch is the same filter. Never touches users.
+	RecordMailSent(ctx context.Context, arg RecordMailSentParams) error
 	RestoreCountAllocations(ctx context.Context, householdID uuid.UUID) (int64, error)
 	RestoreCountBudgets(ctx context.Context, householdID uuid.UUID) (int64, error)
 	RestoreCountCategories(ctx context.Context, householdID uuid.UUID) (int64, error)

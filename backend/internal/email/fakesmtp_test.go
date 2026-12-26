@@ -47,11 +47,32 @@ type fakeServer struct {
 	commands []string // every command line, AUTH's credentials included
 	data     string   // the DATA payload of the last message
 	secure   bool     // whether the last message arrived over TLS
+	serving  sync.WaitGroup
+
+	// stallAt makes it go silent at one step: "greeting", a command's verb,
+	// "handshake" (STARTTLS accepted, then nothing), "body" (354, then it stops
+	// reading) or "reply" (the message read, never answered).
+	stallAt string
+	// delay is waited before every reply.
+	delay time.Duration
+	// pause is waited after every 64 KiB of a message read: a slow link.
+	pause time.Duration
+	// quit ends the stalls when the test is over.
+	quit chan struct{}
+}
+
+// stall waits for the test to end when the server is to go silent at step.
+func (s *fakeServer) stall(step string) bool {
+	if s.stallAt != step {
+		return false
+	}
+	<-s.quit
+	return true
 }
 
 func newFakeServer(t *testing.T, configure func(*fakeServer)) *fakeServer {
 	t.Helper()
-	s := &fakeServer{}
+	s := &fakeServer{quit: make(chan struct{})}
 	if configure != nil {
 		configure(s)
 	}
@@ -59,7 +80,10 @@ func newFakeServer(t *testing.T, configure func(*fakeServer)) *fakeServer {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() { _ = ln.Close() })
+	t.Cleanup(func() {
+		close(s.quit)
+		_ = ln.Close()
+	})
 	s.ln = ln
 	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
 	s.host = host
@@ -70,13 +94,25 @@ func newFakeServer(t *testing.T, configure func(*fakeServer)) *fakeServer {
 			if err != nil {
 				return
 			}
-			go s.serve(conn)
+			// A small receive buffer, so that a server that reads slowly, or
+			// not at all, is soon felt by the sender, as a slow link is.
+			if tc, ok := conn.(*net.TCPConn); ok && (s.pause > 0 || s.stallAt == "body") {
+				_ = tc.SetReadBuffer(64 << 10)
+			}
+			s.serving.Add(1)
+			go func() {
+				defer s.serving.Done()
+				s.serve(conn)
+			}()
 		}
 	}()
 	return s
 }
 
 func (s *fakeServer) close() { _ = s.ln.Close() }
+
+// waitIdle waits for every connection served to have ended.
+func (s *fakeServer) waitIdle() { s.serving.Wait() }
 
 func (s *fakeServer) record(line string) {
 	s.mu.Lock()
@@ -105,7 +141,13 @@ func (s *fakeServer) serve(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	secure := false
 	r := bufio.NewReader(conn)
-	say := func(format string, args ...any) { _, _ = fmt.Fprintf(conn, format+"\r\n", args...) }
+	say := func(format string, args ...any) {
+		time.Sleep(s.delay)
+		_, _ = fmt.Fprintf(conn, format+"\r\n", args...)
+	}
+	if s.stall("greeting") {
+		return
+	}
 	say("220 fake.example.test ESMTP")
 	for {
 		line, err := r.ReadString('\n')
@@ -114,7 +156,11 @@ func (s *fakeServer) serve(conn net.Conn) {
 		}
 		line = strings.TrimRight(line, "\r\n")
 		s.record(line)
-		switch verb := strings.ToUpper(strings.Fields(line + " x")[0]); verb {
+		verb := strings.ToUpper(strings.Fields(line + " x")[0])
+		if s.stall(verb) {
+			return
+		}
+		switch verb {
 		case "EHLO":
 			say("250-fake.example.test")
 			if s.startTLS && !secure {
@@ -126,13 +172,19 @@ func (s *fakeServer) serve(conn net.Conn) {
 			say("250 8BITMIME")
 		case "STARTTLS":
 			say("220 go ahead")
+			if s.stall("handshake") {
+				return
+			}
 			tc := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{s.tlsCert}})
 			if err := tc.Handshake(); err != nil {
 				return
 			}
 			conn, secure = tc, true
 			r = bufio.NewReader(tc)
-			say = func(format string, args ...any) { _, _ = fmt.Fprintf(tc, format+"\r\n", args...) }
+			say = func(format string, args ...any) {
+				time.Sleep(s.delay)
+				_, _ = fmt.Fprintf(tc, format+"\r\n", args...)
+			}
 		case "AUTH":
 			if s.authReply != "" {
 				say("%s", s.authReply)
@@ -149,7 +201,11 @@ func (s *fakeServer) serve(conn net.Conn) {
 			say("250 ok")
 		case "DATA":
 			say("354 end with .")
+			if s.stall("body") {
+				return
+			}
 			var b strings.Builder
+			unpaused := 0
 			for {
 				l, err := r.ReadString('\n')
 				if err != nil {
@@ -159,6 +215,13 @@ func (s *fakeServer) serve(conn net.Conn) {
 					break
 				}
 				b.WriteString(l)
+				if unpaused += len(l); unpaused >= 64<<10 {
+					unpaused = 0
+					time.Sleep(s.pause)
+				}
+			}
+			if s.stall("reply") {
+				return
 			}
 			s.mu.Lock()
 			s.data, s.secure = b.String(), secure

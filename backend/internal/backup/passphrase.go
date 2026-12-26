@@ -77,9 +77,11 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 	// correctly encrypted and costs one mail. The other order has a worse
 	// failure: a new passphrase with the old marks, so a Member is mailed
 	// nothing until the data changes, and a retry finds the passphrase already
-	// set and clears nothing. The Household's lock is held throughout, so a send
-	// that reads the passphrase and writes the marks under it (#380) cannot
-	// interleave.
+	// set and clears nothing. A send does not hold the Household's lock while it
+	// is mailing (P1 on #380): it takes it to write its marks, and writes them
+	// only if the passphrase is still the one it began with. The lock is held
+	// here from the clear to the file write, so that check cannot fall between
+	// them.
 	if err := o.q.ClearMailedMarksForHousehold(ctx, householdID); err != nil {
 		return PassphraseState{}, fmt.Errorf("backup: clear the last-mailed marks: %w", err)
 	}
@@ -113,8 +115,9 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 // has Backups by mail on (ErrPassphraseUsedByMail, M17), counted only while the
 // instance sends mail (mailEnabled): with mail off the setting can send nothing
 // and cannot be turned off, so it must not hold the passphrase hostage (ruled
-// 25 Dec 2026 on #378; a Member left on with no passphrase is #380's to refuse
-// at send time). It is never one act that clears and removes.
+// 25 Dec 2026 on #378; a Member left on with no passphrase is refused at send
+// time, and reads it as their last failure). It is never one act that clears and
+// removes.
 func (o *Offsite) ClearPassphrase(ctx context.Context, householdID uuid.UUID, mailEnabled bool) error {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)

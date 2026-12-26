@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
 const clearMailMarksForUser = `-- name: ClearMailMarksForUser :exec
@@ -66,6 +67,33 @@ func (q *Queries) CountMembersWithBackupsByMail(ctx context.Context, householdID
 	return members, err
 }
 
+const getMailAddressee = `-- name: GetMailAddressee :one
+SELECT email, locale, time_zone
+FROM users
+WHERE id = ?1 AND household_id = ?2 AND deleted_at IS NULL
+`
+
+type GetMailAddresseeParams struct {
+	UserID      uuid.UUID
+	HouseholdID uuid.UUID
+}
+
+type GetMailAddresseeRow struct {
+	Email    string
+	Locale   string
+	TimeZone string
+}
+
+// Where a mail to one Member goes and how it is written: the account email at
+// the moment of sending, and the Member's own locale and time zone. A deleted
+// User has no row here, so they are never mailed.
+func (q *Queries) GetMailAddressee(ctx context.Context, arg GetMailAddresseeParams) (GetMailAddresseeRow, error) {
+	row := q.db.QueryRowContext(ctx, getMailAddressee, arg.UserID, arg.HouseholdID)
+	var i GetMailAddresseeRow
+	err := row.Scan(&i.Email, &i.Locale, &i.TimeZone)
+	return i, err
+}
+
 const getMailSettings = `-- name: GetMailSettings :one
 
 SELECT user_id, household_id, backup_alerts, backups_by_mail, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at FROM mail_settings
@@ -99,6 +127,111 @@ func (q *Queries) GetMailSettings(ctx context.Context, arg GetMailSettingsParams
 		&i.LastFailureAt,
 	)
 	return i, err
+}
+
+const listBackupMailRecipients = `-- name: ListBackupMailRecipients :many
+SELECT m.user_id, m.household_id, m.backup_alerts, m.backups_by_mail, m.last_mailed_hash12, m.last_mailed_at, m.last_failure_code, m.last_failure_at
+FROM mail_settings m
+JOIN users u ON u.id = m.user_id AND u.household_id = m.household_id
+WHERE m.household_id = ?1
+  AND m.backups_by_mail <> 'off'
+  AND u.deleted_at IS NULL
+ORDER BY m.user_id
+`
+
+// Who is mailed Backups (ADR 0009, *Backups by mail*): the live Members of the
+// Household with a frequency on. A deleted User is not a Member.
+func (q *Queries) ListBackupMailRecipients(ctx context.Context, householdID uuid.UUID) ([]MailSetting, error) {
+	rows, err := q.db.QueryContext(ctx, listBackupMailRecipients, householdID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MailSetting{}
+	for rows.Next() {
+		var i MailSetting
+		if err := rows.Scan(
+			&i.UserID,
+			&i.HouseholdID,
+			&i.BackupAlerts,
+			&i.BackupsByMail,
+			&i.LastMailedHash12,
+			&i.LastMailedAt,
+			&i.LastFailureCode,
+			&i.LastFailureAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordMailFailure = `-- name: RecordMailFailure :exec
+INSERT INTO mail_settings (user_id, household_id, last_failure_code, last_failure_at)
+VALUES (?1, ?2, ?3, CAST(?4 AS TEXT_INSTANT))
+ON CONFLICT (user_id) DO UPDATE SET
+    last_failure_code = excluded.last_failure_code,
+    last_failure_at   = excluded.last_failure_at
+WHERE mail_settings.household_id = excluded.household_id
+`
+
+type RecordMailFailureParams struct {
+	UserID      uuid.UUID
+	HouseholdID uuid.UUID
+	Code        *string
+	FailedAt    sqlite.Instant
+}
+
+// A send that failed leaves the last-mailed marks alone, so the Member stays
+// due. The code is a word of the server's own, never the relay's. Never touches
+// users.
+func (q *Queries) RecordMailFailure(ctx context.Context, arg RecordMailFailureParams) error {
+	_, err := q.db.ExecContext(ctx, recordMailFailure,
+		arg.UserID,
+		arg.HouseholdID,
+		arg.Code,
+		arg.FailedAt,
+	)
+	return err
+}
+
+const recordMailSent = `-- name: RecordMailSent :exec
+INSERT INTO mail_settings (user_id, household_id, last_mailed_hash12, last_mailed_at)
+VALUES (?1, ?2, ?3, CAST(?4 AS TEXT_INSTANT))
+ON CONFLICT (user_id) DO UPDATE SET
+    last_mailed_hash12 = excluded.last_mailed_hash12,
+    last_mailed_at     = excluded.last_mailed_at,
+    last_failure_code  = NULL,
+    last_failure_at    = NULL
+WHERE mail_settings.household_id = excluded.household_id
+`
+
+type RecordMailSentParams struct {
+	UserID      uuid.UUID
+	HouseholdID uuid.UUID
+	Hash12      *string
+	MailedAt    sqlite.Instant
+}
+
+// A send that succeeded moves both last-mailed marks and clears the failure. A
+// Member who sent a Backup now without ever setting anything has no row yet, and
+// the columns' defaults are the Member's defaults. household_id in the conflict
+// branch is the same filter. Never touches users.
+func (q *Queries) RecordMailSent(ctx context.Context, arg RecordMailSentParams) error {
+	_, err := q.db.ExecContext(ctx, recordMailSent,
+		arg.UserID,
+		arg.HouseholdID,
+		arg.Hash12,
+		arg.MailedAt,
+	)
+	return err
 }
 
 const upsertMailSettings = `-- name: UpsertMailSettings :one

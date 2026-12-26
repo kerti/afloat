@@ -205,7 +205,13 @@
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE": "Cadangan di luar server memakai frasa sandi ini. Hapus dulu pengaturan cadangan di luar server.",
     "BACKUP_PASSPHRASE_USED_BY_MAIL": "Cadangan lewat email memakai frasa sandi ini. Matikan dulu cadangan lewat email untuk setiap Anggota.",
     "MAIL_NOT_ENABLED": "Email belum diatur di server ini.",
-    "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE": "Atur frasa sandi cadangan lebih dulu. Cadangan lewat email memerlukannya."
+    "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE": "Atur frasa sandi cadangan lebih dulu. Cadangan lewat email memerlukannya.",
+    "SEND_NOW_NEEDS_PASSPHRASE": "Atur frasa sandi cadangan lebih dulu. Mengirim cadangan lewat email memerlukannya.",
+    "SEND_NOW_NO_BACKUP": "Belum ada cadangan. Cadangkan dulu di halaman Cadangan.",
+    "SEND_NOW_TOO_SOON_other": "Cadangan baru saja dikirim kepada Anda. Coba lagi dalam {{count}} menit.",
+    "SEND_NOW_TOO_SOON_soon": "Cadangan baru saja dikirim kepada Anda. Coba beberapa saat lagi.",
+    "SEND_NOW_FAILED": "Cadangan tidak berhasil dikirim: {{reason}}.",
+    "SEND_NOW_IN_PROGRESS": "Cadangan sedang dikirim kepada Anda. Tunggu sampai selesai."
   },
   "register": {
     "title": "Buat akun Anda",
@@ -731,9 +737,12 @@
         "auth": "server email menolak proses masuk Afloat",
         "mail_from": "server email menolak alamat pengirim",
         "rcpt": "server email menolak alamat Anda",
-        "data": "server email menolak pesannya",
+        "data": "server email menolak pesannya, yang mungkin terlalu besar untuk server itu",
         "invalid_message": "pesannya tidak dapat disusun",
         "canceled": "pengiriman terhenti",
+        "no_passphrase": "rumah tangga Anda belum punya frasa sandi cadangan",
+        "settings_unreadable": "server tidak dapat membaca berkas yang menyimpan frasa sandi, jadi pengelola server perlu memperbaikinya",
+        "backup_not_prepared": "cadangan tidak dapat disiapkan",
         "unknown": "terjadi kesalahan lain"
       }
     },
@@ -746,6 +755,16 @@
       "submit": "Nyalakan",
       "submitting": "Menyalakan…",
       "done": "Cadangan lewat email menyala."
+    },
+    "send": {
+      "button": "Kirim cadangan sekarang",
+      "title": "Kirim cadangan sekarang",
+      "body": "Afloat akan mengirim cadangan terbaru ke {{email}}. Cadangan dienkripsi dengan frasa sandi cadangan, jadi simpan frasa sandi itu dengan aman.",
+      "wait": "Ini bisa memakan waktu beberapa menit.",
+      "submit": "Kirim",
+      "submitting": "Mengirim…",
+      "done": "Cadangan terkirim.",
+      "doneNotAttached": "Email terkirim, tetapi cadangan terlalu besar untuk dilampirkan."
     }
   }
 }

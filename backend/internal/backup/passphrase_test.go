@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kerti/afloat/backend/internal/offsite"
+	"github.com/kerti/afloat/backend/internal/testutil/cheapscrypt"
 	"github.com/kerti/afloat/backend/internal/testutil/fakes3"
 )
 
@@ -346,7 +347,7 @@ func TestTheStoredPassphraseOpensAnObjectAfterARemoveAndANewDestination(t *testi
 func mustObject(t *testing.T, f *fixture, e Entry) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := offsite.Encrypt(context.Background(), &out, bytes.NewReader(f.localBytes(e)), testPassphrase); err != nil {
+	if err := cheapscrypt.Encrypt(context.Background(), &out, bytes.NewReader(f.localBytes(e)), testPassphrase); err != nil {
 		t.Fatal(err)
 	}
 	return out.Bytes()

@@ -51,7 +51,8 @@ type Config struct {
 	EmailFromAddress string `env:"AFLOAT_EMAIL_FROM_ADDRESS"`
 	// A megabyte is 1,048,576 bytes, as the Backup's caps are counted.
 	MailMaxAttachmentMB string `env:"AFLOAT_MAIL_MAX_ATTACHMENT_MB" envDefault:"20"`
-	// Whole minutes between two Send a Backup now presses; 0 is no limit.
+	// Whole minutes after a Member's last mail, a scheduled one included, before
+	// Send a Backup now mails them again; 0 is no limit.
 	MailSendNowGapMinutes string `env:"AFLOAT_MAIL_SEND_NOW_GAP_MINUTES" envDefault:"10"`
 
 	// 16730 per ADR-052's port grid (BOOTSTRAP.md §1): the front door, the

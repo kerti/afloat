@@ -58,6 +58,7 @@ type Service struct {
 
 	stager  *Stager
 	offsite *Offsite
+	mail    mailing
 
 	// The seams of the Restore's hammers (ADR 0007, "Tests"), set by a test in
 	// this package and nothing in production: a hook that runs in the gap between
@@ -82,6 +83,7 @@ func NewService(d Deps) *Service {
 		locks:   map[uuid.UUID]*sync.Mutex{},
 		stager:  newStager(d.Dir, now),
 		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Querier: d.Querier, Now: now, Dial: d.OffsiteDial}),
+		mail:    newMailing(),
 	}
 }
 

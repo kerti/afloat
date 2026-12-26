@@ -167,14 +167,27 @@ func TestATickNotTakenInTimeIsDropped(t *testing.T) {
 // The tick source's goroutine ends with its context, waiting or sending.
 func TestTheTickSourceStopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := ticks(ctx, 20, time.Now, sleep, time.Minute)
+	waited := make(chan bool, 1)
+	ch := ticks(ctx, 20, time.Now, func(ctx context.Context, d time.Duration) bool {
+		slept := sleep(ctx, d)
+		waited <- slept
+		return slept
+	}, time.Minute)
 	cancel()
+	select {
+	case slept := <-waited:
+		if slept {
+			t.Fatal("the source slept out its wait after the cancel")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the source was still waiting after the cancel")
+	}
 	select {
 	case _, open := <-ch:
 		if open {
 			t.Fatal("a tick came after cancel")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

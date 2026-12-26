@@ -11,8 +11,9 @@ import (
 )
 
 // The signed-in Member's own mail settings (ADR 0009, #378; L1 to L5): GET and
-// PUT /me/mail. Only the caller's, from the session: no User id is read from
-// the request, and every query filters the Household in SQL.
+// PUT /me/mail, and Send a Backup now (#380, P2). Only the caller's, from the
+// session: no User id and no address is read from the request, and every query
+// filters the Household in SQL.
 
 func mailWire(m MailSettings) api.MailSettings {
 	out := api.MailSettings{BackupAlerts: m.BackupAlerts, BackupsByMail: api.BackupsByMail(m.BackupsByMail)}
@@ -136,6 +137,90 @@ func mailPasswordRequired() api.SetMyMailSettingsResponseObject {
 
 func setMailInternal() api.SetMyMailSettingsResponseObject {
 	return api.SetMyMailSettings500JSONResponse{
+		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}
+}
+
+// SendMyBackupNow mails the newest Backup to the caller and answers once the
+// mail server has taken it (P2). In this order, each reachable only if the
+// earlier passed: the body's shape (the validator's), MAIL_NOT_ENABLED, the
+// current password, then the wait for a send in flight, the Household's state
+// and the send (SendNow).
+func (h *Handlers) SendMyBackupNow(ctx context.Context, request api.SendMyBackupNowRequestObject) (api.SendMyBackupNowResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.SendMyBackupNow401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	body := request.Body
+	if body == nil {
+		return api.SendMyBackupNow400JSONResponse{
+			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+		}, nil
+	}
+	if !h.mailEnabled {
+		return sendNowConflict(api.MAILNOTENABLED), nil
+	}
+
+	result := h.password.VerifyCurrentPassword(ctx, "send a Backup now", user.ID, body.CurrentPassword)
+	switch result.Outcome {
+	case auth.CurrentPasswordThrottled:
+		return sendNowLater(api.TOOMANYATTEMPTS, result.RetryAfter), nil
+	case auth.CurrentPasswordWrong:
+		return api.SendMyBackupNow403JSONResponse{
+			ForbiddenJSONResponse: api.ForbiddenJSONResponse{Code: api.INVALIDCURRENTPASSWORD},
+		}, nil
+	case auth.CurrentPasswordUnavailable:
+		return sendNowInternal(), nil
+	}
+
+	sent, err := h.svc.SendNow(ctx, user.HouseholdID, user.ID)
+	var tooSoon *SendNowTooSoonError
+	var failed *SendNowFailedError
+	switch {
+	case errors.Is(err, ErrSendNowInProgress):
+		return sendNowConflict(api.SENDNOWINPROGRESS), nil
+	case errors.Is(err, ErrOffsiteNeedsAttention):
+		slog.Warn("backup: Send a Backup now found the settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
+		return sendNowConflict(api.BACKUPOFFSITESETTINGSUNREADABLE), nil
+	case errors.Is(err, ErrSendNowNeedsPassphrase):
+		return sendNowConflict(api.SENDNOWNEEDSPASSPHRASE), nil
+	case errors.Is(err, ErrSendNowNoBackup):
+		return sendNowConflict(api.SENDNOWNOBACKUP), nil
+	case errors.As(err, &tooSoon):
+		return sendNowLater(api.SENDNOWTOOSOON, tooSoon.RetryAfter), nil
+	case errors.As(err, &failed):
+		args := map[string]any{"reason": failed.Reason}
+		return api.SendMyBackupNow502JSONResponse{
+			BadGatewayJSONResponse: api.BadGatewayJSONResponse{Code: api.SENDNOWFAILED, Args: &args},
+		}, nil
+	case err != nil:
+		slog.Error("Send a Backup now", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
+		return sendNowInternal(), nil
+	}
+	m := mailWire(sent.Settings)
+	return api.SendMyBackupNow200JSONResponse{
+		Attached: sent.Attached, BackupAlerts: m.BackupAlerts, BackupsByMail: m.BackupsByMail,
+		LastMailedAt: m.LastMailedAt, LastFailure: m.LastFailure,
+	}, nil
+}
+
+func sendNowConflict(code api.ErrorCode) api.SendMyBackupNowResponseObject {
+	return api.SendMyBackupNow409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse{Code: code}}
+}
+
+func sendNowLater(code api.ErrorCode, retryAfter int) api.SendMyBackupNowResponseObject {
+	return api.SendMyBackupNow429JSONResponse{
+		TooManyRequestsJSONResponse: api.TooManyRequestsJSONResponse{
+			Body:    api.Error{Code: code},
+			Headers: api.TooManyRequestsResponseHeaders{RetryAfter: &retryAfter},
+		},
+	}
+}
+
+func sendNowInternal() api.SendMyBackupNowResponseObject {
+	return api.SendMyBackupNow500JSONResponse{
 		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 	}
 }

@@ -214,7 +214,7 @@ func (s *Service) publish(householdID uuid.UUID, kind Kind, now time.Time, secti
 	// Applied after the new file is in place, to names the app wrote. A failure
 	// leaves old files behind, which is the safe direction: the Backup is made,
 	// and the failure is a line in the log and not a failed request.
-	if err := s.store.Retain(householdID); err != nil {
+	if err := s.store.Retain(householdID, entry.FileName()); err != nil {
 		slog.Warn("backup: retention", sqlite.ErrAttr(err))
 	}
 	return entry, true, nil

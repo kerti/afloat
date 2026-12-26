@@ -609,7 +609,7 @@ func TestBackupListingAndRetentionIgnoreCopies(t *testing.T) {
 	if nBackups != 3 {
 		t.Fatalf("the fixture holds %d Backups, want 3", nBackups)
 	}
-	if err := f.svc.Store().Retain(f.hid); err != nil {
+	if err := f.svc.Store().Retain(f.hid, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range copyNames {

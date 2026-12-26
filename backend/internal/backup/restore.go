@@ -316,7 +316,7 @@ func (s *Service) recordRestore(household uuid.UUID, pre Entry, loaded Rows, res
 		return
 	}
 	// The Backup an earlier record spared is retention's again.
-	if err := s.store.Retain(household); err != nil {
+	if err := s.store.Retain(household, pre.FileName()); err != nil {
 		slog.Warn("backup: retention", sqlite.ErrAttr(err))
 	}
 }

@@ -145,11 +145,13 @@ func NewestOfKind(entries []Entry, kind Kind) (Entry, bool) {
 // Backups, each kind in a quota of its own, and removes the rest. The one
 // pre-restore Backup the last Restore's record names is spared while the record is
 // there, so there can be a fourth (#374); if a record is there and cannot be
-// read, no pre-restore Backup is removed in this pass. It touches only names the
-// app wrote for this Household (List's), so a file someone put in the directory is
-// never deleted by it. It carries on past a file it could not remove, and reports
-// the first failure.
-func (s *Store) Retain(householdID uuid.UUID) error {
+// read, no pre-restore Backup is removed in this pass. keep is the Backup just
+// written and is never removed, whatever the clock says: a clock set back would
+// otherwise make it sort oldest and rotate itself out (#394), so its kind can hold
+// one more than its quota. It touches only names the app wrote for this Household
+// (List's), so a file someone put in the directory is never deleted by it. It
+// carries on past a file it could not remove, and reports the first failure.
+func (s *Store) Retain(householdID uuid.UUID, keep string) error {
 	entries, err := s.List(householdID)
 	if err != nil {
 		return err
@@ -163,7 +165,7 @@ func (s *Store) Retain(householdID uuid.UUID) error {
 	}
 	for _, e := range entries {
 		kept[e.Name.Kind]++
-		if kept[e.Name.Kind] <= e.Name.Kind.Quota() {
+		if kept[e.Name.Kind] <= e.Name.Kind.Quota() || e.FileName() == keep {
 			continue
 		}
 		if e.Name.Kind == KindPreRestore && (unknown || recErr == nil && e.FileName() == rec.preRestore.String()) {

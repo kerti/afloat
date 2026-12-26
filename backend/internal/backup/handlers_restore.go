@@ -83,7 +83,7 @@ func previewWire(in Inspected) api.RestorePreview {
 	}
 	return api.RestorePreview{
 		Handle:    in.Handle,
-		ExpiresAt: in.ExpiresAt,
+		ExpiresAt: wireInstant(in.ExpiresAt),
 		TakenAt:   in.TakenAt,
 		Rows: api.RestoreRows{
 			Pockets:    count(in.Preview.Pockets),

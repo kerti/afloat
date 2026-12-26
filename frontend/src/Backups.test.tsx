@@ -63,6 +63,9 @@ type World = {
   inspected: string[];
   uploads: number;
   restores: { handle: string; current_password: string }[];
+  undo?: components["schemas"]["RestoreUndo"];
+  undoAnswer?: { code: ErrorCode; status: number; retryAfter?: string };
+  undos: { name: string; current_password: string }[];
   takes: number;
   reads: number;
 };
@@ -76,6 +79,7 @@ const world = (over: Partial<World> = {}): World => ({
   inspected: [],
   uploads: 0,
   restores: [],
+  undos: [],
   takes: 0,
   reads: 0,
   ...over,
@@ -94,6 +98,7 @@ function use(w: World, extra: Partial<State> = {}) {
         items: w.items,
         ...(w.lastBackupAt && { last_backup_at: w.lastBackupAt }),
         offsite_state: "not_set",
+        ...(w.undo && { undo: w.undo }),
       });
     }),
     http.post("/api/backups", () => {
@@ -125,6 +130,15 @@ function use(w: World, extra: Partial<State> = {}) {
       const body = (await request.json()) as { handle: string; current_password: string };
       w.restores.push(body);
       if (w.restoreAnswer) return fail(w.restoreAnswer);
+      if (body.current_password !== w.password) {
+        return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
+      }
+      return HttpResponse.json({ pre_restore_backup: preRestore });
+    }),
+    http.post("/api/restore/undo", async ({ request }) => {
+      const body = (await request.json()) as { name: string; current_password: string };
+      w.undos.push(body);
+      if (w.undoAnswer) return fail(w.undoAnswer);
       if (body.current_password !== w.password) {
         return fail({ code: "INVALID_CURRENT_PASSWORD", status: 403 });
       }
@@ -1018,5 +1032,288 @@ describe("the session across a Restore", () => {
     await waitFor(() => expect(view.client.getQueryData(["me"])).toMatchObject({ id: alice.id }));
     expect(screen.getByRole("heading", { level: 1, name: b.title })).toBeVisible();
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  });
+});
+
+describe("Undo last Restore", () => {
+  const offer = {
+    name: preRestore.name,
+    taken_at: preRestore.taken_at,
+    restored_at: "2026-12-15T10:00:05Z",
+  };
+  // 10:00 UTC is 17:00 in Jakarta.
+  const body = enGB.backups.undoBody
+    .replace("{{household}}", alice.household.household_display_name)
+    .replace("{{time}}", "15 December 2026, 17:00");
+  const undoButton = () => screen.findByRole("button", { name: b.undo });
+  const undoDialog = () => screen.findByRole("dialog", { name: b.undo });
+
+  async function openUndo(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await undoButton());
+    return undoDialog();
+  }
+  async function submit(
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+    password = "correct-horse",
+  ) {
+    await user.type(within(dialog).getByLabelText(b.password), password);
+    await user.click(within(dialog).getByRole("button", { name: b.undoSubmit }));
+  }
+
+  it("has no button without an offer", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    await screen.findByRole("list", { name: b.title });
+    expect(screen.queryByRole("button", { name: b.undo })).toBeNull();
+  });
+
+  it("is an outline button between the status line and the list", async () => {
+    use(world({ undo: offer }));
+    renderApp("/settings/backups");
+
+    const button = await undoButton();
+    const status = screen.getByText("Last Backup: 17 December 2026, 08:00");
+    const list = screen.getByRole("list", { name: b.title });
+    expect(status.compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(button.compareDocumentPosition(list)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // The same element as the page's other outline button.
+    expect(button.className).toBe(
+      screen.getByRole("button", { name: b.restoreFromFile }).className,
+    );
+  });
+
+  it("opens from the URL with the Household and the time, a password and no counts", async () => {
+    use(world({ undo: offer }));
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+
+    const dialog = await openUndo(user);
+
+    expect(view.param("undo")).toBe("restore");
+    expect(within(dialog).getByText(body)).toBeVisible();
+    expect(within(dialog).getByLabelText(b.password)).toHaveValue("");
+    expect(within(dialog).queryByRole("table")).toBeNull();
+    expect(within(dialog).getByRole("button", { name: b.undoSubmit })).toBeDisabled();
+  });
+
+  it("opens from a link while the offer holds", async () => {
+    use(world({ undo: offer }));
+    renderApp("/settings/backups?undo=restore");
+
+    expect(await undoDialog()).toBeVisible();
+  });
+
+  it("undoes on the password: one toast, a clean page, every cached answer dropped", async () => {
+    const w = world({ undo: offer });
+    use(w);
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await view.client.prefetchQuery({
+      queryKey: ["pockets"],
+      queryFn: () => Promise.resolve({ items: [] }),
+    });
+
+    await submit(user, await openUndo(user));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(w.undos).toEqual([{ name: offer.name, current_password: "correct-horse" }]);
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(toastMock.mock.calls[0]![0]).toBe(b.undone);
+    await waitFor(() => expect(view.client.getQueryData(["pockets"])).toBeUndefined());
+    await waitFor(() => expect(w.reads).toBeGreaterThanOrEqual(2));
+    expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/);
+  });
+
+  // The offer a later Restore leaves: another Backup, taken at another time.
+  const later = {
+    name: name("20261216-100000", "pre-restore"),
+    taken_at: "2026-12-16T10:00:00Z",
+    restored_at: "2026-12-16T10:00:05Z",
+  };
+  const laterBody = enGB.backups.undoBody
+    .replace("{{household}}", alice.household.household_display_name)
+    .replace("{{time}}", "16 December 2026, 17:00");
+
+  it("sends the name of the offer it is showing, a refetched one included", async () => {
+    const w = world({ undo: offer });
+    use(w);
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    const dialog = await openUndo(user);
+
+    w.undo = later;
+    await act(() => view.client.refetchQueries({ queryKey: ["backups"] }));
+    expect(await within(dialog).findByText(laterBody)).toBeVisible();
+    await submit(user, dialog);
+
+    await waitFor(() => expect(w.undos).toHaveLength(1));
+    expect(w.undos[0]!.name).toBe(later.name);
+  });
+
+  it("keeps the confirmed offer, text and name, after a wrong password and a refetch", async () => {
+    const w = world({ undo: offer });
+    use(w);
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    const dialog = await openUndo(user);
+    await submit(user, dialog, "wrong-password");
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText(b.password)).toHaveAccessibleDescription(
+        enGB.errors.INVALID_CURRENT_PASSWORD,
+      ),
+    );
+
+    w.undo = later;
+    await act(() => view.client.refetchQueries({ queryKey: ["backups"] }));
+    expect(within(dialog).getByText(body)).toBeVisible();
+    expect(within(dialog).queryByText(laterBody)).toBeNull();
+
+    await user.clear(within(dialog).getByLabelText(b.password));
+    await submit(user, dialog);
+    await waitFor(() => expect(w.undos).toHaveLength(2));
+    expect(w.undos.map((u) => u.name)).toEqual([offer.name, offer.name]);
+  });
+
+  it("appears after a Restore, without a reload", async () => {
+    const w = world();
+    use(w);
+    server.use(
+      http.post("/api/restore", () => {
+        w.undo = offer;
+        return HttpResponse.json({ pre_restore_backup: preRestore });
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+    await openRestore(user);
+    await typeAndRestoreNoWait(user);
+
+    expect(await undoButton()).toBeVisible();
+  });
+
+  it.each([
+    ["INVALID_CURRENT_PASSWORD", 403, undefined, enGB.errors.INVALID_CURRENT_PASSWORD],
+    ["TOO_MANY_ATTEMPTS", 429, "12", "Too many attempts. Try again in 12 seconds."],
+  ] as const)("says %s under the password field", async (code, status, retryAfter, copy) => {
+    use(world({ undo: offer, undoAnswer: { code, status, retryAfter } }));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openUndo(user);
+    await submit(user, dialog);
+
+    await waitFor(() =>
+      expect(within(dialog).getByLabelText(b.password)).toHaveAccessibleDescription(copy),
+    );
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("says any other refusal above the footer and keeps the dialog", async () => {
+    use(world({ undo: offer, undoAnswer: { code: "BACKUP_RETRY", status: 409 } }));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const dialog = await openUndo(user);
+    await submit(user, dialog);
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors.BACKUP_RETRY);
+    expect(within(dialog).getByLabelText(b.password)).not.toHaveAttribute("aria-invalid");
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("closes, reads the list again and toasts when the undo is no longer there", async () => {
+    const w = world({
+      undo: offer,
+      undoAnswer: { code: "RESTORE_UNDO_UNAVAILABLE", status: 409 },
+    });
+    use(w);
+    server.use(
+      http.post("/api/restore/undo", () => {
+        w.undo = undefined;
+        return HttpResponse.json(envelope("RESTORE_UNDO_UNAVAILABLE"), { status: 409 });
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+
+    await submit(user, await openUndo(user));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock.error).toHaveBeenCalledTimes(1);
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.RESTORE_UNDO_UNAVAILABLE);
+    expect(toastMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("button", { name: b.undo })).toBeNull());
+    expect(w.reads).toBeGreaterThanOrEqual(2);
+    expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/);
+  });
+
+  it.each(["/settings/backups?undo=restore", "/settings/backups?undo=other"])(
+    "drops a stale %s",
+    async (path) => {
+      use(world(path.endsWith("other") ? { undo: offer } : {}));
+      const view = renderApp(path);
+
+      await screen.findByRole("list", { name: b.title });
+      await waitFor(() => expect(view.param("undo")).toBeNull());
+      expect(screen.queryByRole("dialog")).toBeNull();
+    },
+  );
+
+  it("closes on Escape before a request, forgetting the password", async () => {
+    use(world({ undo: offer }));
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    const dialog = await openUndo(user);
+    await user.type(within(dialog).getByLabelText(b.password), "secret");
+
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByRole("dialog", { name: b.undo })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(view.param("undo")).toBeNull());
+
+    const again = await openUndo(user);
+    expect(within(again).getByLabelText(b.password)).toHaveValue("");
+  });
+
+  it("stays up while the request runs, though history and the offer are both gone", async () => {
+    const w = world({ undo: offer });
+    use(w);
+    const g = gated();
+    server.use(
+      http.post("/api/restore/undo", async () => {
+        await g.gate;
+        return HttpResponse.json({ pre_restore_backup: preRestore });
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    const dialog = await openUndo(user);
+    await submit(user, dialog);
+    await within(dialog).findByRole("button", { name: b.undoing });
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+
+    w.undo = undefined;
+    await act(() => view.client.refetchQueries({ queryKey: ["backups"] }));
+    expect(view.param("undo")).toBe("restore");
+    expect(within(dialog).getByText(body)).toBeVisible();
+    act(() => view.navigate(-1));
+    await waitFor(() => expect(view.param("undo")).toBeNull());
+    expect(screen.getByRole("dialog", { name: b.undo })).toBeVisible();
+
+    g.release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("is worded in both languages, and Restore no longer points at the list", () => {
+    for (const key of ["undo", "undoBody", "undoSubmit", "undoing", "undone"] as const) {
+      expect(enGB.backups[key]).toBeTruthy();
+      expect(idID.backups[key]).toBeTruthy();
+    }
+    expect(enGB.backups.restoreBody).toMatch(/so you can undo this\.$/);
+    expect(idID.backups.restoreBody).toMatch(/jadi Anda dapat membatalkannya\.$/);
   });
 });

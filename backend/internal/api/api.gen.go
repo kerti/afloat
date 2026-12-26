@@ -174,6 +174,7 @@ const (
 	NOTAVAILABLEINDEMO              ErrorCode = "NOT_AVAILABLE_IN_DEMO"
 	NOTFOUND                        ErrorCode = "NOT_FOUND"
 	POCKETINUSE                     ErrorCode = "POCKET_IN_USE"
+	RESTOREUNDOUNAVAILABLE          ErrorCode = "RESTORE_UNDO_UNAVAILABLE"
 	SENDNOWFAILED                   ErrorCode = "SEND_NOW_FAILED"
 	SENDNOWINPROGRESS               ErrorCode = "SEND_NOW_IN_PROGRESS"
 	SENDNOWNEEDSPASSPHRASE          ErrorCode = "SEND_NOW_NEEDS_PASSPHRASE"
@@ -259,6 +260,8 @@ func (e ErrorCode) Valid() bool {
 	case NOTFOUND:
 		return true
 	case POCKETINUSE:
+		return true
+	case RESTOREUNDOUNAVAILABLE:
 		return true
 	case SENDNOWFAILED:
 		return true
@@ -622,6 +625,10 @@ type BackupList struct {
 	// says in which category and since when); `needs_attention` (the settings
 	// file is there but cannot be read, so off-site is off until someone looks).
 	OffsiteState OffsiteState `json:"offsite_state"`
+
+	// Undo The offer to undo the Household's last Restore (`POST /restore/undo`),
+	// present on `GET /backups` only while it holds.
+	Undo *RestoreUndo `json:"undo,omitempty"`
 }
 
 // BackupLocation Where a Backup lives: `server` (on this server only) or
@@ -1523,9 +1530,9 @@ type Error struct {
 	// consumed or revoked while it ran. A path that matches no route at all is
 	// not this: it answers a bare `404`.
 	//
-	// **Backups** (docs/adr/go/0007-backups.md; every code but the first is
-	// prefixed `BACKUP_`, and none carries a row's content or another
-	// Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+	// **Backups** (docs/adr/go/0007-backups.md; every code but the first and
+	// `RESTORE_UNDO_UNAVAILABLE` is prefixed `BACKUP_`, and none carries a
+	// row's content or another Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
 	// operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
 	// `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
 	// (`422`) carries `{format_version, supported_format_version}`, integers.
@@ -1541,6 +1548,9 @@ type Error struct {
 	// `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 	// Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
 	// (`404`, no `args`) is a Restore handle that no longer works.
+	// `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+	// Restore that cannot be undone from there, for whatever reason; it
+	// changes nothing.
 	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
@@ -1614,9 +1624,9 @@ type Error struct {
 // consumed or revoked while it ran. A path that matches no route at all is
 // not this: it answers a bare `404`.
 //
-// **Backups** (docs/adr/go/0007-backups.md; every code but the first is
-// prefixed `BACKUP_`, and none carries a row's content or another
-// Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
+// **Backups** (docs/adr/go/0007-backups.md; every code but the first and
+// `RESTORE_UNDO_UNAVAILABLE` is prefixed `BACKUP_`, and none carries a
+// row's content or another Household's id). `NOT_AVAILABLE_IN_DEMO` (`403`, no `args`) is any
 // operation the held public demo refuses. `BACKUP_UNREADABLE` (`422`, no
 // `args`) is a file that is not a readable Backup. `BACKUP_FORMAT_TOO_NEW`
 // (`422`) carries `{format_version, supported_format_version}`, integers.
@@ -1632,6 +1642,9 @@ type Error struct {
 // `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 // Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
 // (`404`, no `args`) is a Restore handle that no longer works.
+// `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+// Restore that cannot be undone from there, for whatever reason; it
+// changes nothing.
 // `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and
@@ -2594,6 +2607,53 @@ type RestoreRows struct {
 	Pockets RestoreRowCount `json:"pockets"`
 }
 
+// RestoreUndo The offer to undo the Household's last Restore (`POST /restore/undo`),
+// present on `GET /backups` only while it holds.
+type RestoreUndo struct {
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
+
+	// RestoredAt When the Restore it undoes was made.
+	RestoredAt time.Time `json:"restored_at"`
+
+	// TakenAt When that Backup was taken: the time of the data an undo brings back.
+	TakenAt time.Time `json:"taken_at"`
+}
+
+// RestoreUndoRequest defines model for RestoreUndoRequest.
+type RestoreUndoRequest struct {
+	CurrentPassword string `json:"current_password"`
+
+	// Name A Backup's name, which the app makes and a request only ever quotes:
+	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.
+	// The Household's id (so listing and retention need no file read), the UTC
+	// date and time the Backup was taken, its kind (`scheduled`, `manual` or
+	// `pre-restore`, hyphenated here as in the file name), its
+	// `format_version`, and the first 12 hex digits of its change hash
+	// (`contract/backup-format.md`). A request's `name` selects among the
+	// Household's own listed Backups by exact match and is never joined into a
+	// path. A name of any other shape is `VALIDATION {rule: pattern}`; a
+	// well-formed one the Household does not hold, or that another Household
+	// holds, is `404 NOT_FOUND`.
+	//
+	//
+	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
+	Name BackupName `json:"name"`
+}
+
 // SaveOffsiteRequest defines model for SaveOffsiteRequest.
 type SaveOffsiteRequest struct {
 	// AccessKeyId Left out, the stored one is kept.
@@ -3315,6 +3375,9 @@ type InspectStoredBackupJSONRequestBody = InspectStoredBackupRequest
 // InspectUploadedBackupMultipartRequestBody defines body for InspectUploadedBackup for multipart/form-data ContentType.
 type InspectUploadedBackupMultipartRequestBody InspectUploadedBackupMultipartBody
 
+// UndoRestoreJSONRequestBody defines body for UndoRestore for application/json ContentType.
+type UndoRestoreJSONRequestBody = RestoreUndoRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ChangeLocalEmail Change the signed-in User's sign-in address.
@@ -3482,6 +3545,9 @@ type ServerInterface interface {
 	// InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
 	// (POST /restore/inspect/upload)
 	InspectUploadedBackup(w http.ResponseWriter, r *http.Request)
+	// UndoRestore Undo the Household's last Restore.
+	// (POST /restore/undo)
+	UndoRestore(w http.ResponseWriter, r *http.Request)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request)
@@ -3817,6 +3883,12 @@ func (_ Unimplemented) InspectStoredBackup(w http.ResponseWriter, r *http.Reques
 // InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
 // (POST /restore/inspect/upload)
 func (_ Unimplemented) InspectUploadedBackup(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UndoRestore Undo the Household's last Restore.
+// (POST /restore/undo)
+func (_ Unimplemented) UndoRestore(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4904,6 +4976,20 @@ func (siw *ServerInterfaceWrapper) InspectUploadedBackup(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// UndoRestore operation middleware
+func (siw *ServerInterfaceWrapper) UndoRestore(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UndoRestore(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListUsers operation middleware
 func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Request) {
 
@@ -5166,6 +5252,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/restore", wrapper.RestoreBackup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/restore/undo", wrapper.UndoRestore)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/offsite", wrapper.GetOffsiteSettings)
@@ -9868,6 +9957,137 @@ func (response InspectUploadedBackup500JSONResponse) VisitInspectUploadedBackupR
 	return err
 }
 
+type UndoRestoreRequestObject struct {
+	Body *UndoRestoreJSONRequestBody
+}
+
+type UndoRestoreResponseObject interface {
+	VisitUndoRestoreResponse(w http.ResponseWriter) error
+}
+
+type UndoRestore200JSONResponse RestoreResult
+
+func (response UndoRestore200JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UndoRestore400JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UndoRestore401JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UndoRestore403JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UndoRestore409JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ConflictJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore422JSONResponse struct {
+	UnprocessableBackupJSONResponse
+}
+
+func (response UndoRestore422JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableBackupJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UndoRestore429JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "integer", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Retry-After: %w", err)
+			}
+			w.Header().Set("Retry-After", v)
+		}
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore500JSONResponse struct{ InternalErrorJSONResponse }
+
+func (response UndoRestore500JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.InternalErrorJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListUsersRequestObject struct {
 }
 
@@ -10084,6 +10304,9 @@ type StrictServerInterface interface {
 	// InspectUploadedBackup Inspect a Backup file the caller uploads, before a Restore.
 	// (POST /restore/inspect/upload)
 	InspectUploadedBackup(ctx context.Context, request InspectUploadedBackupRequestObject) (InspectUploadedBackupResponseObject, error)
+	// UndoRestore Undo the Household's last Restore.
+	// (POST /restore/undo)
+	UndoRestore(ctx context.Context, request UndoRestoreRequestObject) (UndoRestoreResponseObject, error)
 	// ListUsers The caller's Household's Users.
 	// (GET /users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -11670,6 +11893,37 @@ func (sh *strictHandler) InspectUploadedBackup(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(InspectUploadedBackupResponseObject); ok {
 		if err := validResponse.VisitInspectUploadedBackupResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UndoRestore operation middleware
+func (sh *strictHandler) UndoRestore(w http.ResponseWriter, r *http.Request) {
+	var request UndoRestoreRequestObject
+
+	var body UndoRestoreJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UndoRestore(ctx, request.(UndoRestoreRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UndoRestore")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UndoRestoreResponseObject); ok {
+		if err := validResponse.VisitUndoRestoreResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

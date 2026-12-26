@@ -49,6 +49,7 @@ export type Backup = components["schemas"]["Backup"];
 export type BackupList = components["schemas"]["BackupList"];
 export type RestorePreview = components["schemas"]["RestorePreview"];
 export type RestoreResult = components["schemas"]["RestoreResult"];
+export type RestoreUndo = components["schemas"]["RestoreUndo"];
 export type OffsiteSettings = components["schemas"]["OffsiteSettings"];
 export type BackupPassphrase = components["schemas"]["BackupPassphrase"];
 export type MailSettings = components["schemas"]["MailSettings"];
@@ -127,6 +128,7 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_EMAIL_TAKEN: true,
   BACKUP_RETRY: true,
   BACKUP_HANDLE_GONE: true,
+  RESTORE_UNDO_UNAVAILABLE: true,
   BACKUP_WRONG_PASSPHRASE: true,
   BACKUP_WORK_FACTOR_TOO_HIGH: true,
   BACKUP_OFFSITE_UNREACHABLE: true,
@@ -665,6 +667,18 @@ export async function restoreBackup(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ handle, current_password: currentPassword }),
+    })
+  ).json() as Promise<RestoreResult>;
+}
+
+// name is the offer the Member was shown, so that the request undoes that
+// Restore and no other (a repeat would undo the undo).
+export async function undoRestore(name: string, currentPassword: string): Promise<RestoreResult> {
+  return (
+    await request("/restore/undo", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, current_password: currentPassword }),
     })
   ).json() as Promise<RestoreResult>;
 }

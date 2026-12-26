@@ -3,12 +3,14 @@ package backup
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 
@@ -21,10 +23,18 @@ import (
 // directory itself.
 type Store struct {
 	dir string
+
+	// mu guards the records of the last Restore (lastrestore.go); gen counts the
+	// writes and removals of each Household's.
+	mu  sync.Mutex
+	gen map[uuid.UUID]uint64
+	// writeRecordFile writes a record; nil is ReplaceFileAtomic. A test makes it
+	// fail.
+	writeRecordFile func(dir, name string, fill func(w io.Writer) error) error
 }
 
 // NewStore is the store over dir, which must exist.
-func NewStore(dir string) *Store { return &Store{dir: dir} }
+func NewStore(dir string) *Store { return &Store{dir: dir, gen: map[uuid.UUID]uint64{}} }
 
 // Dir is the directory.
 func (s *Store) Dir() string { return s.dir }
@@ -132,20 +142,31 @@ func NewestOfKind(entries []Entry, kind Kind) (Entry, bool) {
 }
 
 // Retain keeps a Household's newest 7 scheduled, 3 manual and 3 pre-restore
-// Backups, each kind in a quota of its own, and removes the rest. It touches only
-// names the app wrote for this Household (List's), so a file someone put in the
-// directory is never deleted by it. It carries on past a file it could not
-// remove, and reports the first failure.
+// Backups, each kind in a quota of its own, and removes the rest. The one
+// pre-restore Backup the last Restore's record names is spared while the record is
+// there, so there can be a fourth (#374); if a record is there and cannot be
+// read, no pre-restore Backup is removed in this pass. It touches only names the
+// app wrote for this Household (List's), so a file someone put in the directory is
+// never deleted by it. It carries on past a file it could not remove, and reports
+// the first failure.
 func (s *Store) Retain(householdID uuid.UUID) error {
 	entries, err := s.List(householdID)
 	if err != nil {
 		return err
 	}
+	rec, _, recErr := s.readLastRestore(householdID)
+	unknown := recErr != nil && !errors.Is(recErr, fs.ErrNotExist) && !errors.Is(recErr, errBadRecord)
 	kept := map[Kind]int{}
 	var first error
+	if unknown {
+		first = recErr
+	}
 	for _, e := range entries {
 		kept[e.Name.Kind]++
 		if kept[e.Name.Kind] <= e.Name.Kind.Quota() {
+			continue
+		}
+		if e.Name.Kind == KindPreRestore && (unknown || recErr == nil && e.FileName() == rec.preRestore.String()) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir, e.FileName())); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {

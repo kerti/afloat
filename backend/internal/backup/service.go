@@ -62,10 +62,12 @@ type Service struct {
 
 	// The seams of the Restore's hammers (ADR 0007, "Tests"), set by a test in
 	// this package and nothing in production: a hook that runs in the gap between
-	// the pre-restore Backup and the transaction, a switch that turns the hash
-	// re-check off for the red proof that shows what it is for.
+	// the pre-restore Backup and the transaction, one after the commit, and a
+	// switch that turns the hash re-check off for the red proof that shows what it
+	// is for.
 	afterPreRestore func()
 	skipRecheck     bool
+	afterCommit     func()
 	// decode is the decoder a staged file is read with; nil is Decode. A test
 	// puts a spy here to show that nothing reaches it from a stream that did not
 	// end cleanly.

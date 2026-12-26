@@ -13,8 +13,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
-// The Restore's three operations: inspect an upload, inspect a stored Backup,
-// and the Restore itself. The Household and the Member are always the signed-in
+// The Restore's operations: inspect an upload, inspect a stored Backup, the
+// Restore itself and the undo of the last one. The Household and the Member are always the signed-in
 // User's, from the session; the file's household_id is looked at only to be
 // compared with it (ADR 0007, G1, G3).
 
@@ -65,6 +65,8 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 		return code(http.StatusConflict, api.BACKUPIDCLASH), true
 	case errors.Is(err, ErrRetry):
 		return code(http.StatusConflict, api.BACKUPRETRY), true
+	case errors.Is(err, ErrUndoUnavailable):
+		return code(http.StatusConflict, api.RESTOREUNDOUNAVAILABLE), true
 	case errors.Is(err, ErrHandleGone):
 		return code(http.StatusNotFound, api.BACKUPHANDLEGONE), true
 	case errors.Is(err, ErrNotFound):
@@ -297,6 +299,63 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 
 func restoreInternal() api.RestoreBackupResponseObject {
 	return api.RestoreBackup500JSONResponse{
+		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+	}
+}
+
+// UndoRestore restores the pre-restore Backup of the Household's last Restore. In
+// this order, as RestoreBackup: the body's shape, the current password on the
+// same throttle, then whether there is still a Restore to undo.
+func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreRequestObject) (api.UndoRestoreResponseObject, error) {
+	user, ok := auth.UserFromContext(ctx)
+	if !ok {
+		return api.UndoRestore401JSONResponse{
+			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
+		}, nil
+	}
+	body := request.Body
+	if body == nil {
+		return api.UndoRestore400JSONResponse{
+			BadRequestJSONResponse: api.BadRequestJSONResponse{Code: api.INVALIDJSONBODY},
+		}, nil
+	}
+
+	result := h.password.VerifyCurrentPassword(ctx, "undo restore", user.ID, body.CurrentPassword)
+	switch result.Outcome {
+	case auth.CurrentPasswordThrottled:
+		retryAfter := result.RetryAfter
+		return api.UndoRestore429JSONResponse{
+			TooManyRequestsJSONResponse: api.TooManyRequestsJSONResponse{
+				Body:    api.Error{Code: api.TOOMANYATTEMPTS},
+				Headers: api.TooManyRequestsResponseHeaders{RetryAfter: &retryAfter},
+			},
+		}, nil
+	case auth.CurrentPasswordWrong:
+		return api.UndoRestore403JSONResponse{
+			ForbiddenJSONResponse: api.ForbiddenJSONResponse{Code: api.INVALIDCURRENTPASSWORD},
+		}, nil
+	case auth.CurrentPasswordUnavailable:
+		return undoInternal(), nil
+	}
+
+	pre, err := h.svc.UndoRestore(ctx, user.HouseholdID, body.Name)
+	if err != nil {
+		f, ok := failureOf(err, http.StatusUnprocessableEntity)
+		switch {
+		case ok && f.status == http.StatusConflict:
+			return api.UndoRestore409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(f.body)}, nil
+		case ok && f.status == http.StatusUnprocessableEntity:
+			return api.UndoRestore422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
+		}
+		// Never the file or a row: only the failure's own text.
+		logUnexpected("undo a restore", err)
+		return undoInternal(), nil
+	}
+	return api.UndoRestore200JSONResponse{PreRestoreBackup: wire(pre)}, nil
+}
+
+func undoInternal() api.UndoRestoreResponseObject {
+	return api.UndoRestore500JSONResponse{
 		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
 	}
 }

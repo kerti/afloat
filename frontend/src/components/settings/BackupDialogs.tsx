@@ -1,9 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import type { ApiError, Me, RestorePreview } from "@/api/client";
+import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
 import { errorMessage } from "@/api/errors";
-import { useDownloadBackup, useInspectUploadedBackup, useRestoreBackup } from "@/api/queries";
+import {
+  useDownloadBackup,
+  useInspectUploadedBackup,
+  useRestoreBackup,
+  useUndoRestore,
+} from "@/api/queries";
 import { dropHouseholdCache } from "@/api/queryClient";
 import { DetailActions } from "@/components/DetailActions";
 import { CountTable } from "@/components/CountTable";
@@ -444,6 +449,95 @@ export function RestoreDialog({
           <DialogFooter>
             <Button type="submit" disabled={restore.isPending || password === ""}>
               {restore.isPending ? t("backups.restoring") : t("backups.restore")}
+            </Button>
+          </DialogFooter>
+        </Form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Undo last Restore (#374): no counts, because the offer only holds while
+// nothing has changed since that Restore. It closes as the Restore dialog does.
+export function UndoRestoreDialog({
+  me,
+  offer,
+  onClose,
+  onStart,
+  onDone,
+  onGone,
+}: {
+  me: Me;
+  // The offer this dialog words and confirms: its name is sent, its time shown.
+  offer: RestoreUndo;
+  onClose: () => void;
+  onStart: () => void;
+  onDone: () => void;
+  // The server no longer offers the undo.
+  onGone: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const qc = useQueryClient();
+  const undo = useUndoRestore();
+  const [password, setPassword] = useState("");
+  const err = undo.error;
+  const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
+  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (undo.isPending || password === "") return;
+    onStart();
+    undo
+      .mutateAsync({ name: offer.name, currentPassword: password })
+      .then(() => {
+        toastPlain(t("backups.undone"));
+        onDone();
+        return dropHouseholdCache(qc);
+      })
+      .catch((e: ApiError) => {
+        if (e.code === "RESTORE_UNDO_UNAVAILABLE") {
+          toastError(errorMessage(t, e));
+          onGone();
+        }
+      });
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !undo.isPending && onClose()}>
+      <DialogContent
+        closeLabel={t("dialog.close")}
+        onInteractOutside={(e) => {
+          if (password !== "" || undo.isPending) e.preventDefault();
+        }}
+        onEscapeKeyDown={(e) => {
+          if (undo.isPending) e.preventDefault();
+        }}
+      >
+        <Form onSubmit={onSubmit}>
+          <DialogHeader>
+            <DialogTitle>{t("backups.undo")}</DialogTitle>
+          </DialogHeader>
+          <BodyText>
+            {t("backups.undoBody", {
+              household: me.household.household_display_name,
+              time: formatInstant(offer.taken_at, i18n.language, me.time_zone),
+            })}
+          </BodyText>
+          <PasswordField
+            id="backup-undo-password"
+            value={password}
+            onChange={(v) => {
+              setPassword(v);
+              if (err) undo.reset();
+            }}
+            disabled={undo.isPending}
+            error={fieldMessage}
+          />
+          {formMessage && <FieldError>{formMessage}</FieldError>}
+          <DialogFooter>
+            <Button type="submit" disabled={undo.isPending || password === ""}>
+              {undo.isPending ? t("backups.undoing") : t("backups.undoSubmit")}
             </Button>
           </DialogFooter>
         </Form>

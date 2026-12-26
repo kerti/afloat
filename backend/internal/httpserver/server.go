@@ -290,6 +290,10 @@ func (s *Server) RestoreBackup(ctx context.Context, r api.RestoreBackupRequestOb
 	return s.backup.RestoreBackup(ctx, r)
 }
 
+func (s *Server) UndoRestore(ctx context.Context, r api.UndoRestoreRequestObject) (api.UndoRestoreResponseObject, error) {
+	return s.backup.UndoRestore(ctx, r)
+}
+
 // New builds the router: the API under the contract's base path (basePath,
 // /api today), with the middleware every request passes through.
 //

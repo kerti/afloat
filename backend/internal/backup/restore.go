@@ -214,28 +214,53 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 	}
 	defer s.lock(who.Household)()
 
-	file, err := s.judge(st.path, who.Household, "")
+	file, load, err := s.judgeAndPrepare(st.path, who.Household, "")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Entry{}, ErrHandleGone
 		}
 		return Entry{}, err
 	}
-	load, err := prepare(file, who.Household)
-	if err != nil {
-		return Entry{}, err
-	}
-
-	// The pre-restore Backup of the current state, written before the first
-	// delete. Its hash is the whole 64 digits, kept in memory: the name's 12 are
-	// for listing only.
 	rows, err := ReadRows(ctx, s.tx, who.Household)
 	if err != nil {
 		return Entry{}, err
 	}
+	pre, err := s.restoreOver(ctx, who.Household, file, load, rows)
+	if err != nil {
+		return Entry{}, err
+	}
+	s.stager.drop(who.Member, st)
+	// A Restore was done: #379's alert for it goes here (ADR 0009). UndoRestore
+	// is where one was undone.
+	return pre, nil
+}
+
+// judgeAndPrepare is the file work of a Restore, done before the lock of the
+// database is taken: the staged file judged, and its rows as the statements take
+// them.
+func (s *Service) judgeAndPrepare(path string, household uuid.UUID, hash12 string) (*File, loadSet, error) {
+	file, err := s.judge(path, household, hash12)
+	if err != nil {
+		return nil, loadSet{}, err
+	}
+	load, err := prepare(file, household)
+	if err != nil {
+		return nil, loadSet{}, err
+	}
+	return file, load, nil
+}
+
+// restoreOver is what Restore and UndoRestore share, under the Household's lock:
+// rows are the live rows as just read, which the pre-restore Backup holds and the
+// transaction holds the Household to. It records the Restore for the undo, and
+// returns that pre-restore Backup.
+func (s *Service) restoreOver(ctx context.Context, household uuid.UUID, file *File, load loadSet, rows Rows) (Entry, error) {
 	if err := knownMembers(file.Users, rows.Users); err != nil {
 		return Entry{}, err
 	}
+	// The pre-restore Backup of the current state, written before the first
+	// delete. Its hash is the whole 64 digits, kept in memory: the name's 12 are
+	// for listing only.
 	sections, err := rows.Sections()
 	if err != nil {
 		return Entry{}, err
@@ -244,9 +269,9 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 	if err != nil {
 		return Entry{}, err
 	}
-	pre, reused := s.newestPreRestoreHolding(who.Household, hash)
+	pre, reused := s.newestPreRestoreHolding(household, hash)
 	if !reused {
-		if pre, _, err = s.publish(who.Household, KindPreRestore, s.now(), sections, hash[:12]); err != nil {
+		if pre, _, err = s.publish(household, KindPreRestore, s.now(), sections, hash[:12]); err != nil {
 			return Entry{}, err
 		}
 	}
@@ -256,11 +281,78 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 		s.afterPreRestore()
 	}
 
-	if err := s.replace(ctx, who.Household, file, load, hash); err != nil {
+	// When the Restore was made, read once, for the record and for what it
+	// compares. A handler reads its clock when it starts, so a request that began
+	// before this and opens a Period after the commit stamps it earlier, and that
+	// Period ends the offer: the safe direction.
+	restoredAt := s.now()
+	settings, err := s.replace(ctx, household, file, load, hash)
+	if err != nil {
 		return Entry{}, err
 	}
-	s.stager.drop(who.Member, st)
+	if s.afterCommit != nil {
+		s.afterCommit()
+	}
+	s.recordRestore(household, pre, load.loaded(settings), restoredAt)
 	return pre, nil
+}
+
+// recordRestore writes the record the offer to undo is made from: the pre-restore
+// Backup and the hash of what was loaded. The Restore has committed, so nothing
+// here fails it: a record that cannot be made is logged, by the error alone, and
+// there is no offer.
+func (s *Service) recordRestore(household uuid.UUID, pre Entry, loaded Rows, restoredAt time.Time) {
+	sections, err := loaded.sections()
+	var hash string
+	if err == nil {
+		hash, err = restoredHash(sections, restoredAt)
+	}
+	if err == nil {
+		err = s.store.writeLastRestore(household, lastRestore{preRestore: pre.Name, loadedHash: hash, restoredAt: restoredAt})
+	}
+	if err != nil {
+		slog.Warn("backup: restore: record the restore for its undo", sqlite.ErrAttr(err))
+		s.forgetRestore(household)
+		return
+	}
+	// The Backup an earlier record spared is retention's again.
+	if err := s.store.Retain(household); err != nil {
+		slog.Warn("backup: retention", sqlite.ErrAttr(err))
+	}
+}
+
+func (s *Service) forgetRestore(household uuid.UUID) {
+	if err := s.store.clearLastRestore(household); err != nil {
+		slog.Warn("backup: remove the record of the last Restore", sqlite.ErrAttr(err))
+	}
+}
+
+// loaded is the rows the transaction left, as a Backup reads them: the values the
+// INSERTs bound, and the Household's row as its UPDATE returned it, which keeps
+// the live deleted_at (R1). It costs no read inside the transaction's deadline.
+// The conversions stop compiling if a row gains a column the INSERT does not
+// bind.
+func (ls loadSet) loaded(settings db.Household) Rows {
+	rows := Rows{Household: settings}
+	for _, p := range ls.pockets {
+		rows.Pockets = append(rows.Pockets, db.Pocket(p))
+	}
+	for _, c := range ls.categories {
+		rows.Categories = append(rows.Categories, db.Category(c))
+	}
+	for _, b := range ls.budgets {
+		rows.Budgets = append(rows.Budgets, db.Budget(b))
+	}
+	for _, m := range ls.monthlyBudgets {
+		rows.MonthlyBudgets = append(rows.MonthlyBudgets, db.MonthlyBudget(m))
+	}
+	for _, a := range ls.allocations {
+		rows.Allocations = append(rows.Allocations, db.Allocation(a))
+	}
+	for _, e := range ls.expenses {
+		rows.Expenses = append(rows.Expenses, db.Expense(e))
+	}
+	return rows
 }
 
 // newestPreRestoreHolding is the Household's newest pre-restore Backup when it
@@ -300,15 +392,17 @@ func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Ent
 }
 
 // replace is the transaction: BEGIN IMMEDIATE, re-check, wipe, reload, prove,
-// commit, all inside RestoreDeadline. Everything that is file work was done
-// before it; what is in here is statements.
-func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, load loadSet, want string) (err error) {
+// commit, all inside RestoreDeadline. The file work is done before it, and what
+// is in here is statements, with one exception: the removal of the earlier
+// Restore's record, one small file and a directory sync, just before the commit.
+// What it costs is that a commit that fails has lost the earlier offer.
+func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, load loadSet, want string) (settings db.Household, err error) {
 	ctx, cancel := context.WithTimeout(ctx, RestoreDeadline)
 	defer cancel()
 
 	tx, err := s.tx.Begin(ctx)
 	if err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	ctx = txguard.Mark(ctx)
@@ -321,39 +415,47 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 	// Restore now would lose it for good.
 	live, err := readRowsOn(ctx, q, household)
 	if err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
 	if !s.skipRecheck {
 		sections, err := live.sections()
 		if err != nil {
-			return err
+			return db.Household{}, err
 		}
 		got, err := sections.ChangeHash()
 		if err != nil {
-			return err
+			return db.Household{}, err
 		}
 		if got != want {
-			return ErrRetry
+			return db.Household{}, ErrRetry
 		}
 	}
 	if err := knownMembers(file.Users, live.Users); err != nil {
-		return err
+		return db.Household{}, err
 	}
 
 	if err := load.apply(ctx, q, household); err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
-	settings, err := q.RestoreHouseholdSettings(ctx, load.household)
+	settings, err = q.RestoreHouseholdSettings(ctx, load.household)
 	if err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
 	if err := proveTotals(ctx, q, household, file.Totals, settings); err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
+	// The earlier Restore's record goes before the commit and the new one is
+	// written after it, so that a process that dies between the two leaves no
+	// offer rather than the earlier one. Not past the deadline: that commit cannot
+	// happen, and a Restore that changed nothing keeps the earlier offer.
+	if err := ctx.Err(); err != nil {
+		return db.Household{}, settle(ctx, err)
+	}
+	s.forgetRestore(household)
 	if err := tx.Commit(); err != nil {
-		return settle(ctx, err)
+		return db.Household{}, settle(ctx, err)
 	}
-	return nil
+	return settings, nil
 }
 
 // settle names why a statement of the transaction failed. Past the deadline,

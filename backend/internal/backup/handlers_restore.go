@@ -61,6 +61,8 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 		return code(http.StatusUnprocessableEntity, api.BACKUPTOTALSMISMATCH), true
 	case errors.Is(err, ErrUnknownMember):
 		return code(http.StatusUnprocessableEntity, api.BACKUPUNKNOWNMEMBER), true
+	case errors.Is(err, ErrRestorerNotMember):
+		return code(http.StatusUnprocessableEntity, api.BACKUPRESTORERNOTMEMBER), true
 	case errors.Is(err, ErrIDClash):
 		return code(http.StatusConflict, api.BACKUPIDCLASH), true
 	case errors.Is(err, ErrRetry):
@@ -338,7 +340,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		return undoInternal(), nil
 	}
 
-	pre, err := h.svc.UndoRestore(ctx, user.HouseholdID, body.Name)
+	pre, err := h.svc.UndoRestore(ctx, Who{Member: user.ID, Household: user.HouseholdID}, body.Name)
 	if err != nil {
 		f, ok := failureOf(err, http.StatusUnprocessableEntity)
 		switch {

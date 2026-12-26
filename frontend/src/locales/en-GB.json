@@ -193,6 +193,7 @@
     "BACKUP_TOTALS_MISMATCH": "That Backup doesn't add up, so it may be damaged. Nothing was changed.",
     "BACKUP_TOO_LARGE": "That Backup is larger than Afloat can handle.",
     "BACKUP_UNKNOWN_MEMBER": "That Backup holds a Member who isn't on this instance, so it can't be restored here. The person who runs this server can load it with the afloat restore command.",
+    "BACKUP_RESTORER_NOT_MEMBER": "You weren't a Member yet when that Backup was taken, so you can't restore it. A Member who was can.",
     "BACKUP_ID_CLASH": "Part of that Backup clashes with another Household's records, so it can't be restored here.",
     "BACKUP_EMAIL_TAKEN": "That Backup holds an email address that another Member already uses.",
     "BACKUP_RETRY": "Afloat couldn't finish the restore in time. Nothing was changed. Try again.",

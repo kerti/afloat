@@ -439,6 +439,7 @@ const refusals = [
   "BACKUP_TOTALS_MISMATCH",
   "BACKUP_TOO_LARGE",
   "BACKUP_UNKNOWN_MEMBER",
+  "BACKUP_RESTORER_NOT_MEMBER",
   "BACKUP_ID_CLASH",
   "BACKUP_RETRY",
   "BACKUP_HANDLE_GONE",
@@ -1223,16 +1224,16 @@ describe("Undo last Restore", () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
-  it("closes, reads the list again and toasts when the undo is no longer there", async () => {
-    const w = world({
-      undo: offer,
-      undoAnswer: { code: "RESTORE_UNDO_UNAVAILABLE", status: 409 },
-    });
+  it.each([
+    ["RESTORE_UNDO_UNAVAILABLE", 409],
+    ["BACKUP_RESTORER_NOT_MEMBER", 422],
+  ] as const)("closes, reads the list again and toasts on %s", async (code, status) => {
+    const w = world({ undo: offer });
     use(w);
     server.use(
       http.post("/api/restore/undo", () => {
         w.undo = undefined;
-        return HttpResponse.json(envelope("RESTORE_UNDO_UNAVAILABLE"), { status: 409 });
+        return HttpResponse.json(envelope(code), { status });
       }),
     );
     const user = userEvent.setup();
@@ -1242,7 +1243,7 @@ describe("Undo last Restore", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(toastMock.error).toHaveBeenCalledTimes(1);
-    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.RESTORE_UNDO_UNAVAILABLE);
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
     expect(toastMock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("button", { name: b.undo })).toBeNull());
     expect(w.reads).toBeGreaterThanOrEqual(2);

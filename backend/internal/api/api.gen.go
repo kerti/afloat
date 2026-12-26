@@ -148,6 +148,7 @@ const (
 	BACKUPPASSPHRASENOTSET          ErrorCode = "BACKUP_PASSPHRASE_NOT_SET"
 	BACKUPPASSPHRASEUSEDBYMAIL      ErrorCode = "BACKUP_PASSPHRASE_USED_BY_MAIL"
 	BACKUPPASSPHRASEUSEDBYOFFSITE   ErrorCode = "BACKUP_PASSPHRASE_USED_BY_OFFSITE"
+	BACKUPRESTORERNOTMEMBER         ErrorCode = "BACKUP_RESTORER_NOT_MEMBER"
 	BACKUPRETRY                     ErrorCode = "BACKUP_RETRY"
 	BACKUPSBYMAILNEEDSPASSPHRASE    ErrorCode = "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE"
 	BACKUPTOOLARGE                  ErrorCode = "BACKUP_TOO_LARGE"
@@ -208,6 +209,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPPASSPHRASEUSEDBYMAIL:
 		return true
 	case BACKUPPASSPHRASEUSEDBYOFFSITE:
+		return true
+	case BACKUPRESTORERNOTMEMBER:
 		return true
 	case BACKUPRETRY:
 		return true
@@ -627,7 +630,8 @@ type BackupList struct {
 	OffsiteState OffsiteState `json:"offsite_state"`
 
 	// Undo The offer to undo the Household's last Restore (`POST /restore/undo`),
-	// present on `GET /backups` only while it holds.
+	// present on `GET /backups` only while it holds, and only for a caller who
+	// is a Member in the pre-restore Backup it goes back to.
 	Undo *RestoreUndo `json:"undo,omitempty"`
 }
 
@@ -1539,7 +1543,10 @@ type Error struct {
 	// `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
 	// `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
 	// User this instance lacks, which only the operator's `afloat restore`
-	// loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+	// loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
+	// an undo of one, of a Backup that does not hold the signed-in User as a
+	// Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
+	// first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
 	// (`422`, no `args`; the second is an `.age` file asking for a scrypt work
 	// factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
 	// for Take now on a Household over the writer's caps)
@@ -1633,7 +1640,10 @@ type Error struct {
 // `BACKUP_WRONG_HOUSEHOLD`, `BACKUP_TOTALS_MISMATCH` and
 // `BACKUP_UNKNOWN_MEMBER` (`422`, no `args`; the last is a file holding a
 // User this instance lacks, which only the operator's `afloat restore`
-// loads). `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
+// loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
+// an undo of one, of a Backup that does not hold the signed-in User as a
+// Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
+// first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
 // (`422`, no `args`; the second is an `.age` file asking for a scrypt work
 // factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
 // for Take now on a Household over the writer's caps)
@@ -2608,7 +2618,8 @@ type RestoreRows struct {
 }
 
 // RestoreUndo The offer to undo the Household's last Restore (`POST /restore/undo`),
-// present on `GET /backups` only while it holds.
+// present on `GET /backups` only while it holds, and only for a caller who
+// is a Member in the pre-restore Backup it goes back to.
 type RestoreUndo struct {
 	// Name A Backup's name, which the app makes and a request only ever quotes:
 	// `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`.

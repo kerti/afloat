@@ -29,6 +29,9 @@ type lastRestore struct {
 	loadedHash string
 	// restoredAt is when, by the application's clock.
 	restoredAt time.Time
+	// members are the ids of the Users in preRestore who are not soft-deleted:
+	// who is offered the undo (#373, V3).
+	members []string
 }
 
 // lastRestoreJSON is the record as the file holds it.
@@ -36,10 +39,14 @@ type lastRestoreJSON struct {
 	PreRestoreBackup string `json:"pre_restore_backup"`
 	LoadedHash       string `json:"loaded_hash"`
 	RestoredAt       string `json:"restored_at"`
+	// MemberIDs is kept here so that GET /backups never opens the Backup.
+	MemberIDs []string `json:"member_ids"`
 }
 
 // lastRestoreMaxBytes is far more than a record holds: a larger file is not one.
-const lastRestoreMaxBytes = 4 << 10
+// A Member's id takes 39 bytes of it, so it has room for over 13,000 Members; a
+// Household with more would be offered no undo.
+const lastRestoreMaxBytes = 512 << 10
 
 // errBadRecord is a record file that was read and is not one the app wrote for
 // this Household.
@@ -74,7 +81,8 @@ func (s *Store) readLastRestore(householdID uuid.UUID) (rec lastRestore, gen uin
 }
 
 // parseLastRestore holds a record to what the app writes: a pre-restore Backup of
-// this Household, a whole hash and an instant in the stored form.
+// this Household, a whole hash, an instant in the stored form and at least one
+// Member's id, each canonical.
 func parseLastRestore(raw []byte, householdID uuid.UUID) (lastRestore, bool) {
 	var j lastRestoreJSON
 	if len(raw) > lastRestoreMaxBytes || json.Unmarshal(raw, &j) != nil {
@@ -91,7 +99,15 @@ func parseLastRestore(raw []byte, householdID uuid.UUID) (lastRestore, bool) {
 	if err != nil {
 		return lastRestore{}, false
 	}
-	return lastRestore{preRestore: name, loadedHash: j.LoadedHash, restoredAt: at}, true
+	if len(j.MemberIDs) == 0 {
+		return lastRestore{}, false
+	}
+	for _, s := range j.MemberIDs {
+		if id, err := uuid.Parse(s); err != nil || id.String() != s {
+			return lastRestore{}, false
+		}
+	}
+	return lastRestore{preRestore: name, loadedHash: j.LoadedHash, restoredAt: at, members: j.MemberIDs}, true
 }
 
 // writeLastRestore replaces the Household's record, atomically and 0600.
@@ -100,6 +116,7 @@ func (s *Store) writeLastRestore(householdID uuid.UUID, rec lastRestore) error {
 		PreRestoreBackup: rec.preRestore.String(),
 		LoadedHash:       rec.loadedHash,
 		RestoredAt:       sqlite.FormatInstant(rec.restoredAt),
+		MemberIDs:        rec.members,
 	})
 	if err != nil {
 		return fmt.Errorf("backup: encode the record of the last Restore: %w", err)

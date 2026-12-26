@@ -1291,3 +1291,140 @@
     rows:
       - sql: SELECT pocket_display_name FROM pockets
         rows: [{pocket_display_name: "Mine, not the file's"}]
+
+# The restoring Member must be in the Backup (#373). Dave joins after it is taken.
+- name: restore - a stored inspect by a Member who joined after the Backup is 422 BACKUP_RESTORER_NOT_MEMBER
+  issue: "373"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000001', 'dave@example.com', 'Dave', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')
+    - sql: INSERT INTO credentials (user_id, password_hash, created_at, updated_at) SELECT '0192f0a0-0000-7000-8000-0000000000d1', password_hash, created_at, updated_at FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+    - request:
+        method: POST
+        path: /auth/logout
+      status: 204
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"dave@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/stored
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{name}}"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_RESTORER_NOT_MEMBER}
+    cookies: {}
+
+# restore-valid.bin holds Carol soft-deleted, as the seed has her.
+- name: restore - an upload by a Member who is soft-deleted in the file is 422 BACKUP_RESTORER_NOT_MEMBER
+  issue: "373"
+  given:
+    - sql: UPDATE users SET deleted_at = NULL WHERE id = '0192f0a0-0000-7000-8000-0000000000c1'
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"carol@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: POST
+    path: /restore/inspect/upload
+    headers:
+      Content-Type: multipart/form-data; boundary=afloat-conformance-boundary
+    body_file: backup/restore-valid.bin
+  expect:
+    status: 422
+    body_json: {code: BACKUP_RESTORER_NOT_MEMBER}
+    cookies: {}
+
+- name: restore undo - a Member who joined after the Restore is not offered the undo
+  issue: "373"
+  given: &restored-then-joined
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', 'Cash', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /backups
+      status: 201
+      save: {name: name}
+    - sql: INSERT INTO pockets (id, household_id, pocket_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8001-0000000000a2', '0192f0a0-0000-7000-8000-000000000001', 'Later', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z')
+    - request:
+        method: POST
+        path: /restore/inspect/stored
+        headers:
+          Content-Type: application/json
+        body: '{"name":"{{name}}"}'
+      status: 200
+      save: {handle: handle}
+    - request:
+        method: POST
+        path: /restore
+        headers:
+          Content-Type: application/json
+        body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
+      status: 200
+      save: {undo: pre_restore_backup.name}
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000d1', '0192f0a0-0000-7000-8000-000000000001', 'dave@example.com', 'Dave', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')
+    - sql: INSERT INTO credentials (user_id, password_hash, created_at, updated_at) SELECT '0192f0a0-0000-7000-8000-0000000000d1', password_hash, created_at, updated_at FROM credentials WHERE user_id = '0192f0a0-0000-7000-8000-0000000000a1'
+    - request:
+        method: POST
+        path: /auth/logout
+      status: 204
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"dave@example.com","password":"conformance-correct-horse"}'
+      status: 204
+  request:
+    method: GET
+    path: /backups
+  expect:
+    status: 200
+    body_json_at:
+      offsite_state: not_set
+    body_absent: [undo]
+    cookies: {}
+
+- name: restore undo - by a Member who joined after the Restore is 422 BACKUP_RESTORER_NOT_MEMBER and changes nothing
+  issue: "373"
+  given: *restored-then-joined
+  request:
+    method: POST
+    path: /restore/undo
+    headers:
+      Content-Type: application/json
+    body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 422
+    body_json: {code: BACKUP_RESTORER_NOT_MEMBER}
+    cookies: {}
+    rows:
+      - sql: SELECT pocket_display_name FROM pockets
+        rows: [{pocket_display_name: Cash}]

@@ -698,7 +698,7 @@ O5, O6).
 
 ### Undo last Restore
 
-**Confirmed by the maintainer on the phone (26 Dec 2026, #374).** Precedents: the Restore dialog
+**Confirmed by the maintainer on the phone (26 Dec 2026, #374 and #373).** Precedents: the Restore dialog
 above; #374's rulings U4 and U5.
 
 - **The button** "Undo last Restore" is a full-width outline `Button` right under the status and
@@ -706,7 +706,8 @@ above; #374's rulings U4 and U5.
 - **It opens a URL-driven dialog** (`?undo=restore`): one sentence naming the Household and the time
   of the data that comes back, Your password, and [Undo Restore]. No table of counts. It closes,
   waits and reports success as the Restore dialog does. A `?undo=` with no offer is dropped.
-- **A refused undo** (`RESTORE_UNDO_UNAVAILABLE`) closes the dialog, reads the list again and raises
+- **A refused undo** (`RESTORE_UNDO_UNAVAILABLE`, or `BACKUP_RESTORER_NOT_MEMBER` for a Member who
+  joined after the Backup it goes back to, #373) closes the dialog, reads the list again and raises
   an error toast.
 
 ### Backup passphrase

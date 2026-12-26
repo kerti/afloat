@@ -348,13 +348,14 @@ how many come back, and after the Member's password. It is for **Backups only**:
 back**. A Restore never deletes a User or the Household, so Members stay signed in, and it is the one act that
 hard-deletes Household rows (BOOTSTRAP §4). The operator's `afloat restore` loads a Backup into an instance that
 lost the Household, and refuses one that still holds it; a Restore in the app refuses a Backup that holds a Member the instance
-never had. _Avoid_: Recover, Rollback, Import (template-based spreadsheet ingest, PRD §4.1).
+never had, and one that leaves out the Member restoring it, who joined after it was taken. _Avoid_: Recover, Rollback, Import (template-based spreadsheet ingest, PRD §4.1).
 
 **Undo last Restore**: The one step back to the **pre-restore** Backup that the Household's last Restore wrote,
 offered only while nothing a Restore writes has changed since: the Household's settings, Pockets, Categories,
 Budget rows, Monthly Budgets, allocations or Expenses. A change to a Member does not end it, and nor does a
 Budget Period Afloat opened on its own at its first read, holding exactly what was carried forward. It is itself a
-Restore, after the Member's password, so it can be undone in turn. Once the offer is over, the way back is to
+Restore, after the Member's password, so it can be undone in turn. A Member who joined
+after that Backup was taken is not offered it. Once the offer is over, the way back is to
 restore the pre-restore Backup from the list. _Avoid_: Revert, Rollback; it is not **Put back**, which undoes a
 delete.
 

@@ -273,6 +273,9 @@ is a bug to report, not a licence to pick one.
 - **Every User in the file is one this instance already has**, in that Household, else
   `BACKUP_UNKNOWN_MEMBER`: a User the instance never had would come back with no credential, and nothing in
   the app could give them one. `afloat restore` is the one path that adds a User (ADR 0007, O5, G1).
+- **The signed-in Member is one of its Users, with `deleted_at` `null`**, else `BACKUP_RESTORER_NOT_MEMBER`
+  (#373): they were not a Member when the Backup was taken, and one who was can restore it. It is asked after
+  the rule above, and an undo of the last Restore is held to it too. `afloat restore` has no signed-in Member.
 - **No id in the file is held by another Household's row** (`BACKUP_ID_CLASH`, no arguments, so the answer
   cannot probe another Household's ids). It is found when the transaction inserts the row, not by looking
   at another Household's rows. A *User* of another Household is `BACKUP_UNKNOWN_MEMBER`, the same answer as
@@ -345,6 +348,7 @@ and each **changes nothing**. No code carries a row's content or another Househo
 | `BACKUP_TOTALS_MISMATCH` | 422 | `totals` disagrees with the rows, or the inserted rows do not sum to it. |
 | `BACKUP_TOO_LARGE` | 413 | A cap above, with `args {limit, max}`. |
 | `BACKUP_UNKNOWN_MEMBER` | 422 | A User in the file this instance lacks (use `afloat restore`). |
+| `BACKUP_RESTORER_NOT_MEMBER` | 422 | The signed-in Member is not in the file's `users`, or is soft-deleted there. |
 | `BACKUP_ID_CLASH` | 409 | An id held by another Household's row. No arguments. |
 | `BACKUP_EMAIL_TAKEN` | 409 | An email held by a different live User. |
 

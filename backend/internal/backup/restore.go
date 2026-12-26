@@ -32,12 +32,13 @@ import (
 //	version this binary cannot read, a cap on what it expands to or its rows), then
 //	the Household it names, then its totals against its own rows, then every row
 //	against the rules of a valid file, then, for a stored file, its name's hash,
-//	then the Users it holds.
+//	then the Users it holds: each one the Household's, then the restoring Member
+//	among them.
 //
 //	confirm: the staged file again by all of that (a Restore trusts nothing it
 //	checked before the password), after the handle and the password, then the
 //	pre-restore Backup, then one transaction: the hash of the live rows against
-//	the pre-restore Backup's, the Users again, the wipe and the reload (an id
+//	the pre-restore Backup's, both checks of the Users again, the wipe and the reload (an id
 //	another Household holds), the Household's settings, the totals proof.
 
 // Who is the Member a Restore is for. Both ids come from the session, never from
@@ -123,6 +124,10 @@ func (s *Service) inspect(ctx context.Context, who Who, path, hash12 string) (In
 		s.stager.remove(path)
 		return Inspected{}, err
 	}
+	if err := restorerIsMember(file.Users, who.Member); err != nil {
+		s.stager.remove(path)
+		return Inspected{}, err
+	}
 	live, err := rows.sections()
 	if err != nil {
 		s.stager.remove(path)
@@ -199,6 +204,28 @@ func knownMembers(fileUsers []User, live []db.User) error {
 	return nil
 }
 
+// restorerIsMember refuses a file that does not hold the Member the Restore is
+// for as a User who is not soft-deleted: they were not a Member when the Backup
+// was taken (#373, V1, V2). It is asked after knownMembers, whose refusal no
+// Member can get round (V4).
+func restorerIsMember(fileUsers []User, member uuid.UUID) error {
+	if !slices.Contains(liveMemberIDs(fileUsers), member.String()) {
+		return ErrRestorerNotMember
+	}
+	return nil
+}
+
+// liveMemberIDs are the ids of the Users who are not soft-deleted.
+func liveMemberIDs(users []User) []string {
+	ids := make([]string, 0, len(users))
+	for _, u := range users {
+		if u.DeletedAt == nil {
+			ids = append(ids, u.ID)
+		}
+	}
+	return ids
+}
+
 // Restore replaces the Household's six tables with the staged file the handle
 // names. The caller has asked for the Member's password first (D2): nothing here
 // does, and nothing before it may write. It returns the pre-restore Backup that
@@ -225,7 +252,7 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 	if err != nil {
 		return Entry{}, err
 	}
-	pre, err := s.restoreOver(ctx, who.Household, file, load, rows)
+	pre, err := s.restoreOver(ctx, who, file, load, rows)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -254,8 +281,12 @@ func (s *Service) judgeAndPrepare(path string, household uuid.UUID, hash12 strin
 // rows are the live rows as just read, which the pre-restore Backup holds and the
 // transaction holds the Household to. It records the Restore for the undo, and
 // returns that pre-restore Backup.
-func (s *Service) restoreOver(ctx context.Context, household uuid.UUID, file *File, load loadSet, rows Rows) (Entry, error) {
+func (s *Service) restoreOver(ctx context.Context, who Who, file *File, load loadSet, rows Rows) (Entry, error) {
+	household := who.Household
 	if err := knownMembers(file.Users, rows.Users); err != nil {
+		return Entry{}, err
+	}
+	if err := restorerIsMember(file.Users, who.Member); err != nil {
 		return Entry{}, err
 	}
 	// The pre-restore Backup of the current state, written before the first
@@ -275,6 +306,8 @@ func (s *Service) restoreOver(ctx context.Context, household uuid.UUID, file *Fi
 			return Entry{}, err
 		}
 	}
+	// Who the undo is for, taken from what the pre-restore Backup holds.
+	members := liveMemberIDs(sections.Users)
 	sections, rows = Sections{}, Rows{}
 
 	if s.afterPreRestore != nil {
@@ -286,29 +319,29 @@ func (s *Service) restoreOver(ctx context.Context, household uuid.UUID, file *Fi
 	// before this and opens a Period after the commit stamps it earlier, and that
 	// Period ends the offer: the safe direction.
 	restoredAt := s.now()
-	settings, err := s.replace(ctx, household, file, load, hash)
+	settings, err := s.replace(ctx, who, file, load, hash)
 	if err != nil {
 		return Entry{}, err
 	}
 	if s.afterCommit != nil {
 		s.afterCommit()
 	}
-	s.recordRestore(household, pre, load.loaded(settings), restoredAt)
+	s.recordRestore(household, pre, members, load.loaded(settings), restoredAt)
 	return pre, nil
 }
 
 // recordRestore writes the record the offer to undo is made from: the pre-restore
-// Backup and the hash of what was loaded. The Restore has committed, so nothing
+// Backup, the Members in it and the hash of what was loaded. The Restore has committed, so nothing
 // here fails it: a record that cannot be made is logged, by the error alone, and
 // there is no offer.
-func (s *Service) recordRestore(household uuid.UUID, pre Entry, loaded Rows, restoredAt time.Time) {
+func (s *Service) recordRestore(household uuid.UUID, pre Entry, members []string, loaded Rows, restoredAt time.Time) {
 	sections, err := loaded.sections()
 	var hash string
 	if err == nil {
 		hash, err = restoredHash(sections, restoredAt)
 	}
 	if err == nil {
-		err = s.store.writeLastRestore(household, lastRestore{preRestore: pre.Name, loadedHash: hash, restoredAt: restoredAt})
+		err = s.store.writeLastRestore(household, lastRestore{preRestore: pre.Name, loadedHash: hash, restoredAt: restoredAt, members: members})
 	}
 	if err != nil {
 		slog.Warn("backup: restore: record the restore for its undo", sqlite.ErrAttr(err))
@@ -396,7 +429,8 @@ func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Ent
 // is in here is statements, with one exception: the removal of the earlier
 // Restore's record, one small file and a directory sync, just before the commit.
 // What it costs is that a commit that fails has lost the earlier offer.
-func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, load loadSet, want string) (settings db.Household, err error) {
+func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet, want string) (settings db.Household, err error) {
+	household := who.Household
 	ctx, cancel := context.WithTimeout(ctx, RestoreDeadline)
 	defer cancel()
 
@@ -431,6 +465,9 @@ func (s *Service) replace(ctx context.Context, household uuid.UUID, file *File, 
 		}
 	}
 	if err := knownMembers(file.Users, live.Users); err != nil {
+		return db.Household{}, err
+	}
+	if err := restorerIsMember(file.Users, who.Member); err != nil {
 		return db.Household{}, err
 	}
 

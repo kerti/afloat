@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryFunctionContext,
 } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import {
@@ -109,7 +110,7 @@ import {
   type UserList,
   type UpdatePocketRequest,
 } from "./client";
-import { clearSession, meKey } from "./queryClient";
+import { clearSession, meKey, replacesSession, sessionBeingReplaced } from "./queryClient";
 
 export { meKey };
 
@@ -150,11 +151,16 @@ const invalidateDashboard = (qc: QueryClient) => qc.invalidateQueries({ queryKey
 // Shared with the boot prefetch (main.tsx), so the two cannot drift.
 export const meQueryOptions = {
   queryKey: meKey,
-  queryFn: async (): Promise<Me | null> => {
+  queryFn: async ({ client }: QueryFunctionContext): Promise<Me | null> => {
     try {
       return await getMe();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return null;
+      if (err instanceof ApiError && err.status === 401) {
+        // Mid-Restore this may be the old cookie's answer (queryClient):
+        // keep who is on screen until the reload asks again.
+        if (sessionBeingReplaced(client)) return client.getQueryData<Me | null>(meKey) ?? null;
+        return null;
+      }
       throw err;
     }
   },
@@ -837,6 +843,7 @@ export function useTestOffsiteSettings() {
 export function useRestoreBackup() {
   return useMutation<RestoreResult, ApiError, { handle: string; password: string }>({
     mutationFn: ({ handle, password }) => restoreBackup(handle, password),
+    meta: replacesSession,
     gcTime: 0,
   });
 }
@@ -844,6 +851,7 @@ export function useRestoreBackup() {
 export function useUndoRestore() {
   return useMutation<RestoreResult, ApiError, { name: string; currentPassword: string }>({
     mutationFn: ({ name, currentPassword }) => undoRestore(name, currentPassword),
+    meta: replacesSession,
     gcTime: 0,
   });
 }

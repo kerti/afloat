@@ -827,6 +827,14 @@ window is one Argon2 verify, and the attacker must already hold the old password
 just retired. **An email change touches no session**: a session is keyed on the User's id, not the
 address, and what stops a stolen cookie from swapping the sign-in handle is the current-password gate.
 
+**A Restore, and an undo of one, ends the Household's other sessions (#406, ruled 27 Dec 2026; ADR 0007, *Who
+stays signed in*).** Inside the Restore's transaction every session of the Household's Users is revoked but the
+one that asked; after the commit that one is replaced by a new one, both or neither, in a transaction of its
+own, as a password change replaces the caller's. A failure to replace it leaves it as it was and the Restore
+done, and one revoked in the meantime gets no successor. One that ended before the transaction began refuses the
+Restore, `401 UNAUTHORIZED`, with nothing changed. Filtered by `household_id` through `users`, so no
+other Household's session is touched. `afloat restore` creates no session and ends none.
+
 **The current-password check has a backoff of its own (#119).** Both credential-gated operations (change
 password, change email) verify the current password, and the holder of a stolen cookie is exactly who
 can guess at it from inside a session, so a wrong one is `403 INVALID_CURRENT_PASSWORD` and arms a

@@ -24,13 +24,23 @@ export async function clearSession(qc: QueryClient): Promise<void> {
 
 // After a Restore the whole Household changed under the SPA: every cached
 // answer but the session's own is dropped, and what is on screen is read
-// again. /me stays (nobody is signed out) but is read again too, since the
-// Household's own settings came back with the file.
+// again. /me stays (this Member is still signed in, on a new session) but is
+// read again too, since the Household's own settings came back with the file.
 export async function dropHouseholdCache(qc: QueryClient): Promise<void> {
   await qc.cancelQueries();
   await qc.resetQueries({ predicate: (q) => q.queryKey[0] !== meKey[0] });
   await qc.invalidateQueries({ queryKey: meKey });
 }
+
+// A Restore and its undo end the old session and set a new one (#406), so while
+// one is pending another request, sent with the old cookie, can answer 401. That
+// says nothing about the session the browser is about to hold. Afterwards
+// dropHouseholdCache asks everything again, /me included, and a session that is
+// really gone ends there.
+export const replacesSession = { replacesSession: true };
+
+export const sessionBeingReplaced = (qc: QueryClient) =>
+  qc.isMutating({ predicate: (m) => !!m.options.meta?.replacesSession }) > 0;
 
 // Only UNAUTHORIZED means "no valid session". Login's wrong password is also
 // a 401 but carries INVALID_CREDENTIALS: nobody was signed in, nothing to clear.
@@ -64,7 +74,7 @@ export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
     },
     queryCache: new QueryCache({
       onError: (err, query) => {
-        if (sessionEnded(err, query.meta)) end();
+        if (sessionEnded(err, query.meta) && !sessionBeingReplaced(client)) end();
       },
       // useMe turns a 401 into null, so /me never reaches onError: a User
       // becoming null is how its session ending shows up here. setQueryData
@@ -78,7 +88,10 @@ export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
     }),
     mutationCache: new MutationCache({
       onError: (err, _vars, _ctx, mutation) => {
-        if (sessionEnded(err, mutation.meta)) end();
+        if (!sessionEnded(err, mutation.meta)) return;
+        // A Restore's own 401 is the answer to it (it is still pending here),
+        // not a neighbour's.
+        if (mutation.meta?.replacesSession || !sessionBeingReplaced(client)) end();
       },
     }),
   });

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,13 @@ func (v fakeVerifier) VerifyCurrentPassword(context.Context, string, uuid.UUID, 
 	return v.result
 }
 
+// noRenewal is a SessionRenewer for a handler test with no session to renew.
+type noRenewal struct{}
+
+func (noRenewal) RenewSession(context.Context, uuid.UUID, string) (*http.Cookie, error) {
+	return &http.Cookie{Name: auth.SessionCookieName, Value: "renewed"}, nil
+}
+
 // A wrong, throttled or unavailable password stops the Restore before it writes
 // anything: no pre-restore Backup is on disk, and the staged handle is intact for
 // the next, right, try.
@@ -276,7 +284,7 @@ func TestARestoreWithoutAVerifiedPasswordWritesNothingAndKeepsTheHandle(t *testi
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := NewHandlers(f.svc, fakeVerifier{tc.result})
+			h := NewHandlers(f.svc, fakeVerifier{tc.result}, noRenewal{})
 			resp, err := h.RestoreBackup(ctx, api.RestoreBackupRequestObject{Body: body})
 			if err != nil {
 				t.Fatal(err)
@@ -297,7 +305,7 @@ func TestARestoreWithoutAVerifiedPasswordWritesNothingAndKeepsTheHandle(t *testi
 	}
 
 	// The handle still works, with the password verified.
-	h := NewHandlers(f.svc, fakeVerifier{auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}})
+	h := NewHandlers(f.svc, fakeVerifier{auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}}, noRenewal{})
 	resp, err := h.RestoreBackup(ctx, api.RestoreBackupRequestObject{Body: body})
 	if err != nil {
 		t.Fatal(err)

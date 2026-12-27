@@ -37,15 +37,22 @@ import (
 //
 //	confirm: the staged file again by all of that (a Restore trusts nothing it
 //	checked before the password), after the handle and the password, then the
-//	pre-restore Backup, then one transaction: the hash of the live rows against
+//	pre-restore Backup, then one transaction: the session that asked is still
+//	there, the hash of the live rows against
 //	the pre-restore Backup's, both checks of the Users again, the wipe and the reload (an id
-//	another Household holds), the Household's settings, the totals proof.
+//	another Household holds), the Household's settings, the totals proof, the end
+//	of the Household's other sessions.
 
-// Who is the Member a Restore is for. Both ids come from the session, never from
-// the request and never from the file.
+// Who is the Member a Restore is for. All of it comes from the session, never
+// from the request's body and never from the file.
 type Who struct {
 	Member    uuid.UUID
 	Household uuid.UUID
+	// Session is the stored id of the session that asked (auth.SessionID), the one
+	// a Restore does not end, and the one that must still be there when its
+	// transaction begins. Empty keeps none and is not looked for: the routes always
+	// have one. Never logged.
+	Session string
 }
 
 // Inspected is what an inspect answers: the handle that Restore takes, when it
@@ -224,6 +231,25 @@ func restorerIsMember(fileUsers []User, member uuid.UUID) error {
 	return nil
 }
 
+// sessionStillThere refuses a Restore whose own session has ended since the
+// request began (#406): the password check and the wait for the Household's lock
+// take time, and another Member's Restore, a password change or a sign-out ends
+// sessions. That Restore would replace the rows, and end every session, on the
+// word of someone signed out.
+func sessionStillThere(ctx context.Context, q db.Querier, who Who) error {
+	if who.Session == "" {
+		return nil
+	}
+	n, err := q.CountUserSession(ctx, db.CountUserSessionParams{ID: who.Session, UserID: who.Member})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrSessionEnded
+	}
+	return nil
+}
+
 // liveMemberIDs are the ids of the Users who are not soft-deleted.
 func liveMemberIDs(users []User) []string {
 	ids := make([]string, 0, len(users))
@@ -306,6 +332,11 @@ func (s *Service) restoreOver(ctx context.Context, who Who, file *File, load loa
 		return Entry{}, err
 	}
 	if err := restorerIsMember(file.Users, who.Member); err != nil {
+		return Entry{}, err
+	}
+	// Asked here only so that a Restore about to be refused writes no pre-restore
+	// Backup, which could rotate an older one out. The transaction asks again.
+	if err := sessionStillThere(ctx, s.q, who); err != nil {
 		return Entry{}, err
 	}
 	// The pre-restore Backup of the current state, written before the first
@@ -463,6 +494,10 @@ func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet
 	defer prepared.close()
 	q := db.New(prepared)
 
+	if err := sessionStillThere(ctx, q, who); err != nil {
+		return db.Household{}, settle(ctx, err)
+	}
+
 	// The re-check (G4): hash the live rows again, under the lock. If a write
 	// landed since the pre-restore Backup was taken, it is in no Backup, and a
 	// Restore now would lose it for good.
@@ -500,6 +535,15 @@ func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet
 	if err := proveTotals(ctx, q, household, file.Totals, settings); err != nil {
 		return db.Household{}, settle(ctx, err)
 	}
+	// Everyone else is signed out, and so are the restorer's other devices
+	// (#406): a screen left open there still shows the replaced data. It is in this
+	// transaction, so a Restore that fails or is told to retry signs no one out.
+	// The session that asked is renewed by the handler, after the commit.
+	if err := q.DeleteHouseholdSessionsExcept(ctx, db.DeleteHouseholdSessionsExceptParams{
+		KeepID: who.Session, HouseholdID: household,
+	}); err != nil {
+		return db.Household{}, settle(ctx, err)
+	}
 	// The earlier Restore's record goes before the commit and the new one is
 	// written after it, so that a process that dies between the two leaves no
 	// offer rather than the earlier one. Not past the deadline: that commit cannot
@@ -516,7 +560,7 @@ func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet
 
 // errRestoreDeadline is the cause of the transaction's context when it is
 // RestoreDeadline that ended it, which tells that from the caller's own context
-// ending.
+// ending (on the routes, the bound of the whole work, outlivingTheClient).
 var errRestoreDeadline = errors.New("backup: the Restore's deadline passed")
 
 // settle names why a statement of the transaction failed. Past the deadline,
@@ -532,7 +576,7 @@ func settle(ctx context.Context, err error) error {
 		return fmt.Errorf("backup: restore: %w (%w)", ctx.Err(), err)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		return ErrRetry
-	case errors.Is(err, ErrTotalsMismatch), errors.Is(err, ErrIDClash):
+	case errors.Is(err, ErrTotalsMismatch), errors.Is(err, ErrIDClash), errors.Is(err, ErrSessionEnded):
 		return err
 	case sqlite.IsConstraint(err, sqlite.CodeConstraintPrimaryKey):
 		return ErrIDClash

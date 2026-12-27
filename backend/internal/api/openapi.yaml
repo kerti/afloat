@@ -2782,8 +2782,31 @@ paths:
         Budget rows and Expenses (soft-deleted ones included, so the Recycle Bin
         comes back as it was), and the Household's own settings. This is the one
         act that hard-deletes Household rows (BOOTSTRAP.md §4); it never deletes
-        a User or the Household, so **sessions stay valid**: Members stay signed
-        in.
+        a User or the Household, and it writes no password.
+
+        **Who stays signed in** (ruled by the maintainer, 27 Dec 2026). Every
+        other session of the Household ends, the other Users' and the caller's
+        own on other devices, inside the Restore's own transaction, so a Restore
+        that is refused, told to retry or fails ends none. The caller stays
+        signed in on a **new session**: the answer sets its cookie and the old
+        token stops working. Should the new session not be made after the commit,
+        the Restore stands and is still `200`, with no new cookie, and the old
+        session is left as it was. A session revoked while the Restore ran (a
+        sign-out, a password change) gets no successor.
+
+        **The session must still be there when the transaction begins.** One that
+        ended while the Restore waited (another Member's Restore finished first,
+        a password change, a sign-out) is `401 UNAUTHORIZED`, and nothing is
+        changed: no row, and no other session.
+
+        **Once the password is accepted, the Restore runs to the end** even if
+        the client disconnects (ruled by the maintainer, 27 Dec 2026): a closed
+        page, a lost connection or a proxy that gives up loses the answer, and
+        with it the new cookie, and cancels nothing. A client that comes back
+        after a Restore that committed has to sign in again, and finds the
+        `undo` on `GET /backups`; one that did not commit changed nothing and
+        ended no session. A client that leaves before its password is accepted
+        starts nothing.
 
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Validation
@@ -2841,6 +2864,15 @@ paths:
       responses:
         '200':
           description: The Household is restored.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: |
+                The caller's new session cookie; the one that made this request no
+                longer works. When the new session could not be made after the
+                commit, no new cookie is set and the old session is left as it
+                was.
           content:
             application/json:
               schema:
@@ -2882,9 +2914,13 @@ paths:
 
         It **is a Restore**, with everything `POST /restore` does and promises:
         a new pre-restore Backup of the current state first, one write
-        transaction, the totals proof, no column of a User written, sessions left
-        valid, and the same refusals. So it leaves an `undo` of its own, which
-        undoes the undo.
+        transaction, the totals proof, no column of a User written, and the same
+        refusals. So it leaves an `undo` of its own, which undoes the undo. It
+        signs out as `POST /restore` does: every other session of the Household
+        ends in its transaction, the answer sets the caller's new session
+        cookie, and a session that ended while the undo waited is `401
+        UNAUTHORIZED` with nothing changed. And it runs to the end as `POST /restore` does: once the
+        password is accepted, a client that disconnects cancels nothing.
 
         **Limits (a transfer route, `x-afloat-transfer: restore`).** Those of
         `POST /restore`: the request body is the ordinary 1 MiB, the transaction
@@ -2920,6 +2956,15 @@ paths:
       responses:
         '200':
           description: The last Restore is undone.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+              description: |
+                The caller's new session cookie; the one that made this request no
+                longer works. When the new session could not be made after the
+                commit, no new cookie is set and the old session is left as it
+                was.
           content:
             application/json:
               schema:

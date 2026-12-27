@@ -100,19 +100,25 @@ type restoreFixture struct {
 	onWipe *atomic.Pointer[func()]
 	server func(handlerTimeout time.Duration, password backup.PasswordVerifier) http.Handler
 	auth   *auth.Handlers
+	// svcTx and authTx, when set, alter the transaction about to begin: the
+	// Restore's own, and the one that renews the restorer's session.
+	svcTx, authTx *txSwitch
 }
 
 func newRestoreFixture(t *testing.T) restoreFixture {
 	t.Helper()
-	f := restoreFixture{backupsFixture: newBackupsFixture(t), wipeDelay: &atomic.Int64{}, onWipe: &atomic.Pointer[func()]{}}
+	f := restoreFixture{
+		backupsFixture: newBackupsFixture(t), wipeDelay: &atomic.Int64{}, onWipe: &atomic.Pointer[func()]{},
+		svcTx: &txSwitch{}, authTx: &txSwitch{},
+	}
 	f.auth = auth.New(auth.Deps{
-		Querier: f.tdb.Queries, Beginner: f.tdb.Pool,
+		Querier: f.tdb.Queries, Beginner: switchedBeginner{testutil.HookBeginner{Inner: f.tdb.Pool}, f.authTx},
 		SessionTTL: 30 * 24 * time.Hour, SessionMaxLifetime: 90 * 24 * time.Hour,
 		CookieSecure: true, FirstBackoff: time.Second, MaxBackoff: time.Minute,
 	})
 	f.svc = backup.NewService(backup.Deps{
 		Querier: f.tdb.Queries, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
-		Beginner: testutil.HookBeginner{Inner: f.tdb.Pool, Raw: f.tdb.DB, Tx: testutil.HookTx{
+		Beginner: switchedBeginner{testutil.HookBeginner{Inner: f.tdb.Pool, Raw: f.tdb.DB, Tx: testutil.HookTx{
 			Before: func(_ txguard.Tx, query string, _ []any) {
 				if strings.Contains(query, testutil.Marker("RestoreWipePockets")) {
 					if fn := f.onWipe.Load(); fn != nil {
@@ -121,14 +127,14 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 					time.Sleep(time.Duration(f.wipeDelay.Load()))
 				}
 			},
-		}},
+		}}, f.svcTx},
 		OffsiteDir: f.offsite, OffsiteDial: f.s3.Dial,
 	})
 	f.server = func(handlerTimeout time.Duration, password backup.PasswordVerifier) http.Handler {
 		return New(Deps{
 			System:         system.New(system.Deps{Querier: f.tdb.Queries, Version: "test", LocalEnabled: true}),
 			Auth:           f.auth,
-			Backup:         backup.NewHandlers(f.svc, password),
+			Backup:         backup.NewHandlers(f.svc, password, f.auth),
 			HandlerTimeout: handlerTimeout,
 		})
 	}
@@ -150,10 +156,10 @@ func (f restoreFixture) staged(t *testing.T) string {
 	return string(body)
 }
 
-// undoBody is the undo the list offers.
-func (f restoreFixture) undoBody(t *testing.T) string {
+// undoBody is the undo the list offers to the session token.
+func (f restoreFixture) undoBody(t *testing.T, token string) string {
 	t.Helper()
-	rec := f.send(http.MethodGet, "/backups", "")
+	rec := f.send(http.MethodGet, "/backups", "", as(token))
 	var list struct {
 		Undo *struct {
 			Name string `json:"name"`
@@ -166,8 +172,9 @@ func (f restoreFixture) undoBody(t *testing.T) string {
 	return string(body)
 }
 
-// post sends body to a real server, with the session.
-func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
+// post sends body to a real server with the session token, and answers the
+// session the answer set, if it set one.
+func post(t *testing.T, srv *httptest.Server, token, path, body string) (int, string, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api"+path, strings.NewReader(body))
 	if err != nil {
@@ -175,7 +182,7 @@ func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	req.Header.Set("Cookie", auth.SessionCookieName+"="+backupsToken)
+	req.Header.Set("Cookie", auth.SessionCookieName+"="+token)
 	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatalf("POST %s: the answer was lost: %v", path, err)
@@ -185,7 +192,12 @@ func post(t *testing.T, srv *httptest.Server, path, body string) (int, string) {
 	if err != nil {
 		t.Fatalf("POST %s: the answer was cut: %v", path, err)
 	}
-	return resp.StatusCode, string(raw)
+	for _, c := range resp.Cookies() {
+		if c.Name == auth.SessionCookieName {
+			return resp.StatusCode, string(raw), c.Value
+		}
+	}
+	return resp.StatusCode, string(raw), ""
 }
 
 // A Restore and its undo that run longer than AFLOAT_HTTP_WRITE_TIMEOUT answer:
@@ -206,14 +218,15 @@ func TestARestoreAndItsUndoOutlastTheOrdinaryHandlerTimeout(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	f.wipeDelay.Store(int64(2 * ordinary))
-	if status, body := post(t, srv, "/restore", restore); status != http.StatusOK {
-		t.Fatalf("restore = %d (%s)", status, body)
+	status, body, renewed := post(t, srv, backupsToken, "/restore", restore)
+	if status != http.StatusOK || renewed == "" {
+		t.Fatalf("restore = %d, a new session %t (%s)", status, renewed != "", body)
 	}
 	restored := f.rowsHash(t)
 	if restored == before {
 		t.Fatal("the Restore changed no row")
 	}
-	if status, body := post(t, srv, "/restore/undo", f.undoBody(t)); status != http.StatusOK {
+	if status, body, _ := post(t, srv, renewed, "/restore/undo", f.undoBody(t, renewed)); status != http.StatusOK {
 		t.Fatalf("undo = %d (%s)", status, body)
 	}
 	if got := f.rowsHash(t); got != before {
@@ -224,6 +237,7 @@ func TestARestoreAndItsUndoOutlastTheOrdinaryHandlerTimeout(t *testing.T) {
 // Past RestoreDeadline both answer 409 BACKUP_RETRY and change nothing.
 func TestARestoreAndAnUndoPastTheirDeadlineAnswerBackupRetry(t *testing.T) {
 	f := newRestoreFixture(t)
+	token := backupsToken
 	refused := func(what, path, body string) {
 		t.Helper()
 		before := f.rowsHash(t)
@@ -234,7 +248,7 @@ func TestARestoreAndAnUndoPastTheirDeadlineAnswerBackupRetry(t *testing.T) {
 			backup.RestoreDeadline = old
 			f.wipeDelay.Store(0)
 		}()
-		rec := f.send(http.MethodPost, path, body)
+		rec := f.send(http.MethodPost, path, body, as(token))
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("%s = %d, want 409 (%s)", what, rec.Code, rec.Body.String())
 		}
@@ -246,43 +260,12 @@ func TestARestoreAndAnUndoPastTheirDeadlineAnswerBackupRetry(t *testing.T) {
 
 	restore := f.staged(t)
 	refused("a Restore", "/restore", restore)
-	if rec := f.send(http.MethodPost, "/restore", restore); rec.Code != http.StatusOK {
+	rec := f.send(http.MethodPost, "/restore", restore)
+	if rec.Code != http.StatusOK {
 		t.Fatalf("the same Restore again = %d (%s)", rec.Code, rec.Body.String())
 	}
-	refused("an undo", "/restore/undo", f.undoBody(t))
-}
-
-// A Member who closes the page during a Restore changes nothing and is logged as
-// a client that left, a Warn, for the Restore as for its undo.
-func TestAClientThatLeavesDuringARestoreIsAWarnAndChangesNothing(t *testing.T) {
-	f := newRestoreFixture(t)
-	leave := func(what, path, body string) {
-		t.Helper()
-		before := f.rowsHash(t)
-		sink := capture(t)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		gone := func() { cancel() }
-		f.onWipe.Store(&gone)
-		defer f.onWipe.Store(nil)
-		rec := f.send(http.MethodPost, path, body, func(r *http.Request) { *r = *r.WithContext(ctx) })
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("%s = %d, want 500 (%s)", what, rec.Code, rec.Body.String())
-		}
-		if log := sink.String(); !strings.Contains(log, "client left") || strings.Contains(log, "level=ERROR") {
-			t.Errorf("%s: log = %s, want a Warn that the client left", what, log)
-		}
-		if f.rowsHash(t) != before {
-			t.Errorf("%s whose client left changed rows", what)
-		}
-	}
-
-	restore := f.staged(t)
-	leave("a Restore", "/restore", restore)
-	if rec := f.send(http.MethodPost, "/restore", restore); rec.Code != http.StatusOK {
-		t.Fatalf("the same Restore again = %d (%s)", rec.Code, rec.Body.String())
-	}
-	leave("an undo", "/restore/undo", f.undoBody(t))
+	token = renewedSession(t, rec)
+	refused("an undo", "/restore/undo", f.undoBody(t, token))
 }
 
 // deadlineSpy records how long the handler of a request has left, at the

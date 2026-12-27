@@ -385,7 +385,7 @@ func TestAMemberNotInTheBackupIsAnsweredWithItsOwnCode(t *testing.T) {
 	f.restored()
 	late := f.join("late@example.com")
 	ctx := auth.WithUser(context.Background(), db.User{ID: late, HouseholdID: f.hid})
-	h := NewHandlers(f.svc, fakeVerifier{auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}})
+	h := NewHandlers(f.svc, fakeVerifier{auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}}, noRenewal{})
 
 	list, err := h.ListBackups(ctx, api.ListBackupsRequestObject{})
 	if err != nil {

@@ -697,7 +697,12 @@ O5, O6).
   hairline under the headers, no colour, no totals (D1). (Prose lines first; the table ruled on the
   phone preview, 23 Dec 2026.) An outside tap closes it until a password
   is typed; the X and Esc always close it; nothing closes it while the request runs. Success is one
-  toast, every cached query but `/me` dropped, nobody signed out (D3).
+  toast, every cached query but `/me` dropped and `/me` asked again. The Member stays signed in, on a
+  new session, and everyone else is signed out (#406, which reverses D3); the last sentence of both this
+  confirm and Undo's says so: "Everyone else in the Household is signed out, and so are your other
+  devices." / "Semua anggota lain dan perangkat Anda yang lain akan keluar otomatis." (approved by the
+  maintainer, 27 Dec 2026.) A `401` on another request while either runs does not end the session
+  (`api/queryClient.ts`); the reload after it asks again.
 - **The buttons** are full width: "Take a Backup now", the default `Button`, at the top of the page
   (not below the list, where a create action goes), and "Restore from a file", an outline `Button` over a hidden file input, below
   the list. (confirmed by the maintainer on the phone, 27 Dec 2026, #370.) Take now on an unchanged Household says nothing is new (O6), in a toast: a press

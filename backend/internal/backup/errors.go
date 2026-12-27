@@ -42,6 +42,11 @@ var (
 	// the transaction, or the transaction passed its deadline. Nothing changed.
 	ErrRetry = errors.New("backup: the Household changed or the deadline passed, retry")
 
+	// ErrSessionEnded is UNAUTHORIZED: the session that asked for the Restore ended
+	// while it waited (#406, ruled 27 Dec 2026). Nothing changed. `afloat restore`
+	// has no session and never answers it.
+	ErrSessionEnded = errors.New("backup: the session that asked for the Restore has ended")
+
 	// ErrNotFound is a name that selects nothing among the Household's own
 	// listed Backups: unknown, another Household's, malformed. One answer for
 	// all of them, so a name cannot be used to probe another Household.

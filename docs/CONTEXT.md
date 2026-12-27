@@ -345,7 +345,8 @@ download, PRD §4.1), Snapshot, Archive.
 
 **Restore**: Replacing the Household's state with a Backup's, after showing how many rows of each kind leave and
 how many come back, and after the Member's password. It is for **Backups only**: undoing a delete is **Put
-back**. A Restore never deletes a User or the Household, so Members stay signed in, and it is the one act that
+back**. A Restore never deletes a User or the Household. It signs out everyone in the Household but the Member
+restoring, whose other devices are signed out too, and it is the one act that
 hard-deletes Household rows (BOOTSTRAP §4). The operator's `afloat restore` loads a Backup into an instance that
 lost the Household, and refuses one that still holds it; a Restore in the app refuses a Backup that holds a Member the instance
 never had, and one that leaves out the Member restoring it, who joined after it was taken. _Avoid_: Recover, Rollback, Import (template-based spreadsheet ingest, PRD §4.1).

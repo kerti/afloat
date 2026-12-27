@@ -855,7 +855,7 @@ func TestAPressBehindALongSendIsRefusedAndRecordsNothing(t *testing.T) {
 				t.Errorf("the press behind it = %v, want in progress", err)
 			}
 			// The route says so with a code of its own, and no args.
-			h := NewHandlers(f.svc, passwordOK{}, WithMailEnabled(true))
+			h := NewHandlers(f.svc, passwordOK{}, noRenewal{}, WithMailEnabled(true))
 			res, err := h.SendMyBackupNow(auth.WithUser(context.Background(), db.User{ID: uid, HouseholdID: f.hid}),
 				api.SendMyBackupNowRequestObject{Body: &api.CurrentPasswordRequest{CurrentPassword: "x"}})
 			if got, ok := res.(api.SendMyBackupNow409JSONResponse); err != nil || !ok || got.Code != api.SENDNOWINPROGRESS || got.Args != nil {

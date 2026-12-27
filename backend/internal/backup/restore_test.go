@@ -159,7 +159,7 @@ func (f *fixture) dump(query string, args ...any) string {
 }
 
 // everything is the whole database, the Household's six tables, its Users and
-// its row, and the auth state that a Restore must leave alone.
+// its row, and the auth state that a refused Restore must leave alone.
 func (f *fixture) everything() string {
 	f.t.Helper()
 	var b strings.Builder
@@ -681,33 +681,89 @@ func TestAFileOfAnotherHouseholdIsRefused(t *testing.T) {
 }
 
 // A Restore writes no column of an existing User (N2, ruled 19 Dec 2026), and
-// never deletes users or households, credentials or sessions: Members stay
-// signed in (D3).
-func TestARestoreLeavesUsersCredentialsAndSessionsAlone(t *testing.T) {
+// never deletes users or households, or credentials. Of the sessions it ends the
+// Household's, all but the one that asked, and no other Household's (#406, ruled
+// 27 Dec 2026, which reverses D3).
+func TestARestoreLeavesUsersAndCredentialsAloneAndKeepsOnlyTheSessionThatAsked(t *testing.T) {
 	f := newFixture(t)
 	r := f.rich()
 	f.exec(`INSERT INTO credentials (user_id, password_hash, created_at, updated_at) VALUES (?1, 'hash', ?2, ?2)`, r.userA, testutil.Stamp)
-	f.exec(`INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at) VALUES ('s1', ?1, ?2, '2099-01-01T00:00:00.000Z', ?2)`, r.userA, testutil.Stamp)
+	other := f.tdb.CreateHousehold(t, "Neighbours")
+	neighbour := f.tdb.CreateUser(t, other, "n@example.com", "N")
+	// s1 asks; s2 is the same User elsewhere, s3 another Member (deleted below),
+	// s4 another Household's.
+	for _, s := range []struct {
+		id   string
+		user uuid.UUID
+	}{{"s1", r.userA}, {"s2", r.userA}, {"s3", r.userB}, {"s4", neighbour}} {
+		f.exec(`INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at) VALUES (?1, ?2, ?3, '2099-01-01T00:00:00.000Z', ?3)`, s.id, s.user, testutil.Stamp)
+	}
 	backup := f.takeStored()
 
 	// Every personal column of a User moves since the Backup, and one is deleted.
 	f.exec(`UPDATE users SET email = 'new@example.com', user_display_name = 'New name', locale = 'id-ID', time_zone = 'Asia/Makassar', appearance = 'dark', updated_at = '2026-12-10T00:00:00.000Z' WHERE id = ?1`, r.userA)
 	f.exec(`UPDATE users SET deleted_at = '2026-12-10T00:00:00.000Z' WHERE id = ?1`, r.userB)
 	users := f.dump(`SELECT * FROM users ORDER BY id`)
-	auth := f.dump(`SELECT * FROM credentials`) + f.dump(`SELECT * FROM sessions`)
+	credentials := f.dump(`SELECT * FROM credentials`)
+	kept := f.dump(`SELECT * FROM sessions WHERE id IN ('s1', 's4') ORDER BY id`)
 
-	if _, err := f.restoreFrom(backup); err != nil {
+	who := Who{Member: r.userA, Household: f.hid, Session: "s1"}
+	in, err := f.svc.InspectStored(context.Background(), who, backup.FileName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Restore(context.Background(), who, in.Handle); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.dump(`SELECT * FROM users ORDER BY id`); got != users {
 		t.Errorf("a Restore wrote a column of a User:\n got %s\nwant %s", got, users)
 	}
-	if got := f.dump(`SELECT * FROM credentials`) + f.dump(`SELECT * FROM sessions`); got != auth {
-		t.Error("a Restore touched credentials or sessions")
+	if got := f.dump(`SELECT * FROM credentials`); got != credentials {
+		t.Error("a Restore touched credentials")
+	}
+	if got := f.dump(`SELECT * FROM sessions ORDER BY id`); got != kept {
+		t.Errorf("the sessions after a Restore:\n got %s\nwant %s", got, kept)
 	}
 	var households int
-	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM households`).Scan(&households); err != nil || households != 1 {
+	if err := f.tdb.Pool.QueryRow(context.Background(), `SELECT count(*) FROM households`).Scan(&households); err != nil || households != 2 {
 		t.Errorf("households = %d, %v", households, err)
+	}
+}
+
+// The session that asked is looked for inside the transaction: one that ends
+// after everything else has passed still stops the Restore, before a row or
+// another session is touched (#406).
+func TestARestoreWhoseSessionEndsBeforeItsTransactionChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	r := f.rich()
+	for id, user := range map[string]uuid.UUID{"s1": r.userA, "s2": r.userA, "s3": r.userB} {
+		f.exec(`INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at) VALUES (?1, ?2, ?3, '2099-01-01T00:00:00.000Z', ?3)`, id, user, testutil.Stamp)
+	}
+	backup := f.takeStored()
+	f.change(f.hid)
+	before := f.sections(f.hid)
+
+	who := Who{Member: r.userA, Household: f.hid, Session: "s1"}
+	in, err := f.svc.InspectStored(context.Background(), who, backup.FileName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.afterPreRestore = func() { f.exec(`DELETE FROM sessions WHERE id = 's1'`) }
+	if _, err := f.svc.Restore(context.Background(), who, in.Handle); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("Restore = %v, want ErrSessionEnded", err)
+	}
+	if got := f.sections(f.hid); !reflect.DeepEqual(got, before) {
+		t.Error("the refused Restore changed rows")
+	}
+	if got := f.dump(`SELECT id FROM sessions WHERE id IN ('s2', 's3') ORDER BY id`); got != f.dump(`SELECT id FROM sessions ORDER BY id`) || !strings.Contains(got, "s2") || !strings.Contains(got, "s3") {
+		t.Errorf("the refused Restore ended other sessions: %s are left", got)
+	}
+
+	// Another User's session is not the Member's.
+	f.svc.afterPreRestore = nil
+	who.Session = "s3"
+	if _, err := f.svc.Restore(context.Background(), who, in.Handle); !errors.Is(err, ErrSessionEnded) {
+		t.Errorf("a Restore with another User's session = %v, want ErrSessionEnded", err)
 	}
 }
 

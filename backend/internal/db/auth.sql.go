@@ -61,6 +61,25 @@ func (q *Queries) ClearLoginAttempts(ctx context.Context, keys []string) error {
 	return err
 }
 
+const countUserSession = `-- name: CountUserSession :one
+SELECT count(*) FROM sessions WHERE id = ?1 AND user_id = ?2
+`
+
+type CountUserSessionParams struct {
+	ID     string
+	UserID uuid.UUID
+}
+
+// Whether the session a Restore was asked with is still there, asked inside the
+// Restore's transaction: one ended while the Restore waited (another Member's
+// Restore, a password change, a sign-out) must not restore (ADR 0007, #406).
+func (q *Queries) CountUserSession(ctx context.Context, arg CountUserSessionParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUserSession, arg.ID, arg.UserID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createCredential = `-- name: CreateCredential :exec
 INSERT INTO credentials (user_id, password_hash, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?3)
@@ -249,6 +268,41 @@ DELETE FROM sessions WHERE expires_at <= ?1
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, now sqlite.Instant) error {
 	_, err := q.db.ExecContext(ctx, deleteExpiredSessions, now)
 	return err
+}
+
+const deleteHouseholdSessionsExcept = `-- name: DeleteHouseholdSessionsExcept :exec
+DELETE FROM sessions
+WHERE sessions.id <> ?1
+  AND user_id IN (SELECT users.id FROM users WHERE users.household_id = ?2)
+`
+
+type DeleteHouseholdSessionsExceptParams struct {
+	KeepID      string
+	HouseholdID uuid.UUID
+}
+
+// A Restore and its undo end every session of the Household's Users but the one
+// that asked, inside their own transaction (ADR 0007, #406). keep_id is that
+// session's id (the hash). The Household is reached through users, soft-deleted
+// ones included: no session of theirs is worth keeping.
+func (q *Queries) DeleteHouseholdSessionsExcept(ctx context.Context, arg DeleteHouseholdSessionsExceptParams) error {
+	_, err := q.db.ExecContext(ctx, deleteHouseholdSessionsExcept, arg.KeepID, arg.HouseholdID)
+	return err
+}
+
+const deleteReplacedSession = `-- name: DeleteReplacedSession :execrows
+DELETE FROM sessions WHERE id = ?1
+`
+
+// The old half of a session's renewal after a Restore: the count says whether
+// there was still a session to replace. One revoked in the meantime (a sign-out,
+// a password change) must not be replaced by a new one.
+func (q *Queries) DeleteReplacedSession(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteReplacedSession, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const deleteSession = `-- name: DeleteSession :exec

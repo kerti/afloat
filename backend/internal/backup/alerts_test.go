@@ -488,3 +488,11 @@ func TestTheOffsiteMailsTextInBothLanguages(t *testing.T) {
 	}
 	wantText(t, fallback, "again on 19 December 2026 at 03:00 UTC.")
 }
+
+// An Alert waits out another Household's Restore, which can hold the one
+// connection for all of RestoreDeadline: it is not tried again (#402).
+func TestTheAlertsReadOutlastsARestore(t *testing.T) {
+	if alertReadBound <= RestoreDeadline {
+		t.Errorf("alertReadBound = %v, want more than RestoreDeadline, %v", alertReadBound, RestoreDeadline)
+	}
+}

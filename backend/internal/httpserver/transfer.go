@@ -19,8 +19,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/httperr"
 )
 
-// The transfer routes: the operations that move a Backup, which can break four
-// limits every other route lives under (#321, G8, docs/adr/go/0007-backups.md):
+// The transfer routes: the operations that move a Backup or restore one, which
+// can break four limits every other route lives under (#321, G8, docs/adr/go/0007-backups.md):
 // the 1 MiB body cap, AFLOAT_HTTP_READ_TIMEOUT, AFLOAT_HTTP_WRITE_TIMEOUT with the handler
 // Timeout at the same value, and the validator's habit of reading a body whole.
 //
@@ -37,7 +37,7 @@ const ordinaryBodyMax = 1 << 20
 // transferExtension is the contract's marker on a transfer operation.
 const transferExtension = "x-afloat-transfer"
 
-// transferKind is what a transfer route does to a Backup.
+// transferKind is what a transfer route does with a Backup.
 type transferKind string
 
 const (
@@ -52,6 +52,11 @@ const (
 	// fetch's limits: the wait is for another server, and an operator's shorter
 	// AFLOAT_HTTP_WRITE_TIMEOUT must not lose the answer of a mail still being sent.
 	transferSend transferKind = "send"
+	// transferRestore replaces a Household's rows with a Backup's, which is the
+	// Restore and its undo. It has a fetch's limits: the request is small, and
+	// the password check, the pre-restore Backup and a transaction of up to
+	// backup.RestoreDeadline all run while it waits.
+	transferRestore transferKind = "restore"
 )
 
 // routeLimits is what one transfer route is held to, in the units the standard
@@ -94,7 +99,7 @@ func limitsFor(kind transferKind) routeLimits {
 		// The write deadline is the contract's number and not the handler's
 		// bound plus a grace: the answer must be written within it.
 		l.writeDeadline = backup.DownloadWriteDeadline
-	case transferFetch, transferSend:
+	case transferFetch, transferSend, transferRestore:
 	}
 	return l
 }
@@ -125,7 +130,7 @@ func transferOperationsOf(spec *openapi3.T) (map[string]transferKind, error) {
 			}
 			kind, _ := raw.(string)
 			switch k := transferKind(kind); k {
-			case transferUpload, transferDownload, transferFetch, transferSend:
+			case transferUpload, transferDownload, transferFetch, transferSend, transferRestore:
 				ops[method+" "+path] = k
 			default:
 				return nil, fmt.Errorf("%s %s: unknown %s %q", method, path, transferExtension, kind)
@@ -188,6 +193,7 @@ func transferLimitsMiddleware() func(http.Handler) http.Handler {
 			transferDownload: withTransferLimits(transferDownload, next),
 			transferFetch:    withTransferLimits(transferFetch, next),
 			transferSend:     withTransferLimits(transferSend, next),
+			transferRestore:  withTransferLimits(transferRestore, next),
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if kind, ok := transferKindOf(r); ok {

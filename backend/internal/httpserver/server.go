@@ -366,7 +366,7 @@ func mountAPI(r chi.Router, srv *Server, d Deps) {
 	// /auth/methods tells the client.
 	r.Use(disabledLocalAuth404(d.System.LocalEnabled()))
 	// A body limit on every JSON route. Balances caps only its file uploads,
-	// which leaves an unbounded decode everywhere else. The four transfer routes
+	// which leaves an unbounded decode everywhere else. The transfer routes
 	// (transfer.go) are the only exception, and they keep a cap of their own,
 	// applied per operation once the session is known.
 	r.Use(exceptRoutes(transferRoutes(), maxBodyBytes(ordinaryBodyMax)))

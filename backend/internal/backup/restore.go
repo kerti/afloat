@@ -450,7 +450,7 @@ func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Ent
 // What it costs is that a commit that fails has lost the earlier offer.
 func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet, want string) (settings db.Household, err error) {
 	household := who.Household
-	ctx, cancel := context.WithTimeout(ctx, RestoreDeadline)
+	ctx, cancel := context.WithTimeoutCause(ctx, RestoreDeadline, errRestoreDeadline)
 	defer cancel()
 
 	tx, err := s.tx.Begin(ctx)
@@ -514,13 +514,22 @@ func (s *Service) replace(ctx context.Context, who Who, file *File, load loadSet
 	return settings, nil
 }
 
+// errRestoreDeadline is the cause of the transaction's context when it is
+// RestoreDeadline that ended it, which tells that from the caller's own context
+// ending.
+var errRestoreDeadline = errors.New("backup: the Restore's deadline passed")
+
 // settle names why a statement of the transaction failed. Past the deadline,
 // whatever the driver says, it is a retry, and nothing changed: the transaction
-// rolls back with the context. A primary key that another Household's row holds
-// is the one clash code. Any other refusal of the schema is a file the rules
-// missed, which the schema stopped (the net under them), and is refused as one.
+// rolls back with the context. The caller's own context ending rolls it back too,
+// and is answered as what it was, never as a retry. A primary key that another
+// Household's row holds is the one clash code. Any other refusal of the schema is
+// a file the rules missed, which the schema stopped (the net under them), and is
+// refused as one.
 func settle(ctx context.Context, err error) error {
 	switch {
+	case ctx.Err() != nil && !errors.Is(context.Cause(ctx), errRestoreDeadline):
+		return fmt.Errorf("backup: restore: %w (%w)", ctx.Err(), err)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 		return ErrRetry
 	case errors.Is(err, ErrTotalsMismatch), errors.Is(err, ErrIDClash):

@@ -46,7 +46,8 @@ info:
   # these, the prose and the server's own limits (internal/backup/limits.go)
   # disagree. An operation marked `x-afloat-transfer` has per-route limits:
   # `upload` and `download` move a file, `fetch` is the server fetching one from
-  # off-site storage, `send` is the server mailing one while the request waits;
+  # off-site storage, `send` is the server mailing one while the request waits,
+  # `restore` is a Restore or its undo running while the request waits;
   # every other operation keeps the ordinary 1 MiB body cap and
   # AFLOAT_HTTP_READ_TIMEOUT / AFLOAT_HTTP_WRITE_TIMEOUT.
   x-afloat-backup-limits:
@@ -71,9 +72,9 @@ info:
     rows_max_per_table: 200000
     # How long a staging handle lives. 15 minutes.
     staging_expiry_seconds: 900
-    # The Restore transaction's ceiling. 10 seconds; the Restore slice measures it
-    # and may lower it, and raising it comes back to the maintainer.
-    restore_deadline_seconds: 10
+    # The Restore transaction's ceiling. 1 minute: raised from 10 seconds by the
+    # maintainer on 27 Dec 2026, and changing it comes back to the maintainer.
+    restore_deadline_seconds: 60
 
 servers:
   - url: /api
@@ -2773,6 +2774,7 @@ paths:
     post:
       tags: [restore]
       operationId: restoreBackup
+      x-afloat-transfer: restore
       summary: Restore the Household from a staged Backup.
       description: |
         The second of a Restore's two requests. It replaces the caller's
@@ -2793,7 +2795,7 @@ paths:
         The server first writes a **pre-restore** Backup of the current state,
         local only, then in one write transaction re-checks that the rows have
         not moved since, replaces them, re-proves the file's totals against what
-        it inserted, and commits, all within 10 seconds. If a write landed in
+        it inserted, and commits, all within 1 minute. If a write landed in
         between, or the deadline passes, nothing is changed and the answer is
         `409 BACKUP_RETRY`. An id the file holds that another Household's row
         holds is `409 BACKUP_ID_CLASH` (no `args`, so the answer cannot be used
@@ -2820,6 +2822,13 @@ paths:
         changed since (`undo` on `GET /backups` says whether), and by restoring
         the pre-restore Backup, which the answer names, for as long as it is
         kept.
+
+        **Limits (a transfer route, `x-afloat-transfer: restore`).** The request
+        body is the ordinary 1 MiB. The password check and the pre-restore Backup
+        run before the transaction's 1 minute starts, so the handler is cut off
+        at 6 minutes, instead of `AFLOAT_HTTP_WRITE_TIMEOUT`, and the write
+        deadline moves with it. Other requests, every Household's, wait while the
+        transaction runs and may time out.
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
@@ -2857,6 +2866,7 @@ paths:
     post:
       tags: [restore]
       operationId: undoRestore
+      x-afloat-transfer: restore
       summary: Undo the Household's last Restore.
       description: |
         Restores the pre-restore Backup that the Household's last Restore wrote,
@@ -2875,6 +2885,11 @@ paths:
         transaction, the totals proof, no column of a User written, sessions left
         valid, and the same refusals. So it leaves an `undo` of its own, which
         undoes the undo.
+
+        **Limits (a transfer route, `x-afloat-transfer: restore`).** Those of
+        `POST /restore`: the request body is the ordinary 1 MiB, the transaction
+        has 1 minute, and the handler is cut off at 6 minutes, instead of
+        `AFLOAT_HTTP_WRITE_TIMEOUT`, with the write deadline moved to match.
 
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Validation runs in this order:
@@ -5539,7 +5554,10 @@ components:
         taken_at:
           type: string
           format: date-time
-          description: The Backup's own `taken_at`, UTC, to the millisecond.
+          description: |
+            The Backup's own `taken_at`, UTC, to the second, as the lists of
+            Backups carry it. (The file's own `taken_at` carries the millisecond
+            too.)
         rows:
           $ref: '#/components/schemas/RestoreRows'
       additionalProperties: false

@@ -31,7 +31,9 @@ var (
 
 	// TransferHandlerBound is how long the handler of a transfer route may run:
 	// a deadline and a minute to work in. It replaces the handler Timeout
-	// (AFLOAT_HTTP_WRITE_TIMEOUT) on those routes alone.
+	// (AFLOAT_HTTP_WRITE_TIMEOUT) on those routes alone. The Restore and its
+	// undo are among them: the password check and the pre-restore Backup run
+	// before RestoreDeadline starts, and the whole request has to outlast both.
 	TransferHandlerBound = 6 * time.Minute
 
 	// ExpandedMaxBytes is what a file may expand to, counted from the bytes
@@ -55,9 +57,11 @@ var (
 
 	// RestoreDeadline is the ceiling on a Restore's write transaction: past it
 	// the Restore rolls back and asks to be retried, rather than hold up every
-	// other request on the one connection. The Restore slice measures it and
-	// may lower it; raising it comes back to the maintainer.
-	RestoreDeadline = 10 * time.Second
+	// other request on the one connection for longer. The maintainer raised it
+	// from 10 s to 60 s on 27 Dec 2026 (#402): a server slower than the one it
+	// was measured on would refuse a very large Household at every try.
+	// Changing it goes back to the maintainer.
+	RestoreDeadline = 60 * time.Second
 )
 
 // The two numbers of #389 (ruled 26 Dec 2026). They are constants, and not in

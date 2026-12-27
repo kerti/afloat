@@ -24,8 +24,9 @@ const (
 	// alertSendBound is the most one Member's Alert may take: a short text mail.
 	alertSendBound = time.Minute
 	// alertReadBound is the wait for the database's one connection to read who is
-	// told.
-	alertReadBound = 10 * time.Second
+	// told. It outlasts RestoreDeadline, since another Household's Restore can hold
+	// the connection that long, and an Alert is not tried again (#402).
+	alertReadBound = 70 * time.Second
 )
 
 // alertGroup is the Alerts in flight, which shutdown waits for.

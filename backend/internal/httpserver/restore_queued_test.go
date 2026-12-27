@@ -153,6 +153,51 @@ func TestARestoreWaitingWhenThePasswordChangesIsRefused(t *testing.T) {
 	}
 }
 
+// An undo that waits asks about its session before it asks about its offer: a
+// Member signed out meanwhile is told so, and the record is left as it is, even
+// where the offer is over too.
+func TestAnUndoWhoseSessionEndedIsNotAskedAboutItsOffer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile func(t *testing.T, f restoreFixture, token string)
+	}{
+		"another Member's undo came first": {func(t *testing.T, f restoreFixture, token string) {
+			if rec := f.send(http.MethodPost, "/restore/undo", f.undoBody(t, token), as(token)); rec.Code != http.StatusOK {
+				t.Fatalf("the first undo = %d (%s)", rec.Code, rec.Body.String())
+			}
+		}},
+		"signed out, and the rows changed": {func(t *testing.T, f restoreFixture, _ string) {
+			if err := f.tdb.Queries.DeleteSession(context.Background(), auth.HashToken(otherMemberToken)); err != nil {
+				t.Fatal(err)
+			}
+			f.tdb.CreatePocket(t, f.mine, "Added since the Restore")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRestoreFixture(t)
+			mate := f.tdb.CreateUser(t, f.mine, "c@example.com", "C")
+			rec := f.send(http.MethodPost, "/restore", f.staged(t))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("restore = %d (%s)", rec.Code, rec.Body.String())
+			}
+			token := renewedSession(t, rec)
+			f.signIn(t, mate, otherMemberToken, 30*24*time.Hour)
+
+			var rows, record string
+			rec = f.whileWaiting(t, mate, otherMemberToken, "/restore/undo", f.undoBody(t, otherMemberToken), func() {
+				tc.meanwhile(t, f, token)
+				rows, record = f.rowsHash(t), f.restoreRecord(t)
+			})
+			wantCode(t, rec, http.StatusUnauthorized, "UNAUTHORIZED")
+			if record == "" {
+				t.Fatal("setup: there is no undo record to keep")
+			}
+			if f.rowsHash(t) != rows || f.restoreRecord(t) != record {
+				t.Error("the refused undo changed the rows or the undo record")
+			}
+		})
+	}
+}
+
 func (f restoreFixture) preRestoreFiles(t *testing.T) int {
 	t.Helper()
 	found, err := filepath.Glob(filepath.Join(f.dir, "*-pre-restore-*"))

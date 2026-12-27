@@ -122,10 +122,12 @@ func (s *Store) Open(e Entry) (*os.File, error) {
 // Newest is the newest Backup that is not pre-restore (ADR 0007, N1), the one
 // "changed", Take now's "nothing is new" and the status line compare with. A
 // pre-restore file never leaves the server, so one aborted Restore would
-// otherwise leave the Household's current state covered by it alone.
-func Newest(entries []Entry) (Entry, bool) {
+// otherwise leave the Household's current state covered by it alone. Nor is it one
+// dated after now: a clock that ran ahead stamped it, and it would stand for the
+// latest until time caught up with it (#409, ruled 27 Dec 2026).
+func Newest(entries []Entry, now time.Time) (Entry, bool) {
 	for _, e := range entries {
-		if e.Name.Kind != KindPreRestore {
+		if e.Name.Kind != KindPreRestore && !e.Name.TakenAt.After(now) {
 			return e, true
 		}
 	}

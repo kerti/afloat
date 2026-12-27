@@ -2447,7 +2447,9 @@ paths:
         What makes a repeat safe is the change hash. When the Household's rows
         are the same as in the newest Backup **that is not pre-restore** (a
         pre-restore Backup never leaves the server, so it cannot stand for the
-        Household's current state, ADR 0007, N1), nothing is written: the answer
+        Household's current state, ADR 0007, N1) **and not dated later than the
+        server's clock** (a clock that ran ahead wrote it, so it is never the
+        newest), nothing is written: the answer
         is `200` and carries that newest Backup, so a `200` says nothing is new.
         A first write is `201` and carries the new one. When off-site storage is
         set, the Backup is uploaded like a scheduled one, and a `200` also uploads
@@ -2478,7 +2480,8 @@ paths:
         '200':
           description: |
             Nothing is new: the Household's rows are those of the newest Backup,
-            which is the one in the answer. Nothing was written.
+            by the rule above, which is the one in the answer. Nothing was
+            written.
           content:
             application/json:
               schema:
@@ -2929,7 +2932,8 @@ paths:
 
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Validation runs in this order:
-        the body's shape, then the password, then whether the Restore can still
+        the body's shape, then the password, then whether the session that asked
+        is still there (`401 UNAUTHORIZED`), then whether the Restore can still
         be undone. When it cannot, for whatever reason (`name` is not the current
         `undo`'s, the Household never restored, its rows have changed since, the pre-restore Backup is no
         longer on the server, or a write landed while the undo was starting), the
@@ -2943,7 +2947,8 @@ paths:
         BACKUP_RESTORER_NOT_MEMBER`, with nothing changed and nothing written,
         and the `undo` stays for the others. It comes after `409
         RESTORE_UNDO_UNAVAILABLE`, so the order is the body's shape, the
-        password, whether the Restore can still be undone, then this.
+        password, the session, whether the Restore can still be undone, then
+        this.
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
@@ -5307,7 +5312,9 @@ components:
           format: date-time
           description: |
             When the newest Backup that is not pre-restore was taken (ADR 0007,
-            N1). Omitted when the Household has none.
+            N1). One dated later than the server's clock, which a clock that ran
+            ahead wrote, is listed and is not counted here (ruled by the
+            maintainer, 27 Dec 2026). Omitted when the Household has none.
         offsite_state:
           $ref: '#/components/schemas/OffsiteState'
         undo:

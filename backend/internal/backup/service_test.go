@@ -342,7 +342,7 @@ func TestAPreRestoreBackupDoesNotStandForTheCurrentState(t *testing.T) {
 	}
 
 	entries := f.backups(f.hid)
-	if _, ok := Status(entries); ok {
+	if _, ok := Status(entries, f.clock.Now()); ok {
 		t.Error("the status line counts a pre-restore Backup")
 	}
 	if _, wrote := f.scheduled(f.hid); !wrote {

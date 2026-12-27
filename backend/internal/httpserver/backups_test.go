@@ -203,6 +203,38 @@ func TestTakeBackupAndTheList(t *testing.T) {
 	}
 }
 
+// A Backup dated after the clock's now is listed and is not the last one (#409).
+func TestAFutureBackupIsListedAndIsNotTheLastBackup(t *testing.T) {
+	f := newBackupsFixture(t)
+	created := f.take(t, http.StatusCreated)
+	future := strings.Replace(created.Name, "-20261219-", "-20270119-", 1)
+	if err := os.Rename(filepath.Join(f.dir, created.Name), filepath.Join(f.dir, future)); err != nil {
+		t.Fatal(err)
+	}
+	list := func() (names []string, last *string) {
+		t.Helper()
+		rec := f.send(http.MethodGet, "/backups", "")
+		var got struct {
+			Items        []wireBackup `json:"items"`
+			LastBackupAt *string      `json:"last_backup_at"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range got.Items {
+			names = append(names, b.Name)
+		}
+		return names, got.LastBackupAt
+	}
+	if names, last := list(); len(names) != 1 || names[0] != future || last != nil {
+		t.Errorf("names = %v, last_backup_at = %v, want the future one listed and no last Backup", names, last)
+	}
+	again := f.take(t, http.StatusCreated)
+	if names, last := list(); len(names) != 2 || last == nil || *last != again.TakenAt {
+		t.Errorf("names = %v, last_backup_at = %v, want two and %s", names, last, again.TakenAt)
+	}
+}
+
 // A Household sees its own Backups and no other's.
 func TestTheListIsTheCallersHouseholdsOnly(t *testing.T) {
 	f := newBackupsFixture(t)

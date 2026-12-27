@@ -174,7 +174,7 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 		return Entry{}, false, err
 	}
 	hash12 := hash[:12]
-	if newest, ok := Newest(entries); ok && newest.Name.Hash12 == hash12 {
+	if newest, ok := Newest(entries, now); ok && newest.Name.Hash12 == hash12 {
 		return newest, false, nil
 	}
 
@@ -224,9 +224,9 @@ func (s *Service) publish(householdID uuid.UUID, kind Kind, now time.Time, secti
 }
 
 // Status is what the list's status line reads: the instant of the newest Backup
-// that is not pre-restore (N1), taken from the names alone.
-func Status(entries []Entry) (lastBackupAt time.Time, ok bool) {
-	newest, ok := Newest(entries)
+// that is not pre-restore (N1) nor dated after now, taken from the names alone.
+func Status(entries []Entry, now time.Time) (lastBackupAt time.Time, ok bool) {
+	newest, ok := Newest(entries, now)
 	if !ok {
 		return time.Time{}, false
 	}

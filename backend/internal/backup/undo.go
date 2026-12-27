@@ -134,6 +134,9 @@ func (s *Service) UndoOffer(ctx context.Context, who Who) (UndoOffer, bool) {
 func (s *Service) UndoRestore(ctx context.Context, who Who, name string) (Entry, error) {
 	householdID := who.Household
 	defer s.lock(householdID)()
+	if err := sessionStillThere(ctx, s.q, who); err != nil {
+		return Entry{}, err
+	}
 
 	rec, gen, ok, err := s.recordOfLastRestore(householdID)
 	if err != nil {

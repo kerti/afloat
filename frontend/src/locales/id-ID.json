@@ -521,7 +521,7 @@
     "body": "Cadangan adalah salinan seluruh isi rumah tangga Anda pada satu saat. Afloat menyimpan yang terbaru di server ini.",
     "status": "Cadangan terakhir: {{time}}",
     "empty": "Cadangan Anda akan muncul di sini.",
-    "rowFor": "Buka cadangan {{time}}, {{kind}}, {{where}}",
+    "rowVerb": "Lihat rincian cadangan",
     "kind": {
       "scheduled": "Terjadwal",
       "manual": "Manual",
@@ -544,7 +544,7 @@
       "title": "Cadangan",
       "kind": "Jenis",
       "taken": "Dibuat",
-      "where": "Lokasi"
+      "where": "Disimpan"
     },
     "download": "Unduh",
     "restore": "Pulihkan",
@@ -554,7 +554,7 @@
     "downloading": "Mengunduh…",
     "downloaded": "{{name}} diunduh.",
     "restoreTitle": "Pulihkan cadangan ini",
-    "restoreBody": "Rumah tangga Anda kembali seperti pada {{time}}. Afloat lebih dulu menyimpan cadangan kondisi Anda sekarang, jadi Anda dapat membatalkannya.",
+    "restoreBody": "{{household}} kembali seperti pada {{time}}. Afloat lebih dulu menyimpan cadangan kondisi Anda sekarang, jadi Anda dapat membatalkannya.",
     "restoreCounts": "Yang akan berubah",
     "restoring": "Memulihkan…",
     "restored": "Cadangan {{time}} dipulihkan.",

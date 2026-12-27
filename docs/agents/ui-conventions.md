@@ -366,7 +366,9 @@ tag each, so it has components only. A missing element is proposed first (see Ho
   words that stand where an amount would ("No allocation") in the muted colour at regular weight. A
   Category with no allocation reads "No allocation" there and is never shown as zero; with a badge,
   the badge sits beside the title and the amount ends the row. Category rows on `/budget` are
-  `ListRow`s. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.)
+  `ListRow`s. (Confirmed by the maintainer, 23 Nov 2026, for #130 PR 3.) A row is named one of two
+  ways, never both: `label` is its `aria-label`; `verb` is `sr-only` text read before the row's own
+  text, with no `aria-label` (the Backups list; Uruni `Backup.tsx`; confirmed by the maintainer on the phone, 27 Dec 2026, #370).
 - `Badge` (`components/Badge.tsx`): the "Inactive" pill. Neutral only.
 - `DayGroup`, `ExpenseRow`, `FilterRow`, `LoadMore` (`components/ExpenseList.tsx`): the Expenses list. `DayGroup` is
   a `SubsectionLabel` h3 over a bordered divided list, one per day ("Today", "Yesterday", else the
@@ -513,8 +515,9 @@ appearance, not the OS. (Confirmed by the maintainer, 23 Nov 2026, for #124.)
 - `DetailActions`: the record-level acts of an edit dialog (Deactivate or Reactivate, Delete), in a
   two-column grid of outline buttons below a hairline (`border-t`), above the footer. The destructive
   act comes last, in the destructive text colour; an odd one out spans both columns (`fullRow`). No
-  icons in the buttons. (Uruni `web/src/components/DetailActions.tsx`, #768; ruled 22 Nov; icons
-  elsewhere: § Icons.)
+  icons in the buttons, save one an action is given as its `icon`, decorative, 16px and before the label:
+  only a Backup's Restore has one. (Uruni `web/src/components/DetailActions.tsx`, #768; ruled 22 Nov;
+  icons elsewhere: § Icons. The `icon` was confirmed by the maintainer on the phone, 27 Dec 2026, #370.)
 - **The destructive tone**: `Button` `variant="destructive"` (tinted background, destructive text),
   and DetailActions' destructive act, an outline button with destructive text. For a Delete and
   nothing else. (Uruni `web/src/components/ui/button.tsx`, `DetailActions.tsx` `ActionButton`; ruled
@@ -662,21 +665,31 @@ O5, O6).
   group, placed after Household. The row's state is the count of listed Backups (pre-restore ones
   included), absent while the list loads or fails. Its title is the page's `PageTitle`; the muted
   sentence is the `Section` description.
-- **The status line** (D8) is one `MutedText` above the list, "Last Backup: <time>", never a banner
-  or a nag.
+- **The page, top to bottom** (confirmed by the maintainer on the phone, 27 Dec 2026, #370; Uruni ADR-057 § 8): "Take a Backup now"; the off-site press line
+  (§ Off-site storage); the status; the failure, needs-attention and list-failed lines; "Undo last
+  Restore" while offered; the list or its empty state; "Restore from a file"; the Backup passphrase
+  part.
+- **The status** (D8) is up to two `MutedText` lines, each its own, stacked above the list: "Last
+  Backup: <time>", then "Off-site: <time>" only while off-site storage is set up. A line whose time is
+  unknown is absent. Never a banner or a nag. (confirmed by the maintainer on the phone, 27 Dec 2026, #370.)
 - **A Backup row** is a two-line `ListRow`, as an Expense row is: the time on line 1, then
   "<kind> · <where it lives>" as its muted `listSmallText` `detail` line ("Manual · On this
   server"; a pre-restore Backup reads "Before a Restore · Stays on this server"), both truncating,
   no chevron. (A trailing "<kind> · <where>" crowded the time on a phone; two lines ruled on the
-  phone preview, 23 Dec 2026.) It opens a URL-driven dialog (`?backup=`): kind, time, where it lives, then
-  `DetailActions` [Download | Restore].
+  phone preview, 23 Dec 2026.) Its accessible name is its own text led by the `sr-only` verb "Open
+  Backup details" (*Lihat rincian cadangan*), with no `aria-label` (confirmed by the maintainer on the phone, 27 Dec 2026, #370). It opens a URL-driven
+  dialog (`?backup=`): a `ListCard` of `FigureRow`s, Taken, Kind, Kept (*Dibuat*, *Jenis*,
+  *Disimpan*; never "Lokasi"), then `DetailActions` [Download | Restore], Restore with Phosphor
+  `ArrowCounterClockwise` before its label (confirmed by the maintainer on the phone, 27 Dec 2026, #370).
 - **Download and Restore stack on the row's dialog** as their own URL params (`?download=`,
   `?restore=`): Back returns to the row's dialog, which is hidden while either is open. After a
   success every dialog closes.
 - **Download** asks for the password (D2); a wrong password shows under the field,
   `TOO_MANY_ATTEMPTS` with its wait. It ends in one toast, "Downloaded {name}."
 - **Restore is one dialog** with the counts preview and the password field together and one
-  [Restore] in the footer, disabled while the password is blank. The preview is a `CountTable`
+  [Restore] in the footer, disabled while the password is blank. It replaces the row's dialog, never
+  stacks on it. Its sentence names the Household by its display name, "<Household> goes back to how it
+  was at <time>. ..." (confirmed by the maintainer on the phone, 27 Dec 2026, #370). The preview is a `CountTable`
   (`components/CountTable.tsx`, Uruni's Dues `StatusGrid` shape): a real `<table>` captioned "What
   would change", one row per kind (Expenses with the Recycle Bin included, Pockets, Categories,
   Budget Periods, each a `th scope="row"`), columns Leave, Come back, Changed; zeros included,
@@ -685,9 +698,10 @@ O5, O6).
   phone preview, 23 Dec 2026.) An outside tap closes it until a password
   is typed; the X and Esc always close it; nothing closes it while the request runs. Success is one
   toast, every cached query but `/me` dropped, nobody signed out (D3).
-- **The buttons** below the list: "Take a Backup now", the full-width default `Button` (the create
-  action), then "Restore from a file", a full-width outline `Button` over a hidden file input. Take
-  now on an unchanged Household says nothing is new (O6).
+- **The buttons** are full width: "Take a Backup now", the default `Button`, at the top of the page
+  (not below the list, where a create action goes), and "Restore from a file", an outline `Button` over a hidden file input, below
+  the list. (confirmed by the maintainer on the phone, 27 Dec 2026, #370.) Take now on an unchanged Household says nothing is new (O6), in a toast: a press
+  always gets an answer.
 - **A file is checked before it is sent:** larger than `backup_file_max_bytes` (32 MiB less 64 KiB,
   because the upload cap counts multipart framing) says too large without uploading; the server's
   413 is only a backstop.
@@ -716,7 +730,7 @@ above; #374's rulings U4 and U5.
 passphrase fields it replaces (above, as confirmed 23 Dec 2026); ADR 0009 (Backup passphrase,
 M14 to M17); #377's rulings R1 to R4.
 
-- **A `Section subsection` at the foot of the Backups page**, below the buttons, titled "Backup
+- **A `Section subsection` at the foot of the Backups page**, below "Restore from a file", titled "Backup
   passphrase", with one sentence on what it is. Under it one `MutedText` status: "A passphrase is
   set." or "No passphrase is set. Off-site storage needs one." It never shows the passphrase (the
   API never returns it).
@@ -779,15 +793,15 @@ which the maintainer wants generic off-site behaviour to match; Settings > Backu
 
 **On the Backups page (Settings > Backups):**
 
-- **The status line** gains the off-site part: "Last Backup: <time> · Off-site: <time>", one
-  `MutedText`, each part absent when unknown. The off-site time is `GET /offsite/status`'s
-  `last_offsite_at` (#363).
-- **A failure is one plain line under the status line**, `MutedText`, never `role=alert`: what
+- **The off-site instant is its own status line**, "Off-site: <time>", under "Last Backup: <time>",
+  absent while off-site storage is not set up or the time is unknown. It is `GET /offsite/status`'s
+  `last_offsite_at` (#363). (confirmed by the maintainer on the phone, 27 Dec 2026, #370.)
+- **A failure is one plain line under the status**, `MutedText`, never `role=alert`: what
   failed and when it was last tried, "The last upload to off-site storage, at <time>, didn't go
   through: <category>. Afloat will try again." A time, never "for N days". Without a failure to
   name it is the general sentence. The Off-site storage page shows the same line.
-- **Take a Backup now answers off-site in a line under the button**, inside a `role=status` region
-  mounted before it is needed: "Sending to off-site storage…" while the press is pending (the page
+- **Take a Backup now answers off-site in a line under the button** and above the status (confirmed by the maintainer on the phone, 27 Dec 2026, #370),
+  inside a `role=status` region mounted before it is needed, which adds no space while empty: "Sending to off-site storage…" while the press is pending (the page
   asks the status every second, and only then), then what the run found, as Uruni. The toast about
   this server stays beside it. **A failed press is said once**, by the failure line; the line
   under the button stays empty while that line shows. Confirmed on screenshots, 23 Dec 2026.

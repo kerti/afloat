@@ -528,7 +528,7 @@
     "body": "A Backup is a copy of everything in your Household at one moment. Afloat keeps the latest ones on this server.",
     "status": "Last Backup: {{time}}",
     "empty": "Your Backups will appear here.",
-    "rowFor": "Open the Backup of {{time}}, {{kind}}, {{where}}",
+    "rowVerb": "Open Backup details",
     "kind": {
       "scheduled": "Scheduled",
       "manual": "Manual",
@@ -551,7 +551,7 @@
       "title": "Backup",
       "kind": "Kind",
       "taken": "Taken",
-      "where": "Where it is"
+      "where": "Kept"
     },
     "download": "Download",
     "restore": "Restore",
@@ -561,7 +561,7 @@
     "downloading": "Downloading…",
     "downloaded": "Downloaded {{name}}.",
     "restoreTitle": "Restore this Backup",
-    "restoreBody": "Your Household goes back to how it was at {{time}}. Afloat first saves a Backup of what you have now, so you can undo this.",
+    "restoreBody": "{{household}} goes back to how it was at {{time}}. Afloat first saves a Backup of what you have now, so you can undo this.",
     "restoreCounts": "What would change",
     "restoring": "Restoring…",
     "restored": "Restored the Backup of {{time}}.",

@@ -1165,6 +1165,72 @@
     body_json: {running: false, pending: false}
     cookies: {}
 
+- name: "offsite - a destination that would push the key generation past 1000000 is 409 BACKUP_OFFSITE_GENERATION_TOO_HIGH"
+  issue: "389"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k1000000.json.gz.age
+        body_file: backup/offsite-object.json.gz
+  request:
+    method: PUT
+    path: /offsite
+    headers:
+      Content-Type: application/json
+    body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+  expect:
+    status: 409
+    body_json: {code: BACKUP_OFFSITE_GENERATION_TOO_HIGH}
+    cookies: {}
+
+- name: "offsite - a destination may take the key generation to 1000000 exactly"
+  issue: "389"
+  given:
+    - request:
+        method: POST
+        path: /auth/local/login
+        headers:
+          Content-Type: application/json
+        body: '{"email":"alice@example.com","password":"conformance-correct-horse"}'
+      status: 204
+    - request:
+        method: PUT
+        path: /backups/passphrase
+        headers:
+          Content-Type: application/json
+        body: '{"passphrase":"conformance passphrase one","current_password":"conformance-correct-horse"}'
+      status: 200
+    - offsite_object:
+        key: afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.k999999.json.gz.age
+        body_file: backup/offsite-object.json.gz
+    - request:
+        method: PUT
+        path: /offsite
+        headers:
+          Content-Type: application/json
+        body: '{"endpoint":"https://s3.fake.example.test","bucket_name":"afloat-backups","region":"auto","path_style":true,"access_key_id":"AKIACONFORMANCEKEY1","secret_access_key":"conformance/secret+key/0001","current_password":"conformance-correct-horse"}'
+      status: 200
+  request:
+    method: GET
+    path: /backups/passphrase
+  expect:
+    status: 200
+    body_json: {set: true, key_generation: 1000000}
+    cookies: {}
+
 - name: "offsite status - off-site set only for another Household says nothing of it"
   issue: "363"
   given:

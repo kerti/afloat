@@ -53,6 +53,10 @@ type S3 struct {
 	// destination that does not do what it was asked, which a reader must not
 	// trust (the hostile listing of the off-site read path).
 	IgnorePrefix bool
+	// ListHook runs at the start of every List, before it answers: a test holds a
+	// listing until its context ends, or ends the caller's context here. An error
+	// it returns is the List's.
+	ListHook func(ctx context.Context) error
 	// PutHook runs at the start of every Put, before it stores anything: a test
 	// blocks here to hold an upload in flight, or fails the nth.
 	PutHook func(ctx context.Context, key string) error
@@ -176,7 +180,8 @@ func (f *S3) Reset() {
 	f.objects = map[string][]byte{}
 	f.modified = map[string]time.Time{}
 	f.calls = nil
-	f.FailPut, f.FailList, f.FailGet, f.PutHook, f.GetHook = nil, nil, nil, nil, nil
+	f.FailPut, f.FailList, f.FailGet = nil, nil, nil
+	f.ListHook, f.PutHook, f.GetHook = nil, nil, nil
 }
 
 // Put implements offsite.Store.
@@ -232,10 +237,18 @@ func (f *S3) Get(ctx context.Context, key string) (*offsite.Object, error) {
 }
 
 // List implements offsite.Store.
-func (f *S3) List(_ context.Context, opts offsite.ListOptions) ([]offsite.ObjectInfo, error) {
+func (f *S3) List(ctx context.Context, opts offsite.ListOptions) ([]offsite.ObjectInfo, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "list "+opts.Prefix)
+	hook := f.ListHook
+	f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return nil, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, "list "+opts.Prefix)
 	if f.FailList != nil {
 		return nil, f.FailList
 	}

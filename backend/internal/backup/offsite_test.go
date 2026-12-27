@@ -630,17 +630,25 @@ func TestOnlyAChangedEndpointOrBucketListsAndOnlyAChangedPassphraseRaisesTheGene
 	if st := f.setPassphrase(testPassphrase); st.KeyGeneration != 1 {
 		t.Errorf("the same passphrase raised the generation to %d", st.KeyGeneration)
 	}
-	// A new one is, and the next save keeps what it found.
+	if f.lists() != lists {
+		t.Errorf("%d listings after the first save, want none: only a first save or a changed endpoint or bucket lists", f.lists()-lists)
+	}
+	// A new one is, lists the destination once (#389, K2), and the next save
+	// keeps what it found.
 	np := "a different passphrase entirely"
 	if st := f.setPassphrase(np); st != (PassphraseState{Set: true, KeyGeneration: 2}) {
 		t.Errorf("after a new passphrase = %+v, want set at generation 2", st)
 	}
+	if f.lists() != lists+1 {
+		t.Errorf("a change of passphrase made %d listings, want one", f.lists()-lists)
+	}
+	lists = f.lists()
 	changed := moved
 	if got := f.saveOffsite(changed); got.KeyGeneration != 2 || got.Passphrase != np {
 		t.Errorf("a save after a new passphrase = %+v, want generation 2 and the new passphrase", got)
 	}
 	if f.lists() != lists {
-		t.Errorf("%d listings after the first save, want none: only a first save or a changed endpoint or bucket lists", f.lists()-lists)
+		t.Errorf("%d listings by a save after a new passphrase, want none", f.lists()-lists)
 	}
 	// A changed endpoint lists once; N is max(stored N, highest found + 1), so an
 	// empty destination keeps it.

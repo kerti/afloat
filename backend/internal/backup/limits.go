@@ -3,9 +3,9 @@
 // ruled on 18 Dec 2026 (#321, O2); the writer, the reader, the scheduler and the
 // Restore arrive with their slices and grow it.
 //
-// Each is a var so a test can lower it, as a cap too large to commit a fixture
-// for is otherwise untestable: a test sets one and puts it back, and nothing in
-// production assigns to any of them. The transfer limits are read when a
+// Each var is one so that a test can lower it, as a cap too large to commit a
+// fixture for is otherwise untestable: a test sets one and puts it back, and
+// nothing in production assigns to any of them. The transfer limits are read when a
 // request arrives, never copied at start-up, so a lowered one is seen by a
 // server already built. contract/openapi.yaml's info.x-afloat-backup-limits
 // states the same numbers and a test in internal/httpserver fails when they
@@ -58,4 +58,18 @@ var (
 	// other request on the one connection. The Restore slice measures it and
 	// may lower it; raising it comes back to the maintainer.
 	RestoreDeadline = 10 * time.Second
+)
+
+// The two numbers of #389 (ruled 26 Dec 2026). They are constants, and not in
+// the contract's x-afloat-backup-limits: the operations' own text states them.
+const (
+	// MaxKeyGeneration is the highest key generation a destination may push N to
+	// (K1): a save that lists and would choose a higher one is refused. It leaves
+	// later changes of passphrase plenty of room below the nine digits
+	// ParseObjectKey reads.
+	MaxKeyGeneration = 1_000_000
+
+	// passphraseListTimeout bounds the one listing a change of passphrase makes
+	// (K2): past it the change goes on without it.
+	passphraseListTimeout = 10 * time.Second
 )

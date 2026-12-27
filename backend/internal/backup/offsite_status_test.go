@@ -354,6 +354,57 @@ func TestASecondPressWhilePendingReArmsItAndClearsTheLastButton(t *testing.T) {
 	})
 }
 
+// A change of destination or passphrase answers the press before it stops the run.
+// Stopped first, the run can end and answer the press itself in between, and that
+// answer is then dropped as one about the old destination: the Member sees the
+// press end with no result.
+func TestAChangeAnswersThePressBeforeItStopsTheRun(t *testing.T) {
+	for name, change := range map[string]func(f *fixture){
+		"a Save that replaces the destination": func(f *fixture) {
+			in := f.goodSave()
+			in.Bucket = "another-bucket"
+			f.saveOffsite(in)
+		},
+		"a change of passphrase": func(f *fixture) { f.setPassphrase(secondPassphrase) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.makeBackups(1)
+			f.saveOffsite(f.goodSave())
+			f.take(f.hid)
+
+			run := make(chan context.Context, 1)
+			f.s3.PutHook = func(ctx context.Context, _ string) error {
+				run <- ctx
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			// The clock is read when a press is answered.
+			var armed, stoppedFirst atomic.Bool
+			var runCtx context.Context
+			now := f.offsite().now
+			f.offsite().now = func() time.Time {
+				if armed.Load() && runCtx.Err() != nil {
+					stoppedFirst.Store(true)
+				}
+				return now()
+			}
+			f.offsite().KickAll()
+			done := make(chan struct{})
+			go func() { defer close(done); f.pass() }()
+			runCtx = <-run
+			armed.Store(true)
+
+			change(f)
+			<-done
+			if stoppedFirst.Load() {
+				t.Error("the run was stopped before the press was answered")
+			}
+			f.wantButton(ButtonFailed, offsite.CategoryOther)
+		})
+	}
+}
+
 // Pending never sticks: whatever ends the run that was to answer it answers it.
 func TestPendingNeverSticks(t *testing.T) {
 	press := func(t *testing.T) *fixture {

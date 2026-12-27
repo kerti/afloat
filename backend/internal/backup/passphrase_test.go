@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -155,15 +156,16 @@ func TestChangingThePassphraseOfAHouseholdWithADestinationStopsTheRunInFlightAnd
 	}
 }
 
-func TestChangingThePassphraseDoesNotTouchTheDestination(t *testing.T) {
+// A change reads the destination's names, once (#389, K2), and nothing else.
+func TestChangingThePassphraseOnlyListsTheDestination(t *testing.T) {
 	f := newFixture(t)
 	f.makeBackups(1)
 	f.saveOffsite(f.goodSave())
 	f.runUploader()
 	calls := len(f.s3.Calls())
 	f.setPassphrase(secondPassphrase)
-	if len(f.s3.Calls()) != calls {
-		t.Errorf("a passphrase change reached the destination: %v", f.s3.Calls()[calls:])
+	if got, want := f.s3.Calls()[calls:], []string{"list " + ObjectPrefix(f.hid)}; !slices.Equal(got, want) {
+		t.Errorf("a passphrase change made %v, want only %v", got, want)
 	}
 }
 

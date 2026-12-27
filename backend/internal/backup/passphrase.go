@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -45,11 +46,16 @@ func (o *Offsite) Passphrase(householdID uuid.UUID) (PassphraseState, error) {
 // (ErrOffsiteNeedsAttention), then the passphrase's shape (an
 // *offsite.FieldError), so a file nobody can read is never judged against it.
 //
-// A different passphrase raises the key generation by one and, with a
+// A different passphrase raises the key generation and, with a
 // destination set, stops the uploader's current run (as a change of destination
-// does) so the next one uploads under the new N. The same passphrase changes
-// nothing and writes nothing. Setting one after a clear is a change, since only
-// the current passphrase is stored and objects may exist under the earlier one.
+// does) so the next one uploads under the new N. With a destination set the
+// change also lists it (#389, K2), and N is past the highest it holds too: an N
+// lost with a write that was not durable, or used by another writer, is then not
+// given to a second passphrase. The listing is best effort, so an outage or a
+// hostile destination never blocks changing a leaked passphrase; only the end of
+// the caller's own context does. The same passphrase changes nothing and writes
+// nothing. Setting one after a clear is a change, since only the current
+// passphrase is stored and objects may exist under the earlier one.
 func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, passphrase string) (PassphraseState, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
@@ -65,6 +71,18 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 	next := stored
 	next.Passphrase = passphrase
 	next.KeyGeneration = stored.KeyGeneration + 1
+	// Before the marks are cleared and outside o.cfg, which is never held across
+	// the network.
+	if stored.HasDestination() {
+		highest := o.highestForChange(ctx, householdID, stored)
+		if err := ctx.Err(); err != nil {
+			return PassphraseState{}, fmt.Errorf("backup: set the Backup passphrase: %w", err)
+		}
+		// One past what is there, unless that would pass the ceiling (K1).
+		if highest < MaxKeyGeneration {
+			next.KeyGeneration = max(next.KeyGeneration, highest+1)
+		}
+	}
 
 	// M16: a different passphrase clears both last-mailed marks of every Member of
 	// the Household, so the next pass mails each Member with Backups by mail on the
@@ -90,8 +108,7 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 	err = o.settings.Set(householdID.String(), next)
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		if fingerprint(stored) != fingerprint(next) {
-			o.forget(householdID)
-			o.settleOnNewDestination(householdID)
+			o.replaceDestination(householdID)
 		}
 	}
 	o.cfg.Unlock()
@@ -105,6 +122,36 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 		o.Kick(householdID)
 	}
 	return passphraseState(next), nil
+}
+
+// highestForChange is the one listing a change of passphrase makes (#389, K2),
+// bounded by changeListTimeout, or by half the time the request has left when that
+// is shorter, so a destination that hangs leaves time to write. It is 0 when the destination could not be listed,
+// which is logged by code and nothing else: an error that is not the client's own
+// may repeat what the destination or the settings file holds.
+func (o *Offsite) highestForChange(ctx context.Context, householdID uuid.UUID, s offsite.Settings) int {
+	limit := o.changeListTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	listing, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	highest, err := o.highestGeneration(listing, householdID, s)
+	if err == nil {
+		return highest
+	}
+	if ctx.Err() != nil {
+		return 0 // the caller's request ended, which is not an outage
+	}
+	var coded *offsite.Error
+	switch {
+	case errors.Is(listing.Err(), context.DeadlineExceeded):
+		err = &offsite.Error{Category: offsite.CategoryCannotConnect}
+	case !errors.As(err, &coded):
+		err = &offsite.Error{Category: offsite.CategoryOther}
+	}
+	logRemoteFailure("listing for a passphrase change", householdID, "", err)
+	return 0
 }
 
 // ClearPassphrase forgets the Household's Backup passphrase and keeps its key

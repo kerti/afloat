@@ -581,7 +581,7 @@ describe("Restore from a row", () => {
     expect(buttons).toEqual([b.restore, ""]);
   });
 
-  it("restores on the password: one toast, nobody signed out, every cached answer dropped", async () => {
+  it("restores on the password: one toast, still signed in, every cached answer dropped", async () => {
     const w = world();
     use(w, { pockets: [{ id: "a", pocket_display_name: "Cash", active: true }] });
     const user = userEvent.setup();
@@ -1120,6 +1120,138 @@ describe("the session across a Restore", () => {
     expect(screen.getByRole("heading", { level: 1, name: b.title })).toBeVisible();
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
   });
+
+  // A Restore ends the old session, so a request still sent with the old cookie
+  // answers 401 while the new one is on its way (#406). `session.ended` makes
+  // every read below answer that; `answer` holds the Restore's own answer back.
+  const offer = {
+    name: preRestore.name,
+    taken_at: preRestore.taken_at,
+    restored_at: "2026-12-15T10:00:05Z",
+  };
+  async function startRestore(op: "restore" | "undo") {
+    const w = world({ undo: offer });
+    // This file's fake backend, not React's `use`, which the lint rule takes it for.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    use(w);
+    const session = { ended: false, endsWithTheAnswer: false };
+    const answer = gated();
+    const unauthorized = () =>
+      session.ended
+        ? HttpResponse.json(envelope("UNAUTHORIZED"), { status: 401 })
+        : (undefined as unknown as Response);
+    server.use(
+      http.get("/api/me", unauthorized),
+      http.get("/api/backups", unauthorized),
+      http.post(op === "restore" ? "/api/restore" : "/api/restore/undo", async () => {
+        await answer.gate;
+        session.ended = session.endsWithTheAnswer;
+        return HttpResponse.json({ pre_restore_backup: preRestore });
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    if (op === "restore") {
+      await openRestore(user);
+      await typeAndRestore(user);
+    } else {
+      await user.click(await screen.findByRole("button", { name: b.undo }));
+      const dialog = await screen.findByRole("dialog", { name: b.undo });
+      await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+      await user.click(within(dialog).getByRole("button", { name: b.undoSubmit }));
+    }
+    await screen.findByRole("button", { name: op === "restore" ? b.restoring : b.undoing });
+    const refetch = (key: string) => act(() => view.client.refetchQueries({ queryKey: [key] }));
+    return { view, w, session, answer, refetch };
+  }
+  const stillSignedIn = () => {
+    expect(screen.getByRole("heading", { level: 1, name: b.title, hidden: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  };
+  const signedOut = () =>
+    waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent(/^\/login/));
+
+  it.each([
+    ["restore", "me"],
+    ["restore", "backups"],
+    ["undo", "me"],
+    ["undo", "backups"],
+  ] as const)(
+    "does not sign out on a 401 to %s's neighbour, the %s read, while it is pending",
+    async (op, key) => {
+      const { view, w, session, answer, refetch } = await startRestore(op);
+      const reads = w.reads;
+
+      session.ended = true;
+      await refetch(key);
+
+      stillSignedIn();
+      expect(view.client.getQueryData(["me"])).toMatchObject({ id: alice.id });
+      expect(screen.getByRole("dialog")).toBeVisible();
+
+      // The answer brings the new session, and everything is read again.
+      answer.release();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(w.reads).toBeGreaterThan(reads));
+      stillSignedIn();
+      expect(toastMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["restore", "undo"] as const)(
+    "signs out after a %s when the reload finds the session gone",
+    async (op) => {
+      const { session, answer } = await startRestore(op);
+
+      session.endsWithTheAnswer = true;
+      answer.release();
+
+      await signedOut();
+    },
+  );
+
+  it.each(["me", "backups"])("signs out on a later 401 to the %s read", async (key) => {
+    const { session, answer, refetch } = await startRestore("restore");
+    answer.release();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    session.ended = true;
+    await refetch(key);
+
+    await signedOut();
+  });
+
+  it.each(["restore", "undo"] as const)(
+    "signs out when the %s's own answer is a 401",
+    async (op) => {
+      const unauthorized = { code: "UNAUTHORIZED" as const, status: 401 };
+      use(world({ undo: offer, restoreAnswer: unauthorized, undoAnswer: unauthorized }));
+      const user = userEvent.setup();
+      renderApp("/settings/backups");
+      if (op === "restore") {
+        await openRestore(user);
+        await typeAndRestore(user);
+      } else {
+        await user.click(await screen.findByRole("button", { name: b.undo }));
+        const dialog = await screen.findByRole("dialog", { name: b.undo });
+        await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+        await user.click(within(dialog).getByRole("button", { name: b.undoSubmit }));
+      }
+
+      await signedOut();
+    },
+  );
+
+  it("says on both confirms, last, that everyone else is signed out", () => {
+    for (const [locale, sentence] of [
+      [enGB, "Everyone else in the Household is signed out, and so are your other devices."],
+      [idID, "Semua anggota lain dan perangkat Anda yang lain akan keluar otomatis."],
+    ] as const) {
+      for (const body of [locale.backups.restoreBody, locale.backups.undoBody]) {
+        expect(body.endsWith(`. ${sentence}`), body).toBe(true);
+      }
+    }
+  });
 });
 
 describe("Undo last Restore", () => {
@@ -1400,7 +1532,7 @@ describe("Undo last Restore", () => {
       expect(enGB.backups[key]).toBeTruthy();
       expect(idID.backups[key]).toBeTruthy();
     }
-    expect(enGB.backups.restoreBody).toMatch(/so you can undo this\.$/);
-    expect(idID.backups.restoreBody).toMatch(/jadi Anda dapat membatalkannya\.$/);
+    expect(enGB.backups.restoreBody).toContain("so you can undo this.");
+    expect(idID.backups.restoreBody).toContain("jadi Anda dapat membatalkannya.");
   });
 });

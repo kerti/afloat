@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,6 +21,12 @@ type PasswordVerifier interface {
 	VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) auth.CurrentPasswordResult
 }
 
+// SessionRenewer replaces the session a Restore was asked with
+// (auth.Handlers.RenewSession): the sign-in rules are auth's.
+type SessionRenewer interface {
+	RenewSession(ctx context.Context, userID uuid.UUID, sessionID string) (*http.Cookie, error)
+}
+
 // Handlers implements the local-Backup half of api.StrictServerInterface: the
 // list, Take now and the download. The Household is always the signed-in User's,
 // from the session and never from the request, and a request's Backup name is
@@ -27,6 +34,7 @@ type PasswordVerifier interface {
 type Handlers struct {
 	svc      *Service
 	password PasswordVerifier
+	sessions SessionRenewer
 	// mailEnabled is whether the instance sends mail (ADR 0009): the operator has
 	// set an SMTP host. While it is false the mail settings are not there to read
 	// or write (409 MAIL_NOT_ENABLED), the same fact GET /me reports.
@@ -42,8 +50,8 @@ func WithMailEnabled(enabled bool) HandlerOption {
 	return func(h *Handlers) { h.mailEnabled = enabled }
 }
 
-func NewHandlers(svc *Service, password PasswordVerifier, opts ...HandlerOption) *Handlers {
-	h := &Handlers{svc: svc, password: password}
+func NewHandlers(svc *Service, password PasswordVerifier, sessions SessionRenewer, opts ...HandlerOption) *Handlers {
+	h := &Handlers{svc: svc, password: password, sessions: sessions}
 	for _, opt := range opts {
 		opt(h)
 	}

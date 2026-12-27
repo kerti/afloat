@@ -143,7 +143,7 @@ func NewHandlerWith(cfg config.Config, sqlDB *sql.DB, backups *backup.Service) h
 
 	return httpserver.New(httpserver.Deps{
 		Auth:       authHandlers,
-		Backup:     backup.NewHandlers(backups, authHandlers, backup.WithMailEnabled(cfg.MailEnabled())),
+		Backup:     backup.NewHandlers(backups, authHandlers, authHandlers, backup.WithMailEnabled(cfg.MailEnabled())),
 		Household:  household.New(household.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
 		Invitation: invitation.New(invitation.Deps{Querier: queries, Beginner: pool, Now: time.Now}),
 		Pocket:     pocket.New(pocket.Deps{Querier: queries, Beginner: pool, Now: time.Now}),

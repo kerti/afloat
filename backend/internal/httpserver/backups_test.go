@@ -92,7 +92,7 @@ func newBackupsFixtureWith(t *testing.T, opts ...backup.HandlerOption) backupsFi
 		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
 		Auth:           authHandlers,
 		Household:      household.New(household.Deps{Querier: tdb.Queries, Beginner: tdb.Pool}),
-		Backup:         backup.NewHandlers(f.svc, authHandlers, opts...),
+		Backup:         backup.NewHandlers(f.svc, authHandlers, authHandlers, opts...),
 		HandlerTimeout: testHandlerTimeout,
 	})
 	return f

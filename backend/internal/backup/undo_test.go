@@ -1030,7 +1030,7 @@ func TestUndoRestoreAnswers(t *testing.T) {
 	verified := fakeVerifier{auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}}
 	undo := func(v fakeVerifier) api.UndoRestoreResponseObject {
 		t.Helper()
-		resp, err := NewHandlers(f.svc, v).UndoRestore(ctx, api.UndoRestoreRequestObject{
+		resp, err := NewHandlers(f.svc, v, noRenewal{}).UndoRestore(ctx, api.UndoRestoreRequestObject{
 			Body: &api.UndoRestoreJSONRequestBody{Name: f.named(), CurrentPassword: "whatever"},
 		})
 		if err != nil {
@@ -1040,7 +1040,7 @@ func TestUndoRestoreAnswers(t *testing.T) {
 	}
 	list := func() api.BackupList {
 		t.Helper()
-		resp, err := NewHandlers(f.svc, verified).ListBackups(ctx, api.ListBackupsRequestObject{})
+		resp, err := NewHandlers(f.svc, verified, noRenewal{}).ListBackups(ctx, api.ListBackupsRequestObject{})
 		if err != nil {
 			t.Fatal(err)
 		}

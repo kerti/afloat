@@ -57,7 +57,7 @@ func newHouseholdFixture(t *testing.T) householdFixture {
 		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
 		Auth:           authHandlers,
 		Household:      household.New(household.Deps{Querier: tdb.Queries, Beginner: tdb.Pool}),
-		Backup:         backup.NewHandlers(backups, authHandlers),
+		Backup:         backup.NewHandlers(backups, authHandlers, authHandlers),
 		HandlerTimeout: testHandlerTimeout,
 	})
 	return householdFixture{tdb: tdb, srv: srv, householdID: householdID, cookie: auth.SessionCookieName + "=" + token}

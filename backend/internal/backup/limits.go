@@ -34,6 +34,8 @@ var (
 	// (AFLOAT_HTTP_WRITE_TIMEOUT) on those routes alone. The Restore and its
 	// undo are among them: the password check and the pre-restore Backup run
 	// before RestoreDeadline starts, and the whole request has to outlast both.
+	// It also bounds their work once it outlives its client
+	// (outlivingTheClient).
 	TransferHandlerBound = 6 * time.Minute
 
 	// ExpandedMaxBytes is what a file may expand to, counted from the bytes

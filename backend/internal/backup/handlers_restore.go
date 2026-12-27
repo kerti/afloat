@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -63,6 +64,8 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 		return code(http.StatusUnprocessableEntity, api.BACKUPUNKNOWNMEMBER), true
 	case errors.Is(err, ErrRestorerNotMember):
 		return code(http.StatusUnprocessableEntity, api.BACKUPRESTORERNOTMEMBER), true
+	case errors.Is(err, ErrSessionEnded):
+		return code(http.StatusUnauthorized, api.UNAUTHORIZED), true
 	case errors.Is(err, ErrIDClash):
 		return code(http.StatusConflict, api.BACKUPIDCLASH), true
 	case errors.Is(err, ErrRetry):
@@ -281,10 +284,21 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		return restoreInternal(), nil
 	}
 
-	pre, err := h.svc.Restore(ctx, Who{Member: user.ID, Household: user.HouseholdID}, body.Handle)
+	// A client that left before its password was accepted starts nothing.
+	if err := ctx.Err(); err != nil {
+		logUnexpected("restore a backup", err)
+		return restoreInternal(), nil
+	}
+	ctx, cancel := outlivingTheClient(ctx)
+	defer cancel()
+
+	who := Who{Member: user.ID, Household: user.HouseholdID, Session: auth.SessionID(ctx)}
+	pre, err := h.svc.Restore(ctx, who, body.Handle)
 	if err != nil {
 		f, ok := failureOf(err, http.StatusUnprocessableEntity)
 		switch {
+		case ok && f.status == http.StatusUnauthorized:
+			return api.RestoreBackup401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusNotFound:
 			return api.RestoreBackup404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusConflict:
@@ -296,7 +310,45 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		logUnexpected("restore a backup", err)
 		return restoreInternal(), nil
 	}
-	return api.RestoreBackup200JSONResponse{PreRestoreBackup: wire(pre)}, nil
+	return api.RestoreBackup200JSONResponse{
+		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
+		Headers: api.RestoreBackup200ResponseHeaders{SetCookie: h.renewedSession(ctx, "restore a backup", who)},
+	}, nil
+}
+
+// outlivingTheClient is ctx for the work of a Restore or an undo whose password
+// was accepted: it runs to the end even if the client goes, a closed page, a lost
+// connection or a proxy that gives up (ruled by the maintainer, 27 Dec 2026,
+// #408). The Member confirmed it with their password, and whether it happens must
+// not turn on the connection lasting: a large Restore behind a short proxy
+// timeout would otherwise roll back at every try. It keeps ctx's deadline, which
+// on these routes is TransferHandlerBound from the request's start, so it is not
+// unbounded; the transaction has RestoreDeadline of its own.
+func outlivingTheClient(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(TransferHandlerBound)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), deadline)
+}
+
+// renewedSession replaces the restorer's session once the Restore has committed,
+// and is the Set-Cookie of the new one. The Restore stands whatever happens here
+// (#406): a failure is logged, sets no cookie and leaves the old session as it
+// was.
+//
+// As the password change's (auth.ChangeLocalPassword): the generated response
+// writes it with Header().Set, which replaces any refreshed-cookie header the
+// session middleware added for the OLD token on a session past half its life.
+// The client must end up holding this one.
+func (h *Handlers) renewedSession(ctx context.Context, what string, who Who) *string {
+	cookie, err := h.sessions.RenewSession(ctx, who.Member, who.Session)
+	if err != nil {
+		slog.Warn(what+": the session was not renewed", sqlite.ErrAttr(err))
+		return nil
+	}
+	set := cookie.String()
+	return &set
 }
 
 func restoreInternal() api.RestoreBackupResponseObject {
@@ -340,10 +392,21 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		return undoInternal(), nil
 	}
 
-	pre, err := h.svc.UndoRestore(ctx, Who{Member: user.ID, Household: user.HouseholdID}, body.Name)
+	// As RestoreBackup.
+	if err := ctx.Err(); err != nil {
+		logUnexpected("undo a restore", err)
+		return undoInternal(), nil
+	}
+	ctx, cancel := outlivingTheClient(ctx)
+	defer cancel()
+
+	who := Who{Member: user.ID, Household: user.HouseholdID, Session: auth.SessionID(ctx)}
+	pre, err := h.svc.UndoRestore(ctx, who, body.Name)
 	if err != nil {
 		f, ok := failureOf(err, http.StatusUnprocessableEntity)
 		switch {
+		case ok && f.status == http.StatusUnauthorized:
+			return api.UndoRestore401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusConflict:
 			return api.UndoRestore409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusUnprocessableEntity:
@@ -353,7 +416,10 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		logUnexpected("undo a restore", err)
 		return undoInternal(), nil
 	}
-	return api.UndoRestore200JSONResponse{PreRestoreBackup: wire(pre)}, nil
+	return api.UndoRestore200JSONResponse{
+		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
+		Headers: api.UndoRestore200ResponseHeaders{SetCookie: h.renewedSession(ctx, "undo a restore", who)},
+	}, nil
 }
 
 func undoInternal() api.UndoRestoreResponseObject {

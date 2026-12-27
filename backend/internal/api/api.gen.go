@@ -9478,15 +9478,31 @@ type RestoreBackupResponseObject interface {
 	VisitRestoreBackupResponse(w http.ResponseWriter) error
 }
 
-type RestoreBackup200JSONResponse RestoreResult
+type RestoreBackup200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type RestoreBackup200JSONResponse struct {
+	Body    RestoreResult
+	Headers RestoreBackup200ResponseHeaders
+}
 
 func (response RestoreBackup200JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -9989,15 +10005,31 @@ type UndoRestoreResponseObject interface {
 	VisitUndoRestoreResponse(w http.ResponseWriter) error
 }
 
-type UndoRestore200JSONResponse RestoreResult
+type UndoRestore200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type UndoRestore200JSONResponse struct {
+	Body    RestoreResult
+	Headers UndoRestore200ResponseHeaders
+}
 
 func (response UndoRestore200JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", *response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+			}
+			w.Header().Set("Set-Cookie", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err

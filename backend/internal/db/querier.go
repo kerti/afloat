@@ -126,6 +126,10 @@ type Querier interface {
 	// "Needs a category (N)", independent of the page and the filter. Derived on
 	// every read (N5), never stored. Served by the same partial index.
 	CountUncategorisedExpenses(ctx context.Context, householdID uuid.UUID) (int64, error)
+	// Whether the session a Restore was asked with is still there, asked inside the
+	// Restore's transaction: one ended while the Restore waited (another Member's
+	// Restore, a password change, a sign-out) must not restore (ADR 0007, #406).
+	CountUserSession(ctx context.Context, arg CountUserSessionParams) (int64, error)
 	// ON CONFLICT (id) arbitrates the primary key only: a row back is a create, no
 	// row is the id already being held (see GetLiveCategory). A name clash is not
 	// arbitrated: the handler checks the name inside the transaction first, and
@@ -175,9 +179,18 @@ type Querier interface {
 	CurrentMonthlyBudget(ctx context.Context, arg CurrentMonthlyBudgetParams) (sqlite.Money, error)
 	DeleteExpiredOnboardingHandshakes(ctx context.Context, now sqlite.Instant) error
 	DeleteExpiredSessions(ctx context.Context, now sqlite.Instant) error
+	// A Restore and its undo end every session of the Household's Users but the one
+	// that asked, inside their own transaction (ADR 0007, #406). keep_id is that
+	// session's id (the hash). The Household is reached through users, soft-deleted
+	// ones included: no session of theirs is worth keeping.
+	DeleteHouseholdSessionsExcept(ctx context.Context, arg DeleteHouseholdSessionsExceptParams) error
 	// Replace on create: this Household's pending Invitation for the same address
 	// dies, so its link stops working. A joined one is history and stays.
 	DeletePendingInvitationsForEmail(ctx context.Context, arg DeletePendingInvitationsForEmailParams) error
+	// The old half of a session's renewal after a Restore: the count says whether
+	// there was still a session to replace. One revoked in the meantime (a sign-out,
+	// a password change) must not be replaced by a new one.
+	DeleteReplacedSession(ctx context.Context, id string) (int64, error)
 	DeleteSession(ctx context.Context, id string) error
 	// Revoke every session a User holds. Run on a password change, inside the same
 	// transaction as the credential write and before the caller's new session is

@@ -793,7 +793,7 @@
     body_json: {code: BACKUP_HANDLE_GONE}
     cookies: {}
 
-- name: restore - a confirm of a stored Backup gives back its rows, writes a pre-restore Backup, and signs nobody out
+- name: restore - a confirm of a stored Backup gives back its rows, writes a pre-restore Backup, and keeps only the restorer signed in, on a new session
   issue: "324"
   given:
     - request:
@@ -818,6 +818,11 @@
         body: '{"name":"{{name}}"}'
       status: 200
       save: {handle: handle}
+    # Another Member's session, and one of a neighbouring Household.
+    - sql: INSERT INTO households (id, household_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000f1', 'Neighbours', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO users (id, household_id, email, user_display_name, created_at, updated_at) VALUES ('0192f0a0-0000-7000-8000-0000000000f2', '0192f0a0-0000-7000-8000-0000000000f1', 'neighbour@example.com', 'Neighbour', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+    - sql: INSERT INTO sessions (id, user_id, expires_at, created_at, last_seen_at) VALUES (sha256hex('conformance-bob'), '0192f0a0-0000-7000-8000-0000000000b1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+30 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    - sql: INSERT INTO sessions (id, user_id, expires_at, created_at, last_seen_at) VALUES (sha256hex('conformance-neighbour'), '0192f0a0-0000-7000-8000-0000000000f2', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+30 days'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   request:
     method: POST
     path: /restore
@@ -829,13 +834,22 @@
     body_json_at:
       pre_restore_backup.kind: pre_restore
       pre_restore_backup.location: server
-    cookies: {}
+    cookies:
+      afloat_session:
+        value_pattern: '[A-Za-z0-9_-]{43}'
+        path: /
+        max_age: 2592000
+        http_only: true
+        secure: false
+        same_site: Lax
+        expires: max-age
     rows:
       - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
         rows: [{pocket_display_name: Cash}]
-      - sql: SELECT count(*) AS n FROM sessions
-        rows: [{n: 1}]
-      - sql: SELECT email FROM users ORDER BY email
+      # Alice's new session and the neighbour's; Bob's is gone.
+      - sql: SELECT user_id FROM sessions ORDER BY user_id
+        rows: [{user_id: "0192f0a0-0000-7000-8000-0000000000a1"}, {user_id: "0192f0a0-0000-7000-8000-0000000000f2"}]
+      - sql: SELECT email FROM users WHERE household_id = '0192f0a0-0000-7000-8000-000000000001' ORDER BY email
         rows: [{email: alice@example.com}, {email: bob@example.com}, {email: carol@example.com}]
 
 - name: restore - a confirm of an uploaded Backup replaces the Household's rows with the file's, money to the string
@@ -867,7 +881,15 @@
     status: 200
     body_json_at:
       pre_restore_backup.kind: pre_restore
-    cookies: {}
+    cookies:
+      afloat_session:
+        value_pattern: '[A-Za-z0-9_-]{43}'
+        path: /
+        max_age: 2592000
+        http_only: true
+        secure: false
+        same_site: Lax
+        expires: max-age
     rows:
       - sql: SELECT pocket_display_name FROM pockets
         rows: [{pocket_display_name: Cash}]
@@ -1144,7 +1166,7 @@
       undo.restored_at: "2026-12-19T03:04:05Z"
     cookies: {}
 
-- name: restore undo - gives back the rows from before the Restore and signs nobody out
+- name: restore undo - gives back the rows from before the Restore and renews the session
   issue: "374"
   given: *restored
   request:
@@ -1158,7 +1180,15 @@
     body_json_at:
       pre_restore_backup.kind: pre_restore
       pre_restore_backup.location: server
-    cookies: {}
+    cookies:
+      afloat_session:
+        value_pattern: '[A-Za-z0-9_-]{43}'
+        path: /
+        max_age: 2592000
+        http_only: true
+        secure: false
+        same_site: Lax
+        expires: max-age
     rows:
       - sql: SELECT pocket_display_name FROM pockets ORDER BY created_at
         rows: [{pocket_display_name: Cash}, {pocket_display_name: Later}]

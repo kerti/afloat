@@ -2093,7 +2093,8 @@ export interface paths {
          *
          *     **The current password is required**, checked and throttled as
          *     `POST /auth/local/change-password` does. Validation runs in this order:
-         *     the body's shape, then the password, then whether the Restore can still
+         *     the body's shape, then the password, then whether the session that asked
+         *     is still there (`401 UNAUTHORIZED`), then whether the Restore can still
          *     be undone. When it cannot, for whatever reason (`name` is not the current
          *     `undo`'s, the Household never restored, its rows have changed since, the pre-restore Backup is no
          *     longer on the server, or a write landed while the undo was starting), the
@@ -2107,7 +2108,8 @@ export interface paths {
          *     BACKUP_RESTORER_NOT_MEMBER`, with nothing changed and nothing written,
          *     and the `undo` stays for the others. It comes after `409
          *     RESTORE_UNDO_UNAVAILABLE`, so the order is the body's shape, the
-         *     password, whether the Restore can still be undone, then this.
+         *     password, the session, whether the Restore can still be undone, then
+         *     this.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.

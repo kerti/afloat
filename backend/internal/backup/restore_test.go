@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -764,6 +765,45 @@ func TestARestoreWhoseSessionEndsBeforeItsTransactionChangesNothing(t *testing.T
 	who.Session = "s3"
 	if _, err := f.svc.Restore(context.Background(), who, in.Handle); !errors.Is(err, ErrSessionEnded) {
 		t.Errorf("a Restore with another User's session = %v, want ErrSessionEnded", err)
+	}
+}
+
+// A session that is gone is the first thing a Restore says, before anything about
+// its file; and one that ends while the file is judged, which takes seconds for a
+// large one, leaves no pre-restore Backup.
+func TestARestoreAsksAboutItsSessionBeforeTheFileAndBeforeThePreRestoreBackup(t *testing.T) {
+	f := newFixture(t)
+	r := f.rich()
+	f.exec(`INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at) VALUES ('s1', ?1, ?2, '2099-01-01T00:00:00.000Z', ?2)`, r.userA, testutil.Stamp)
+	backup := f.takeStored()
+	f.change(f.hid)
+	who := Who{Member: r.userA, Household: f.hid, Session: "s1"}
+	in, err := f.svc.InspectStored(context.Background(), who, backup.FileName())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.svc.decode = func(src io.Reader) (*File, error) {
+		f.exec(`DELETE FROM sessions WHERE id = 's1'`)
+		return Decode(src)
+	}
+	if _, err := f.svc.Restore(context.Background(), who, in.Handle); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("a session that ended while the file was judged = %v, want ErrSessionEnded", err)
+	}
+	if n := len(f.preRestores()); n != 0 {
+		t.Errorf("the refused Restore wrote %d pre-restore Backups, want none", n)
+	}
+
+	f.svc.decode = nil
+	staged := f.stagingFiles()
+	if len(staged) != 1 {
+		t.Fatalf("staging files = %v, want the one", staged)
+	}
+	if err := os.Remove(filepath.Join(f.dir, staged[0])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Restore(context.Background(), who, in.Handle); !errors.Is(err, ErrSessionEnded) {
+		t.Errorf("a session that is gone, and its file too = %v, want ErrSessionEnded", err)
 	}
 }
 

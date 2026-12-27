@@ -35,13 +35,13 @@ import (
 //	then the Users it holds: each one the Household's, then the restoring Member
 //	among them.
 //
-//	confirm: the staged file again by all of that (a Restore trusts nothing it
-//	checked before the password), after the handle and the password, then the
-//	pre-restore Backup, then one transaction: the session that asked is still
-//	there, the hash of the live rows against
-//	the pre-restore Backup's, both checks of the Users again, the wipe and the reload (an id
-//	another Household holds), the Household's settings, the totals proof, the end
-//	of the Household's other sessions.
+//	confirm: after the password and the handle, that the session that asked is
+//	still there, then the staged file again by all of the inspect's (a Restore
+//	trusts nothing it checked before the password), then the session again and the
+//	pre-restore Backup, then one transaction: the session once more, the hash of
+//	the live rows against the pre-restore Backup's, both checks of the Users again, the wipe and the reload
+//	(an id another Household holds), the Household's settings, the totals proof,
+//	the end of the Household's other sessions.
 
 // Who is the Member a Restore is for. All of it comes from the session, never
 // from the request's body and never from the file.
@@ -236,6 +236,12 @@ func restorerIsMember(fileUsers []User, member uuid.UUID) error {
 // take time, and another Member's Restore, a password change or a sign-out ends
 // sessions. That Restore would replace the rows, and end every session, on the
 // word of someone signed out.
+//
+// A Restore and an undo ask it three times: as soon as they hold the lock, so
+// that someone signed out is told so rather than that the offer is over; before
+// the pre-restore Backup, which could rotate an older one out, because judging a
+// large file takes seconds; and in the transaction, whose answer is the one that
+// counts.
 func sessionStillThere(ctx context.Context, q db.Querier, who Who) error {
 	if who.Session == "" {
 		return nil
@@ -275,6 +281,9 @@ func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, e
 		return Entry{}, err
 	}
 	defer s.lock(who.Household)()
+	if err := sessionStillThere(ctx, s.q, who); err != nil {
+		return Entry{}, err
+	}
 
 	file, load, err := s.judgeAndPrepare(st.path, who.Household, "")
 	if err != nil {
@@ -334,8 +343,6 @@ func (s *Service) restoreOver(ctx context.Context, who Who, file *File, load loa
 	if err := restorerIsMember(file.Users, who.Member); err != nil {
 		return Entry{}, err
 	}
-	// Asked here only so that a Restore about to be refused writes no pre-restore
-	// Backup, which could rotate an older one out. The transaction asks again.
 	if err := sessionStillThere(ctx, s.q, who); err != nil {
 		return Entry{}, err
 	}

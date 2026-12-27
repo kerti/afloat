@@ -187,14 +187,12 @@ func (o *Offsite) forgetPress(householdID uuid.UUID) {
 	delete(o.presses, householdID)
 }
 
-// settleOnNewDestination settles the press on a change of destination, as
+// settleLocked settles the press on a change of destination, as
 // Uruni's adopt does: an answered press is dropped, since its button spoke of the
 // old destination, and a pending one is answered failed with category other at
 // once, since nothing it waited for will reach the new destination. The run that
-// was to answer it then finds nothing pending. The caller holds cfg.
-func (o *Offsite) settleOnNewDestination(householdID uuid.UUID) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
+// was to answer it then finds nothing pending. The caller holds mu.
+func (o *Offsite) settleLocked(householdID uuid.UUID) {
 	p := o.presses[householdID]
 	if p == nil {
 		return

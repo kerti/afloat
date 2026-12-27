@@ -108,8 +108,7 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 	err = o.settings.Set(householdID.String(), next)
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		if fingerprint(stored) != fingerprint(next) {
-			o.forget(householdID)
-			o.settleOnNewDestination(householdID)
+			o.replaceDestination(householdID)
 		}
 	}
 	o.cfg.Unlock()

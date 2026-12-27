@@ -352,8 +352,7 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 	err = o.settings.Set(householdID.String(), next)
 	if err == nil || errors.Is(err, offsite.ErrNotDurable) {
 		if fingerprint(stored) != fingerprint(next) {
-			o.forget(householdID)
-			o.settleOnNewDestination(householdID)
+			o.replaceDestination(householdID)
 		}
 	}
 	o.cfg.Unlock()
@@ -479,6 +478,23 @@ func IsOff(err error) bool {
 func (o *Offsite) forget(householdID uuid.UUID) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.forgetLocked(householdID)
+}
+
+// replaceDestination is forget for a change of destination, key or passphrase:
+// it settles the press first, in one step under mu. A run stopped before that
+// could end and answer the press itself, and the answer would then be dropped as
+// one about the old destination, leaving the Member no result at all. The caller
+// holds cfg.
+func (o *Offsite) replaceDestination(householdID uuid.UUID) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.settleLocked(householdID)
+	o.forgetLocked(householdID)
+}
+
+// forgetLocked is forget with mu held.
+func (o *Offsite) forgetLocked(householdID uuid.UUID) {
 	delete(o.dests, householdID)
 	if cancel := o.running[householdID]; cancel != nil {
 		cancel()

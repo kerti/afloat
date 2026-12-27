@@ -1986,7 +1986,7 @@ export interface paths {
          *     The server first writes a **pre-restore** Backup of the current state,
          *     local only, then in one write transaction re-checks that the rows have
          *     not moved since, replaces them, re-proves the file's totals against what
-         *     it inserted, and commits, all within 10 seconds. If a write landed in
+         *     it inserted, and commits, all within 1 minute. If a write landed in
          *     between, or the deadline passes, nothing is changed and the answer is
          *     `409 BACKUP_RETRY`. An id the file holds that another Household's row
          *     holds is `409 BACKUP_ID_CLASH` (no `args`, so the answer cannot be used
@@ -2013,6 +2013,13 @@ export interface paths {
          *     changed since (`undo` on `GET /backups` says whether), and by restoring
          *     the pre-restore Backup, which the answer names, for as long as it is
          *     kept.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: restore`).** The request
+         *     body is the ordinary 1 MiB. The password check and the pre-restore Backup
+         *     run before the transaction's 1 minute starts, so the handler is cut off
+         *     at 6 minutes, instead of `AFLOAT_HTTP_WRITE_TIMEOUT`, and the write
+         *     deadline moves with it. Other requests, every Household's, wait while the
+         *     transaction runs and may time out.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
@@ -2051,6 +2058,11 @@ export interface paths {
          *     transaction, the totals proof, no column of a User written, sessions left
          *     valid, and the same refusals. So it leaves an `undo` of its own, which
          *     undoes the undo.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: restore`).** Those of
+         *     `POST /restore`: the request body is the ordinary 1 MiB, the transaction
+         *     has 1 minute, and the handler is cut off at 6 minutes, instead of
+         *     `AFLOAT_HTTP_WRITE_TIMEOUT`, with the write deadline moved to match.
          *
          *     **The current password is required**, checked and throttled as
          *     `POST /auth/local/change-password` does. Validation runs in this order:
@@ -3918,7 +3930,9 @@ export interface components {
             expires_at: string;
             /**
              * Format: date-time
-             * @description The Backup's own `taken_at`, UTC, to the millisecond.
+             * @description The Backup's own `taken_at`, UTC, to the second, as the lists of
+             *     Backups carry it. (The file's own `taken_at` carries the millisecond
+             *     too.)
              */
             taken_at: string;
             rows: components["schemas"]["RestoreRows"];

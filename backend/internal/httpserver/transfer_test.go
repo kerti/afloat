@@ -19,9 +19,9 @@ import (
 	"github.com/kerti/afloat/backend/internal/backup"
 )
 
-// The transfer routes: the three operations that move a Backup (#321, G8,
-// docs/adr/go/0007-backups.md). Each has limits of its own, and every other
-// route keeps every limit it had.
+// The transfer routes: the operations that move a Backup, or restore one (#321,
+// G8, #402, docs/adr/go/0007-backups.md). Each has limits of its own, and every
+// other route keeps every limit it had.
 
 // lowered sets a limit for one test and puts it back.
 func lowered[T any](t *testing.T, v *T, to T) {
@@ -67,6 +67,13 @@ func readContractLimits(t *testing.T) contractLimits {
 		t.Fatalf("decode the limits %s: %v", b, err)
 	}
 	return c
+}
+
+// Ruled by the maintainer, 27 Dec 2026 (#402).
+func TestARestoresTransactionMayTake60Seconds(t *testing.T) {
+	if backup.RestoreDeadline != 60*time.Second {
+		t.Errorf("RestoreDeadline = %v, want 60s", backup.RestoreDeadline)
+	}
 }
 
 // A number in the contract and the same number in the server are two numbers
@@ -156,6 +163,10 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 		},
 		"restoreBackup": {
 			durationInWords(backup.RestoreDeadline), durationInWords(backup.StagingExpiry),
+			durationInWords(backup.TransferHandlerBound), "1 MiB",
+		},
+		"undoRestore": {
+			durationInWords(backup.RestoreDeadline), durationInWords(backup.TransferHandlerBound), "1 MiB",
 		},
 	} {
 		text, ok := descriptions[opID]
@@ -172,7 +183,7 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 	}
 }
 
-// The operations the contract marks as transfers are the four the server gives
+// The operations the contract marks as transfers are the six the server gives
 // limits to, each of the kind it names.
 func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	spec, err := api.GetSpec()
@@ -193,6 +204,8 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 		"inspectUploadedBackup POST /restore/inspect/upload": transferUpload,
 		"inspectOffsiteBackup POST /restore/inspect/offsite": transferFetch,
 		"sendMyBackupNow POST /me/mail/send-now":             transferSend,
+		"restoreBackup POST /restore":                        "restore",
+		"undoRestore POST /restore/undo":                     "restore",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("the contract marks %v, the server knows %v", got, want)
@@ -204,7 +217,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	}
 	// The server's own table, read from the same contract, is what mounts them.
 	ops := transferOperations()
-	for _, k := range []string{"POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite", "POST /me/mail/send-now"} {
+	for _, k := range []string{"POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite", "POST /me/mail/send-now", "POST /restore", "POST /restore/undo"} {
 		if _, ok := ops[k]; !ok {
 			t.Errorf("transferOperations has no %s: %v", k, ops)
 		}
@@ -389,6 +402,8 @@ func TestABodyPastOneMiBOnAJSONRouteAnswersWhatItDid(t *testing.T) {
 		{"a Backup route", "/offsite/remove"},
 		{"a transfer route with a JSON body", "/backups/download"},
 		{"another transfer route with a JSON body", "/restore/inspect/offsite"},
+		{"the Restore", "/restore"},
+		{"its undo", "/restore/undo"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, basePath+tc.path, strings.NewReader(huge))
@@ -410,13 +425,13 @@ func TestABodyPastOneMiBOnAJSONRouteAnswersWhatItDid(t *testing.T) {
 // the same path, or the same method on another, keeps them.
 func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 	routes := transferRoutes()
-	for _, p := range []string{"POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite", "POST /api/me/mail/send-now"} {
+	for _, p := range []string{"POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite", "POST /api/me/mail/send-now", "POST /api/restore", "POST /api/restore/undo"} {
 		if _, ok := routes[p]; !ok {
 			t.Errorf("transferRoutes lacks %s: %v", p, routes)
 		}
 	}
-	if len(routes) != 4 {
-		t.Errorf("transferRoutes = %v, want exactly four", routes)
+	if len(routes) != 6 {
+		t.Errorf("transferRoutes = %v, want exactly six", routes)
 	}
 
 	var read int64
@@ -431,7 +446,9 @@ func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 		{http.MethodPost, "/api/backups/download", 100},
 		{http.MethodPut, "/api/restore/inspect/upload", 10},
 		{http.MethodGet, "/api/backups/download", 10},
-		{http.MethodPost, "/api/restore", 10},
+		{http.MethodPost, "/api/restore", 100},
+		{http.MethodPost, "/api/restore/undo", 100},
+		{http.MethodPost, "/api/restore/inspect/stored", 10},
 		{http.MethodPost, "/api/backups", 10},
 		{http.MethodPost, "/api/restore/inspect/upload/", 10},
 	} {
@@ -604,6 +621,11 @@ func TestWhatEachKindOfTransferIsGiven(t *testing.T) {
 	down := limitsFor(transferDownload)
 	fetch := limitsFor(transferFetch)
 	send := limitsFor(transferSend)
+	// A Restore is bounded as a fetch is: the password check and the pre-restore
+	// Backup run before the transaction's own deadline starts.
+	if restore := limitsFor(transferRestore); restore != fetch {
+		t.Errorf("restore = %+v, want a fetch's limits %+v", restore, fetch)
+	}
 	// A send waits for a mail server, so it is bounded as a fetch is and not by
 	// AFLOAT_HTTP_WRITE_TIMEOUT.
 	if send != fetch {

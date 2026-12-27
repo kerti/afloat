@@ -84,7 +84,7 @@ func previewWire(in Inspected) api.RestorePreview {
 	return api.RestorePreview{
 		Handle:    in.Handle,
 		ExpiresAt: wireInstant(in.ExpiresAt),
-		TakenAt:   in.TakenAt,
+		TakenAt:   wireInstant(in.TakenAt),
 		Rows: api.RestoreRows{
 			Pockets:    count(in.Preview.Pockets),
 			Categories: count(in.Preview.Categories),
@@ -293,7 +293,7 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 			return api.RestoreBackup422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
 		}
 		// Never the handle, the file or a row: only the failure's own code.
-		slog.Error("restore a backup", sqlite.ErrAttr(err))
+		logUnexpected("restore a backup", err)
 		return restoreInternal(), nil
 	}
 	return api.RestoreBackup200JSONResponse{PreRestoreBackup: wire(pre)}, nil

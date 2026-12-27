@@ -18,13 +18,20 @@ import (
 )
 
 // The measurement ADR 0007's O2 asks for: the real Restore transaction on a
-// Household of about 160,000 rows, against the 10 s ceiling. It is behind a build
+// Household of about 160,000 rows. It is behind a build
 // tag so that `make check` stays fast:
 //
 //	go test -count=1 -tags restoretiming -run 'TestTheRestoreTransaction' -v ./internal/backup/
 //
 // The figures depend on the machine and its disk; the tests report them and
-// assert only the ceiling the ADR rules.
+// assert only that they stay within the bounds below.
+
+// restoreTimingBound is what the transaction is held to here, well inside
+// RestoreDeadline so that a slowdown is caught long before a Restore is refused.
+// ADR 0007 measured 7.7 s at 159,921 rows and 6.9 s at 145,000 Expenses (#324):
+// 10 s, the ceiling those were measured against, passes both and fails a
+// transaction about a third slower than the slower of them.
+const restoreTimingBound = 10 * time.Second
 
 // The Household's shape: 1,500 Pockets, 1,500 Categories, 120 Budget Periods
 // with a Monthly Budget each, 14 allocations a Period (1,680), and as many
@@ -184,16 +191,17 @@ func TestTheRestoreTransactionOn160000Rows(t *testing.T) {
 		t.Fatalf("replace: %v", err)
 	}
 	t.Logf("RESTORE TRANSACTION, 160,000 rows (BEGIN IMMEDIATE to COMMIT): %s", inTx.Round(time.Millisecond))
-	if inTx > RestoreDeadline {
-		t.Errorf("the transaction took %s, over the %s ceiling", inTx, RestoreDeadline)
+	if inTx > restoreTimingBound {
+		t.Errorf("the transaction took %s, over the %s this test holds it to", inTx, restoreTimingBound)
 	}
 }
 
 // The whole Restore, request after the password, on the largest Household whose
 // Backup the 64 MiB cap lets be written and read, with the work around the
 // transaction timed on its own: decode and judge, prepare, and the pre-restore
-// Backup (read, hash, gzip, write). The route keeps the default handler timeout
-// (AFLOAT_HTTP_WRITE_TIMEOUT, 60 s), so the whole request is held to that.
+// Backup (read, hash, gzip, write). The whole request is held to 60 s, far inside
+// the route's TransferHandlerBound: what it had to fit when ADR 0007 measured it
+// at 8.7 s, so that the work around the transaction cannot grow unseen.
 func TestTheWholeRestoreOnTheLargestHouseholdTheCapAllows(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -259,11 +267,11 @@ func TestTheWholeRestoreOnTheLargestHouseholdTheCapAllows(t *testing.T) {
 	whole := time.Since(began)
 	t.Logf("RESTORE, WHOLE REQUEST after the password: %s", whole.Round(time.Millisecond))
 	t.Logf("RESTORE TRANSACTION, %d Expenses (BEGIN IMMEDIATE to COMMIT): %s", expenses, inTx.Round(time.Millisecond))
-	if inTx > RestoreDeadline {
-		t.Errorf("the transaction took %s, over the %s ceiling", inTx, RestoreDeadline)
+	if inTx > restoreTimingBound {
+		t.Errorf("the transaction took %s, over the %s this test holds it to", inTx, restoreTimingBound)
 	}
 	if whole > 60*time.Second {
-		t.Errorf("the whole request took %s, over the 60 s write timeout the route keeps", whole)
+		t.Errorf("the whole request took %s, over 60 s", whole)
 	}
 }
 

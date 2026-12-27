@@ -2542,7 +2542,9 @@ type RestorePreview struct {
 	// it). Users and the Household are not here: a Restore never removes them.
 	Rows RestoreRows `json:"rows"`
 
-	// TakenAt The Backup's own `taken_at`, UTC, to the millisecond.
+	// TakenAt The Backup's own `taken_at`, UTC, to the second, as the lists of
+	// Backups carry it. (The file's own `taken_at` carries the millisecond
+	// too.)
 	TakenAt time.Time `json:"taken_at"`
 }
 

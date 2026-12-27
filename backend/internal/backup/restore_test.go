@@ -528,6 +528,65 @@ func TestAPastDeadlineTransactionRollsBackAndAsksForARetry(t *testing.T) {
 	}
 }
 
+// The deadline that is a retry is the transaction's own. A caller whose context
+// ends, by its own deadline or by leaving, is not told to try again, and nothing
+// changes all the same.
+func TestARestoreWhoseCallersContextEndsIsNotARetry(t *testing.T) {
+	for name, tc := range map[string]struct {
+		parent func() (context.Context, context.CancelFunc)
+		end    func(context.Context, context.CancelFunc)
+		want   error
+	}{
+		"its deadline passes": {
+			parent: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 2*time.Second)
+			},
+			end:  func(ctx context.Context, _ context.CancelFunc) { <-ctx.Done() },
+			want: context.DeadlineExceeded,
+		},
+		"it leaves": {
+			parent: func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+			end:    func(_ context.Context, cancel context.CancelFunc) { cancel() },
+			want:   context.Canceled,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			r := f.rich()
+			backup := f.takeStored()
+			f.exec(`UPDATE expenses SET description = 'changed since' WHERE id = ?1`, r.live)
+			before := f.everything()
+
+			ctx, cancel := tc.parent()
+			defer cancel()
+			ended := false
+			f.svc = f.serviceWithHooks(func(_ txguard.Tx, query string, _ []any) {
+				if !ended && strings.Contains(query, testutil.Marker("RestoreWipePockets")) {
+					ended = true
+					tc.end(ctx, cancel)
+				}
+			})
+			in, err := f.svc.InspectStored(context.Background(), f.who(), backup.FileName())
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.svc.Restore(ctx, f.who(), in.Handle)
+			if !ended {
+				t.Fatalf("the context did not end inside the transaction: %v", err)
+			}
+			if errors.Is(err, ErrRetry) {
+				t.Errorf("Restore = %v: the caller's own context ending is not a retry", err)
+			}
+			if !errors.Is(err, tc.want) {
+				t.Errorf("Restore = %v, want %v", err, tc.want)
+			}
+			if f.everything() != before {
+				t.Error("a Restore whose context ended left the database changed")
+			}
+		})
+	}
+}
+
 // ---- tenancy ----------------------------------------------------------------
 
 // A file that holds an id another Household's row holds answers the one code, and

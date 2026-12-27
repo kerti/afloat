@@ -483,7 +483,7 @@ func TestRetentionTouchesOnlyTheAppsOwnNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.svc.Store().Retain(f.hid, ""); err != nil {
+	if err := f.svc.Store().Retain(f.hid, "", f.clock.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 

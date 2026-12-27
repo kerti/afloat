@@ -75,15 +75,16 @@ func TestTakeAfterAClockStepBackKeepsTheNewBackup(t *testing.T) {
 	if !created || !f.holds(e.FileName()) {
 		t.Fatalf("created = %v, on disk = %v; want the Backup just taken to be there", created, f.holds(e.FileName()))
 	}
-	// One more than the quota, and no more: the next one takes its place.
+	// Beside the quota of those now dated in the future, which are counted apart
+	// (#411), and the next one joins it.
 	if got := f.count(KindManual); got != KindManual.Quota()+1 {
 		t.Errorf("%d manual Backups, want %d", got, KindManual.Quota()+1)
 	}
 	f.clock.Advance(time.Minute)
 	f.change(f.hid)
 	next, _ := f.take(f.hid)
-	if got := f.count(KindManual); got != KindManual.Quota()+1 || !f.holds(next.FileName()) {
-		t.Errorf("%d manual Backups, the newest kept = %v; want %d with it", got, f.holds(next.FileName()), KindManual.Quota()+1)
+	if got := f.count(KindManual); got != KindManual.Quota()+2 || !f.holds(next.FileName()) || !f.holds(e.FileName()) {
+		t.Errorf("%d manual Backups, the new two kept = %v, %v; want %d with both", got, f.holds(e.FileName()), f.holds(next.FileName()), KindManual.Quota()+2)
 	}
 }
 
@@ -103,5 +104,22 @@ func TestAScheduledBackupBehindLaterStampsIsKept(t *testing.T) {
 	}
 	if !f.holds(e.FileName()) {
 		t.Error("retention removed the scheduled Backup just written")
+	}
+}
+
+// The guard itself, which #411 left as a backstop: the tests above no longer need
+// it.
+func TestRetentionSparesTheBackupJustWrittenWhereverItSorts(t *testing.T) {
+	f := newFixture(t)
+	var names []string
+	for i := range KindManual.Quota() + 2 {
+		names = append(names, f.plantAt(KindManual, f.clock.Now().Add(-time.Duration(i)*time.Hour)))
+	}
+	written := names[len(names)-1]
+	if err := f.svc.Store().Retain(f.hid, written, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if want := append(names[:KindManual.Quota():KindManual.Quota()], written); !slices.Equal(f.listed(KindManual), want) {
+		t.Errorf("kept %v, want the newest %d and the one just written: %v", f.listed(KindManual), KindManual.Quota(), want)
 	}
 }

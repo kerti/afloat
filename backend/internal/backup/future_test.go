@@ -8,7 +8,7 @@ import (
 
 // A Backup dated after now was stamped by a clock that ran ahead. It is never the
 // latest one (#409, ruled 27 Dec 2026): it stays listed, can be restored and
-// counts in its quota.
+// counts in a quota of its own (#411).
 
 // ahead writes a Backup of the current rows with the clock a month ahead, and
 // sets the clock right again.

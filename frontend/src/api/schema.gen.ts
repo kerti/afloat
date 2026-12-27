@@ -1691,8 +1691,11 @@ export interface paths {
          *     paginated**: the server keeps at most 7 scheduled, 3 manual and 3
          *     pre-restore Backups for a Household, and there can be a fourth
          *     pre-restore one: an older one that retention spares because the last
-         *     Restore's undo goes back to it. The Backups are
-         *     read from the files on the volume, and the list needs no password: it
+         *     Restore's undo goes back to it. Backups dated later than the server's
+         *     clock, which a clock that ran ahead wrote, are counted apart, up to as
+         *     many again of each kind, so they push out no other until the clock passes
+         *     their dates; from then on they count with the rest. The Backups
+         *     are read from the files on the volume, and the list needs no password: it
          *     hands over no Expense. The Household is the caller's own, from the
          *     session; nothing in the request names one.
          *

@@ -333,7 +333,8 @@ Household's name answers the same `404` as an unknown one. Stamps are **UTC**.
 A name is valid when it matches
 `^afloat-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9]{8}-[0-9]{6}-(scheduled|manual|pre-restore)-fv[0-9]{1,4}-[0-9a-f]{12}\.json\.gz$`
 (`BackupName` in the contract). Retention (7 scheduled, 3 manual, 3 pre-restore, per Household) is applied
-only to names that match; it spares the one pre-restore Backup the last Restore's record names.
+only to names that match; it spares the one pre-restore Backup the last Restore's record names, and counts the Backups dated after the
+server's clock apart, in quotas of the same size.
 
 ## Refusals
 

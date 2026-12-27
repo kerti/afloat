@@ -149,30 +149,38 @@ func holdsWindow(entries []Entry, now time.Time) (Entry, bool) {
 }
 
 // Retain keeps a Household's newest 7 scheduled, 3 manual and 3 pre-restore
-// Backups, each kind in a quota of its own, and removes the rest. The one
-// pre-restore Backup the last Restore's record names is spared while the record is
-// there, so there can be a fourth (#374); if a record is there and cannot be
-// read, no pre-restore Backup is removed in this pass. keep is the Backup just
-// written and is never removed, whatever the clock says: a clock set back would
-// otherwise make it sort oldest and rotate itself out (#394), so its kind can hold
-// one more than its quota. It touches only names the app wrote for this Household
-// (List's), so a file someone put in the directory is never deleted by it. It
-// carries on past a file it could not remove, and reports the first failure.
-func (s *Store) Retain(householdID uuid.UUID, keep string) error {
+// Backups, each kind in a quota of its own, and removes the rest. Those dated
+// after now are counted apart, in a quota of the same size (#411, ruled 27 Dec
+// 2026): a clock that ran ahead stamped them, and counted together they would sort
+// first and push out the real ones. The one pre-restore Backup the last Restore's
+// record names is spared while the record is there, so there can be a fourth
+// (#374); if a record is there and cannot be read, no pre-restore Backup is
+// removed in this pass. keep is the Backup just written and is never removed,
+// wherever it sorts: a backstop, since #411 counts apart what used to sort before
+// it after a clock stepped back (#394). It touches only names the app wrote for this
+// Household (List's), so a file someone put in the directory is never deleted by
+// it. It carries on past a file it could not remove, and reports the first
+// failure.
+func (s *Store) Retain(householdID uuid.UUID, keep string, now time.Time) error {
 	entries, err := s.List(householdID)
 	if err != nil {
 		return err
 	}
 	rec, _, recErr := s.readLastRestore(householdID)
 	unknown := recErr != nil && !errors.Is(recErr, fs.ErrNotExist) && !errors.Is(recErr, errBadRecord)
-	kept := map[Kind]int{}
+	type side struct {
+		kind   Kind
+		future bool
+	}
+	kept := map[side]int{}
 	var first error
 	if unknown {
 		first = recErr
 	}
 	for _, e := range entries {
-		kept[e.Name.Kind]++
-		if kept[e.Name.Kind] <= e.Name.Kind.Quota() || e.FileName() == keep {
+		of := side{e.Name.Kind, e.Name.TakenAt.After(now)}
+		kept[of]++
+		if kept[of] <= e.Name.Kind.Quota() || e.FileName() == keep {
 			continue
 		}
 		if e.Name.Kind == KindPreRestore && (unknown || recErr == nil && e.FileName() == rec.preRestore.String()) {

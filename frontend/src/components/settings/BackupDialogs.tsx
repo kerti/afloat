@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
+import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
 import { errorMessage } from "@/api/errors";
 import {
@@ -78,10 +79,10 @@ export function BackupDialog({
           <DialogTitle>{t("backups.detail.title")}</DialogTitle>
         </DialogHeader>
         <ListCard>
-          <FigureRow label={t("backups.detail.kind")}>{words.kind(backup)}</FigureRow>
           <FigureRow label={t("backups.detail.taken")}>
             {formatInstant(backup.taken_at, i18n.language, me.time_zone)}
           </FigureRow>
+          <FigureRow label={t("backups.detail.kind")}>{words.kind(backup)}</FigureRow>
           <FigureRow label={t("backups.detail.where")}>{words.where(backup)}</FigureRow>
         </ListCard>
         {askPassphrase && (
@@ -113,6 +114,7 @@ export function BackupDialog({
                 ]),
             {
               key: "restore",
+              icon: ArrowCounterClockwise,
               label: busy ? t("backups.checking") : t("backups.restore"),
               disabled: busy,
               onClick: () => onRestore(askPassphrase && passphrase !== "" ? passphrase : undefined),
@@ -417,7 +419,12 @@ export function RestoreDialog({
           <DialogHeader>
             <DialogTitle>{t("backups.restoreTitle")}</DialogTitle>
           </DialogHeader>
-          <BodyText>{t("backups.restoreBody", { time })}</BodyText>
+          <BodyText>
+            {t("backups.restoreBody", {
+              household: me.household.household_display_name,
+              time,
+            })}
+          </BodyText>
           <CountTable
             caption={t("backups.restoreCounts")}
             columns={[

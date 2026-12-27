@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Icon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { fullRow } from "@/lib/fullRow";
 import { cn } from "@/lib/utils";
@@ -7,6 +8,8 @@ export interface DetailAction {
   /** Unique within the list; also the React key. */
   key: string;
   label: string;
+  /** Decorative, before the label (Uruni DetailActions; Restore, #370). */
+  icon?: Icon;
   onClick: () => void;
   disabled?: boolean;
   /** `destructive`: removes the record (Delete). Always last, in the
@@ -48,6 +51,7 @@ export function DetailActions({
           disabled={action.disabled}
           onClick={action.onClick}
         >
+          {action.icon && <action.icon aria-hidden="true" className="size-4 shrink-0" />}
           <span className="truncate">{action.label}</span>
         </Button>
       ))}

@@ -101,6 +101,7 @@ type World = {
   settings: OffsiteSettings;
   state: OffsiteState;
   lastOffsiteAt?: string;
+  undo?: components["schemas"]["RestoreUndo"];
   // What GET /offsite/status answers besides the instant; changed by a press.
   status?: Partial<OffsiteStatus>;
   statusReads: number;
@@ -177,6 +178,7 @@ function use(w: World, me: typeof alice = alice) {
         items: w.items,
         ...(w.lastBackupAt && { last_backup_at: w.lastBackupAt }),
         offsite_state: w.state,
+        ...(w.undo && { undo: w.undo }),
       }),
     ),
     http.get("/api/offsite/status", () => {
@@ -1145,16 +1147,75 @@ describe("the Backups list with off-site storage", () => {
       (r) => r.textContent,
     );
 
+  it.each([
+    ["without an undo offer", false],
+    ["with one", true],
+  ])("lays its controls out top to bottom, %s", async (_, withUndo) => {
+    use(
+      world({
+        state: "failing",
+        items: [manual],
+        lastBackupAt: manual.taken_at,
+        lastOffsiteAt: "2026-12-17T01:30:00Z",
+        ...(withUndo && {
+          undo: {
+            name: preRestore.name,
+            taken_at: preRestore.taken_at,
+            restored_at: "2026-12-15T10:00:05Z",
+          },
+        }),
+      }),
+    );
+    renderApp("/settings/backups");
+
+    const offsite = await screen.findByText("Off-site: 17 December 2026, 08:30");
+    const nodes = [
+      screen.getByRole("button", { name: b.take }),
+      screen.getByRole("status"),
+      screen.getByText("Last Backup: 16 December 2026, 15:30"),
+      offsite,
+      screen.getByText(o.failing),
+      ...(withUndo ? [screen.getByRole("button", { name: b.undo })] : []),
+      screen.getByRole("list", { name: b.title }),
+      screen.getByRole("button", { name: b.restoreFromFile }),
+      screen.getByRole("heading", { name: enGB.backupPassphrase.title }),
+    ];
+    nodes.slice(1).forEach((node, i) => {
+      expect(nodes[i]!.compareDocumentPosition(node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+  });
+
   it("says nothing about off-site while it is not set up", async () => {
     use(world({ items: [manual], lastBackupAt: manual.taken_at }));
     renderApp("/settings/backups");
 
-    expect(await rows()).toEqual(["16 December 2026, 15:30Manual · On this server"]);
+    expect(await rows()).toEqual([
+      "Open Backup details 16 December 2026, 15:30 Manual · On this server",
+    ]);
     expect(screen.getByText("Last Backup: 16 December 2026, 15:30")).toBeVisible();
     expect(screen.queryByText(/Off-site/)).toBeNull();
   });
 
-  it("labels each Backup where it lives, and adds the off-site instant to the status line", async () => {
+  it("drops the off-site instant once off-site is no longer set up, though it was read before", async () => {
+    const w = world({
+      items: [manual],
+      lastBackupAt: manual.taken_at,
+      state: "set",
+      settings: configured,
+      lastOffsiteAt: "2026-12-17T01:30:00Z",
+    });
+    use(w);
+    renderApp("/settings/backups");
+    expect(await screen.findByText("Off-site: 17 December 2026, 08:30")).toBeVisible();
+
+    // Another Member removes it; this page learns so when it reads the list again.
+    w.state = "not_set";
+    await userEvent.click(screen.getByRole("button", { name: b.take }));
+    await waitFor(() => expect(screen.queryByText(/Off-site: /)).toBeNull());
+    expect(screen.getByText(/Last Backup: /)).toBeVisible();
+  });
+
+  it("labels each Backup where it lives, and adds the off-site instant on a status line of its own", async () => {
     use(
       world({
         state: "set",
@@ -1167,9 +1228,9 @@ describe("the Backups list with off-site storage", () => {
     renderApp("/settings/backups");
 
     expect(await rows()).toEqual([
-      "17 December 2026, 08:00Scheduled · On this server and off-site",
-      "16 December 2026, 15:30Manual · On this server",
-      "15 December 2026, 17:00Before a Restore · Stays on this server",
+      "Open Backup details 17 December 2026, 08:00 Scheduled · On this server and off-site",
+      "Open Backup details 16 December 2026, 15:30 Manual · On this server",
+      "Open Backup details 15 December 2026, 17:00 Before a Restore · Stays on this server",
     ]);
     // One hidden icon per row says where it lives; the words stay the label.
     const buttons = within(screen.getByRole("list", { name: b.title })).getAllByRole("button");
@@ -1180,9 +1241,10 @@ describe("the Backups list with off-site storage", () => {
       expect(r.querySelectorAll("svg")).toHaveLength(1);
       expect(r.querySelector("[data-where]")).toHaveAttribute("aria-hidden", "true");
     }
-    expect(
-      screen.getByText("Last Backup: 17 December 2026, 08:00 · Off-site: 17 December 2026, 08:30"),
-    ).toBeVisible();
+    const last = screen.getByText("Last Backup: 17 December 2026, 08:00");
+    const offsite = await screen.findByText("Off-site: 17 December 2026, 08:30");
+    expect(offsite).not.toBe(last);
+    for (const r of buttons) expect(r).not.toHaveAttribute("aria-label");
   });
 
   it("claims no off-site copy it has not seen: after a restart the instant is omitted and the rows say only that they are on this server", async () => {
@@ -1197,8 +1259,8 @@ describe("the Backups list with off-site storage", () => {
     renderApp("/settings/backups");
 
     expect(await rows()).toEqual([
-      "17 December 2026, 08:00Scheduled · On this server",
-      "16 December 2026, 15:30Manual · On this server",
+      "Open Backup details 17 December 2026, 08:00 Scheduled · On this server",
+      "Open Backup details 16 December 2026, 15:30 Manual · On this server",
     ]);
     expect(screen.getByText("Last Backup: 17 December 2026, 08:00")).toBeVisible();
     expect(screen.queryByText(/Off-site:/)).toBeNull();
@@ -1222,9 +1284,9 @@ describe("the Backups list with off-site storage", () => {
 
     await waitFor(async () =>
       expect(await rows()).toEqual([
-        "17 December 2026, 08:00Scheduled · On this server and off-site",
-        "15 December 2026, 17:00Before a Restore · Stays on this server",
-        "14 December 2026, 09:00Manual · In off-site storage",
+        "Open Backup details 17 December 2026, 08:00 Scheduled · On this server and off-site",
+        "Open Backup details 15 December 2026, 17:00 Before a Restore · Stays on this server",
+        "Open Backup details 14 December 2026, 09:00 Manual · In off-site storage",
       ]),
     );
     const buttons = within(screen.getByRole("list", { name: b.title })).getAllByRole("button");
@@ -1376,7 +1438,9 @@ describe("the Backups list with off-site storage", () => {
     renderApp("/settings/backups");
 
     expect(await screen.findByText(b.offsiteListFailed)).toBeVisible();
-    expect(await rows()).toEqual(["16 December 2026, 15:30Manual · On this server"]);
+    expect(await rows()).toEqual([
+      "Open Backup details 16 December 2026, 15:30 Manual · On this server",
+    ]);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -1393,14 +1457,11 @@ describe("the Backups list with off-site storage", () => {
     );
     renderApp("/settings/backups");
 
-    expect(
-      await screen.findByText(
-        "Cadangan terakhir: 17 Desember 2026, 08:00 · Di luar server: 17 Desember 2026, 08:30",
-      ),
-    ).toBeVisible();
+    expect(await screen.findByText("Cadangan terakhir: 17 Desember 2026, 08:00")).toBeVisible();
+    expect(await screen.findByText("Di luar server: 17 Desember 2026, 08:30")).toBeVisible();
     expect(
       await screen.findByRole("button", {
-        name: /Buka cadangan 14 Desember 2026, 09:00.*Di luar server$/,
+        name: /^Lihat rincian cadangan 14 Desember 2026, 09:00 .*Di luar server$/,
       }),
     ).toBeVisible();
   });
@@ -1417,7 +1478,7 @@ describe("Restore from off-site storage", () => {
     });
   const openRow = async (u: ReturnType<typeof userEvent.setup>, time: string) => {
     await u.click(
-      await screen.findByRole("button", { name: new RegExp(`^Open the Backup of ${time}`) }),
+      await screen.findByRole("button", { name: new RegExp(`^Open Backup details ${time}`) }),
     );
     return screen.findByRole("dialog", { name: b.detail.title });
   };

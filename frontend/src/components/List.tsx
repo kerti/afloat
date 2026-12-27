@@ -44,9 +44,12 @@ export function ListCard({
  * and medium, or, with `trailingMuted`, the words that stand where an amount
  * would, muted and regular. PROPOSAL pending the phone preview, #130 PR 3.
  * `detail` is a muted `listSmallText` second line under the title, as
- * ExpenseRow's (Backups, ruled 23 Dec 2026). */
+ * ExpenseRow's (Backups, ruled 23 Dec 2026).
+ * A row is named one of two ways: `label` is its aria-label, or `verb` is read
+ * before its own text, with no aria-label (Backups, #370). */
 export function ListRow({
   label,
+  verb,
   onClick,
   muted,
   badge,
@@ -55,7 +58,6 @@ export function ListRow({
   detail,
   children,
 }: {
-  label: string;
   onClick: () => void;
   muted?: boolean;
   badge?: ReactNode;
@@ -63,7 +65,7 @@ export function ListRow({
   trailingMuted?: boolean;
   detail?: ReactNode;
   children: ReactNode;
-}) {
+} & ({ label: string; verb?: never } | { label?: never; verb: string })) {
   const hasTrailing = trailing !== undefined;
   return (
     <li>
@@ -73,9 +75,14 @@ export function ListRow({
         onClick={onClick}
         className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
+        {verb !== undefined && (
+          <>
+            <span className="sr-only">{verb}</span>{" "}
+          </>
+        )}
         {detail !== undefined ? (
           <span className={cn("flex min-w-0 flex-col", !(hasTrailing && badge) && "mr-auto")}>
-            <span className={cn("truncate", muted && "text-muted-foreground")}>{children}</span>
+            <span className={cn("truncate", muted && "text-muted-foreground")}>{children}</span>{" "}
             <span className={cn(listSmallText, "truncate text-muted-foreground")}>{detail}</span>
           </span>
         ) : (

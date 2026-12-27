@@ -254,15 +254,10 @@ export function BackupsSection({ me }: { me: Me }) {
   }
 
   const at = (iso: string) => formatInstant(iso, i18n.language, me.time_zone);
-  // D8: one plain line. The off-site instant comes from the status route: the
+  // D8: plain lines. The off-site instant comes from the status route: the
   // newest Backup the destination is known to hold, else nothing is claimed.
-  const statusLine = [
-    backups.data?.last_backup_at && t("backups.status", { time: at(backups.data.last_backup_at) }),
-    status.data?.last_offsite_at &&
-      t("backups.statusOffsite", { time: at(status.data.last_offsite_at) }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const lastBackupAt = backups.data?.last_backup_at;
+  const lastOffsiteAt = offsiteOn ? status.data?.last_offsite_at : undefined;
 
   return (
     <Section id="backups" labelledBy="backups-heading" description={t("backups.body")}>
@@ -272,7 +267,26 @@ export function BackupsSection({ me }: { me: Me }) {
         <Loading />
       ) : (
         <>
-          {statusLine && <MutedText>{statusLine}</MutedText>}
+          <Button className="w-full" disabled={take.isPending} onClick={onTake}>
+            {take.isPending ? t("backups.taking") : t("backups.take")}
+          </Button>
+          {/* Mounted before it is needed, so the press's answer is announced.
+              The space above is the answer's own, so an empty region adds none. */}
+          {offsiteOn && (
+            <div role="status" className="-mt-4 *:mt-4">
+              <PressLine status={status.data} failureShown={offsiteState === "failing"} />
+            </div>
+          )}
+          {(lastBackupAt || lastOffsiteAt) && (
+            <div className="flex flex-col gap-1">
+              {lastBackupAt && (
+                <MutedText>{t("backups.status", { time: at(lastBackupAt) })}</MutedText>
+              )}
+              {lastOffsiteAt && (
+                <MutedText>{t("backups.statusOffsite", { time: at(lastOffsiteAt) })}</MutedText>
+              )}
+            </div>
+          )}
           {offsiteState === "failing" && <FailingLine status={status.data} me={me} />}
           {offsiteState === "needs_attention" && (
             <MutedText>{t("offsite.needsAttention")}</MutedText>
@@ -290,11 +304,7 @@ export function BackupsSection({ me }: { me: Me }) {
               {listed?.map((b) => (
                 <ListRow
                   key={b.name}
-                  label={t("backups.rowFor", {
-                    time: at(b.taken_at),
-                    kind: words.kind(b),
-                    where: words.where(b),
-                  })}
+                  verb={t("backups.rowVerb")}
                   onClick={() => openDetail(b.name)}
                   detail={`${words.kind(b)} · ${words.where(b)}`}
                   trailing={<WhereIcon where={b.location} />}
@@ -304,15 +314,6 @@ export function BackupsSection({ me }: { me: Me }) {
                 </ListRow>
               ))}
             </ListCard>
-          )}
-          <Button className="w-full" disabled={take.isPending} onClick={onTake}>
-            {take.isPending ? t("backups.taking") : t("backups.take")}
-          </Button>
-          {/* Mounted before it is needed, so the press's answer is announced. */}
-          {offsiteOn && (
-            <div role="status">
-              <PressLine status={status.data} failureShown={offsiteState === "failing"} />
-            </div>
           )}
           <Button
             className="w-full"

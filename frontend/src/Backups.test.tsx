@@ -149,8 +149,12 @@ function use(w: World, extra: Partial<State> = {}) {
 }
 
 const main = () => within(screen.getByRole("main"));
+const expectInOrder = (nodes: HTMLElement[]) =>
+  nodes.slice(1).forEach((node, i) => {
+    expect(nodes[i]!.compareDocumentPosition(node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
 const rowFor = (time: string) =>
-  screen.findByRole("button", { name: new RegExp(`^Open the Backup of ${time}`) });
+  screen.findByRole("button", { name: new RegExp(`^Open Backup details ${time}`) });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -187,10 +191,10 @@ describe("the Backups page", () => {
     );
     expect(rows.map((r) => r.textContent)).toEqual([
       // 01:00 UTC is 08:00 in Jakarta.
-      "17 December 2026, 08:00Scheduled · On this server",
-      "16 December 2026, 15:30Manual · On this server",
+      "Open Backup details 17 December 2026, 08:00 Scheduled · On this server",
+      "Open Backup details 16 December 2026, 15:30 Manual · On this server",
       // A pre-restore Backup says it stays here.
-      "15 December 2026, 17:00Before a Restore · Stays on this server",
+      "Open Backup details 15 December 2026, 17:00 Before a Restore · Stays on this server",
     ]);
     // No chevron: a row that opens a dialog does not carry one. Its one icon
     // is where the Backup lives, hidden from the accessible name.
@@ -204,6 +208,39 @@ describe("the Backups page", () => {
 
     expect(await screen.findByText("Last Backup: 17 December 2026, 08:00")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names each row by the verb and its own text, with no aria-label", async () => {
+    use(world());
+    renderApp("/settings/backups");
+
+    const list = await screen.findByRole("list", { name: b.title });
+    for (const row of within(list).getAllByRole("button")) {
+      expect(row).not.toHaveAttribute("aria-label");
+    }
+    expect(
+      within(list).getByRole("button", {
+        name: "Open Backup details 16 December 2026, 15:30 Manual · On this server",
+      }),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["without an undo offer", undefined],
+    ["with one", { name: preRestore.name, taken_at: preRestore.taken_at }],
+  ])("lays its controls out top to bottom, %s", async (_, offer) => {
+    use(world({ undo: offer && { ...offer, restored_at: "2026-12-15T10:00:05Z" } }));
+    renderApp("/settings/backups");
+
+    const list = await screen.findByRole("list", { name: b.title });
+    expectInOrder([
+      screen.getByRole("button", { name: b.take }),
+      screen.getByText("Last Backup: 17 December 2026, 08:00"),
+      ...(offer ? [screen.getByRole("button", { name: b.undo })] : []),
+      list,
+      screen.getByRole("button", { name: b.restoreFromFile }),
+      screen.getByRole("heading", { name: enGB.backupPassphrase.title }),
+    ]);
   });
 
   it("words the page in Indonesian", async () => {
@@ -310,14 +347,14 @@ describe("Take a Backup now", () => {
     expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_TOO_LARGE);
   });
 
-  it("sits full width below the list", async () => {
+  it("sits full width at the top, above the list", async () => {
     use(world());
     renderApp("/settings/backups");
 
-    const take = await screen.findByRole("button", { name: b.take });
+    const list = await screen.findByRole("list", { name: b.title });
+    const take = screen.getByRole("button", { name: b.take });
     expect(take).toHaveClass("w-full");
-    const list = screen.getByRole("list", { name: b.title });
-    expect(list.compareDocumentPosition(take) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expectInOrder([take, list]);
   });
 });
 
@@ -337,6 +374,45 @@ describe("a Backup's dialog", () => {
       .getAllByRole("button")
       .map((x) => x.textContent);
     expect(buttons).toEqual([b.download, b.restore, ""]);
+  });
+
+  it.each([
+    ["en-GB", ["Taken16 December 2026, 15:30", "KindManual", "KeptOn this server"]],
+    ["id-ID", ["Dibuat16 Desember 2026, 15:30", "JenisManual", "DisimpanDi server ini"]],
+  ] as const)("lists date, kind and where, in that order, in %s", async (locale, rows) => {
+    use(world(), { me: { ...alice, locale } });
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    const words = locale === "en-GB" ? enGB.backups : idID.backups;
+    await user.click(
+      await screen.findByRole("button", { name: /16 (December|Desember) 2026, 15:30/ }),
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: words.detail.title });
+    expect(
+      within(dialog)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(rows);
+    expect(within(dialog).queryByText(/Lokasi/)).toBeNull();
+  });
+
+  it("puts a decorative icon on Restore and none on Download", async () => {
+    use(world());
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    await user.click(await rowFor("16 December 2026, 15:30"));
+    const dialog = await screen.findByRole("dialog", { name: b.detail.title });
+
+    const restore = within(dialog).getByRole("button", { name: b.restore });
+    const icon = restore.querySelector("svg")!;
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(restore.firstElementChild).toBe(icon);
+    expect(
+      within(dialog).getByRole("button", { name: b.download }).querySelector("svg"),
+    ).toBeNull();
   });
 
   it("says a pre-restore Backup stays on this server", async () => {
@@ -464,7 +540,17 @@ describe("Restore from a row", () => {
     const dialog = await openRestore(user);
 
     expect(w.inspected).toEqual([manual.name]);
-    expect(within(dialog).getByText(/16 December 2026, 15:30/)).toBeVisible();
+    expect(
+      within(dialog).getByText(
+        b.restoreBody
+          .replace("{{household}}", alice.household.household_display_name)
+          .replace("{{time}}", "16 December 2026, 15:30"),
+      ),
+    ).toBeVisible();
+    expect(b.restoreBody).toContain("{{household}}");
+    expect(idID.backups.restoreBody).toContain("{{household}}");
+    // It replaces the row's dialog, never stacks on it.
+    expect(screen.getAllByRole("dialog", { hidden: true })).toEqual([dialog]);
     const table = within(dialog).getByRole("table", { name: b.restoreCounts });
     expect(
       within(table)

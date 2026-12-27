@@ -699,6 +699,21 @@ describe("setting it up", () => {
     );
   });
 
+  it("says the storage holds a key number too high when the server refuses for it", async () => {
+    use(world({ saveAnswer: { code: "BACKUP_OFFSITE_GENERATION_TOO_HIGH", status: 409 } }));
+    const u = user();
+    renderApp("/settings/offsite");
+
+    const dialog = await openSetup(u);
+    await fillSetup(u, dialog);
+    await u.click(within(dialog).getByRole("button", { name: f.save }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      enGB.errors.BACKUP_OFFSITE_GENERATION_TOO_HIGH,
+    );
+    expect(within(dialog).getByLabelText(f.endpoint)).toHaveValue("https://s3.example.com");
+  });
+
   it("says to set a Backup passphrase first when the server refuses for lack of one", async () => {
     // The page read one as set; the server says otherwise (another Member cleared it).
     const w = world({ passphrase: { set: true, key_generation: 1 } });
@@ -1775,6 +1790,7 @@ describe("every code these routes answer has copy", () => {
     "BACKUP_OFFSITE_UNREACHABLE",
     "BACKUP_OFFSITE_NOT_SET",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE",
+    "BACKUP_OFFSITE_GENERATION_TOO_HIGH",
     "BACKUP_PASSPHRASE_NOT_SET",
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE",
     "BACKUP_PASSPHRASE_USED_BY_MAIL",

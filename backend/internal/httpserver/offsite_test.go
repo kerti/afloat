@@ -515,3 +515,20 @@ var (
 	offsiteDenied      = offsite.Error{Op: "PutObject", Category: offsite.CategoryAccessDenied, Status: 403, Code: "AccessDenied"}
 	offsiteUnreachable = offsite.Error{Op: "ListObjectsV2", Category: offsite.CategoryCannotConnect}
 )
+
+// A destination that would push the key generation past its ceiling refuses the
+// save with a code of its own and no args (#389, K1).
+func TestADestinationWithTooHighAKeyGenerationIsA409AndStoresNothing(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.passphraseSet(t, offsitePassphrase)
+	before := f.settingsBytes()
+	f.s3.Seed("afloat-"+f.mine.String()+"-20261219-030405-manual-fv1-aaaaaaaaaaaa.k1000000.json.gz.age", []byte("planted"))
+
+	rec := f.send(http.MethodPut, "/offsite", offsiteBody(nil))
+	if rec.Code != http.StatusConflict || strings.TrimSpace(rec.Body.String()) != `{"code":"BACKUP_OFFSITE_GENERATION_TOO_HIGH"}` {
+		t.Fatalf("save = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if f.settingsBytes() != before {
+		t.Error("a refused save wrote the settings file")
+	}
+}

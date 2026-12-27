@@ -2132,11 +2132,18 @@ export interface paths {
          *     the stored one and the highest found plus one, so a removal followed by a
          *     destination under the same passphrase keeps it unless the listing finds
          *     objects at it or above. The destination being unreachable then is
-         *     `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored. Where the server
-         *     may connect is decided on the address actually dialled: link-local
-         *     addresses (every cloud's metadata service), the unspecified address and
-         *     multicast are always refused; `https` may reach any other address; plain
-         *     `http` only a loopback, private or unique-local one.
+         *     `502 BACKUP_OFFSITE_UNREACHABLE`, and nothing is stored.
+         *
+         *     **The key generation has a ceiling of 1,000,000 for a destination.** When
+         *     the listing finds objects that would push it above that, and above the
+         *     stored one, the save is `409 BACKUP_OFFSITE_GENERATION_TOO_HIGH` (no
+         *     `args`): nothing is stored and uploads go on as they were. A save that
+         *     does not list is never refused for this.
+         *
+         *     Where the server may connect is decided on the address actually dialled:
+         *     link-local addresses (every cloud's metadata service), the unspecified
+         *     address and multicast are always refused; `https` may reach any other
+         *     address; plain `http` only a loopback, private or unique-local one.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
          *     password is looked at.
@@ -2327,12 +2334,20 @@ export interface paths {
          *     leave every Backup undecryptable later. **A lost passphrase is
          *     unrecoverable.**
          *
-         *     **A different passphrase raises the key generation by one** and stops
-         *     the off-site uploader's current run, so the next run uploads under the
-         *     new one. **The same passphrase changes nothing**, and the generation
-         *     stays. Backups already written keep the generation they were written
+         *     **A different passphrase raises the key generation** (by one, or further
+         *     as below) and stops the off-site uploader's current run, so the next run
+         *     uploads under the new one. **The same passphrase changes nothing**, and
+         *     the generation stays. Backups already written keep the generation they were written
          *     under, and only the current passphrase is stored: an older object is
          *     opened by typing the passphrase of its time.
+         *
+         *     **With off-site storage set, a change also lists the destination once**,
+         *     for 10 seconds at most, and the key generation becomes the larger of the
+         *     stored one plus one and the highest found plus one. **The listing never
+         *     blocks the change:** when it fails, takes longer, or finds objects that
+         *     would push the generation above 1,000,000 (see `PUT /offsite`), the
+         *     generation is the stored one plus one. No destination, or the same
+         *     passphrase, makes no network call.
          *
          *     **When the settings file cannot be read** it is
          *     `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and nothing is written, as for
@@ -3823,8 +3838,9 @@ export interface components {
         };
         /**
          * @description Whether the Household has a Backup passphrase, and its key generation:
-         *     N in the `k<N>` of an encrypted file's name, which goes up by one each
-         *     time the passphrase changes. **Never the passphrase.** `key_generation`
+         *     N in the `k<N>` of an encrypted file's name, which goes up each time the
+         *     passphrase changes: by one, or further when off-site storage already
+         *     holds a higher one. **Never the passphrase.** `key_generation`
          *     is `0` until a passphrase has first been set, and survives a clear.
          */
         BackupPassphrase: {
@@ -4177,9 +4193,11 @@ export interface components {
          *     no `args`; the second is a save or a removal that finds the Household's
          *     settings file unreadable) and
          *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-         *     of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
-         *     no `args`) is a save of off-site storage while the Household has no Backup
-         *     passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+         *     of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
+         *     (`409`, no `args`) is a save of off-site storage whose destination holds
+         *     objects under a key generation above what a save may choose.
+         *     `BACKUP_PASSPHRASE_NOT_SET` (`409`, no `args`) is a save of off-site
+         *     storage while the Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
          *     `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
          *     Backup passphrase while off-site storage is set, and while any Member has
          *     Backups by mail on; the first is checked first.
@@ -4198,7 +4216,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4303,6 +4321,9 @@ export interface components {
          *     `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
          *     settings, or a set or a clear of the Backup passphrase, that finds the
          *     settings file unreadable, which is never written over (no `args`).
+         *     `BACKUP_OFFSITE_GENERATION_TOO_HIGH`: a save of off-site storage whose
+         *     destination holds objects that would push the key generation above
+         *     1,000,000; nothing was changed (no `args`).
          *     `BACKUP_PASSPHRASE_NOT_SET`: a save of off-site storage while the
          *     Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE`:
          *     a clear of the Backup passphrase while off-site storage is set.

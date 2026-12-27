@@ -76,8 +76,8 @@ type Settings struct {
 	Passphrase string `json:"passphrase,omitempty"`
 
 	// KeyGeneration is N in an encrypted file's name: which passphrase it was
-	// locked with. It goes up by one whenever the passphrase changes, and
-	// outlives a Remove and a clear of the passphrase. 0 means "never chosen",
+	// locked with. It goes up whenever the passphrase changes, by one or past
+	// what the destination holds, and outlives a Remove and a clear of the passphrase. 0 means "never chosen",
 	// which only an entry with no passphrase can hold.
 	KeyGeneration int `json:"key_generation"`
 }

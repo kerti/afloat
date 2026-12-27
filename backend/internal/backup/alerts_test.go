@@ -378,7 +378,7 @@ func TestAFailedAlertIsLoggedByItsCodeAndNothingElse(t *testing.T) {
 	if !strings.Contains(out, "code=rcpt") {
 		t.Errorf("the failure is not logged by its code:\n%s", out)
 	}
-	for _, secret := range []string{"example.com", "Zanzibar", "550"} {
+	for _, secret := range []string{"example.com", "Zanzibar", "is unknown here"} {
 		if strings.Contains(out, secret) {
 			t.Errorf("the log holds %q:\n%s", secret, out)
 		}

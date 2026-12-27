@@ -142,6 +142,7 @@ const (
 	BACKUPFORMATTOONEW              ErrorCode = "BACKUP_FORMAT_TOO_NEW"
 	BACKUPHANDLEGONE                ErrorCode = "BACKUP_HANDLE_GONE"
 	BACKUPIDCLASH                   ErrorCode = "BACKUP_ID_CLASH"
+	BACKUPOFFSITEGENERATIONTOOHIGH  ErrorCode = "BACKUP_OFFSITE_GENERATION_TOO_HIGH"
 	BACKUPOFFSITENOTSET             ErrorCode = "BACKUP_OFFSITE_NOT_SET"
 	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
 	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
@@ -197,6 +198,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPHANDLEGONE:
 		return true
 	case BACKUPIDCLASH:
+		return true
+	case BACKUPOFFSITEGENERATIONTOOHIGH:
 		return true
 	case BACKUPOFFSITENOTSET:
 		return true
@@ -656,8 +659,9 @@ type BackupLocation string
 type BackupName = string
 
 // BackupPassphrase Whether the Household has a Backup passphrase, and its key generation:
-// N in the `k<N>` of an encrypted file's name, which goes up by one each
-// time the passphrase changes. **Never the passphrase.** `key_generation`
+// N in the `k<N>` of an encrypted file's name, which goes up each time the
+// passphrase changes: by one, or further when off-site storage already
+// holds a higher one. **Never the passphrase.** `key_generation`
 // is `0` until a passphrase has first been set, and survives a clear.
 type BackupPassphrase struct {
 	KeyGeneration int  `json:"key_generation"`
@@ -1562,9 +1566,11 @@ type Error struct {
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
 	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-	// of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
-	// no `args`) is a save of off-site storage while the Household has no Backup
-	// passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+	// of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
+	// (`409`, no `args`) is a save of off-site storage whose destination holds
+	// objects under a key generation above what a save may choose.
+	// `BACKUP_PASSPHRASE_NOT_SET` (`409`, no `args`) is a save of off-site
+	// storage while the Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
 	// `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
 	// Backup passphrase while off-site storage is set, and while any Member has
 	// Backups by mail on; the first is checked first.
@@ -1659,9 +1665,11 @@ type Error struct {
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and
 // `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
-// of the ten `OffsiteCategory` values. `BACKUP_PASSPHRASE_NOT_SET` (`409`,
-// no `args`) is a save of off-site storage while the Household has no Backup
-// passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
+// of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
+// (`409`, no `args`) is a save of off-site storage whose destination holds
+// objects under a key generation above what a save may choose.
+// `BACKUP_PASSPHRASE_NOT_SET` (`409`, no `args`) is a save of off-site
+// storage while the Household has no Backup passphrase. `BACKUP_PASSPHRASE_USED_BY_OFFSITE` and
 // `BACKUP_PASSPHRASE_USED_BY_MAIL` (`409`, no `args`) are a clear of the
 // Backup passphrase while off-site storage is set, and while any Member has
 // Backups by mail on; the first is checked first.

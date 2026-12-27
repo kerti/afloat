@@ -64,6 +64,10 @@ var ErrPassphraseUsedByMail = errors.New("backup: the Backup passphrase is used 
 // storage is set (ADR 0009, M17). The Member removes off-site storage first.
 var ErrPassphraseUsedByOffsite = errors.New("backup: the Backup passphrase is used by off-site storage")
 
+// ErrOffsiteGenerationTooHigh is a save that lists a destination holding objects
+// under a key generation that would push N past MaxKeyGeneration (#389, K1).
+var ErrOffsiteGenerationTooHigh = errors.New("backup: the destination holds a key generation too high to use")
+
 // UnreachableError is a call that could not use the destination: a save refused
 // because the one listing it makes, to choose the key generation, failed, or a
 // read of the destination. Reason is one of the ten categories of internal/offsite
@@ -164,6 +168,9 @@ type Offsite struct {
 	// cancels it, and a run that starts after sees the new one. Held only for a
 	// file read or write, never across the network.
 	cfg sync.Mutex
+	// changeListTimeout is passphraseListTimeout; only a test of this package
+	// replaces it.
+	changeListTimeout time.Duration
 	// afterRegister is a test's seam: it runs once a run has read its settings and
 	// registered its cancel, which is where a Remove or a Save must find it.
 	afterRegister func(householdID uuid.UUID)
@@ -210,6 +217,8 @@ func NewOffsite(d OffsiteDeps) *Offsite {
 		presses:  map[uuid.UUID]*press{},
 		runSeq:   map[uuid.UUID]uint64{},
 		wake:     make(chan struct{}, 1),
+
+		changeListTimeout: passphraseListTimeout,
 	}
 }
 
@@ -299,7 +308,9 @@ type SaveInput struct {
 // written under another passphrase, which the catch-up would otherwise take for
 // uploaded, while a Remove followed by a new destination under the same
 // passphrase keeps N. A save that does not list leaves N alone. The passphrase
-// never changes here.
+// never changes here. A listing that would push N past MaxKeyGeneration refuses
+// the save (ErrOffsiteGenerationTooHigh, #389, K1) before anything is stored or
+// the uploader is touched.
 func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput) (offsite.Settings, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
@@ -322,7 +333,17 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 	if !stored.HasDestination() || next.Endpoint != stored.Endpoint || next.Bucket != stored.Bucket {
 		highest, err := o.highestGeneration(ctx, householdID, next)
 		if err != nil {
-			return offsite.Settings{}, err
+			if ctx.Err() != nil {
+				return offsite.Settings{}, ctx.Err()
+			}
+			logRemoteFailure("save", householdID, "", err)
+			return offsite.Settings{}, &UnreachableError{Reason: offsite.CategoryOf(err)}
+		}
+		// Past the ceiling and past what is stored: a Household above it by its
+		// own changes of passphrase may still save a destination that holds only
+		// older generations. One holding its own newest is refused (K1).
+		if highest+1 > MaxKeyGeneration && highest+1 > stored.KeyGeneration {
+			return offsite.Settings{}, ErrOffsiteGenerationTooHigh
 		}
 		next.KeyGeneration = max(stored.KeyGeneration, highest+1)
 	}
@@ -348,25 +369,25 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 }
 
 // highestGeneration lists the destination once and returns the highest key
-// generation found among this Household's objects, 0 when there are none.
+// generation found among this Household's objects, 0 when there are none. The
+// error is the transport's, for the caller to word and to log.
 func (o *Offsite) highestGeneration(ctx context.Context, householdID uuid.UUID, s offsite.Settings) (int, error) {
 	client, err := o.dial(s.Config())
 	if err != nil {
-		return 0, &UnreachableError{Reason: offsite.CategoryOther}
-	}
-	objs, err := client.List(ctx, offsite.ListOptions{Prefix: ObjectPrefix(householdID)})
-	if err != nil {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
-		}
-		logRemoteFailure("save", householdID, "", err)
-		return 0, &UnreachableError{Reason: offsite.CategoryOf(err)}
+		return 0, &offsite.Error{Category: offsite.CategoryOther}
 	}
 	highest := 0
-	for _, obj := range objs {
-		if name, gen, ok := ParseObjectKey(obj.Key); ok && name.HouseholdID == householdID {
-			highest = max(highest, gen)
-		}
+	_, err = client.List(ctx, offsite.ListOptions{
+		Prefix: ObjectPrefix(householdID),
+		Accept: func(obj offsite.ObjectInfo) bool {
+			if name, gen, ok := ParseObjectKey(obj.Key); ok && name.HouseholdID == householdID {
+				highest = max(highest, gen)
+			}
+			return false // only the number is wanted, so no key is held
+		},
+	})
+	if err != nil {
+		return 0, err
 	}
 	return highest, nil
 }

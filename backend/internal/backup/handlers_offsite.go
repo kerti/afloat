@@ -109,6 +109,10 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 		return api.SaveOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSUNREADABLE},
 		}, nil
+	case errors.Is(err, ErrOffsiteGenerationTooHigh):
+		return api.SaveOffsiteSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITEGENERATIONTOOHIGH},
+		}, nil
 	case errors.Is(err, ErrPassphraseNotSet):
 		return api.SaveOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPPASSPHRASENOTSET},

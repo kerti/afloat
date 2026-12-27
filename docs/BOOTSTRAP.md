@@ -181,7 +181,7 @@ connection are `backend/internal/sqlite` and `backend/internal/txguard` (§4); t
   *A second clarification, of the same kind (#321, ruled 18 Dec 2026):* **a Backup is a file the server
   writes and names**, not a row a client creates, so `POST /backups` (Take a Backup now) takes **no client
   id**, as an Invitation's create takes none. Its idempotence is the change hash's: a repeat Take on a
-  Household unchanged since its newest Backup finds the same hash, writes nothing and answers **200** with
+  Household unchanged since its newest Backup (never one dated after the server's clock, #409) finds the same hash, writes nothing and answers **200** with
   that Backup, where a first writes and answers 201 (`docs/adr/go/0007`, D5).
 - **Idempotent create:** `POST` accepts the client-supplied id; a replay returns **200** with the
   existing resource, a first write returns **201**. Implemented as `INSERT ... ON CONFLICT (id) DO

@@ -94,7 +94,7 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 			out.Undo = &api.RestoreUndo{Name: offer.Name, TakenAt: offer.TakenAt, RestoredAt: offer.RestoredAt}
 		}
 	}
-	if at, ok := Status(entries); ok {
+	if at, ok := Status(entries, h.svc.now()); ok {
 		out.LastBackupAt = &at
 	}
 	return api.ListBackups200JSONResponse(out), nil

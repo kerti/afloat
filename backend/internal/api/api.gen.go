@@ -622,7 +622,9 @@ type BackupList struct {
 	Items []Backup `json:"items"`
 
 	// LastBackupAt When the newest Backup that is not pre-restore was taken (ADR 0007,
-	// N1). Omitted when the Household has none.
+	// N1). One dated later than the server's clock, which a clock that ran
+	// ahead wrote, is listed and is not counted here (ruled by the
+	// maintainer, 27 Dec 2026). Omitted when the Household has none.
 	LastBackupAt *time.Time `json:"last_backup_at,omitempty"`
 
 	// OffsiteState What the list's labels say about off-site storage: `not_set`; `set` (set,

@@ -456,8 +456,10 @@ func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Ent
 	if err != nil {
 		return Entry{}, false
 	}
+	now := s.now()
 	for _, e := range entries {
-		if e.Name.Kind != KindPreRestore {
+		// One dated after now is never the newest (#409).
+		if e.Name.Kind != KindPreRestore || e.Name.TakenAt.After(now) {
 			continue
 		}
 		if e.Name.Hash12 != hash[:len(e.Name.Hash12)] {

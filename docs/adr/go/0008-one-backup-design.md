@@ -41,7 +41,7 @@ Four of them amend a clause of ADR-057:
 
 ### Clause by clause
 
-*Same* is what Afloat ships. *Differs, ruled* names the ruling. *To build* is a difference ruled away in *Rulings* and not built yet.
+*Same* is what Afloat ships. *Differs, ruled* names the ruling.
 
 | § | ADR-057's clause | Afloat | Ruling or issue |
 |---|---|---|---|
@@ -88,8 +88,8 @@ Four of them amend a clause of ADR-057:
 | 7 | The restorer stays signed in on a new session and everyone else is signed out (059) | Same | #406 |
 | 7 | Once the password is accepted, a Restore runs to its end without the client (061) | Same | #408 |
 | 7 | It ends with all of it done, the offer included, or with nothing changed (061, point 1) | Same as Uruni builds it: a record that cannot be written leaves the Restore done with no offer, and a commit that fails loses the earlier one | #374 (U1), B7 |
-| 7 | A restorer whose client has left keeps the old session (061, point 3) | **To build**, as Uruni | B5, #416 |
-| 7 | An app that never got the answer says the outcome is not known, then loads the data afresh (061, point 4) | **To build**, as Uruni | B6, #416 |
+| 7 | A restorer whose client has left keeps the old session (061, point 3) | Same | B5, #416 |
+| 7 | An app that never got the answer says the outcome is not known, then loads the data afresh (061, point 4) | Same | B6, #416 |
 | 7 | From off-site storage the stored passphrase is tried first; a field only after a refusal | Same | #328, #329 |
 | 7 | An upload takes a plain Backup or `.age` with its passphrase | Same | #243 (O7) |
 | 7 | That upload is the way back when the server is lost | Differs, ruled: it loads only the signed-in Member's Household, so the way back is `afloat restore` | #243 (G1) |
@@ -116,7 +116,7 @@ Afloat took `internal/offsite` from Uruni; its files name the commit, and a fix 
 
 ## Consequences
 
-- What is left to build is B5 and B6, in #416, before the first release. B1, B3 and B4 were built in #418, and B2 in #417.
+- Every ruling above is built: B1, B3 and B4 in #418, B2 in #417, B5 and B6 in #416.
 - A later change to the shared design is a new Uruni ADR first, then a follow-up here. A ruling for Afloat alone is recorded here with its difference named.
 - Balances takes this design and, for more than one Household, Afloat's code.
 - No Afloat or Uruni tag until both apps ship their ADR-057 and ADR-058 parts (the maintainer, 24 Dec 2026).

@@ -1251,6 +1251,110 @@ describe("the session across a Restore", () => {
     },
   );
 
+  // The Restore runs to its end without the app, so silence, a proxy's error page
+  // and a cut-off answer all leave its outcome unknown (#416).
+  const lostAnswers = {
+    "no answer": () => HttpResponse.error(),
+    "a proxy's error page": () => new HttpResponse("<html>504</html>", { status: 504 }),
+    "an answer cut off": () => new HttpResponse('{"pre_restore', { status: 200 }),
+  };
+  const lostCases = (["restore", "undo"] as const).flatMap((op) =>
+    (Object.keys(lostAnswers) as (keyof typeof lostAnswers)[]).map((how) => [op, how] as const),
+  );
+
+  it.each(lostCases)(
+    "says the outcome of a %s is not known after %s, and closing loads everything afresh",
+    async (op, how) => {
+      const w = world({ undo: offer });
+      use(w);
+      server.use(
+        http.post(op === "restore" ? "/api/restore" : "/api/restore/undo", lostAnswers[how]),
+      );
+      const user = userEvent.setup();
+      const view = renderApp("/settings/backups");
+      await view.client.prefetchQuery({
+        queryKey: ["pockets"],
+        queryFn: () => Promise.resolve({ items: [] }),
+      });
+      if (op === "restore") {
+        await openRestore(user);
+        await typeAndRestoreNoWait(user);
+      } else {
+        await user.click(await screen.findByRole("button", { name: b.undo }));
+        const dialog = await screen.findByRole("dialog", { name: b.undo });
+        await user.type(within(dialog).getByLabelText(b.password), "correct-horse");
+        await user.click(within(dialog).getByRole("button", { name: b.undoSubmit }));
+      }
+
+      const words = op === "restore" ? b.restoreUnknown : b.undoUnknown;
+      const dialog = await screen.findByRole("dialog");
+      expect(await within(dialog).findByText(words)).toBeVisible();
+      expect(within(dialog).queryByText(enGB.errors.NETWORK)).toBeNull();
+      // Typing again does not take the warning away.
+      await user.type(within(dialog).getByLabelText(b.password), "x");
+      expect(within(dialog).getByText(words)).toBeVisible();
+      expect(view.client.getQueryData(["pockets"])).toBeDefined();
+      const reads = w.reads;
+
+      await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(view.client.getQueryData(["pockets"])).toBeUndefined());
+      await waitFor(() => expect(w.reads).toBeGreaterThan(reads));
+      expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/);
+      expect(toastMock).not.toHaveBeenCalled();
+      stillSignedIn();
+    },
+  );
+
+  it("says so in a toast and loads everything afresh when the page was left first", async () => {
+    use(world());
+    const g = gated();
+    server.use(
+      http.post("/api/restore", async () => {
+        await g.gate;
+        return HttpResponse.error();
+      }),
+    );
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    // A key no page reads: the Settings index would read Pockets again by itself.
+    await view.client.prefetchQuery({
+      queryKey: ["unread"],
+      queryFn: () => Promise.resolve({ items: [] }),
+    });
+    await openRestore(user);
+    await typeAndRestore(user);
+    act(() => view.navigate("/settings"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    g.release();
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(b.restoreUnknownLeft);
+    await waitFor(() => expect(view.client.getQueryData(["unread"])).toBeUndefined());
+  });
+
+  it("still loads everything afresh when a second try after a lost answer is refused", async () => {
+    const w = world();
+    use(w);
+    server.use(http.post("/api/restore", () => HttpResponse.error(), { once: true }));
+    const user = userEvent.setup();
+    const view = renderApp("/settings/backups");
+    await view.client.prefetchQuery({
+      queryKey: ["pockets"],
+      queryFn: () => Promise.resolve({ items: [] }),
+    });
+    const dialog = await openRestore(user);
+    await typeAndRestoreNoWait(user);
+    await within(dialog).findByText(b.restoreUnknown);
+
+    w.restoreAnswer = { code: "BACKUP_HANDLE_GONE", status: 404 };
+    await user.click(within(dialog).getByRole("button", { name: b.restore }));
+
+    await waitFor(() => expect(view.client.getQueryData(["pockets"])).toBeUndefined());
+  });
+
   it("says on both confirms, last, that everyone else is signed out", () => {
     for (const [locale, sentence] of [
       [enGB, "Everyone else in the Household is signed out, and so are your other devices."],

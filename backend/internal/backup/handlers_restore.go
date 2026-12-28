@@ -289,6 +289,7 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		logUnexpected("restore a backup", err)
 		return restoreInternal(), nil
 	}
+	client := ctx
 	ctx, cancel := outlivingTheClient(ctx)
 	defer cancel()
 
@@ -312,7 +313,7 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 	}
 	return api.RestoreBackup200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
-		Headers: api.RestoreBackup200ResponseHeaders{SetCookie: h.renewedSession(ctx, "restore a backup", who)},
+		Headers: api.RestoreBackup200ResponseHeaders{SetCookie: h.renewedSession(ctx, client, "restore a backup", who)},
 	}, nil
 }
 
@@ -341,7 +342,14 @@ func outlivingTheClient(ctx context.Context) (context.Context, context.CancelFun
 // writes it with Header().Set, which replaces any refreshed-cookie header the
 // session middleware added for the OLD token on a session past half its life.
 // The client must end up holding this one.
-func (h *Handlers) renewedSession(ctx context.Context, what string, who Who) *string {
+//
+// client is the request's own context. Cancelled, the client has gone and nobody
+// would receive the new token, so the old one stays good (#416). A deadline that
+// passed is not a client that left.
+func (h *Handlers) renewedSession(ctx, client context.Context, what string, who Who) *string {
+	if errors.Is(client.Err(), context.Canceled) {
+		return nil
+	}
 	cookie, err := h.sessions.RenewSession(ctx, who.Member, who.Session)
 	if err != nil {
 		slog.Warn(what+": the session was not renewed", sqlite.ErrAttr(err))
@@ -397,6 +405,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		logUnexpected("undo a restore", err)
 		return undoInternal(), nil
 	}
+	client := ctx
 	ctx, cancel := outlivingTheClient(ctx)
 	defer cancel()
 
@@ -418,7 +427,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 	}
 	return api.UndoRestore200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
-		Headers: api.UndoRestore200ResponseHeaders{SetCookie: h.renewedSession(ctx, "undo a restore", who)},
+		Headers: api.UndoRestore200ResponseHeaders{SetCookie: h.renewedSession(ctx, client, "undo a restore", who)},
 	}, nil
 }
 

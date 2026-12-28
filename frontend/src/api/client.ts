@@ -152,6 +152,12 @@ const errorCodeKnown: Record<ErrorCode, true> = {
 export const errorCodes = Object.keys(errorCodeKnown) as ErrorCode[];
 const knownCodes: ReadonlySet<string> = new Set(errorCodes);
 
+// A write whose answer never came: the request may have reached the server and
+// gone through. An error page of a proxy's, or a 200 whose body was cut off, says
+// no more than silence does.
+export const isLostAnswer = (err: unknown) =>
+  !(err instanceof ApiError) || err.code === "NETWORK" || err.code === "UNKNOWN";
+
 async function toApiError(res: Response): Promise<ApiError> {
   const retryAfter = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
   const retryAfterSeconds = Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined;

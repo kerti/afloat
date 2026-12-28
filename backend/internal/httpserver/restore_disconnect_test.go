@@ -106,15 +106,36 @@ func TestARestoreAndAnUndoRunToTheEndWhenTheClientLeaves(t *testing.T) {
 	f.svc.ConfigureMail(backup.MailConfig{Mailer: mail, MaxAttachmentBytes: 20 << 20, SendNowGap: time.Minute})
 	alerted := func(what string) {
 		t.Helper()
-		select {
-		case msg := <-mail.sent:
-			if msg.To != "a@example.com" {
-				t.Errorf("%s alerted %s", what, msg.To)
+		got := map[string]bool{}
+		for range 2 {
+			select {
+			case msg := <-mail.sent:
+				got[msg.To] = true
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s whose client left alerted only %v", what, got)
 			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s whose client left sent no Alert", what)
+		}
+		if !got["a@example.com"] || !got["c@example.com"] {
+			t.Errorf("%s alerted %v, want both Members", what, got)
 		}
 	}
+	// Nobody received a new token, so the restorer's old one is the session that
+	// lives on, and still the only one of the Household (#416).
+	keptAlone := func(what string, ended ...string) {
+		t.Helper()
+		if !f.signedIn(t, backupsToken) {
+			t.Errorf("%s whose client left ended the restorer's session", what)
+		}
+		for _, token := range ended {
+			if f.signedIn(t, token) {
+				t.Errorf("%s whose client left did not end the session %s", what, token)
+			}
+		}
+		if n := f.sessionsOf(t, f.mine); n != 1 {
+			t.Errorf("after %s whose client left the Household has %d sessions, want 1", what, n)
+		}
+	}
+	mate := f.household(t)
 	before := f.rowsHash(t)
 	restore := f.staged(t) // adds a Pocket the Backup does not hold
 	changed := f.rowsHash(t)
@@ -132,16 +153,12 @@ func TestARestoreAndAnUndoRunToTheEndWhenTheClientLeaves(t *testing.T) {
 		t.Fatal("a Restore whose client left wrote no undo record")
 	}
 	alerted("a Restore")
-	// The renewal happened too: the old session is over, and there is one new one
-	// whose cookie nobody received.
-	if f.signedIn(t, backupsToken) || f.sessionsOf(t, f.mine) != 1 {
-		t.Errorf("a Restore whose client left did not renew the restorer's session")
-	}
+	keptAlone("a Restore", secondDeviceToken, otherMemberToken)
 
-	// The Member comes back, signs in and is offered the undo.
-	const back = "signed-in-again"
-	f.signIn(t, f.userID, back, 30*24*time.Hour)
-	f.leave(t, back, "/restore/undo", f.undoBody(t, back), nil)
+	// The Member comes back, still signed in, and is offered the undo.
+	f.signIn(t, f.userID, secondDeviceToken+"-2", 30*24*time.Hour)
+	f.signIn(t, mate, otherMemberToken+"-2", 30*24*time.Hour)
+	f.leave(t, backupsToken, "/restore/undo", f.undoBody(t, backupsToken), nil)
 	if f.rowsHash(t) != changed {
 		t.Fatal("an undo whose client left did not give back the rows")
 	}
@@ -149,9 +166,7 @@ func TestARestoreAndAnUndoRunToTheEndWhenTheClientLeaves(t *testing.T) {
 		t.Error("an undo whose client left wrote no record of its own")
 	}
 	alerted("an undo")
-	if f.signedIn(t, back) {
-		t.Error("an undo whose client left did not renew the restorer's session")
-	}
+	keptAlone("an undo", secondDeviceToken+"-2", otherMemberToken+"-2")
 	if log := sink.String(); strings.Contains(log, "level=ERROR") {
 		t.Errorf("a client that left was logged as an error: %s", log)
 	}

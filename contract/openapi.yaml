@@ -2804,7 +2804,7 @@ paths:
         own on other devices, inside the Restore's own transaction, so a Restore
         that is refused, told to retry or fails ends none. The caller stays
         signed in on a **new session**: the answer sets its cookie and the old
-        token stops working. Should the new session not be made after the commit,
+        token stops working, unless the client has gone by then (below). Should the new session not be made after the commit,
         the Restore stands and is still `200`, with no new cookie, and the old
         session is left as it was. A session revoked while the Restore ran (a
         sign-out, a password change) gets no successor.
@@ -2816,12 +2816,18 @@ paths:
 
         **Once the password is accepted, the Restore runs to the end** even if
         the client disconnects (ruled by the maintainer, 27 Dec 2026): a closed
-        page, a lost connection or a proxy that gives up loses the answer, and
-        with it the new cookie, and cancels nothing. A client that comes back
-        after a Restore that committed has to sign in again, and finds the
-        `undo` on `GET /backups`; one that did not commit changed nothing and
-        ended no session. A client that leaves before its password is accepted
-        starts nothing.
+        page, a lost connection or a proxy that gives up loses the answer and
+        cancels nothing. **If the client has already gone when the Restore
+        finishes, the caller's session is left as it was** (ruled by the
+        maintainer, 28 Dec 2026): nobody would receive the new token, so the
+        old one stays good and a client that comes back is still signed in,
+        with the `undo` on `GET /backups`. Every other session still ends. The
+        server sees only a connection that was closed: a client that lost its
+        signal looks connected, and may have to sign in again. A Restore that
+        did not commit changed nothing and ended no session. A client that
+        never got the answer cannot know the outcome, and reads everything
+        again. A client that leaves before its password is accepted starts
+        nothing.
 
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Validation
@@ -2886,8 +2892,8 @@ paths:
               description: |
                 The caller's new session cookie; the one that made this request no
                 longer works. When the new session could not be made after the
-                commit, no new cookie is set and the old session is left as it
-                was.
+                commit, or the client had already gone, no new cookie is set and
+                the old session is left as it was.
           content:
             application/json:
               schema:
@@ -2935,7 +2941,8 @@ paths:
         ends in its transaction, the answer sets the caller's new session
         cookie, and a session that ended while the undo waited is `401
         UNAUTHORIZED` with nothing changed. And it runs to the end as `POST /restore` does: once the
-        password is accepted, a client that disconnects cancels nothing.
+        password is accepted, a client that disconnects cancels nothing, and
+        one that has gone when the undo finishes keeps its session as it was.
 
         **Limits (a transfer route, `x-afloat-transfer: restore`).** Those of
         `POST /restore`: the request body is the ordinary 1 MiB, the transaction
@@ -2980,8 +2987,8 @@ paths:
               description: |
                 The caller's new session cookie; the one that made this request no
                 longer works. When the new session could not be made after the
-                commit, no new cookie is set and the old session is left as it
-                was.
+                commit, or the client had already gone, no new cookie is set and
+                the old session is left as it was.
           content:
             application/json:
               schema:

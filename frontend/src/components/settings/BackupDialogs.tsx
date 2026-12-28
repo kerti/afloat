@@ -1,8 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
-import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
+import {
+  isLostAnswer,
+  type ApiError,
+  type Me,
+  type RestorePreview,
+  type RestoreUndo,
+} from "@/api/client";
 import { errorMessage, inspectErrorMessage } from "@/api/errors";
 import {
   useDownloadBackup,
@@ -355,6 +361,37 @@ export function FilePassphraseDialog({
 
 const previewKinds = ["expenses", "pockets", "categories", "budgets"] as const;
 
+// A Restore or an undo runs to its end without the app (#408), so when its answer
+// is lost the screen may be showing replaced data. As in Uruni, the dialog stays
+// up to say so, and leaving it, however that happens, loads everything afresh
+// (#416). With the page already left, a toast says it instead.
+function useLostAnswer(message: string) {
+  const qc = useQueryClient();
+  const lost = useRef(false);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      if (lost.current) void dropHouseholdCache(qc);
+    };
+  }, [qc]);
+  return {
+    isLost: () => lost.current,
+    settle: () => {
+      lost.current = false;
+    },
+    lose: () => {
+      if (!gone.current) {
+        lost.current = true;
+        return;
+      }
+      toastError(message);
+      void dropHouseholdCache(qc);
+    },
+  };
+}
+
 // Restore, in one dialog: what would change, then the password. It informs
 // and gates nothing (D1). An outside tap closes it until a password is being
 // typed; the X and Esc always do, except while the request runs.
@@ -377,10 +414,16 @@ export function RestoreDialog({
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const restore = useRestoreBackup();
+  const lost = useLostAnswer(t("backups.restoreUnknownLeft"));
   const [password, setPassword] = useState("");
   const err = restore.error;
   const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
-  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+  const unknown = err !== null && isLostAnswer(err);
+  const formMessage = unknown
+    ? t("backups.restoreUnknown")
+    : err && !fieldMessage
+      ? errorMessage(t, err)
+      : null;
   const time = formatInstant(preview.taken_at, i18n.language, me.time_zone);
 
   function onSubmit(e: FormEvent) {
@@ -392,10 +435,12 @@ export function RestoreDialog({
       .then(() => {
         // One toast; then the whole Household has changed under the SPA.
         toastPlain(t("backups.restored", { time }));
+        lost.settle();
         onDone();
         return dropHouseholdCache(qc);
       })
       .catch((e: ApiError) => {
+        if (isLostAnswer(e)) lost.lose();
         // "Choose it again": a dead handle is never offered a second try.
         if (e.code === "BACKUP_HANDLE_GONE") {
           toastError(errorMessage(t, e));
@@ -405,7 +450,10 @@ export function RestoreDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !restore.isPending && onClose()}>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && !restore.isPending && (lost.isLost() ? onDone() : onClose())}
+    >
       <DialogContent
         closeLabel={t("dialog.close")}
         onInteractOutside={(e) => {
@@ -447,7 +495,7 @@ export function RestoreDialog({
             value={password}
             onChange={(v) => {
               setPassword(v);
-              if (err) restore.reset();
+              if (err && !unknown) restore.reset();
             }}
             disabled={restore.isPending}
             error={fieldMessage}
@@ -486,10 +534,16 @@ export function UndoRestoreDialog({
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
   const undo = useUndoRestore();
+  const lost = useLostAnswer(t("backups.undoUnknownLeft"));
   const [password, setPassword] = useState("");
   const err = undo.error;
   const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
-  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+  const unknown = err !== null && isLostAnswer(err);
+  const formMessage = unknown
+    ? t("backups.undoUnknown")
+    : err && !fieldMessage
+      ? errorMessage(t, err)
+      : null;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -499,10 +553,12 @@ export function UndoRestoreDialog({
       .mutateAsync({ name: offer.name, currentPassword: password })
       .then(() => {
         toastPlain(t("backups.undone"));
+        lost.settle();
         onDone();
         return dropHouseholdCache(qc);
       })
       .catch((e: ApiError) => {
+        if (isLostAnswer(e)) lost.lose();
         if (e.code === "RESTORE_UNDO_UNAVAILABLE" || e.code === "BACKUP_RESTORER_NOT_MEMBER") {
           toastError(errorMessage(t, e));
           onGone();
@@ -511,7 +567,10 @@ export function UndoRestoreDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !undo.isPending && onClose()}>
+    <Dialog
+      open
+      onOpenChange={(o) => !o && !undo.isPending && (lost.isLost() ? onDone() : onClose())}
+    >
       <DialogContent
         closeLabel={t("dialog.close")}
         onInteractOutside={(e) => {
@@ -536,7 +595,7 @@ export function UndoRestoreDialog({
             value={password}
             onChange={(v) => {
               setPassword(v);
-              if (err) undo.reset();
+              if (err && !unknown) undo.reset();
             }}
             disabled={undo.isPending}
             error={fieldMessage}

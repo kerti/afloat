@@ -831,7 +831,8 @@ address, and what stops a stolen cookie from swapping the sign-in handle is the 
 stays signed in*).** Inside the Restore's transaction every session of the Household's Users is revoked but the
 one that asked; after the commit that one is replaced by a new one, both or neither, in a transaction of its
 own, as a password change replaces the caller's. A failure to replace it leaves it as it was and the Restore
-done, and one revoked in the meantime gets no successor. One that ended before the transaction began refuses the
+done, and one revoked in the meantime gets no successor. If the client has already gone, it is not replaced and the
+old token stays good (#416, ruled 28 Dec 2026). One that ended before the transaction began refuses the
 Restore, `401 UNAUTHORIZED`, with nothing changed. Filtered by `household_id` through `users`, so no
 other Household's session is touched. `afloat restore` creates no session and ends none.
 

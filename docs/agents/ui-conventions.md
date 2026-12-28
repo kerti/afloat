@@ -703,6 +703,11 @@ O5, O6).
   devices." / "Semua anggota lain dan perangkat Anda yang lain akan keluar otomatis." (approved by the
   maintainer, 27 Dec 2026.) A `401` on another request while either runs does not end the session
   (`api/queryClient.ts`); the reload after it asks again.
+- **A lost answer** (no answer, or one that is not Afloat's own error, #416; as Uruni) keeps the
+  Restore or Undo dialog open with a `FieldError` saying that the outcome is not known. Typing does not
+  clear it. Closing the dialog goes to the Backups page and loads everything afresh, as a success does.
+  With the page already left, an error toast says it, without the sentence about closing. (confirmed by the
+  maintainer on the phone, 28 Dec 2026.)
 - **The buttons** are full width: "Take a Backup now", the default `Button`, at the top of the page
   (not below the list, where a create action goes), and "Restore from a file", an outline `Button` over a hidden file input, below
   the list. (confirmed by the maintainer on the phone, 27 Dec 2026, #370.) Take now on an unchanged Household says nothing is new (O6), in a toast: a press

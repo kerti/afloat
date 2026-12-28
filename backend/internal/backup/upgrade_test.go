@@ -535,7 +535,7 @@ func TestPruneCopiesNeverTouchesANameOutsideItsPattern(t *testing.T) {
 	}
 	outside = append(outside, "afloat-pre-upgrade-20261101-010101_from-d_to-d.sqlite")
 
-	if err := PruneCopies(dir, copies[4]); err != nil {
+	if err := PruneCopies(dir, copies[4], testNow); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range outside {
@@ -571,6 +571,81 @@ func TestTheCopyJustWrittenIsNeverPruned(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the copy for v4 was pruned by the clock: %v", f.copies())
+	}
+}
+
+// What a clock that ran ahead left cannot push out a real copy: the previous
+// upgrade's copy survives the next upgrade, whatever is dated after it (#413).
+func TestFutureCopiesDoNotPushOutThePreviousRealOne(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.succeed("v1")
+	upgrade := func(versions ...string) {
+		t.Helper()
+		for _, v := range versions {
+			if err := f.boot(v); err != nil {
+				t.Fatal(err)
+			}
+			f.succeed(v)
+		}
+	}
+	// A year back, so every date here is long past by the machine's own clock: only
+	// the injected one tells the two sides apart.
+	now := testNow.AddDate(-1, 0, 0)
+	f.clock.Set(now.AddDate(0, 1, 0))
+	upgrade("v2", "v3", "v4")
+	f.clock.Set(now)
+	upgrade("v5", "v6")
+	want := []string{
+		"afloat-pre-upgrade-20251219-030000_from-v4_to-v5.sqlite",
+		"afloat-pre-upgrade-20251219-030001_from-v5_to-v6.sqlite",
+		"afloat-pre-upgrade-20260119-030000_from-v1_to-v2.sqlite",
+		"afloat-pre-upgrade-20260119-030001_from-v2_to-v3.sqlite",
+		"afloat-pre-upgrade-20260119-030002_from-v3_to-v4.sqlite",
+	}
+	if got := f.copies(); !slices.Equal(got, want) {
+		t.Errorf("copies = %v\nwant %v", got, want)
+	}
+}
+
+// Copies dated after now and those that are not have a quota each; one dated
+// exactly now is not after it, and once their dates pass they are all counted
+// together.
+func TestFutureCopiesAndRealOnesHaveAQuotaEach(t *testing.T) {
+	f := newUpgradeFixture(t)
+	now := testNow.Truncate(time.Second) // a name holds whole seconds, so the newest real copy is dated exactly now
+	plant := func(at time.Time) string {
+		t.Helper()
+		name := CopyName{At: at, From: "v1", To: "v2"}.String()
+		if err := os.WriteFile(filepath.Join(f.dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	prune := func(keep string, now time.Time) {
+		t.Helper()
+		if err := PruneCopies(f.dir, keep, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Oldest first, one more than the quota on each side.
+	var past, future []string
+	for i := CopyQuota; i >= 0; i-- {
+		past = append(past, plant(now.Add(-time.Duration(i)*time.Hour)))
+		future = append(future, plant(now.AddDate(0, 1, 0).Add(-time.Duration(i)*time.Hour)))
+	}
+
+	prune("", now)
+	if got, want := f.copies(), slices.Concat(past[1:], future[1:]); !slices.Equal(got, want) {
+		t.Fatalf("kept %v\nwant the newest %d of each side: %v", got, CopyQuota, want)
+	}
+	// Time catches up. The copy just written is spared wherever it sorts.
+	prune(past[1], now.AddDate(0, 2, 0))
+	if got, want := f.copies(), slices.Concat(past[1:2], future[1:]); !slices.Equal(got, want) {
+		t.Errorf("once their dates have passed, kept %v\nwant the newest %d and the one just written: %v", got, CopyQuota, want)
+	}
+	prune("", now.AddDate(0, 2, 0))
+	if got := f.copies(); !slices.Equal(got, future[1:]) {
+		t.Errorf("on the next prune, kept %v\nwant the newest %d: %v", got, CopyQuota, future[1:])
 	}
 }
 
@@ -618,7 +693,7 @@ func TestBackupListingAndRetentionIgnoreCopies(t *testing.T) {
 		}
 	}
 	// And the copy's retention leaves every Backup.
-	if err := PruneCopies(f.dir, ""); err != nil {
+	if err := PruneCopies(f.dir, "", f.clock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	after, err := f.svc.Store().List(f.hid)

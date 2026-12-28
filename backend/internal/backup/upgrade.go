@@ -35,7 +35,7 @@ const MarkerName = "afloat-boot-version"
 
 // CopyQuota is how many database copies are kept, in a quota of their own: the
 // newest 3, by names the copy's own pattern matched, never counted against a
-// Household's Backups.
+// Household's Backups. Copies dated in the future have as many again (PruneCopies).
 const CopyQuota = 3
 
 // unknownVersion stands in a copy's name for a version nothing recorded: a
@@ -278,7 +278,7 @@ func (u PreUpgrade) Run(ctx context.Context) error {
 		return u.refuse(fmt.Errorf("record that the copy was taken: %w", err))
 	}
 	slog.Info("database copy written before the upgrade", "file", name.String(), "dir", u.Dir, "from", from, "to", version)
-	if err := PruneCopies(u.Dir, name.String()); err != nil {
+	if err := PruneCopies(u.Dir, name.String(), name.At); err != nil {
 		slog.Warn("old database copies could not all be removed", sqlite.ErrAttr(err))
 	}
 	return nil
@@ -344,14 +344,17 @@ func (u PreUpgrade) writeCopy(ctx context.Context, name CopyName) error {
 	return nil
 }
 
-// PruneCopies keeps the newest CopyQuota database copies and removes the rest. It
-// looks only at names the copy's own pattern matched, regular files, so a Backup,
-// the marker, a temporary file and anything an operator put in the directory are
-// never touched. keep is the copy just written and is never removed, whatever the
-// clock says: a clock set back would otherwise make the newest copy sort oldest
-// and rotate itself out. It carries on past a file it could not remove and
-// reports the first failure.
-func PruneCopies(dir, keep string) error {
+// PruneCopies keeps the newest CopyQuota database copies and removes the rest.
+// Those dated after now are counted apart, in a quota of the same size (#413, as
+// #411 rules for Backups): a clock that ran ahead stamped them, and counted
+// together they would sort first and push out the real ones. It looks only at names
+// the copy's own pattern matched, regular files, so a Backup, the marker, a
+// temporary file and anything an operator put in the directory are never touched.
+// keep is the copy just written and is never removed, wherever it sorts: a
+// backstop, since counting apart covers what used to sort before it after a clock
+// was set back. It carries on past a file it could not remove and reports the
+// first failure.
+func PruneCopies(dir, keep string, now time.Time) error {
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("backup: list %s: %w", dir, err)
@@ -375,10 +378,11 @@ func PruneCopies(dir, keep string) error {
 		return strings.Compare(b.file, a.file)
 	})
 	var first error
-	kept := 0
+	kept := map[bool]int{} // by whether the copy is dated after now
 	for _, e := range copies {
-		if kept < CopyQuota || e.file == keep {
-			kept++
+		future := e.at.After(now)
+		kept[future]++
+		if kept[future] <= CopyQuota || e.file == keep {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, e.file)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {

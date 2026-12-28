@@ -197,6 +197,8 @@
     "BACKUP_ID_CLASH": "Part of that Backup clashes with another Household's records, so it can't be restored here.",
     "BACKUP_EMAIL_TAKEN": "That Backup holds an email address that another Member already uses.",
     "BACKUP_RETRY": "Afloat couldn't finish the restore in time. Nothing was changed. Try again.",
+    "BACKUP_WRITE_FAILED": "Afloat couldn't write the Backup on the server, so nothing was changed. Whoever runs the server needs to check its storage.",
+    "BACKUP_WRITE_FAILED_inspect": "Afloat couldn't open that Backup because the server couldn't store it. Nothing was changed. Whoever runs the server needs to check its storage.",
     "BACKUP_HANDLE_GONE": "That Backup is no longer ready to restore. Choose it again.",
     "RESTORE_UNDO_UNAVAILABLE": "The last Restore can't be undone from here any more. To go back, restore the Backup marked Before a Restore.",
     "BACKUP_WRONG_PASSPHRASE": "That passphrase doesn't open this Backup.",

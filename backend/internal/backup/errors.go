@@ -47,6 +47,12 @@ var (
 	// has no session and never answers it.
 	ErrSessionEnded = errors.New("backup: the session that asked for the Restore has ended")
 
+	// ErrWriteFailed is BACKUP_WRITE_FAILED: a file could not be written to the
+	// backup directory (full, read-only), the Backup itself or a Restore's staging
+	// file (#418, ruled 28 Dec 2026). It wraps the volume's own error, for the log.
+	// A read of the database that fails is never one.
+	ErrWriteFailed = errors.New("backup: the file could not be written")
+
 	// ErrNotFound is a name that selects nothing among the Household's own
 	// listed Backups: unknown, another Household's, malformed. One answer for
 	// all of them, so a name cannot be used to probe another Household.

@@ -448,9 +448,16 @@ func TestTheBackupsListSaysWhereEachBackupLivesOnlyOnceTheDestinationHasBeenSeen
 	if state, loc := list(); state != "set" || loc != "server" {
 		t.Errorf("before the uploader has run = %s, %s; want set, server", state, loc)
 	}
+	// A press with nothing new says what the list says (#418).
+	if got := f.take(t, http.StatusOK); got.Name != created.Name || got.Location != "server" {
+		t.Errorf("a press before the uploader has run = %+v, want %s on the server", got, created.Name)
+	}
 	f.svc.Offsite().Pass(t.Context())
 	if state, loc := list(); state != "set" || loc != "server_and_offsite" {
 		t.Errorf("after the upload = %s, %s; want set, server_and_offsite", state, loc)
+	}
+	if got := f.take(t, http.StatusOK); got.Name != created.Name || got.Location != "server_and_offsite" {
+		t.Errorf("a press after the upload = %+v, want %s off-site too", got, created.Name)
 	}
 	f.s3.FailList = &offsiteUnreachable
 	f.svc.Offsite().KickAll()

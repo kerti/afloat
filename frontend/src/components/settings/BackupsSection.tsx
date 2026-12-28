@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { Cloud, CloudCheck, HardDrives } from "@phosphor-icons/react";
 import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
-import { errorMessage } from "@/api/errors";
+import { errorMessage, inspectErrorMessage } from "@/api/errors";
 import {
   backupsKey,
   offsiteBackupsKey,
@@ -228,7 +228,7 @@ export function BackupsSection({ me }: { me: Me }) {
       })
       .catch((err: ApiError) => {
         if (err.code === "BACKUP_WRONG_PASSPHRASE") askPassphrase(file);
-        else toastError(errorMessage(t, err));
+        else toastError(inspectErrorMessage(t, err));
       });
   }
 

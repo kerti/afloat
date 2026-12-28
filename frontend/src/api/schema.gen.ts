@@ -3787,7 +3787,7 @@ export interface components {
             taken_at: string;
             /**
              * Format: date-time
-             * @description When the Restore it undoes was made.
+             * @description When the Restore it undoes was made, to the whole second.
              */
             restored_at: string;
         };
@@ -4238,7 +4238,12 @@ export interface components {
          *     (`404`, no `args`) is a Restore handle that no longer works.
          *     `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
          *     Restore that cannot be undone from there, for whatever reason; it
-         *     changes nothing.
+         *     changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
+         *     server could not write to its backup directory, which may be full or
+         *     read-only: the Backup of Take a Backup now, the pre-restore Backup of a
+         *     Restore or of its undo, or the temporary file that an inspect or an undo
+         *     reads the Backup from. Nothing was changed. Any other failure of the server's is
+         *     `INTERNAL`.
          *     `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
          *     no `args`; the second is a save or a removal that finds the Household's
          *     settings file unreadable) and
@@ -4266,7 +4271,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_WRITE_FAILED" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4418,7 +4423,12 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Unexpected server-side failure. */
+        /**
+         * @description Unexpected server-side failure: `INTERNAL`. `BACKUP_WRITE_FAILED` (no
+         *     `args`), on `POST /backups`, `POST /restore`, `POST /restore/undo` and
+         *     the three `POST /restore/inspect/...` routes: a file could not be
+         *     written to the server's backup directory, and nothing was changed.
+         */
         InternalError: {
             headers: {
                 [name: string]: unknown;

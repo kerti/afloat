@@ -1052,7 +1052,7 @@ func TestUndoRestoreAnswers(t *testing.T) {
 	}
 
 	l := list()
-	if l.Undo == nil || l.Undo.Name != f.preRestores()[0].FileName() || !l.Undo.RestoredAt.Equal(testNow.Add(time.Minute)) {
+	if l.Undo == nil || l.Undo.Name != f.preRestores()[0].FileName() || !l.Undo.RestoredAt.Equal(testNow.Add(time.Minute).Truncate(time.Second)) {
 		t.Fatalf("list's undo = %+v", l.Undo)
 	}
 

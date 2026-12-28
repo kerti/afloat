@@ -157,6 +157,7 @@ const (
 	BACKUPUNKNOWNMEMBER             ErrorCode = "BACKUP_UNKNOWN_MEMBER"
 	BACKUPUNREADABLE                ErrorCode = "BACKUP_UNREADABLE"
 	BACKUPWORKFACTORTOOHIGH         ErrorCode = "BACKUP_WORK_FACTOR_TOO_HIGH"
+	BACKUPWRITEFAILED               ErrorCode = "BACKUP_WRITE_FAILED"
 	BACKUPWRONGHOUSEHOLD            ErrorCode = "BACKUP_WRONG_HOUSEHOLD"
 	BACKUPWRONGPASSPHRASE           ErrorCode = "BACKUP_WRONG_PASSPHRASE"
 	CATEGORYINUSE                   ErrorCode = "CATEGORY_IN_USE"
@@ -228,6 +229,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPUNREADABLE:
 		return true
 	case BACKUPWORKFACTORTOOHIGH:
+		return true
+	case BACKUPWRITEFAILED:
 		return true
 	case BACKUPWRONGHOUSEHOLD:
 		return true
@@ -1563,7 +1566,12 @@ type Error struct {
 	// (`404`, no `args`) is a Restore handle that no longer works.
 	// `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
 	// Restore that cannot be undone from there, for whatever reason; it
-	// changes nothing.
+	// changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
+	// server could not write to its backup directory, which may be full or
+	// read-only: the Backup of Take a Backup now, the pre-restore Backup of a
+	// Restore or of its undo, or the temporary file that an inspect or an undo
+	// reads the Backup from. Nothing was changed. Any other failure of the server's is
+	// `INTERNAL`.
 	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
@@ -1662,7 +1670,12 @@ type Error struct {
 // (`404`, no `args`) is a Restore handle that no longer works.
 // `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
 // Restore that cannot be undone from there, for whatever reason; it
-// changes nothing.
+// changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
+// server could not write to its backup directory, which may be full or
+// read-only: the Backup of Take a Backup now, the pre-restore Backup of a
+// Restore or of its undo, or the temporary file that an inspect or an undo
+// reads the Backup from. Nothing was changed. Any other failure of the server's is
+// `INTERNAL`.
 // `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and
@@ -2652,7 +2665,7 @@ type RestoreUndo struct {
 	// Example: afloat-0192f0a0-0000-7000-8000-000000000001-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz
 	Name BackupName `json:"name"`
 
-	// RestoredAt When the Restore it undoes was made.
+	// RestoredAt When the Restore it undoes was made, to the whole second.
 	RestoredAt time.Time `json:"restored_at"`
 
 	// TakenAt When that Backup was taken: the time of the data an undo brings back.

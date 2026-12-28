@@ -895,11 +895,11 @@
     body: '{"current_password":"conformance-correct-horse"}'
   expect:
     status: 200
-    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-19T03:04:05Z", attached: true}
+    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-19T03:04:05.678Z", attached: true}
     cookies: {}
     rows:
       - sql: SELECT backup_alerts, backups_by_mail, length(last_mailed_hash12) AS hash, last_mailed_at, last_failure_code FROM mail_settings
-        rows: [{backup_alerts: 1, backups_by_mail: off, hash: 12, last_mailed_at: "2026-12-19T03:04:05.000Z", last_failure_code: null}]
+        rows: [{backup_alerts: 1, backups_by_mail: off, hash: 12, last_mailed_at: "2026-12-19T03:04:05.678Z", last_failure_code: null}]
 
 - name: "send now - a second press inside the gap is 429 SEND_NOW_TOO_SOON with Retry-After"
   issue: "380"

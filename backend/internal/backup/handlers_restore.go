@@ -195,7 +195,7 @@ func (h *Handlers) uploadError(err error) api.InspectUploadedBackupResponseObjec
 	if !ok {
 		logUnexpected("inspect an uploaded backup", err)
 		return api.InspectUploadedBackup500JSONResponse{
-			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+			InternalErrorJSONResponse: serverFault(err),
 		}
 	}
 	return uploadFailure(f)
@@ -241,7 +241,7 @@ func (h *Handlers) InspectStoredBackup(ctx context.Context, request api.InspectS
 		}
 		logUnexpected("inspect a stored backup", err)
 		return api.InspectStoredBackup500JSONResponse{
-			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+			InternalErrorJSONResponse: serverFault(err),
 		}, nil
 	}
 	return api.InspectStoredBackup200JSONResponse(previewWire(in)), nil
@@ -308,7 +308,7 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		}
 		// Never the handle, the file or a row: only the failure's own code.
 		logUnexpected("restore a backup", err)
-		return restoreInternal(), nil
+		return api.RestoreBackup500JSONResponse{InternalErrorJSONResponse: serverFault(err)}, nil
 	}
 	return api.RestoreBackup200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
@@ -414,7 +414,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		}
 		// Never the file or a row: only the failure's own text.
 		logUnexpected("undo a restore", err)
-		return undoInternal(), nil
+		return api.UndoRestore500JSONResponse{InternalErrorJSONResponse: serverFault(err)}, nil
 	}
 	return api.UndoRestore200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
@@ -475,6 +475,6 @@ func (h *Handlers) InspectOffsiteBackup(ctx context.Context, request api.Inspect
 	// which holds none of them.
 	logUnexpected("inspect an off-site backup", err)
 	return api.InspectOffsiteBackup500JSONResponse{
-		InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
+		InternalErrorJSONResponse: serverFault(err),
 	}, nil
 }

@@ -128,6 +128,7 @@ const errorCodeKnown: Record<ErrorCode, true> = {
   BACKUP_ID_CLASH: true,
   BACKUP_EMAIL_TAKEN: true,
   BACKUP_RETRY: true,
+  BACKUP_WRITE_FAILED: true,
   BACKUP_HANDLE_GONE: true,
   RESTORE_UNDO_UNAVAILABLE: true,
   BACKUP_WRONG_PASSPHRASE: true,

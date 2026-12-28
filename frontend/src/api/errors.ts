@@ -90,3 +90,11 @@ export function errorMessage(t: TFunction, err: ApiError): string {
       return t(`errors.${err.code}`);
   }
 }
+
+// The same for a file being opened to look at before a Restore: a write the
+// server failed there is of its own copy, and no Backup was being made.
+export function inspectErrorMessage(t: TFunction, err: ApiError): string {
+  return err.code === "BACKUP_WRITE_FAILED"
+    ? t("errors.BACKUP_WRITE_FAILED_inspect")
+    : errorMessage(t, err);
+}

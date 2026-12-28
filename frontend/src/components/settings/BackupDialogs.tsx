@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowCounterClockwise } from "@phosphor-icons/react";
 import type { ApiError, Me, RestorePreview, RestoreUndo } from "@/api/client";
-import { errorMessage } from "@/api/errors";
+import { errorMessage, inspectErrorMessage } from "@/api/errors";
 import {
   useDownloadBackup,
   useInspectUploadedBackup,
@@ -70,7 +70,7 @@ export function BackupDialog({
   const askPassphrase = offsiteOnly && refused;
   // A refusal of the stored one is explained by the hint, not a "that passphrase" error.
   const fieldError = askPassphrase && wrong && passphrase !== "" ? errorMessage(t, error) : null;
-  const formError = error && !(askPassphrase && wrong) ? errorMessage(t, error) : null;
+  const formError = error && !(askPassphrase && wrong) ? inspectErrorMessage(t, error) : null;
   return (
     // Not dismissible while the inspect is in flight.
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
@@ -304,7 +304,7 @@ export function FilePassphraseDialog({
   const err = upload.error;
   const wrong = err?.code === "BACKUP_WRONG_PASSPHRASE";
   const fieldMessage = err && wrong ? errorMessage(t, err) : null;
-  const formMessage = err && !wrong ? errorMessage(t, err) : null;
+  const formMessage = err && !wrong ? inspectErrorMessage(t, err) : null;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();

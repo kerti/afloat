@@ -85,13 +85,10 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 	status := h.svc.Offsite().Status(user.HouseholdID)
 	out := api.BackupList{Items: make([]api.Backup, 0, len(entries)), OffsiteState: api.OffsiteState(status.State)}
 	for _, e := range entries {
-		b := wire(e)
-		if status.Holds(e) {
-			b.Location = api.ServerAndOffsite
-		}
+		b := wireAt(e, status)
 		out.Items = append(out.Items, b)
 		if offered && b.Name == offer.Name {
-			out.Undo = &api.RestoreUndo{Name: offer.Name, TakenAt: offer.TakenAt, RestoredAt: offer.RestoredAt}
+			out.Undo = &api.RestoreUndo{Name: offer.Name, TakenAt: offer.TakenAt, RestoredAt: wireInstant(offer.RestoredAt)}
 		}
 	}
 	if at, ok := Status(entries, h.svc.now()); ok {
@@ -118,13 +115,15 @@ func (h *Handlers) TakeBackup(ctx context.Context, _ api.TakeBackupRequestObject
 		return api.TakeBackup422JSONResponse(api.Error{Code: api.BACKUPTOOLARGE, Args: &args}), nil
 	case err != nil:
 		slog.Error("take a backup", sqlite.ErrAttr(err))
-		return api.TakeBackup500JSONResponse{
-			InternalErrorJSONResponse: api.InternalErrorJSONResponse{Code: api.INTERNAL},
-		}, nil
-	case created:
-		return api.TakeBackup201JSONResponse(wire(entry)), nil
+		return api.TakeBackup500JSONResponse{InternalErrorJSONResponse: serverFault(err)}, nil
 	}
-	return api.TakeBackup200JSONResponse(wire(entry)), nil
+	// The one the list would give, so that an unchanged Household is told of a
+	// copy the destination holds too (#418).
+	b := wireAt(entry, h.svc.Offsite().Status(user.HouseholdID))
+	if created {
+		return api.TakeBackup201JSONResponse(b), nil
+	}
+	return api.TakeBackup200JSONResponse(b), nil
 }
 
 // DownloadBackup answers one of the Household's Backups, byte for byte as it lies
@@ -198,8 +197,27 @@ func downloadInternal() api.DownloadBackupResponseObject {
 	}
 }
 
-// wire is a Backup as the list shows it, read from its name and its size, on
-// this server: the list says otherwise only for what the uploader has seen.
+// serverFault is the 500 of a backup route: BACKUP_WRITE_FAILED for a file the
+// volume did not take, which whoever runs the server can put right, and INTERNAL
+// for every other fault (#418). The caller logs err.
+func serverFault(err error) api.InternalErrorJSONResponse {
+	if errors.Is(err, ErrWriteFailed) {
+		return api.InternalErrorJSONResponse{Code: api.BACKUPWRITEFAILED}
+	}
+	return api.InternalErrorJSONResponse{Code: api.INTERNAL}
+}
+
+// wireAt is wire with where the Backup lives, as far as the uploader has seen.
+func wireAt(e Entry, status OffsiteStatus) api.Backup {
+	b := wire(e)
+	if status.Holds(e) {
+		b.Location = api.ServerAndOffsite
+	}
+	return b
+}
+
+// wire is a Backup read from its name and its size, on this server. It is enough
+// for a pre-restore one, which is never uploaded; any other goes through wireAt.
 func wire(e Entry) api.Backup {
 	kind := api.BackupKind(e.Name.Kind)
 	return api.Backup{

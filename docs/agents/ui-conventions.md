@@ -1271,7 +1271,10 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   don't; **no em dash** in copy (a test enforces it). (Uruni, Balances.)
 - **Plurals** use i18next `_one` / `_other` keys; `id-ID` needs only `_other`.
 - Every string exists in `en-GB` and `id-ID` with the same keys; error copy is keyed by the backend
-  code. The brand name "Afloat" is never translated.
+  code. A code may have a second wording where the first would be untrue: `BACKUP_WRITE_FAILED` says
+  that the Backup couldn't be written, and in a Restore's preview, where no Backup is being made, that
+  it couldn't be opened (`inspectErrorMessage`; confirmed by the maintainer, 28 Dec 2026, #418). The
+  brand name "Afloat" is never translated.
 - **Indonesian terms** come from the id-ID column of `CONTEXT.md`'s glossary. A term not there yet:
   add it in the same PR and list it in the report; never decide a translation only inside the JSON.
 

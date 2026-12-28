@@ -60,8 +60,8 @@ var (
 // it authenticated; on any error nothing is left behind. The caller owns the file
 // from then on. The errors it answers are ErrWrongPassphrase, ErrWorkFactor,
 // ErrDamaged, *TooLargeError (the upload cap), *SourceError (the bytes src gave
-// failed, not the file), the context's own error, or one of the volume's. None
-// carries the passphrase.
+// failed, not the file), the context's own error, or ErrWriteFailed (the volume
+// failed). None carries the passphrase.
 //
 // It takes the process's one scrypt slot while the key is derived, so a second
 // call waits for the first, bounded by ctx.
@@ -73,7 +73,7 @@ func DecryptToFile(ctx context.Context, dir, pattern string, src io.Reader, pass
 	}
 	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {
-		return "", fmt.Errorf("backup: create a decrypted staging file: %w", err)
+		return "", fmt.Errorf("%w: create a decrypted staging file: %w", ErrWriteFailed, err)
 	}
 	made := f.Name()
 	defer func() {
@@ -84,14 +84,27 @@ func DecryptToFile(ctx context.Context, dir, pattern string, src io.Reader, pass
 		}
 	}()
 
-	in := &sourceReader{r: &cappedSource{r: src, left: UploadMaxBytes}}
-	if err := offsite.Decrypt(ctx, f, in, passphrase, UploadMaxBytes); err != nil {
-		return "", decryptFailure(err, in)
+	if err := decryptTo(ctx, f, src, passphrase); err != nil {
+		return "", err
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("backup: close the decrypted staging file: %w", err)
+		return "", fmt.Errorf("%w: close the decrypted staging file: %w", ErrWriteFailed, err)
 	}
 	return made, nil
+}
+
+// decryptTo decrypts src into dst, within the caps, and says whose the failure is.
+func decryptTo(ctx context.Context, dst io.Writer, src io.Reader, passphrase string) error {
+	in := &sourceReader{r: &cappedSource{r: src, left: UploadMaxBytes}}
+	out := &sinkWriter{w: dst}
+	err := offsite.Decrypt(ctx, out, in, passphrase, UploadMaxBytes)
+	switch {
+	case err == nil:
+		return nil
+	case out.err != nil:
+		return fmt.Errorf("%w: write the decrypted staging file: %w", ErrWriteFailed, out.err)
+	}
+	return decryptFailure(err, in)
 }
 
 // decryptFailure is what offsite.Decrypt refused, as this package says it.
@@ -113,6 +126,21 @@ func decryptFailure(err error, in *sourceReader) error {
 		return &SourceError{Err: in.err}
 	}
 	return fmt.Errorf("backup: decrypt a Backup: %w", err)
+}
+
+// sinkWriter remembers that a write to the staging file failed, which tells the
+// volume's failure from the stream's.
+type sinkWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *sinkWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil {
+		s.err = err
+	}
+	return n, err
 }
 
 // cappedSource fails with offsite.ErrCiphertextTooLarge on the first byte past

@@ -58,10 +58,11 @@ const writeTimeoutGrace = 5 * time.Second
 // before any handler runs.
 const maxHeaderBytes = 8 << 10
 
-// NewBackups is the Backup service over sqlDB: what Take now and the scheduler
-// both go through, so it is built once and handed to both (the Household lock
-// that makes a Take now racing a tick write one file is its own). now is the
-// application's clock, and `serve` passes time.Now.
+// NewBackups is the Backup service over sqlDB: what the routes and the scheduler
+// both go through, so it is built once and handed to both. Take a Backup now is
+// served only while a scheduler over it is running (backup.Scheduler.Start),
+// which is the caller's to start and join. now is the application's clock, and
+// `serve` passes time.Now.
 func NewBackups(cfg config.Config, sqlDB *sql.DB, now func() time.Time) *backup.Service {
 	return NewBackupsWith(cfg, sqlDB, now, nil)
 }
@@ -104,9 +105,9 @@ func MailConfig(m config.Mail, mailer email.Mailer) backup.MailConfig {
 }
 
 // NewHandler is the whole HTTP stack over sqlDB, which must already be open and
-// prepared (PrepareSchema), with a Backup service of its own. `serve` builds the
-// service itself (NewBackups) and uses NewHandlerWith, so the scheduler and the
-// routes share one.
+// prepared (PrepareSchema), with a Backup service of its own and no scheduler, so
+// POST /backups answers 500. `serve` builds the service itself (NewBackups) and
+// uses NewHandlerWith, so the scheduler and the routes share one.
 func NewHandler(cfg config.Config, sqlDB *sql.DB) http.Handler {
 	return NewHandlerWith(cfg, sqlDB, NewBackups(cfg, sqlDB, time.Now))
 }

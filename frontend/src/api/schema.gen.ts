@@ -1745,14 +1745,23 @@ export interface paths {
          *     A first write is `201` and carries the new one. When off-site storage is
          *     set, the Backup is uploaded like a scheduled one, and a `200` also uploads
          *     the newest Backup if the destination lacks it; the answer does not wait for
-         *     the upload. **The press is recorded before the answer is written**: with
+         *     the upload. **The press is recorded before a `200` or a `201` is written**: with
          *     off-site storage set, `GET /offsite/status` says `pending: true` from
          *     then until the run that starts after the press has ended, and its
          *     `button` then carries what that run found. A second press while one is
          *     pending re-arms it, and a press is never refused for one. With no
          *     off-site storage set, or a settings file that cannot be read, nothing is
-         *     pending and there is no `button`. A request that fails (`422`, `500`)
+         *     pending and there is no `button`. A visit that fails (`422`, `500`)
          *     presses nothing.
+         *
+         *     The request does not write the Backup itself: it asks the server's one
+         *     scheduler to visit the caller's Household, and waits for how that visit
+         *     ends. Presses of one Household that arrive before the visit starts share
+         *     it and get the same answer; one that arrives once it has started gets a
+         *     visit of its own. A client that leaves stops only its own wait, and so
+         *     does the server's own time limit on the request: the visit still runs, and
+         *     so does the upload after it. So a `500 INTERNAL` from that limit does not
+         *     say that nothing was written.
          *
          *     The writer refuses to write a file over its own caps, so a Household whose
          *     rows come to more than 200,000 rows in a table, or more than 64 MiB once

@@ -99,7 +99,8 @@ func (h *Handlers) ListBackups(ctx context.Context, _ api.ListBackupsRequestObje
 
 // TakeBackup is Take a Backup now: a manual Backup, or, on a Household whose rows
 // are those of the newest Backup that is not pre-restore, no new file and that
-// Backup in a 200. A Household over the writer's caps cannot be backed up.
+// Backup in a 200. A Household over the writer's caps cannot be backed up. The
+// scheduler's goroutine writes it, and the request waits (press).
 func (h *Handlers) TakeBackup(ctx context.Context, _ api.TakeBackupRequestObject) (api.TakeBackupResponseObject, error) {
 	user, ok := auth.UserFromContext(ctx)
 	if !ok {
@@ -107,7 +108,7 @@ func (h *Handlers) TakeBackup(ctx context.Context, _ api.TakeBackupRequestObject
 			UnauthorizedJSONResponse: api.UnauthorizedJSONResponse{Code: api.UNAUTHORIZED},
 		}, nil
 	}
-	entry, created, err := h.svc.Take(ctx, user.HouseholdID)
+	v, err := h.svc.press(ctx, user.HouseholdID)
 	var tooLarge *TooLargeError
 	switch {
 	case errors.As(err, &tooLarge):
@@ -119,8 +120,8 @@ func (h *Handlers) TakeBackup(ctx context.Context, _ api.TakeBackupRequestObject
 	}
 	// The one the list would give, so that an unchanged Household is told of a
 	// copy the destination holds too (#418).
-	b := wireAt(entry, h.svc.Offsite().Status(user.HouseholdID))
-	if created {
+	b := wireAt(v.entry, v.offsite)
+	if v.created {
 		return api.TakeBackup201JSONResponse(b), nil
 	}
 	return api.TakeBackup200JSONResponse(b), nil

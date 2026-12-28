@@ -201,7 +201,7 @@ func TestNoSchedulerPassRunsBeforeTheFirstTick(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewScheduler(f.svc, tick).Run(ctx)
+		<-NewScheduler(f.svc, tick).Start(ctx, ctx.Done())
 	}()
 
 	// Let Run start; nothing it does before a tick may write a Backup.

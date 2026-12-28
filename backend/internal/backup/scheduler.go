@@ -11,13 +11,16 @@ import (
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
-// Scheduler is the one background job Afloat has (ADR 0007, G5): it ticks at
+// Scheduler is the one background job Afloat has (ADR 0007, G5): one goroutine
+// that writes every scheduled and manual Backup. It ticks at
 // AFLOAT_SCHEDULE_MINUTE of every hour, aligned to the clock and not to boot,
 // and for each Household in turn writes a scheduled Backup when there is one to
 // write. There is no pass at boot: the first is the first aligned tick (ADR 0009,
-// M24). It runs inside `afloat serve`, one process per database file, on the
-// injected clock: it is handed a tick and the Service holds Now, and a test
-// steps both. Rollover stays lazy; this job is for Backups only.
+// M24). Between ticks, and between two Households of a pass, it serves the
+// presses of Take a Backup now, each a visit of its own Household only. It runs
+// inside `afloat serve`, one process per database file, on the injected clock:
+// it is handed a tick and the Service holds Now, and a test steps both. Rollover
+// stays lazy; this job is for Backups only.
 type Scheduler struct {
 	svc  *Service
 	tick <-chan time.Time
@@ -30,28 +33,99 @@ func NewScheduler(svc *Service, tick <-chan time.Time) *Scheduler {
 	return &Scheduler{svc: svc, tick: tick}
 }
 
-// Run does one pass for each tick until ctx is done, and returns only when the
-// pass in progress has finished: serve waits for it, so the database is not
-// closed under a Backup being read.
-func (s *Scheduler) Run(ctx context.Context) {
+// Start runs the scheduler in a goroutine of its own, and presses are accepted
+// from the moment it returns. ctx ends the hourly passes, between two
+// Households. Presses are served until drained closes, which `serve` does once no
+// request can still be waiting: what was asked for by then is served too, and the
+// returned channel closes. serve waits for it, so the database is not closed
+// under a Backup being read.
+//
+// A press's visit does not end with ctx, nor with its request. Like a pass's it
+// has no deadline: it is bounded by its Household's rows, by whatever holds the
+// one connection, and at shutdown by how long serve waits.
+func (s *Scheduler) Start(ctx context.Context, drained <-chan struct{}) <-chan struct{} {
+	s.svc.presses.open()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.run(ctx, drained)
+	}()
+	return done
+}
+
+func (s *Scheduler) run(ctx context.Context, drained <-chan struct{}) {
+	tick, stopping := s.tick, ctx.Done()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-drained:
+			s.svc.presses.close()
+			// Those that can be served now go before any that has to wait.
+			s.servePresses(ctx, s.svc.tryLock)
+			s.servePresses(ctx, s.waitFor)
 			return
-		case _, open := <-s.tick:
-			if !open {
-				return
+		case <-stopping:
+			tick, stopping = nil, nil
+		case <-s.svc.presses.wake:
+			s.servePresses(ctx, s.svc.tryLock)
+		case _, open := <-tick:
+			switch {
+			case !open:
+				tick = nil
+			case ctx.Err() == nil:
+				s.pass(ctx)
 			}
-			s.Pass(ctx)
 		}
 	}
 }
 
-// Pass visits every Household once. A Household that fails is logged and the
-// rest are still visited: one broken Household must not stop the others'
-// Backups. A panic is the same, because a panic in this goroutine would end the
-// process, and every request with it.
-func (s *Scheduler) Pass(ctx context.Context) {
+// servePresses serves the visits queued now, and no more: one asked for while
+// these run waits for the next turn, so presses cannot starve a pass. A Household
+// whose lock take does not get stays queued, for the turn that the lock's release
+// asks for.
+func (s *Scheduler) servePresses(ctx context.Context, take func(uuid.UUID) (func(), bool)) {
+	for _, v := range s.svc.presses.queued() {
+		unlock, ok := take(v.household)
+		if !ok {
+			continue
+		}
+		s.svc.presses.begin(v)
+		s.visitPress(context.WithoutCancel(ctx), v, unlock)
+	}
+}
+
+// waitFor takes the lock whoever holds it: at the end there is no later turn.
+func (s *Scheduler) waitFor(householdID uuid.UUID) (func(), bool) {
+	return s.svc.lock(householdID), true
+}
+
+// visitPress is one press's visit, under the Household's lock. A panic is recovered
+// as a scheduled visit's is, and its waiters are told it failed.
+func (s *Scheduler) visitPress(ctx context.Context, v *pressVisit, unlock func()) {
+	defer close(v.done)
+	defer unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("backup: Take a Backup now panicked", "household_id", v.household, "panic", r)
+			v.err = errPressPanicked
+		}
+	}()
+	v.entry, v.created, v.err = s.svc.manualStep(ctx, v.household)
+	var tooLarge *TooLargeError
+	switch {
+	case v.err == nil:
+		v.offsite = s.svc.offsite.Status(v.household)
+	case !errors.As(v.err, &tooLarge):
+		// Logged here too: every client that was waiting may have left.
+		slog.Error("backup: Take a Backup now failed", "household_id", v.household, sqlite.ErrAttr(v.err))
+	}
+}
+
+// pass visits every Household once, bar one a Restore is running in (visit),
+// serving the presses queued before each. A Household that fails is logged and the
+// rest are still visited: one broken Household must not stop the others' Backups. A
+// panic is the same, because a panic in this goroutine would end the process, and
+// every request with it.
+func (s *Scheduler) pass(ctx context.Context) {
 	// The uploader looks at every Household that has off-site settings: a
 	// Backup written just now goes up, and a run that failed is retried on this
 	// tick (ADR 0007). It needs no database, so a tick whose household list
@@ -66,6 +140,7 @@ func (s *Scheduler) Pass(ctx context.Context) {
 		return
 	}
 	for _, id := range ids {
+		s.servePresses(ctx, s.svc.tryLock)
 		if ctx.Err() != nil {
 			return
 		}
@@ -79,7 +154,15 @@ func (s *Scheduler) visit(ctx context.Context, id uuid.UUID) {
 			slog.Error("backup: scheduled Backup panicked", "household_id", id, "panic", r)
 		}
 	}()
-	entry, wrote, err := s.svc.Scheduled(ctx, id)
+	unlock, ok := s.svc.tryLock(id)
+	if !ok {
+		// A Restore of it is running. The next pass is an hour away, and a day's
+		// Backup an hour late costs less than every other Household's wait.
+		slog.Info("backup: scheduled visit skipped, a Restore is running", "household_id", id)
+		return
+	}
+	defer unlock()
+	entry, wrote, err := s.svc.scheduledStep(ctx, id)
 	var tooLarge *TooLargeError
 	switch {
 	case errors.As(err, &tooLarge):

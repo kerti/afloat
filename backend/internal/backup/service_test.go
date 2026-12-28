@@ -121,9 +121,21 @@ func (f *fixture) backups(hid uuid.UUID) []Entry {
 	return entries
 }
 
+// scheduledStep and manualStep are the scheduler's two visits, under the lock it
+// makes them with, for a test that runs no scheduler.
+func (f *fixture) scheduledStep(ctx context.Context, hid uuid.UUID) (Entry, bool, error) {
+	defer f.svc.lock(hid)()
+	return f.svc.scheduledStep(ctx, hid)
+}
+
+func (f *fixture) manualStep(ctx context.Context, hid uuid.UUID) (Entry, bool, error) {
+	defer f.svc.lock(hid)()
+	return f.svc.manualStep(ctx, hid)
+}
+
 func (f *fixture) scheduled(hid uuid.UUID) (Entry, bool) {
 	f.t.Helper()
-	e, wrote, err := f.svc.Scheduled(context.Background(), hid)
+	e, wrote, err := f.scheduledStep(context.Background(), hid)
 	if err != nil {
 		f.t.Fatalf("Scheduled: %v", err)
 	}
@@ -132,7 +144,7 @@ func (f *fixture) scheduled(hid uuid.UUID) (Entry, bool) {
 
 func (f *fixture) take(hid uuid.UUID) (Entry, bool) {
 	f.t.Helper()
-	e, created, err := f.svc.Take(context.Background(), hid)
+	e, created, err := f.manualStep(context.Background(), hid)
 	if err != nil {
 		f.t.Fatalf("Take: %v", err)
 	}
@@ -149,7 +161,7 @@ func kinds(entries []Entry) []Kind {
 
 func TestAPassWritesTheFirstScheduledBackup(t *testing.T) {
 	f := newFixture(t)
-	NewScheduler(f.svc, nil).Pass(context.Background())
+	NewScheduler(f.svc, nil).pass(context.Background())
 
 	entries := f.backups(f.hid)
 	if len(entries) != 1 || entries[0].Name.Kind != KindScheduled {
@@ -396,39 +408,6 @@ func TestTakeNowOnAnUnchangedHouseholdWritesNothing(t *testing.T) {
 	}
 }
 
-// Take now racing a tick writes one file, whichever wins.
-func TestTakeNowRacingATickWritesOneFile(t *testing.T) {
-	for round := range 8 {
-		t.Run(fmt.Sprint(round), func(t *testing.T) {
-			f := newFixture(t)
-			f.change(f.hid)
-			start := make(chan struct{})
-			var wg sync.WaitGroup
-			for i := range 6 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					<-start
-					if i%2 == 0 {
-						if _, _, err := f.svc.Take(context.Background(), f.hid); err != nil {
-							t.Errorf("Take: %v", err)
-						}
-						return
-					}
-					if _, _, err := f.svc.Scheduled(context.Background(), f.hid); err != nil {
-						t.Errorf("Scheduled: %v", err)
-					}
-				}()
-			}
-			close(start)
-			wg.Wait()
-			if n := len(f.backups(f.hid)); n != 1 {
-				t.Fatalf("%d Backups after a race, want exactly one: %v", n, f.files())
-			}
-		})
-	}
-}
-
 // Retention keeps the newest 7 scheduled, 3 manual and 3 pre-restore per
 // Household, and touches nothing else in the directory.
 func TestRetentionTouchesOnlyTheAppsOwnNames(t *testing.T) {
@@ -613,7 +592,7 @@ func TestTheSchedulerRunsOnePassPerTickAndIsJoined(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewScheduler(f.svc, tick).Run(ctx)
+		<-NewScheduler(f.svc, tick).Start(ctx, ctx.Done())
 	}()
 
 	// An unbuffered send is received only once the pass for the last tick is over.
@@ -652,7 +631,7 @@ func TestThePassVisitsEveryLiveHousehold(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	NewScheduler(f.svc, nil).Pass(context.Background())
+	NewScheduler(f.svc, nil).pass(context.Background())
 
 	for _, hid := range []uuid.UUID{f.hid, b} {
 		if n := len(f.backups(hid)); n != 1 {
@@ -723,7 +702,7 @@ func TestAFailingHouseholdDoesNotStopThePass(t *testing.T) {
 		Dir: f.dir, Now: f.clock.Now, AppVersion: "v",
 	})
 
-	NewScheduler(f.svc, nil).Pass(context.Background())
+	NewScheduler(f.svc, nil).pass(context.Background())
 
 	if n := len(f.backups(b)); n != 1 {
 		t.Fatalf("the other Household has %d Backups, want 1: one failing Household stopped the pass", n)
@@ -735,7 +714,7 @@ func TestAFailingHouseholdDoesNotStopThePass(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	g := newFixture(t)
-	NewScheduler(g.svc, nil).Pass(ctx)
+	NewScheduler(g.svc, nil).pass(ctx)
 	if n := len(g.backups(g.hid)); n != 0 {
 		t.Errorf("a pass on a cancelled context wrote %d Backups", n)
 	}

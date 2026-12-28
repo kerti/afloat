@@ -164,7 +164,7 @@ func TestAPressWithNoOffsiteSetIsNoPressAndAnUnreadableFileIsNoneEither(t *testi
 		f.saveOffsite(f.goodSave())
 		f.pass()
 		f.svc.tx = failingBeginner{Beginner: f.svc.tx} // the read of the Household's rows fails
-		if _, _, err := f.svc.Take(context.Background(), f.hid); err == nil {
+		if _, _, err := f.manualStep(context.Background(), f.hid); err == nil {
 			t.Fatal("Take did not fail")
 		}
 		f.wantBlank()
@@ -755,7 +755,7 @@ func TestTheLiveStateIsEachHouseholdsOwn(t *testing.T) {
 	if err := offsite.NewSettingsFile(f.offsiteDir).Set(other.String(), s); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.svc.Take(context.Background(), other); err != nil {
+	if _, _, err := f.manualStep(context.Background(), other); err != nil {
 		t.Fatal(err)
 	}
 	if !f.offsite().Live(other).Pending {

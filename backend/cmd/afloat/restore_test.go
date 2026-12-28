@@ -95,7 +95,11 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 		Querier: src.Queries, Beginner: src.Pool, Dir: dir, AppVersion: "test",
 		Now: func() time.Time { return time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC) },
 	})
+	schedCtx, stopSched := context.WithCancel(ctx)
+	schedDone := backup.NewScheduler(svc, nil).Start(schedCtx, schedCtx.Done())
 	entry, _, err := svc.Take(ctx, hid)
+	stopSched()
+	<-schedDone
 	if err != nil {
 		t.Fatalf("take a Backup: %v", err)
 	}

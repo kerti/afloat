@@ -113,7 +113,7 @@ var commonEnv = map[string]string{
 // backupClock is the instant the Backup service runs on, in every profile: a
 // Backup's name carries the second it was taken, so a case that downloads one
 // must be able to say the name. The rest of the server runs on the real clock.
-var backupClock = time.Date(2026, 12, 19, 3, 4, 5, 0, time.UTC)
+var backupClock = time.Date(2026, 12, 19, 3, 4, 5, 678*int(time.Millisecond), time.UTC)
 
 // profileEnv is what differs per profile. Only the default one migrates the
 // database. Google is on in local-disabled because a backend refuses to boot

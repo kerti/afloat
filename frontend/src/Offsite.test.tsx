@@ -1736,6 +1736,22 @@ describe("Restore from an encrypted file", () => {
     }
   });
 
+  it("says that the server could not store the file, in the form", async () => {
+    use(world({ uploadAnswer: () => ({ code: "BACKUP_WRITE_FAILED", status: 500 }) }));
+    const u = user();
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    pick(age());
+    const dialog = within(await screen.findByRole("dialog", { name: b.unlockTitle }));
+    await u.type(dialog.getByLabelText(b.passphrase), "right one here");
+    await u.click(dialog.getByRole("button", { name: b.unlockSubmit }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      enGB.errors.BACKUP_WRITE_FAILED_inspect,
+    );
+  });
+
   it("says a wrong passphrase under the field and lets it be retyped", async () => {
     const w = world({
       uploadAnswer: (n) => (n === 1 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined),

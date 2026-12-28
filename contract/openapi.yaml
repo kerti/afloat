@@ -5344,7 +5344,8 @@ components:
         restored_at:
           type: string
           format: date-time
-          description: When the Restore it undoes was made.
+          description: |
+            When the Restore it undoes was made, to the whole second.
       additionalProperties: false
 
     DownloadBackupRequest:
@@ -6008,7 +6009,12 @@ components:
         (`404`, no `args`) is a Restore handle that no longer works.
         `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
         Restore that cannot be undone from there, for whatever reason; it
-        changes nothing.
+        changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
+        server could not write to its backup directory, which may be full or
+        read-only: the Backup of Take a Backup now, the pre-restore Backup of a
+        Restore or of its undo, or the temporary file that an inspect or an undo
+        reads the Backup from. Nothing was changed. Any other failure of the server's is
+        `INTERNAL`.
         `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
         no `args`; the second is a save or a removal that finds the Household's
         settings file unreadable) and
@@ -6064,6 +6070,7 @@ components:
         - BACKUP_ID_CLASH
         - BACKUP_EMAIL_TAKEN
         - BACKUP_RETRY
+        - BACKUP_WRITE_FAILED
         - BACKUP_HANDLE_GONE
         - RESTORE_UNDO_UNAVAILABLE
         - BACKUP_WRONG_PASSPHRASE
@@ -6214,7 +6221,11 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     InternalError:
-      description: Unexpected server-side failure.
+      description: |
+        Unexpected server-side failure: `INTERNAL`. `BACKUP_WRITE_FAILED` (no
+        `args`), on `POST /backups`, `POST /restore`, `POST /restore/undo` and
+        the three `POST /restore/inspect/...` routes: a file could not be
+        written to the server's backup directory, and nothing was changed.
       content:
         application/json:
           schema:

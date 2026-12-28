@@ -23,7 +23,7 @@ ADR-057's *tenant* is a **Household**, its *user* a **Member**, its *bucket* **o
 - **`format_version` is 1 until v1.0** (#243, G6).
 - **Names** are `afloat-<household_id>-<YYYYMMDD>-<HHMMSS>-<kind>-fv<N>-<hash12>.json.gz`, in UTC, with no `utc` token: ADR-057 gives that to Uruni alone.
 - **A Backup holds no credential** (#243, G1). So `afloat restore` asks a password for each Member, and it refuses an instance that already holds the Household (O3). The in-app Restore loads only into the signed-in Member's own Household, so an upload cannot rebuild a lost server.
-- **On the wire** (`contract/openapi.yaml`): `offsite_state` is `not_set`, `set`, `failing` or `needs_attention`; each row says its `location`; the list carries the `undo` offer; the backup routes send UTC whole seconds, except `undo.restored_at` until B3 is built.
+- **On the wire** (`contract/openapi.yaml`): `offsite_state` is `not_set`, `set`, `failing` or `needs_attention`; each row says its `location`; the list carries the `undo` offer; the backup routes send UTC whole seconds.
 - **Mail** (the Restore alert and Backups by mail) is [ADR 0009](0009-backup-alerts-and-backups-by-mail.md).
 
 ### Uruni's later ADRs on the same subject
@@ -60,7 +60,7 @@ Four of them amend a clause of ADR-057:
 | 3 | A rolling 24 h window on scheduled Backups only | Same | #383, #396 |
 | 3 | An equal pre-restore Backup is reused | Same | #324, #409 |
 | 4 | A press writes a manual Backup when the data changed, else nothing, and uploads what is missing | Same | #363 |
-| 4 | The press answers with that Backup's entry | **To build**, as Uruni | B1, #418 |
+| 4 | The press answers with that Backup's entry | Same | B1, #418 |
 | 4 | Only the scheduler writes | **To build**, as Uruni | B2, #417 |
 | 4 | A press joins only a run not yet started; pending never sticks; `uploaded_fresh` survives a re-arm | Same | #363, #372 |
 | 5 | The copied package: SigV4, age at work factor 17, collection on slot release | Same | #327, #358 |
@@ -74,10 +74,10 @@ Four of them amend a clause of ADR-057:
 | 6 | The list's shape and each item's | Same; `undo` (§7) also carries the Backup's `taken_at` | #321, #374 |
 | 6 | The off-site list: plain names, highest generation | Same | #328 |
 | 6 | The off-site status, from memory | Same | #363 |
-| 6 | Every instant on the backup routes is UTC, whole seconds | **To build**, as Uruni | B3, #418 |
+| 6 | Every instant on the backup routes is UTC, whole seconds | Same | B3, #418 |
 | 6 | Environment variables carry the app's prefix, shared ones included | Differs, ruled: `PORT` has none, as in Uruni | #337 |
 | 6 | Named error cases: too large, settings unreadable, format too new, passphrase required or wrong, in the demo | Same: one code for required and wrong (splitting it is parked, #365) | #321 |
-| 6 | Named error case: the write failed | **To build**, as Uruni | B4, #418 |
+| 6 | Named error case: the write failed | Same | B4, #418 |
 | 7 | The password before a download, a Restore and every off-site change, on one throttle | Same; no Member signs in without a password | #243 (D2), #322 (O9) |
 | 7 | Inspect, then confirm: pre-restore Backup, one transaction, hash re-check, 60 s | Same | #324, #402 |
 | 7 | The password and no typed word; the preview names what is replaced and the Backup's date | Same | #370 |
@@ -116,7 +116,7 @@ Afloat took `internal/offsite` from Uruni; its files name the commit, and a fix 
 
 ## Consequences
 
-- What is left to build is B1 to B6, in #416, #417 and #418, all before the first release.
+- What is left to build is B2, in #417, and B5 and B6, in #416, both before the first release. B1, B3 and B4 were built in #418.
 - A later change to the shared design is a new Uruni ADR first, then a follow-up here. A ruling for Afloat alone is recorded here with its difference named.
 - Balances takes this design and, for more than one Household, Afloat's code.
 - No Afloat or Uruni tag until both apps ship their ADR-057 and ADR-058 parts (the maintainer, 24 Dec 2026).
@@ -132,7 +132,7 @@ The maintainer ruled these on 28 Dec 2026, in #385: differences from ADR-057 tha
 - **B1. A press says where the Backup lives, as the list does.** When nothing is new, Take a Backup now answers with the newest Backup's entry, and its `location` was always `server`, even for one held in off-site storage. It takes the list's own answer. Until the destination has been listed since the start, both say `server`, as in Uruni. No change to the contract's shape.
 - **B2. Only the scheduler writes a scheduled or manual Backup.** The request wrote the manual one itself, under the Household's lock. It now asks the scheduler's goroutine and waits for that visit to end (ADR-056, points 2 and 4): presses that arrive before the visit starts share it and its answer, one that arrives later gets a visit of its own, and a client that leaves does not stop it. **A press visits its own Household only**, never the others: a tick is the whole instance's in Uruni because an instance holds one fund. The pre-restore Backup stays with the Restore that needs it, as in Uruni.
 - **B3. `undo.restored_at` is in whole seconds on the wire**, as every other instant on the backup routes is. The stored instant keeps its milliseconds, because the rule for a Period Afloat opened on its own compares it with stored instants (ADR 0007, *Undo last restore*).
-- **B4. A file that cannot be written has a code of its own, `BACKUP_WRITE_FAILED`** (ADR-056's `backup_write_failed`), with its words in both locales. It answers a Backup file that Take a Backup now cannot write, the pre-restore Backup of a Restore or an undo, and the temporary file of a Restore's preview. A database read that fails stays `INTERNAL`.
+- **B4. A file that cannot be written has a code of its own, `BACKUP_WRITE_FAILED`** (ADR-056's `backup_write_failed`), with its words in both locales. It answers a Backup file that Take a Backup now cannot write, the pre-restore Backup of a Restore or an undo, and the temporary file that a Restore's preview or an undo reads. A database read that fails stays `INTERNAL`.
 - **B5. A restorer whose client has left keeps the old session** (ADR-061, point 3). It **amends #406**, whose "the old token stops working" holds only while the client is there to receive the new one; every other session still ends in the Restore's transaction. The cost is accepted: a copy of that one cookie held elsewhere stays good, as it was before the Restore, and a password change still ends it. The server sees only a connection that was closed. A phone that merely lost its signal looks connected, and that Member may have to sign in again. Letting the old token live until the new one is used would reach them, and was refused: two live tokens for one session, and a schema change.
 - **B6. An app that never got the answer says so** (ADR-061, point 4): a Restore or an undo whose answer is lost says that the outcome is not known, and then the app loads the data afresh. It said "try again", though the Restore runs to its end (#408). The words promise no result, since a large Restore may still be running when the app reloads. It ships with B5: a session that lives on in an app that did not reload would show the replaced data.
 - **B7. A commit that fails takes the earlier undo offer with it**, and that stays. The earlier Restore's record goes just before the commit, so that a process that dies between the commit and the new record leaves no offer rather than a wrong one. Uruni does the same and accepts the same cost (kerti/uruni#1028), so this is no difference between the apps, only from the letter of ADR-061, point 1. The earlier pre-restore Backup stays in the list.

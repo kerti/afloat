@@ -68,7 +68,7 @@ func newStager(dir string, now func() time.Time) *Stager {
 func (s *Stager) create(src io.Reader, limit int64) (path string, err error) {
 	f, err := os.CreateTemp(s.dir, stagePrefix+"*")
 	if err != nil {
-		return "", fmt.Errorf("backup: create a staging file: %w", err)
+		return "", fmt.Errorf("%w: create a staging file: %w", ErrWriteFailed, err)
 	}
 	staged := f.Name()
 	defer func() {
@@ -77,24 +77,34 @@ func (s *Stager) create(src io.Reader, limit int64) (path string, err error) {
 			_ = os.Remove(staged)
 		}
 	}()
-	in := &sourceReader{r: io.LimitReader(src, limit+1)}
-	n, err := io.Copy(f, in)
+	n, err := copyTo(f, src, limit)
 	if err != nil {
 		_ = f.Close()
-		if in.err != nil {
-			// The body failed, not the volume: a client that went away, a body
-			// that was cut or over the request's cap. The caller says which.
-			return "", &SourceError{Err: in.err}
-		}
-		return "", fmt.Errorf("backup: write the staging file: %w", err)
+		return "", err
 	}
 	if err := f.Close(); err != nil {
-		return "", fmt.Errorf("backup: close the staging file: %w", err)
+		return "", fmt.Errorf("%w: close the staging file: %w", ErrWriteFailed, err)
 	}
 	if n > limit {
 		return "", &TooLargeError{Limit: LimitUploadBytes, Max: limit}
 	}
 	return staged, nil
+}
+
+// copyTo copies src to dst, one byte past limit at most, and says whose a failure
+// is.
+func copyTo(dst io.Writer, src io.Reader, limit int64) (int64, error) {
+	in := &sourceReader{r: io.LimitReader(src, limit+1)}
+	n, err := io.Copy(dst, in)
+	switch {
+	case err == nil:
+		return n, nil
+	case in.err != nil:
+		// The body failed, not the volume: a client that went away, a body
+		// that was cut or over the request's cap. The caller says which.
+		return n, &SourceError{Err: in.err}
+	}
+	return n, fmt.Errorf("%w: write the staging file: %w", ErrWriteFailed, err)
 }
 
 // createDecrypted is create for an age file: src is decrypted into a new staging

@@ -933,6 +933,8 @@ app-1  | {"time":"2026-12-19T09:54:29.972531961Z","level":"ERROR","msg":"fatal",
 
 The fix is the same as for `/data`: a named volume that Docker seeds from the image, which is owned by uid 65532. Do not make `/backups` writable by everyone.
 
+If `/backups` fills up or turns read-only while the app runs, it keeps running. A Member who takes a Backup, or opens one to restore it, reads that the server couldn't write or store it and that whoever runs the server needs to check its storage; nothing of theirs has changed. The app's log has the system's own reason (`no space left on device`, `read-only file system`).
+
 If the directory is writable but the **file** is not (a restored `afloat.db` owned by someone else), the app starts, answers, and cannot record anything: every sign-in attempt logs a warning like this one, and changes fail:
 
 ```text

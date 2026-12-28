@@ -195,6 +195,8 @@
     "BACKUP_ID_CLASH": "Sebagian cadangan itu bentrok dengan catatan rumah tangga lain, jadi tidak dapat dipulihkan di sini.",
     "BACKUP_EMAIL_TAKEN": "Cadangan itu memuat alamat email yang sudah dipakai anggota lain.",
     "BACKUP_RETRY": "Afloat tidak dapat menyelesaikan pemulihan tepat waktu. Tidak ada yang diubah. Coba lagi.",
+    "BACKUP_WRITE_FAILED": "Afloat tidak dapat menulis cadangan di server, jadi tidak ada yang diubah. Pengelola server perlu memeriksa ruang penyimpanannya.",
+    "BACKUP_WRITE_FAILED_inspect": "Afloat tidak dapat membuka cadangan itu karena server tidak dapat menyimpannya. Tidak ada yang diubah. Pengelola server perlu memeriksa ruang penyimpanannya.",
     "BACKUP_HANDLE_GONE": "Cadangan itu tidak lagi siap dipulihkan. Pilih lagi.",
     "RESTORE_UNDO_UNAVAILABLE": "Pemulihan terakhir tidak dapat dibatalkan lagi dari sini. Untuk kembali, pulihkan cadangan berjenis Sebelum pemulihan.",
     "BACKUP_WRONG_PASSPHRASE": "Frasa sandi itu tidak membuka cadangan ini.",

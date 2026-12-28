@@ -211,7 +211,7 @@ func (s *Service) publish(householdID uuid.UUID, kind Kind, now time.Time, secti
 		// The same name is the same second, kind and rows: already there.
 		return Entry{Name: name, Size: int64(len(zipped))}, false, nil
 	case err != nil:
-		return Entry{}, false, err
+		return Entry{}, false, fmt.Errorf("%w: %w", ErrWriteFailed, err)
 	}
 	entry = Entry{Name: name, Size: int64(len(zipped))}
 	// Applied after the new file is in place, to names the app wrote. A failure

@@ -336,15 +336,18 @@ describe("Take a Backup now", () => {
     expect(toastMock.mock.calls[0]![0]).toBe(b.nothingNew);
   });
 
-  it("answers a refusal with its own copy in an error toast", async () => {
-    use(world({ takeAnswer: { code: "BACKUP_TOO_LARGE", status: 422 } }));
+  it.each([
+    ["BACKUP_TOO_LARGE", 422],
+    ["BACKUP_WRITE_FAILED", 500],
+  ] as const)("answers %s with its own copy in an error toast", async (code, status) => {
+    use(world({ takeAnswer: { code, status } }));
     const user = userEvent.setup();
     renderApp("/settings/backups");
 
     await user.click(await screen.findByRole("button", { name: b.take }));
 
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_TOO_LARGE);
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
   });
 
   it("sits full width at the top, above the list", async () => {
@@ -518,10 +521,16 @@ const refusals = [
   "BACKUP_RESTORER_NOT_MEMBER",
   "BACKUP_ID_CLASH",
   "BACKUP_RETRY",
+  "BACKUP_WRITE_FAILED",
   "BACKUP_HANDLE_GONE",
   "BACKUP_WRONG_PASSPHRASE",
   "BACKUP_WORK_FACTOR_TOO_HIGH",
 ] as const satisfies ErrorCode[];
+
+// What an inspect says: the one refusal worded apart is a write the server failed,
+// since no Backup was being made (#418).
+const inspectCopy = (code: (typeof refusals)[number]) =>
+  code === "BACKUP_WRITE_FAILED" ? enGB.errors.BACKUP_WRITE_FAILED_inspect : enGB.errors[code];
 
 async function openRestore(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await rowFor("16 December 2026, 15:30"));
@@ -670,7 +679,7 @@ describe("Restore from a row", () => {
       const dialog = await screen.findByRole("dialog", { name: b.detail.title });
       await user.click(within(dialog).getByRole("button", { name: b.restore }));
 
-      expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors[code]);
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(inspectCopy(code));
       expect(screen.queryByRole("dialog", { name: b.restoreTitle })).toBeNull();
     },
   );
@@ -795,7 +804,7 @@ describe("Restore from a file", () => {
       pick(gz());
 
       await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-      expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
+      expect(toastMock.error.mock.calls[0]![0]).toBe(inspectCopy(code));
       expect(screen.queryByRole("dialog")).toBeNull();
     },
   );
@@ -1429,18 +1438,24 @@ describe("Undo last Restore", () => {
     expect(toastMock).not.toHaveBeenCalled();
   });
 
-  it("says any other refusal above the footer and keeps the dialog", async () => {
-    use(world({ undo: offer, undoAnswer: { code: "BACKUP_RETRY", status: 409 } }));
-    const user = userEvent.setup();
-    renderApp("/settings/backups");
+  it.each([
+    ["BACKUP_RETRY", 409],
+    ["BACKUP_WRITE_FAILED", 500],
+  ] as const)(
+    "says any other refusal above the footer and keeps the dialog: %s",
+    async (code, status) => {
+      use(world({ undo: offer, undoAnswer: { code, status } }));
+      const user = userEvent.setup();
+      renderApp("/settings/backups");
 
-    const dialog = await openUndo(user);
-    await submit(user, dialog);
+      const dialog = await openUndo(user);
+      await submit(user, dialog);
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors.BACKUP_RETRY);
-    expect(within(dialog).getByLabelText(b.password)).not.toHaveAttribute("aria-invalid");
-    expect(toastMock).not.toHaveBeenCalled();
-  });
+      expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors[code]);
+      expect(within(dialog).getByLabelText(b.password)).not.toHaveAttribute("aria-invalid");
+      expect(toastMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["RESTORE_UNDO_UNAVAILABLE", 409],
@@ -1465,7 +1480,10 @@ describe("Undo last Restore", () => {
     expect(toastMock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole("button", { name: b.undo })).toBeNull());
     expect(w.reads).toBeGreaterThanOrEqual(2);
-    expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/);
+    // The list's answer can close the dialog before the param is gone (#189).
+    await waitFor(() =>
+      expect(view.getByTestId("location")).toHaveTextContent(/^\/settings\/backups$/),
+    );
   });
 
   it.each(["/settings/backups?undo=restore", "/settings/backups?undo=other"])(

@@ -61,7 +61,7 @@ Four of them amend a clause of ADR-057:
 | 3 | An equal pre-restore Backup is reused | Same | #324, #409 |
 | 4 | A press writes a manual Backup when the data changed, else nothing, and uploads what is missing | Same | #363 |
 | 4 | The press answers with that Backup's entry | Same | B1, #418 |
-| 4 | Only the scheduler writes | **To build**, as Uruni | B2, #417 |
+| 4 | Only the scheduler writes | Same; a press visits its own Household, not the whole instance | B2, #417 |
 | 4 | A press joins only a run not yet started; pending never sticks; `uploaded_fresh` survives a re-arm | Same | #363, #372 |
 | 5 | The copied package: SigV4, age at work factor 17, collection on slot release | Same | #327, #358 |
 | 5 | Settings file outside the database and the backup directory, 0600 in 0700, an entry per Household, never fails boot | Same | #327 |
@@ -116,7 +116,7 @@ Afloat took `internal/offsite` from Uruni; its files name the commit, and a fix 
 
 ## Consequences
 
-- What is left to build is B2, in #417, and B5 and B6, in #416, both before the first release. B1, B3 and B4 were built in #418.
+- What is left to build is B5 and B6, in #416, before the first release. B1, B3 and B4 were built in #418, and B2 in #417.
 - A later change to the shared design is a new Uruni ADR first, then a follow-up here. A ruling for Afloat alone is recorded here with its difference named.
 - Balances takes this design and, for more than one Household, Afloat's code.
 - No Afloat or Uruni tag until both apps ship their ADR-057 and ADR-058 parts (the maintainer, 24 Dec 2026).

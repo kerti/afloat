@@ -1031,7 +1031,7 @@ func TestInspectingAStoredBackup(t *testing.T) {
 	backup := f.takeStored()
 	other := f.tdb.CreateHousehold(t, "Other")
 	f.tdb.CreatePocket(t, other, "Cash")
-	otherBackup, _, err := f.svc.Take(context.Background(), other)
+	otherBackup, _, err := f.manualStep(context.Background(), other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1078,7 +1078,7 @@ func TestAStoredBackupWhoseNameDisagreesWithItsRowsIsRefused(t *testing.T) {
 // fileOfHousehold is the Household's own Backup, decoded, to be made hostile.
 func (f *fixture) fileOfHousehold() *File {
 	f.t.Helper()
-	e, _, err := f.svc.Take(context.Background(), f.hid)
+	e, _, err := f.manualStep(context.Background(), f.hid)
 	if err != nil {
 		f.t.Fatal(err)
 	}

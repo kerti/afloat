@@ -150,26 +150,24 @@ func run() error {
 		return err
 	}
 
-	// One Backup service for the routes and the scheduler, so a Take now racing
-	// a tick finds the other's file and writes nothing. The scheduler runs on the
-	// application's clock, one pass at AFLOAT_SCHEDULE_MINUTE of every hour and
-	// none at boot, and is joined before the database closes (deferred after it,
-	// so it runs first). The off-site uploader runs beside it, one goroutine, and
-	// is joined with it under the same budget: it only lists at boot, uploads when
-	// the scheduler's pass or a Member kicks it, and never touches the database,
-	// so a straggler corrupts nothing, and a cancelled context aborts the PUT in
-	// flight.
+	// One Backup service for the routes and the scheduler: Take a Backup now is a
+	// request asking the scheduler's one goroutine, which writes every scheduled
+	// and manual Backup. The scheduler runs on the application's clock, one pass
+	// at AFLOAT_SCHEDULE_MINUTE of every hour and none at boot. Its passes stop on
+	// the signal; it serves presses until the request drain below is over, and is
+	// joined before the database closes (deferred after it, so it runs first). The
+	// off-site uploader runs beside it, one goroutine, and is joined with it under
+	// the same budget: it only lists at boot, uploads when the scheduler's pass or
+	// a Member kicks it, and never touches the database, so a straggler corrupts
+	// nothing, and a cancelled context aborts the PUT in flight.
 	backups := app.NewBackups(cfg, sqlDB, time.Now)
 	// With mail off nothing is configured, so nothing is ever due.
 	if mail.Enabled {
 		backups.ConfigureMail(app.MailConfig(mail, mailer))
 	}
 	schedCtx, stopSched := context.WithCancel(ctx)
-	schedDone := make(chan struct{})
-	go func() {
-		defer close(schedDone)
-		backup.NewScheduler(backups, backup.Ticks(schedCtx, scheduleMinute, time.Now)).Run(schedCtx)
-	}()
+	drained := make(chan struct{})
+	schedDone := backup.NewScheduler(backups, backup.Ticks(schedCtx, scheduleMinute, time.Now)).Start(schedCtx, drained)
 	uploadDone := make(chan struct{})
 	go func() {
 		defer close(uploadDone)
@@ -185,6 +183,8 @@ func run() error {
 	}()
 	defer func() {
 		stopSched()
+		// The drain is over, finished or out of time: no press can follow.
+		close(drained)
 		budget, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 		// Alerts in flight, waited for before the database closes. A request

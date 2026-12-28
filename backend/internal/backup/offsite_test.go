@@ -377,7 +377,7 @@ func TestASchedulerPassAsksTheUploaderToLookAtEveryHousehold(t *testing.T) {
 	if len(f.puts()) != 0 {
 		t.Fatal("nothing was there to upload")
 	}
-	NewScheduler(f.svc, nil).Pass(context.Background())
+	NewScheduler(f.svc, nil).pass(context.Background())
 	f.offsite().Pass(context.Background())
 	sched, ok := f.scheduled(f.hid)
 	if ok {
@@ -408,7 +408,7 @@ func TestASchedulerPassWhoseHouseholdListFailsStillAsksTheUploaderToLook(t *test
 	sched := f.svc
 	sched.q = failingHouseholds{Querier: sched.q}
 
-	NewScheduler(sched, nil).Pass(context.Background())
+	NewScheduler(sched, nil).pass(context.Background())
 	f.offsite().Pass(context.Background())
 	if len(f.puts()) == 0 {
 		t.Errorf("a failed household list kept the uploader from its tick; calls: %v", f.s3.Calls())

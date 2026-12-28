@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/kerti/afloat/backend/internal/app"
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/conformance"
 	"github.com/kerti/afloat/backend/internal/email"
@@ -184,6 +185,15 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 			}
 		}
 		configureMail()
+		// POST /backups is served by the scheduler's goroutine. No tick: a case
+		// never waits for a pass. Cleanups run last in first out, so the server
+		// below is closed, and its requests over, before this one is stopped.
+		schedCtx, stopSched := context.WithCancel(context.Background())
+		schedDone := backup.NewScheduler(backups, nil).Start(schedCtx, schedCtx.Done())
+		t.Cleanup(func() {
+			stopSched()
+			<-schedDone
+		})
 		drain := func(ctx context.Context) {
 			backups.Offsite().Kick(seedHousehold)
 			backups.Offsite().Pass(ctx)

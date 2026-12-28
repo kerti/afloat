@@ -21,6 +21,18 @@ import (
 // A file the volume did not take has a code of its own on every route that writes
 // one, and changes nothing (#418, ruled 28 Dec 2026).
 
+// runScheduler starts the scheduler, which Take a Backup now is served by, for
+// the length of the test.
+func (f *fixture) runScheduler() {
+	f.t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	done := NewScheduler(f.svc, nil).Start(ctx, ctx.Done())
+	f.t.Cleanup(func() {
+		stop()
+		<-done
+	})
+}
+
 // readOnly takes the backup directory's write permission away until the returned
 // function gives it back.
 func (f *fixture) readOnly() (restore func()) {
@@ -146,6 +158,7 @@ func TestAFileTheVolumeDoesNotTakeHasItsOwnCode(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
+			f.runScheduler()
 			do := prepare(f)
 			f.clock.Advance(time.Minute)
 			ctx := auth.WithUser(context.Background(), db.User{ID: f.userID(), HouseholdID: f.hid})
@@ -180,8 +193,8 @@ func TestAFailedReadOfTheRowsStaysInternal(t *testing.T) {
 	f := newFixture(t)
 	f.rich()
 	ctx := auth.WithUser(context.Background(), db.User{ID: f.userID(), HouseholdID: f.hid})
-	ctx, cancel := context.WithCancel(ctx)
-	cancel()
+	f.svc.tx = failingBeginner{Beginner: f.svc.tx}
+	f.runScheduler()
 	resp, err := NewHandlers(f.svc, fakeVerifier{}, noRenewal{}).TakeBackup(ctx, api.TakeBackupRequestObject{})
 	if got, want := answered(t, resp, err), "api.TakeBackup500JSONResponse INTERNAL"; got != want {
 		t.Errorf("answer = %s, want %s", got, want)

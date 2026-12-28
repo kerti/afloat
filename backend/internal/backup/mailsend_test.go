@@ -1005,13 +1005,13 @@ func TestTheSchedulersPassWakesTheMailerAndAHangingSendNeverHoldsIt(t *testing.T
 	case <-time.After(200 * time.Millisecond):
 	}
 	sched := NewScheduler(f.svc, nil)
-	within(t, "the first pass", func() { sched.Pass(context.Background()) })
+	within(t, "the first pass", func() { sched.pass(context.Background()) })
 	await(t, "the mail", entered)
 	// SMTP hangs; the scheduler goes on writing Backups.
 	f.change(f.hid)
 	f.clock.Advance(25 * time.Hour)
 	before := len(f.backups(f.hid))
-	within(t, "a pass while a send hangs", func() { sched.Pass(context.Background()) })
+	within(t, "a pass while a send hangs", func() { sched.pass(context.Background()) })
 	if len(f.backups(f.hid)) != before+1 {
 		t.Error("the pass wrote no Backup")
 	}

@@ -88,6 +88,7 @@ func newBackupsFixtureWith(t *testing.T, opts ...backup.HandlerOption) backupsFi
 		Querier: tdb.Queries, Beginner: tdb.Pool, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
 		OffsiteDir: f.offsite, OffsiteDial: f.s3.Dial,
 	})
+	startScheduler(t, f.svc)
 	f.srv = New(Deps{
 		System:         system.New(system.Deps{Querier: tdb.Queries, Version: "test", LocalEnabled: true}),
 		Auth:           authHandlers,
@@ -96,6 +97,18 @@ func newBackupsFixtureWith(t *testing.T, opts ...backup.HandlerOption) backupsFi
 		HandlerTimeout: testHandlerTimeout,
 	})
 	return f
+}
+
+// startScheduler runs the scheduler that Take a Backup now is served by, for the
+// length of the test. No tick is ever sent: only presses are served.
+func startScheduler(t *testing.T, svc *backup.Service) {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	done := backup.NewScheduler(svc, nil).Start(ctx, ctx.Done())
+	t.Cleanup(func() {
+		stop()
+		<-done
+	})
 }
 
 func (f backupsFixture) send(method, path, body string, mutate ...func(*http.Request)) *httptest.ResponseRecorder {

@@ -130,6 +130,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 		}}, f.svcTx},
 		OffsiteDir: f.offsite, OffsiteDial: f.s3.Dial,
 	})
+	startScheduler(t, f.svc)
 	f.server = func(handlerTimeout time.Duration, password backup.PasswordVerifier) http.Handler {
 		return New(Deps{
 			System:         system.New(system.Deps{Querier: f.tdb.Queries, Version: "test", LocalEnabled: true}),

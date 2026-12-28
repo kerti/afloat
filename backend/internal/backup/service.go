@@ -46,6 +46,10 @@ type Deps struct {
 
 // Service is Backups for the Household: what one Take now and one scheduler
 // pass both do, so that the two cannot disagree about what is new.
+//
+// Lock order: a Household's lock, and inside it publishMu (a write), Store.mu
+// (retention) or, for a press, Offsite.cfg and then Offsite.mu. presses.mu is
+// taken alone, and a request waiting for a visit holds none of them.
 type Service struct {
 	q       db.Querier
 	tx      Beginner
@@ -60,6 +64,9 @@ type Service struct {
 	offsite *Offsite
 	mail    mailing
 	alerts  alertGroup
+	presses *presses
+	// afterAsk is a test's seam: it runs once a press is queued.
+	afterAsk func()
 
 	// The seams of the Restore's hammers (ADR 0007, "Tests"), set by a test in
 	// this package and nothing in production: a hook that runs in the gap between
@@ -87,6 +94,7 @@ func NewService(d Deps) *Service {
 		stager:  newStager(d.Dir, now),
 		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Querier: d.Querier, Now: now, Dial: d.OffsiteDial}),
 		mail:    newMailing(),
+		presses: newPresses(),
 	}
 	s.offsite.alerts = s
 	return s
@@ -100,44 +108,64 @@ func (s *Service) Offsite() *Offsite { return s.offsite }
 func (s *Service) Store() *Store { return s.store }
 
 // lock serialises the work on one Household's Backups: the check that nothing
-// is new, the write and the retention are one step, so a Take now racing a tick
-// finds the other's file and writes nothing. A Household's lock is held only
-// for that step and never while a request waits on anything else.
+// is new, the write and the retention are one step. A Restore holds it for its
+// whole run, and the scheduler's goroutine for each visit, which it makes only when
+// the lock is free (tryLock): one Household's Restore must not hold up another's
+// Take a Backup now. Letting go of it wakes the scheduler, which may have passed a
+// waiting press over.
 func (s *Service) lock(householdID uuid.UUID) func() {
+	l := s.householdLock(householdID)
+	l.Lock()
+	return s.unlocker(l)
+}
+
+// tryLock is lock when nobody holds it.
+func (s *Service) tryLock(householdID uuid.UUID) (unlock func(), ok bool) {
+	l := s.householdLock(householdID)
+	if !l.TryLock() {
+		return nil, false
+	}
+	return s.unlocker(l), true
+}
+
+func (s *Service) unlocker(l *sync.Mutex) func() {
+	return func() {
+		l.Unlock()
+		s.presses.nudge()
+	}
+}
+
+func (s *Service) householdLock(householdID uuid.UUID) *sync.Mutex {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	l, ok := s.locks[householdID]
 	if !ok {
 		l = new(sync.Mutex)
 		s.locks[householdID] = l
 	}
-	s.mu.Unlock()
-	l.Lock()
-	return l.Unlock
+	return l
 }
 
-// Take is Take a Backup now (ADR 0007, D5): a manual Backup, unless the
-// Household's rows are those of the newest Backup that is not pre-restore (N1),
-// in which case nothing is written and that Backup is the answer (O6).
-// created says which.
-func (s *Service) Take(ctx context.Context, householdID uuid.UUID) (entry Entry, created bool, err error) {
-	defer s.lock(householdID)()
+// manualStep is the scheduler's visit for a press: a manual Backup unless there
+// is nothing new, and the press recorded for the off-site uploader. The caller
+// holds the Household's lock.
+func (s *Service) manualStep(ctx context.Context, householdID uuid.UUID) (entry Entry, created bool, err error) {
 	entry, created, err = s.backUp(ctx, householdID, KindManual, false)
 	if err == nil {
 		// A new Backup is uploaded like a scheduled one, and an unchanged Household
 		// uploads its newest if the destination lacks it (ADR 0007, D5). Neither
-		// waits: the press is recorded, the uploader is asked and the answer goes
-		// out, so the status the page reads next already says pending.
+		// waits: the press is recorded and the uploader asked before any press is
+		// answered, so the status the page reads next already says pending.
 		s.offsite.Press(householdID, created, entry)
 	}
 	return entry, created, err
 }
 
-// Scheduled is one Household's step of a scheduler pass: a scheduled Backup if
-// the newest scheduled one is at least a day less the tolerance old, or there is
-// none, and the Household has changed since the newest Backup that is not
-// pre-restore.
-func (s *Service) Scheduled(ctx context.Context, householdID uuid.UUID) (entry Entry, wrote bool, err error) {
-	defer s.lock(householdID)()
+// scheduledStep is one Household's step of a scheduler pass: a scheduled Backup
+// if the newest scheduled one is at least a day less the tolerance old, or there
+// is none, and the Household has changed since the newest Backup that is not
+// pre-restore. The caller holds the Household's lock.
+func (s *Service) scheduledStep(ctx context.Context, householdID uuid.UUID) (entry Entry, wrote bool, err error) {
 	return s.backUp(ctx, householdID, KindScheduled, true)
 }
 

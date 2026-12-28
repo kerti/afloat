@@ -534,7 +534,7 @@ A Member who has no password on the instance is *dormant*, and `afloat reset-pas
 
 ### The database copy before an upgrade
 
-When the app starts on a version different from the one it last recorded in the `backups` volume, and the database already has data in it, it first writes `VACUUM INTO` a copy of the whole database into `/backups`: a consistent copy of a live database, made without stopping the app. The copy is named for the two versions and the moment it was made, in UTC: `afloat-pre-upgrade-<YYYYMMDD>-<HHMMSS>_from-<old version>_to-<new version>.sqlite`. The newest 3 are kept, in a count of their own that no Backup is part of. A first run on an empty database makes none, and a database that has data and no record of a version (the first upgrade onto a version that keeps this record) is copied as `from-unknown`.
+When the app starts on a version different from the one it last recorded in the `backups` volume, and the database already has data in it, it first writes `VACUUM INTO` a copy of the whole database into `/backups`: a consistent copy of a live database, made without stopping the app. The copy is named for the two versions and the moment it was made, in UTC: `afloat-pre-upgrade-<YYYYMMDD>-<HHMMSS>_from-<old version>_to-<new version>.sqlite`. The newest 3 are kept, in a count of their own that no Backup is part of. If the server's clock was ahead for a while, the copies dated in the future are counted separately, so they push out none of the others until those dates have passed. A first run on an empty database makes none, and a database that has data and no record of a version (the first upgrade onto a version that keeps this record) is copied as `from-unknown`.
 
 The app records what it did in one small file in the same directory, `afloat-boot-version`. Leave it alone: it is what stops a version that fails to start, and is restarted again and again, from writing a copy every time and pushing the one taken before the first attempt out of the newest 3. It holds the version the app last started on, the version it last made a copy for, and a checksum of the database file as that copy was made. The app copies again, on a version it has already copied for, only when a migration is waiting and the database file is not the one it copied: a file you put back by hand.
 
@@ -578,7 +578,7 @@ app-1  | {"time":"2026-12-19T10:46:14.875888977Z","level":"INFO","msg":"no schem
 
 **To go back after a bad upgrade:** the copy is a whole `afloat.db` made by the version you are going back to.
 
-1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` whose name ends `_to-<the version you are leaving>` in it.
+1. Stop the app and copy the newest copy out of the volume: `docker compose stop app`, then `docker compose cp app:/backups/. pre-upgrade` and pick the newest `afloat-pre-upgrade-*.sqlite` whose name ends `_to-<the version you are leaving>` in it. If the server's clock was wrong at the time of an upgrade, the date in a name can mislead: take the file named in that upgrade's `database copy written before the upgrade` log line instead.
 2. Put the previous release's files and `AFLOAT_TAG` back ([Rolling back](#rolling-back)).
 3. Put that file in as `afloat.db` with the commands of [Put a copy back into a fresh stack](#a-copy-of-the-database-files-by-hand), all of them from the `BUSYBOX=` line on, in a directory that holds only that file under that name.
 

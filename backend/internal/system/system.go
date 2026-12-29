@@ -20,6 +20,8 @@ type Handlers struct {
 	localEnabled     bool
 	googleEnabled    bool
 	foundingDisabled bool
+
+	offsiteNeedsAttention func() bool
 }
 
 type Deps struct {
@@ -28,6 +30,9 @@ type Deps struct {
 	LocalEnabled     bool
 	GoogleEnabled    bool
 	FoundingDisabled bool
+	// OffsiteNeedsAttention reports an off-site settings file that is there and
+	// cannot be used (backup.Offsite.NeedsAttention). nil reports nothing.
+	OffsiteNeedsAttention func() bool
 }
 
 func New(d Deps) *Handlers {
@@ -37,6 +42,8 @@ func New(d Deps) *Handlers {
 		localEnabled:     d.LocalEnabled,
 		googleEnabled:    d.GoogleEnabled,
 		foundingDisabled: d.FoundingDisabled,
+
+		offsiteNeedsAttention: d.OffsiteNeedsAttention,
 	}
 }
 
@@ -53,17 +60,31 @@ func (h *Handlers) LocalEnabled() bool { return h.localEnabled }
 // A failure is 503 with status degraded, never an error envelope: a health
 // check is consumed by a probe, not by the frontend, and it should say what is
 // wrong in the same shape whether or not it is well.
+//
+// offsite is beside status and never part of it (#428): a broken off-site
+// settings file turns off-site off for every Household and the instance still
+// serves. It is read after the query, so no connection is held meanwhile.
 func (h *Handlers) GetHealth(ctx context.Context, _ api.GetHealthRequestObject) (api.GetHealthResponseObject, error) {
-	if _, err := h.q.Ping(ctx); err != nil {
+	_, err := h.q.Ping(ctx)
+
+	var offsite *api.HealthOffsite
+	if h.offsiteNeedsAttention != nil && h.offsiteNeedsAttention() {
+		v := api.HealthOffsiteNeedsAttention
+		offsite = &v
+	}
+
+	if err != nil {
 		slog.Error("health: database unreachable", sqlite.ErrAttr(err))
 		return api.GetHealth503JSONResponse{
 			Status:  api.Degraded,
 			Version: &h.version,
+			Offsite: offsite,
 		}, nil
 	}
 	return api.GetHealth200JSONResponse{
 		Status:  api.Ok,
 		Version: &h.version,
+		Offsite: offsite,
 	}, nil
 }
 

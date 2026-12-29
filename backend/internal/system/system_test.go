@@ -3,6 +3,8 @@ package system
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kerti/afloat/backend/internal/api"
@@ -60,6 +62,46 @@ func TestGetHealthDegradedWhenDatabaseUnreachable(t *testing.T) {
 	}
 	if degraded.Status != api.Degraded {
 		t.Errorf("status = %v, want degraded", degraded.Status)
+	}
+}
+
+// The off-site flag (#428) rides beside status on both answers and changes
+// neither; when it does not apply the key is absent, never null.
+func TestGetHealthOffsite(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		attention bool
+		pingErr   error
+		wantCode  int
+		wantBody  string
+	}{
+		{"usable or no file", false, nil, 200, `{"status":"ok","version":"1.2.3"}`},
+		{"unusable file", true, nil, 200, `{"offsite":"needs_attention","status":"ok","version":"1.2.3"}`},
+		{"usable or no file, database down", false, errors.New("down"), 503, `{"status":"degraded","version":"1.2.3"}`},
+		{"unusable file, database down", true, errors.New("down"), 503, `{"offsite":"needs_attention","status":"degraded","version":"1.2.3"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(Deps{
+				Querier:               fakeQuerier{pingErr: tc.pingErr},
+				Version:               "1.2.3",
+				OffsiteNeedsAttention: func() bool { return tc.attention },
+			})
+
+			resp, err := h.GetHealth(context.Background(), api.GetHealthRequestObject{})
+			if err != nil {
+				t.Fatalf("GetHealth: %v", err)
+			}
+			rec := httptest.NewRecorder()
+			if err := resp.VisitGetHealthResponse(rec); err != nil {
+				t.Fatalf("writing the response: %v", err)
+			}
+			if rec.Code != tc.wantCode {
+				t.Errorf("HTTP status = %d, want %d", rec.Code, tc.wantCode)
+			}
+			if got := strings.TrimSpace(rec.Body.String()); got != tc.wantBody {
+				t.Errorf("body = %s, want %s", got, tc.wantBody)
+			}
+		})
 	}
 }
 

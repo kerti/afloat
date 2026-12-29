@@ -17,3 +17,34 @@
     body_json:
       status: ok
       version: dev
+
+# `offsite` (#428) is the instance-wide flag for an off-site settings file that
+# is there and cannot be used. The case above has no file and so holds that the
+# key is absent: body_json names every key the answer may carry. None of the
+# cases here signs in: the route is unauthenticated.
+- name: health leaves offsite out when the off-site settings file is good
+  issue: "428"
+  given:
+    - offsite_settings_file: '{"households":{"0192f0a0-0000-7000-8000-000000000001":{"endpoint":"https://s3.fake.example.test","bucket":"afloat-backups","region":"auto","path_style":true,"access_key":"AKIAEXAMPLE","secret_key":"example-secret","passphrase":"an example passphrase","key_generation":1}}}'
+  request:
+    method: GET
+    path: /health
+  expect:
+    status: 200
+    body_json:
+      status: ok
+      version: dev
+
+- name: health says offsite needs_attention when the settings file cannot be used, and stays ok
+  issue: "428"
+  given:
+    - offsite_settings_file: '{"households": not json'
+  request:
+    method: GET
+    path: /health
+  expect:
+    status: 200
+    body_json:
+      status: ok
+      version: dev
+      offsite: needs_attention

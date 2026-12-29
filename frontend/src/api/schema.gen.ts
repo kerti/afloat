@@ -11,7 +11,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Liveness and readiness of this instance. */
+        /**
+         * Liveness and readiness of this instance.
+         * @description `status` and the HTTP status speak only of the database. `offsite` is an
+         *     instance-wide flag for a monitor beside them: it changes neither, on a
+         *     `200` and on a `503` alike.
+         */
         get: operations["getHealth"];
         put?: never;
         post?: never;
@@ -1719,8 +1724,9 @@ export interface paths {
          *     ("Last Backup: ..., off-site ..."), and is omitted when there is none. The
          *     second, the off-site one, is `last_offsite_at` on `GET /offsite/status`,
          *     which also says whether an upload is pending or running and what failed.
-         *     `offsite_state` stays here because each row's label needs it. There is no
-         *     backup field on `GET /health`: that route is unauthenticated, and a
+         *     `offsite_state` stays here because each row's label needs it. Of Backups and
+         *     off-site storage, `GET /health` carries only the instance-wide
+         *     `offsite: needs_attention`, and no per-Household field or time: that route is unauthenticated, and a
          *     per-Household instant would say which Households exist.
          */
         get: operations["listBackups"];
@@ -2340,9 +2346,10 @@ export interface paths {
          *     began: `since` is kept on the server, and `failure` shows it again from
          *     the first run that fails. `last_offsite_at` comes back with the first
          *     run's listing, which needs no upload. An operator's hand edit of the
-         *     settings file shows at the next run. There is no off-site field on
-         *     `GET /health`: that route is unauthenticated, and a per-Household
-         *     instant would say which Households exist.
+         *     settings file shows at the next run. Of Backups and off-site
+         *     storage, `GET /health` carries only the instance-wide `offsite:
+         *     needs_attention`, and no per-Household field or time: that route is unauthenticated, and a per-Household instant would
+         *     say which Households exist.
          *
          *     **Not refused under `AFLOAT_DEMO`:** a demo cannot set off-site storage,
          *     so the answer is always the blank one (the other off-site routes are
@@ -2531,6 +2538,15 @@ export interface components {
              * @example 0.1.0-a1b2c3d
              */
             version?: string;
+            /**
+             * @description Present when the instance's off-site settings file is there but
+             *     cannot be used, which turns off-site storage and Backups by mail off
+             *     for every Household until someone looks. Absent (never null) when there is no settings file or
+             *     the file is good. It is instance-wide and names no Household; there
+             *     is no per-Household field or time on this route.
+             * @enum {string}
+             */
+            offsite?: "needs_attention";
         };
         AuthMethods: {
             /** @description Email + password. The only method in MVP. */

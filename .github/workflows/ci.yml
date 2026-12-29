@@ -95,7 +95,7 @@ jobs:
       # any other coverage file it finds under the `backend-go` flag.
       - name: Upload Go coverage
         if: github.actor != 'dependabot[bot]'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: backend/coverage.out
           disable_search: true
@@ -125,7 +125,7 @@ jobs:
       # The upload steps' reasoning is check-backend's, above.
       - name: Upload frontend coverage
         if: github.actor != 'dependabot[bot]'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: frontend/coverage/lcov.info
           disable_search: true

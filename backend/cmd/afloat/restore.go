@@ -113,9 +113,15 @@ func runRestore(ctx context.Context, args []string, env restoreEnv) int {
 	}
 	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
 	if err != nil {
-		return refuse(err)
+		return refuse(describeDamage(cfg.DatabasePath, err))
 	}
 	defer func() { _ = sqlDB.Close() }()
+
+	// A Household loaded into a damaged file would be on pages that may not read
+	// back, and the server refuses to start on it (#427).
+	if err := sqlite.QuickCheck(ctx, sqlDB); err != nil {
+		return refuse(describeDamage(cfg.DatabasePath, err))
+	}
 
 	// Checks, never migrates (docs/adr/go/0005).
 	if err := sqlite.CheckSchema(ctx, sqlDB); err != nil {

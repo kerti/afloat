@@ -134,7 +134,7 @@ func (t timedTx) Commit() error {
 
 func (f *fixture) timed(took *time.Duration) {
 	f.svc = NewService(Deps{
-		Querier: f.tdb.Queries, Dir: f.dir, Now: f.clock.Now, AppVersion: "timing",
+		Querier: f.tdb.Queries, Check: f.tdb.QuickCheck, Dir: f.dir, Now: f.clock.Now, AppVersion: "timing",
 		Beginner: timedBeginner{Beginner: f.tdb.Pool, took: took},
 	})
 }

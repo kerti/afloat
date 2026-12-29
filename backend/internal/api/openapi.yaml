@@ -2475,6 +2475,12 @@ paths:
         so does the upload after it. So a `500 INTERNAL` from that limit does not
         say that nothing was written.
 
+        **No Backup is written from a damaged database.** A visit about to write
+        one first runs SQLite's `quick_check`; when that, or the read of the
+        Household's rows, finds the database damaged, nothing is written and the
+        answer is `500 BACKUP_WRITE_FAILED`, with the cause in the server's log.
+        A `200` (nothing new) does not run the check.
+
         The writer refuses to write a file over its own caps, so a Household whose
         rows come to more than 200,000 rows in a table, or more than 64 MiB once
         written, or a file of more than 32 MiB less 64 KiB compressed, cannot be backed up:
@@ -6029,8 +6035,9 @@ components:
         server could not write to its backup directory, which may be full or
         read-only: the Backup of Take a Backup now, the pre-restore Backup of a
         Restore or of its undo, or the temporary file that an inspect or an undo
-        reads the Backup from. Nothing was changed. Any other failure of the server's is
-        `INTERNAL`.
+        reads the Backup from. It is also a Backup of Take a Backup now that was
+        not written because the database is damaged. Nothing was changed. Any
+        other failure of the server's is `INTERNAL`.
         `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
         no `args`; the second is a save or a removal that finds the Household's
         settings file unreadable) and
@@ -6241,7 +6248,9 @@ components:
         Unexpected server-side failure: `INTERNAL`. `BACKUP_WRITE_FAILED` (no
         `args`), on `POST /backups`, `POST /restore`, `POST /restore/undo` and
         the three `POST /restore/inspect/...` routes: a file could not be
-        written to the server's backup directory, and nothing was changed.
+        written to the server's backup directory, and nothing was changed. On
+        `POST /backups` it is also a Backup not written because the database is
+        damaged.
       content:
         application/json:
           schema:

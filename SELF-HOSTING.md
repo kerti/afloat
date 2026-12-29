@@ -409,7 +409,7 @@ local     afloat-selfhost_data
 
 ### Backups
 
-**What the app does on its own.** There is nothing to switch on. At minute 20 of every hour (UTC; `AFLOAT_SCHEDULE_MINUTE`) it looks at each Household, and it does not do so at boot, so the first look after a start is at most an hour away. If a Household has changed since its newest Backup, and its newest *scheduled* Backup is at least 24 hours less 5 minutes old (or there is none), it writes a new one into `/backups`. For each Household it keeps the newest 7 scheduled Backups, the newest 3 that a Member took by hand and the newest 3 written just before a restore, three separate allowances, and removes older ones (it can keep one more of the last kind for a while, the one the latest restore can be undone to). If the server's clock was ahead for a while, the Backups dated in the future are counted separately, so they push out none of the others until those dates have passed. Names are stamped in UTC. A Backup from an older `0.x` release is refused as unreadable if the format has changed since: below v1.0 the format is edited in place with the schema, and [Read this first](#read-this-first-afloat-is-0x) applies to a Backup as it does to the database.
+**What the app does on its own.** There is nothing to switch on. At minute 20 of every hour (UTC; `AFLOAT_SCHEDULE_MINUTE`) it looks at each Household, and it does not do so at boot, so the first look after a start is at most an hour away. If a Household has changed since its newest Backup, and its newest *scheduled* Backup is at least 24 hours less 5 minutes old (or there is none), it writes a new one into `/backups`. For each Household it keeps the newest 7 scheduled Backups, the newest 3 that a Member took by hand and the newest 3 written just before a restore, three separate allowances, and removes older ones (it can keep one more of the last kind for a while, the one the latest restore can be undone to). If the server's clock was ahead for a while, the Backups dated in the future are counted separately, so they push out none of the others until those dates have passed. Names are stamped in UTC. A Backup from an older `0.x` release is refused as unreadable if the format has changed since: below v1.0 the format is edited in place with the schema, and [Read this first](#read-this-first-afloat-is-0x) applies to a Backup as it does to the database. Before it writes one, on schedule or because a Member asked, it checks the database, and **it writes no Backup from a damaged one** ([If the database is damaged](#if-the-database-is-damaged)).
 
 **What a Member can do,** any Member of the Household, in Settings:
 
@@ -631,7 +631,7 @@ docker compose start app
 
 `docker compose cp` copies the whole directory, so whichever of the three files exist come with it. After a clean stop that is `afloat.db` alone (the app folds its log into the main file when it shuts down); after a crash or a `docker compose kill` the directory also holds `afloat.db-wal` and `afloat.db-shm`, and the copy must keep all three. Use a new directory name each time.
 
-Then open the copy with the four plain statements below. **You need `ok`, nothing printed by the second, and `1` twice** (one Household, one Member, for a stack where you are the only one; more if you have invited others). Do not trust the copy until you have seen it:
+Then open the copy with the four plain statements below. **You need `ok`, nothing printed by the second, and `1` twice** (one Household, one Member, for a stack where you are the only one; more if you have invited others). Do not trust the copy until you have seen it (the app [checks the database it runs on](#if-the-database-is-damaged), but it never sees your copy):
 
 ```sh
 sqlite3 "$B/afloat.db" 'PRAGMA integrity_check;'
@@ -674,6 +674,36 @@ If you had set `AFLOAT_FOUNDING_DISABLED=true`, it is still in `.env`, which is 
 If the files went in with the wrong owner, the app cannot write its database: see [Troubleshooting](#troubleshooting).
 
 **A copy of the database files holds the schema of the version that wrote it.** Put it under a version whose schema differs and Afloat refuses to start, with the same line as in [Read this first](#read-this-first-afloat-is-0x). So below v1.0 a copy is for **rolling back** (putting it back under the version that wrote it), not for carrying data across an upgrade that changes the schema. Nothing in Afloat carries data across one.
+
+### If the database is damaged
+
+A failing disk, or a write cut off by a power loss on a disk that does not keep its promises, can leave `afloat.db` damaged. The app looks for that with SQLite's `quick_check`:
+
+- **At every start, before it copies or migrates anything.** A damaged database is not used: the app exits with code 1 (under `restart: unless-stopped`, a restart loop) and `docker compose logs app` has a `fatal` line saying `the database at /data/afloat.db is damaged, so it is not used`, followed by what SQLite found. `afloat restore` refuses it in the same way.
+- **Before it writes a Backup.** While the app runs, damage shows the next time there is a Backup to write: none is written, the log usually has an `ERROR` line with the `household_id` and `database integrity check failed` (damage in some tables shows instead as a failed read with `sqlite_code=11`), and a Member who chose Take a Backup now is told the Backup could not be written. A Household with nothing new is not checked. The Backups already there are kept. Stop the app and follow the steps below.
+
+**Keep the damaged files, then go back to something sound.** There is no repair command. From the directory that holds `.env`:
+
+```sh
+docker compose stop app
+docker compose cp app:/data/. damaged-data
+```
+
+`damaged-data` is as private as the database ([A copy of the database files, by hand](#a-copy-of-the-database-files-by-hand)), and more: it also holds the off-site settings, with their keys and the Backup passphrase in plain text. A `backups-copy` made below holds every Household's Backups and the database copies, password hashes included. Keep both where only you can read them, and delete them when you are done. Check the disk before you put a database back on it. Then take one of these two ways:
+
+- **You have a sound copy of the database files.** It brings the whole instance, passwords included, as it was when the copy was made.
+  - [One you made by hand](#a-copy-of-the-database-files-by-hand): put it back with **Put a copy back into a fresh stack**, above.
+  - A [database copy](#the-database-copy-before-an-upgrade) made before an upgrade, by the version you are running or one with the same schema: it is a single `afloat-pre-upgrade-*.sqlite` file on the `backups` volume, not a directory holding `afloat.db`. Follow steps 1 and 3 of **To go back after a bad upgrade**, above: copy it out, put it alone in a directory under the name `afloat.db`, and run the commands from the `BUSYBOX=` line on. Copied in under its own name, it is not read, and the app starts on an empty database.
+- **You restore from Backups.** They are on the `backups` volume, which the steps below leave alone, and in off-site storage if a Household set it up. Copy them out to read their names (`docker compose cp app:/backups/. backups-copy`), and for each Household take the newest `scheduled` or `manual` one. Set `AFLOAT_FOUNDING_DISABLED=true` in `.env`, start on an empty database, and load each with `afloat restore` ([A Backup on a new server](#a-backup-on-a-new-server), step 3):
+
+  ```sh
+  docker compose down
+  docker volume rm afloat-selfhost_data
+  docker compose up -d
+  docker compose exec app /afloat restore /backups/<the file name>
+  ```
+
+  Every Member gets a new password, and what was entered after that Backup must be entered again. Off-site storage, the Backup passphrase and mail settings are not in a Backup: each Household sets them again.
 
 ### Putting files into a volume
 
@@ -958,6 +988,8 @@ Behind this stack the wait is **per visitor**, not per instance, as long as [the
 - Afloat refuses a change request whose `Origin` is another site than the one it was sent to, with `403 CROSS_SITE_REQUEST_BLOCKED`. Another proxy in front of Caddy that changes the `Host` header does this. The compose stack passes `Host` through unchanged; do not rewrite it.
 
 **"This instance isn't accepting new accounts".** `AFLOAT_FOUNDING_DISABLED=true` is set. That is the intended state once you have founded your Household; a new Member needs an Invitation ([First run](#4-found-your-household-before-anyone-else-can), item 5).
+
+**The app refuses to start and says the database is damaged.** [If the database is damaged](#if-the-database-is-damaged).
 
 **The app refuses to start with a schema line.** [Upgrading](#if-the-app-refuses-to-start).
 

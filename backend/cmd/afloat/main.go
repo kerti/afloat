@@ -138,13 +138,20 @@ func run() error {
 	offsite.SweepTemps(offsite.DirFor(cfg.DatabasePath))
 	sqlDB, err := sqlite.Open(ctx, cfg.DatabasePath)
 	if err != nil {
-		return err
+		return describeDamage(cfg.DatabasePath, err)
 	}
 	defer func() {
 		if err := sqlDB.Close(); err != nil {
 			slog.Warn("close the database", "err", err)
 		}
 	}()
+
+	// Before anything is copied or migrated (#427): serving a damaged file would
+	// put new rows on pages SQLite cannot read, and the database copy would keep
+	// the damage in place of a sound copy.
+	if err := sqlite.QuickCheck(ctx, sqlDB); err != nil {
+		return describeDamage(cfg.DatabasePath, err)
+	}
 
 	if err := app.PrepareSchema(ctx, cfg, sqlDB, time.Now); err != nil {
 		return err
@@ -231,6 +238,15 @@ func run() error {
 	}
 	slog.Info("stopped")
 	return nil
+}
+
+// describeDamage tells the operator which file is damaged and where the way out
+// is written. An error that is no sign of damage is returned as it is.
+func describeDamage(path string, err error) error {
+	if !sqlite.IsDamage(err) {
+		return err
+	}
+	return fmt.Errorf("the database at %s is damaged, so it is not used; restore from a Backup (SELF-HOSTING.md, If the database is damaged): %w", path, err)
 }
 
 // logTrustedProxies says how many proxies the instance trusts to name the

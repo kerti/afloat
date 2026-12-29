@@ -77,6 +77,7 @@ func NewBackupsWith(cfg config.Config, sqlDB *sql.DB, now func() time.Time, dial
 	return backup.NewService(backup.Deps{
 		Querier:     db.New(pool),
 		Beginner:    pool,
+		Check:       func(ctx context.Context) error { return sqlite.QuickCheck(ctx, pool) },
 		Dir:         cfg.BackupDir,
 		Now:         now,
 		AppVersion:  cfg.Version,

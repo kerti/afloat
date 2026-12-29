@@ -92,7 +92,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 
 	dir := t.TempDir()
 	svc := backup.NewService(backup.Deps{
-		Querier: src.Queries, Beginner: src.Pool, Dir: dir, AppVersion: "test",
+		Querier: src.Queries, Beginner: src.Pool, Check: src.QuickCheck, Dir: dir, AppVersion: "test",
 		Now: func() time.Time { return time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC) },
 	})
 	schedCtx, stopSched := context.WithCancel(ctx)

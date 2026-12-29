@@ -83,8 +83,12 @@ func (f *fixture) service(version string) *Service {
 
 // newService is NewService as every test of this package builds one, unless it
 // asks about the production factor: what it uploads and mails is encrypted at a
-// cheap scrypt work factor. This is the one place that says so.
+// cheap scrypt work factor. This is the one place that says so, and the one that
+// gives it the real integrity check of the fixture's database.
 func (f *fixture) newService(d Deps) *Service {
+	if d.Check == nil {
+		d.Check = f.tdb.QuickCheck
+	}
 	svc := NewService(d)
 	svc.offsite.encrypt = cheapscrypt.Encrypt
 	return svc

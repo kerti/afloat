@@ -59,8 +59,8 @@ WHERE b.household_id = sqlc.arg(household_id) AND b.year_month <> sqlc.arg(year_
         ELSE EXISTS (SELECT 1 FROM allocations x WHERE x.household_id = b.household_id AND x.year_month = b.year_month
                        AND x.category_id = CAST(sqlc.narg(category_id) AS TEXT_NULLUUID))
       END
-ORDER BY (b.year_month < ?2) DESC,
-         CASE WHEN b.year_month < ?2 THEN b.year_month END DESC,
+ORDER BY (b.year_month < sqlc.arg(year_month)) DESC,
+         CASE WHEN b.year_month < sqlc.arg(year_month) THEN b.year_month END DESC,
          b.year_month ASC
 LIMIT 1;
 

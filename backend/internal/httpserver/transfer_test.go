@@ -39,6 +39,7 @@ type contractLimits struct {
 	UploadReadDeadlineSeconds    int64 `json:"upload_read_deadline_seconds"`
 	DownloadWriteDeadlineSeconds int64 `json:"download_write_deadline_seconds"`
 	TransferHandlerSeconds       int64 `json:"transfer_handler_seconds"`
+	PressHandlerSeconds          int64 `json:"press_handler_seconds"`
 	ExpandedMaxBytes             int64 `json:"expanded_max_bytes"`
 	BackupFileMaxBytes           int64 `json:"backup_file_max_bytes"`
 	RowsMaxPerTable              int64 `json:"rows_max_per_table"`
@@ -76,6 +77,17 @@ func TestARestoresTransactionMayTake60Seconds(t *testing.T) {
 	}
 }
 
+// Ruled by the maintainer, 28 Dec 2026 (#433): the press alone has 15 minutes,
+// and the transfer routes keep their 6.
+func TestAPressMayTake15MinutesAndATransferStill6(t *testing.T) {
+	if backup.PressHandlerBound != 15*time.Minute {
+		t.Errorf("PressHandlerBound = %v, want 15m", backup.PressHandlerBound)
+	}
+	if backup.TransferHandlerBound != 6*time.Minute {
+		t.Errorf("TransferHandlerBound = %v, want 6m", backup.TransferHandlerBound)
+	}
+}
+
 // A number in the contract and the same number in the server are two numbers
 // until a test says they are one.
 func TestTheContractsBackupLimitsAreTheServers(t *testing.T) {
@@ -88,6 +100,7 @@ func TestTheContractsBackupLimitsAreTheServers(t *testing.T) {
 		{"upload_read_deadline_seconds", c.UploadReadDeadlineSeconds, int64(backup.UploadReadDeadline / time.Second)},
 		{"download_write_deadline_seconds", c.DownloadWriteDeadlineSeconds, int64(backup.DownloadWriteDeadline / time.Second)},
 		{"transfer_handler_seconds", c.TransferHandlerSeconds, int64(backup.TransferHandlerBound / time.Second)},
+		{"press_handler_seconds", c.PressHandlerSeconds, int64(backup.PressHandlerBound / time.Second)},
 		{"expanded_max_bytes", c.ExpandedMaxBytes, backup.ExpandedMaxBytes},
 		{"backup_file_max_bytes", c.BackupFileMaxBytes, backup.BackupFileMaxBytes},
 		{"rows_max_per_table", c.RowsMaxPerTable, int64(backup.RowsMaxPerTable)},
@@ -160,6 +173,7 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 		},
 		"takeBackup": {
 			bytesInWords(backup.BackupFileMaxBytes), bytesInWords(backup.ExpandedMaxBytes), rowsInWords(backup.RowsMaxPerTable),
+			durationInWords(backup.PressHandlerBound), "1 MiB",
 		},
 		"restoreBackup": {
 			durationInWords(backup.RestoreDeadline), durationInWords(backup.StagingExpiry),
@@ -183,7 +197,7 @@ func TestEachOperationStatesItsLimitsInWords(t *testing.T) {
 	}
 }
 
-// The operations the contract marks as transfers are the six the server gives
+// The operations the contract marks as transfers are the seven the server gives
 // limits to, each of the kind it names.
 func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	spec, err := api.GetSpec()
@@ -200,6 +214,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 		}
 	}
 	want := map[string]transferKind{
+		"takeBackup POST /backups":                           transferPress,
 		"downloadBackup POST /backups/download":              transferDownload,
 		"inspectUploadedBackup POST /restore/inspect/upload": transferUpload,
 		"inspectOffsiteBackup POST /restore/inspect/offsite": transferFetch,
@@ -217,7 +232,7 @@ func TestTheTransferOperationsAreTheContractsMarkedOnes(t *testing.T) {
 	}
 	// The server's own table, read from the same contract, is what mounts them.
 	ops := transferOperations()
-	for _, k := range []string{"POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite", "POST /me/mail/send-now", "POST /restore", "POST /restore/undo"} {
+	for _, k := range []string{"POST /backups", "POST /backups/download", "POST /restore/inspect/upload", "POST /restore/inspect/offsite", "POST /me/mail/send-now", "POST /restore", "POST /restore/undo"} {
 		if _, ok := ops[k]; !ok {
 			t.Errorf("transferOperations has no %s: %v", k, ops)
 		}
@@ -425,13 +440,13 @@ func TestABodyPastOneMiBOnAJSONRouteAnswersWhatItDid(t *testing.T) {
 // the same path, or the same method on another, keeps them.
 func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 	routes := transferRoutes()
-	for _, p := range []string{"POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite", "POST /api/me/mail/send-now", "POST /api/restore", "POST /api/restore/undo"} {
+	for _, p := range []string{"POST /api/backups", "POST /api/backups/download", "POST /api/restore/inspect/upload", "POST /api/restore/inspect/offsite", "POST /api/me/mail/send-now", "POST /api/restore", "POST /api/restore/undo"} {
 		if _, ok := routes[p]; !ok {
 			t.Errorf("transferRoutes lacks %s: %v", p, routes)
 		}
 	}
-	if len(routes) != 6 {
-		t.Errorf("transferRoutes = %v, want exactly six", routes)
+	if len(routes) != 7 {
+		t.Errorf("transferRoutes = %v, want exactly seven", routes)
 	}
 
 	var read int64
@@ -449,7 +464,10 @@ func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 		{http.MethodPost, "/api/restore", 100},
 		{http.MethodPost, "/api/restore/undo", 100},
 		{http.MethodPost, "/api/restore/inspect/stored", 10},
-		{http.MethodPost, "/api/backups", 10},
+		// The press is capped per operation, at the same 1 MiB; the list beside
+		// it keeps the router's cap.
+		{http.MethodPost, "/api/backups", 100},
+		{http.MethodGet, "/api/backups", 10},
 		{http.MethodPost, "/api/restore/inspect/upload/", 10},
 	} {
 		read = 0
@@ -462,8 +480,8 @@ func TestTheOrdinaryCapsSkipOnlyTheTransferRoutes(t *testing.T) {
 
 // Every contract operation on a path that has a transfer operation is either
 // itself marked, or is held to the ordinary limits: a sibling on the same path
-// is never carried along by the exemption. (None exists today; this fails if one
-// is added and the exemption would otherwise cover it.)
+// is never carried along by the exemption, as GET /backups beside the press is
+// not.
 func TestNoUnmarkedOperationSharesATransferPath(t *testing.T) {
 	spec, err := api.GetSpec()
 	if err != nil {
@@ -652,7 +670,34 @@ func TestWhatEachKindOfTransferIsGiven(t *testing.T) {
 			t.Errorf("%s keeps the ordinary JSON body: %+v", name, l)
 		}
 	}
+	press := limitsFor(transferPress)
+	want := routeLimits{
+		bodyMax:       ordinaryBodyMax,
+		handlerBound:  backup.PressHandlerBound,
+		writeDeadline: backup.PressHandlerBound + writeGrace,
+	}
+	if press != want {
+		t.Errorf("press = %+v, want %+v", press, want)
+	}
 	if !slices.Contains([]int64{1 << 20}, int64(ordinaryBodyMax)) {
 		t.Errorf("ordinaryBodyMax = %d, want 1 MiB", ordinaryBodyMax)
+	}
+}
+
+// The press's bound is the press's alone: every other transfer operation is
+// still cut off at the transfer bound. (The routes outside this table keep the
+// ordinary limits: TestNoUnmarkedOperationSharesATransferPath.)
+func TestOnlyThePressIsGivenThePressBound(t *testing.T) {
+	for op, kind := range transferOperations() {
+		want := backup.TransferHandlerBound
+		if op == "POST /backups" {
+			want = backup.PressHandlerBound
+		}
+		if got := limitsFor(kind).handlerBound; got != want {
+			t.Errorf("%s (%s): handler bound %v, want %v", op, kind, got, want)
+		}
+	}
+	if _, ok := transferOperations()["POST /backups"]; !ok {
+		t.Error("POST /backups has no limits of its own")
 	}
 }

@@ -1765,9 +1765,11 @@ export interface paths {
          *     ends. Presses of one Household that arrive before the visit starts share
          *     it and get the same answer; one that arrives once it has started gets a
          *     visit of its own. A client that leaves stops only its own wait, and so
-         *     does the server's own time limit on the request: the visit still runs, and
-         *     so does the upload after it. So a `500 INTERNAL` from that limit does not
-         *     say that nothing was written.
+         *     does the server's time limit on the request (**Limits**, below): the
+         *     visit still runs, and so does the upload after it. A wait that reaches
+         *     that limit answers `500 INTERNAL`, and **that answer does not mean that
+         *     nothing was written**: the Backup may be there already, or be written
+         *     after the answer has gone.
          *
          *     **No Backup is written from a damaged database.** A visit about to write
          *     one first runs SQLite's `quick_check`; when that, or the read of the
@@ -1782,6 +1784,13 @@ export interface paths {
          *     `upload_bytes` for the compressed one, and `max` the cap), and nothing is
          *     written. It is a `422` and not the `413` an upload answers, because this
          *     request carries no body to be too large.
+         *
+         *     **Limits (a transfer route, `x-afloat-transfer: press`).** The request
+         *     has no body, and its cap is the ordinary 1 MiB. The handler is cut off
+         *     at 15 minutes, instead of `AFLOAT_HTTP_WRITE_TIMEOUT`, and the write
+         *     deadline moves with it, so a press that takes longer than that setting
+         *     still gets its own answer. The limit is on the wait and not on the
+         *     writing of the Backup.
          */
         post: operations["takeBackup"];
         delete?: never;

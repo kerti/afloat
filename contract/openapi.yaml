@@ -47,7 +47,8 @@ info:
   # disagree. An operation marked `x-afloat-transfer` has per-route limits:
   # `upload` and `download` move a file, `fetch` is the server fetching one from
   # off-site storage, `send` is the server mailing one while the request waits,
-  # `restore` is a Restore or its undo running while the request waits;
+  # `restore` is a Restore or its undo running while the request waits, `press`
+  # is Take a Backup now waiting for the server to write one;
   # every other operation keeps the ordinary 1 MiB body cap and
   # AFLOAT_HTTP_READ_TIMEOUT / AFLOAT_HTTP_WRITE_TIMEOUT.
   x-afloat-backup-limits:
@@ -58,9 +59,13 @@ info:
     upload_read_deadline_seconds: 300
     # How long a download's answer may take to be written. 5 minutes.
     download_write_deadline_seconds: 300
-    # How long the handler of a transfer route may run: a deadline and a minute
-    # to work in. 6 minutes.
+    # How long the handler of a transfer route may run, the press apart: a
+    # deadline and a minute to work in. 6 minutes.
     transfer_handler_seconds: 360
+    # How long the handler of Take a Backup now may wait for its Backup, as
+    # Uruni's press may; no other route has it. 15 minutes (ruled 28 Dec 2026,
+    # #433).
+    press_handler_seconds: 900
     # What a file may expand to, counted from the bytes actually read. 64 MiB.
     expanded_max_bytes: 67108864
     # The most the writer will write: a Backup over this, compressed, is not
@@ -2442,6 +2447,7 @@ paths:
     post:
       tags: [backup]
       operationId: takeBackup
+      x-afloat-transfer: press
       summary: Take a Backup now.
       description: |
         Writes a **manual** Backup of the caller's Household and keeps the newest
@@ -2476,9 +2482,11 @@ paths:
         ends. Presses of one Household that arrive before the visit starts share
         it and get the same answer; one that arrives once it has started gets a
         visit of its own. A client that leaves stops only its own wait, and so
-        does the server's own time limit on the request: the visit still runs, and
-        so does the upload after it. So a `500 INTERNAL` from that limit does not
-        say that nothing was written.
+        does the server's time limit on the request (**Limits**, below): the
+        visit still runs, and so does the upload after it. A wait that reaches
+        that limit answers `500 INTERNAL`, and **that answer does not mean that
+        nothing was written**: the Backup may be there already, or be written
+        after the answer has gone.
 
         **No Backup is written from a damaged database.** A visit about to write
         one first runs SQLite's `quick_check`; when that, or the read of the
@@ -2493,6 +2501,13 @@ paths:
         `upload_bytes` for the compressed one, and `max` the cap), and nothing is
         written. It is a `422` and not the `413` an upload answers, because this
         request carries no body to be too large.
+
+        **Limits (a transfer route, `x-afloat-transfer: press`).** The request
+        has no body, and its cap is the ordinary 1 MiB. The handler is cut off
+        at 15 minutes, instead of `AFLOAT_HTTP_WRITE_TIMEOUT`, and the write
+        deadline moves with it, so a press that takes longer than that setting
+        still gets its own answer. The limit is on the wait and not on the
+        writing of the Backup.
       responses:
         '201':
           description: A new manual Backup was written.

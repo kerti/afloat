@@ -325,5 +325,6 @@ func (h *Handlers) GetOffsiteStatus(ctx context.Context, _ api.GetOffsiteStatusR
 }
 
 // wireInstant is an instant as the contract's date-time carries it: UTC, to the
-// whole second, like every other instant of the Backups' routes.
+// whole second, like every other instant of the Backups' and mail routes. For an
+// answer only: what is stored or compared keeps its milliseconds.
 func wireInstant(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }

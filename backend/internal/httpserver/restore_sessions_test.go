@@ -284,7 +284,7 @@ func TestARestoreThatDoesNotHappenEndsNoSession(t *testing.T) {
 		f.household(t)
 		before := f.sessionsOf(t, f.mine)
 		rec := f.send(http.MethodPost, "/restore/undo", `{"name":"`+stubBackupName+`","current_password":"`+backupsPassword+`"}`)
-		wantCode(t, rec, http.StatusConflict, "RESTORE_UNDO_UNAVAILABLE")
+		wantCode(t, rec, http.StatusGone, "RESTORE_UNDO_UNAVAILABLE")
 		f.stillSignedIn(t, rec, before, backupsToken)
 	})
 }

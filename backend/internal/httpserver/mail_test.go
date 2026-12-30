@@ -113,7 +113,7 @@ func TestTheMarksAreReadBackAsTheLastMailedInstantAndTheLastFailure(t *testing.T
 		 last_failure_code = 'dial', last_failure_at = '2026-12-21T04:05:06.789Z' WHERE user_id = ?1`, f.userID); err != nil {
 		t.Fatal(err)
 	}
-	f.mailIs(t, `{"backup_alerts":true,"backups_by_mail":"off","last_failure":{"at":"2026-12-21T04:05:06.789Z","code":"dial"},"last_mailed_at":"2026-12-20T01:02:03.456Z"}`)
+	f.mailIs(t, `{"backup_alerts":true,"backups_by_mail":"off","last_failure":{"at":"2026-12-21T04:05:06Z","code":"dial"},"last_mailed_at":"2026-12-20T01:02:03Z"}`)
 }
 
 func TestTheMailRoutesNeedASession(t *testing.T) {

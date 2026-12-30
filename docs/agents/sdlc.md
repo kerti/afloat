@@ -17,6 +17,10 @@ review → merge**
 - **draft ADR or PRD edit** — scaffold-wide calls go in `BOOTSTRAP.md`; backend-specific ones in
   `docs/adr/go/` (see that directory's `README.md` for the `draft` convention); scope changes
   go in `PRD.md`, dated in its change log.
+- **change log** (`PRD.md` §13): one row a day, saying what changed and what was ruled in a sentence or
+  two, with the issue and the document that holds the rule; the detail belongs in that document. When
+  several PRs are open at once, none of them adds a row: the last PR of the batch adds them together, so
+  that they do not conflict on one line (ruled 30 Dec 2026).
 - **issue** — once there's an issue tracker (not yet decided — see `docs/agents/issue-tracker.md` once
   it exists), break the plan into vertical slices with `to-issues`.
 - **build** — `builder` for mechanical work, `builder-deep` for the trust core (trajectory, money,

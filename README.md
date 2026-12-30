@@ -60,8 +60,8 @@ Ports — the front door `16730` (Vite in development, the binary in release and
 - [`docs/PRD.md`](docs/PRD.md) — scope, requirements, open questions.
 - [`docs/CONTEXT.md`](docs/CONTEXT.md) — domain vocabulary and the calculation spec.
 - [`docs/BOOTSTRAP.md`](docs/BOOTSTRAP.md) — stack, conventions, scaffold order.
-- [`SELF-HOSTING.md`](SELF-HOSTING.md) — install, configure, back up, upgrade and remove Afloat on a Linux
-  server.
+- [`SELF-HOSTING.md`](SELF-HOSTING.md) — quick start for running Afloat on a Linux server, and the contents of
+  the guide in [`docs/self-hosting/`](docs/self-hosting/).
 - [`docs/adr/`](docs/adr/) — backend-specific decisions.
 - [`CLAUDE.md`](CLAUDE.md) — rules for AI agents working in this repo.
 

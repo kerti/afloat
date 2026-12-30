@@ -109,7 +109,7 @@ above 0x7F fails a guard test.
   and `curl -k https://localhost/api/health` (needs ports 80 and 443 free; use `down -v` to throw it away).
   `make image` stamps `VERSION=dev`, so that call reports `"version":"dev"`; add `--build-arg VERSION=...`
   to `docker build` for another. `docker compose config` prints YAML: use `--format json` to pipe it to `jq`.
-- **`SELF-HOSTING.md`** (repository root) is the operator's guide to that stack and is maintained with it
+- **`SELF-HOSTING.md`** (repository root) and its chapters in `docs/self-hosting/` are the operator's guide to that stack and are maintained with it
   (BOOTSTRAP §14.5): a change to `docker-compose.yml`, `Caddyfile`, `selfhost.env.example`, a variable the
   compose file reads or the upgrade rules changes it in the same PR. Every command and log line it quotes
   was copied from a run against the real image, so re-run the ones you touch (`docker compose up -d` with
@@ -164,7 +164,7 @@ Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes 
 1. `main` is green, on the commit you mean to tag. The release reads the checks once and does not
    wait, so a check still running is a failed release. Tag a commit whose checks completed: a later push
    to `main` cancels an earlier commit's runs, and a cancelled check fails `verify` too.
-   If `00001_baseline.sql` changed after 30 Dec 2026, *From `v0.1.0-alpha.5`* in `SELF-HOSTING.md` is out of
+   If `00001_baseline.sql` changed after 30 Dec 2026, `docs/self-hosting/upgrade-from-alpha.5.md` is out of
    date: it holds a copy of the `mail_settings` table. Correct it and rehearse it, or remove it.
 2. Tag and push: `git tag vX.Y.Z-alpha.N <commit> && git push origin vX.Y.Z-alpha.N`. The guard accepts
    `vX.Y.Z`, or `vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N`; anything else (a stray `vtest`) publishes nothing.

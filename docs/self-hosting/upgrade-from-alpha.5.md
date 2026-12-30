@@ -1,17 +1,14 @@
 # From `v0.1.0-alpha.5`
 
-`v0.1.0` adds one table, `mail_settings`, to the schema, and nothing carries an `alpha.5` database to it, so steps 1 to 5 end in the refusal (first the app writes a [database copy](upgrade.md#the-database-copy-before-an-upgrade) named `from-unknown`):
+The release after `alpha.5` adds a table, `mail_settings`, to the database. Nothing adds it for you, so the upgrade ends in a refusal that says `1 difference (missing table mail_settings)`. You can add the table yourself, to a copy. **If the refusal names anything else, stop: these steps are not for you.**
 
-```text
-app-1  | {"time":"2026-12-30T12:40:27.477240382Z","level":"INFO","msg":"database copy written before the upgrade","file":"afloat-pre-upgrade-20261230-124027_from-unknown_to-v0.1.0-test.4.sqlite","dir":"/backups","from":"unknown","to":"v0.1.0-test.4"}
-app-1  | {"time":"2026-12-30T12:40:27.479423466Z","level":"ERROR","msg":"fatal","err":"the database schema does not match this version of afloat: 1 difference (missing table mail_settings). Operators: see SELF-HOSTING.md, Upgrading. Developers: delete the database file and its -wal and -shm files"}
-```
+This was tried on 30 Dec 2026 with a database made by the published `alpha.5` image: all data was the same afterwards, and the old passwords worked.
 
-You can add the table yourself, to a copy. This was rehearsed on 30 Dec 2026 from the published `v0.1.0-alpha.5` image, with two Members: every row and figure was the same afterwards, and both signed in with their old passwords. It was not rehearsed from an earlier release.
+**You need** steps 1 to 4 of [Upgrading](upgrade.md#the-steps) done, the settings renamed, and `sqlite3` 3.37 or newer (`sqlite3 --version`).
 
-You need the new release's files and `.env` in place (steps 3 and 4), the old settings renamed, and `sqlite3` 3.37 or newer on the server (`sqlite3 --version`). Run the three blocks below **one at a time**, from the directory that holds the new files, and look at what each prints before you go on. In each, a command that fails stops the rest. The first two leave the database volume as it is; only the third deletes it.
+Run the three blocks **one at a time** in the directory with the new files, and read what each prints before you go on. Only the third deletes anything.
 
-**1. Copy the database out, and check the copy.**
+## 1. Copy the database out, and check the copy
 
 ```sh
 mkdir old-data &&
@@ -22,7 +19,7 @@ sqlite3 old-data/afloat.db 'PRAGMA integrity_check; PRAGMA foreign_key_check; SE
 
 You need `ok`, then your number of Households and of Members, and nothing else. If you see anything else, stop here. If `mkdir` says `old-data` exists, it is from an earlier try and may be your only good copy: do not delete it, move it somewhere safe first.
 
-**2. Add the table to a second copy.**
+## 2. Add the table to a second copy
 
 ```sh
 mkdir upgraded &&
@@ -69,7 +66,9 @@ sqlite3 upgraded/afloat.db 'PRAGMA integrity_check; PRAGMA foreign_key_check; SE
 
 You need `ok` and `0`, and nothing else. If you see anything else, stop here. An `upgraded` directory from an earlier try can be deleted; run this block again after that.
 
-**3. Put that copy in place. This deletes the database volume.** Go on only if both checks above were right.
+## 3. Put that copy in place
+
+**This deletes the database volume.** Go on only if both checks above were right.
 
 ```sh
 BUSYBOX=busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
@@ -92,7 +91,9 @@ Then check that it took: `docker compose logs app` ends with `schema matches thi
 
 **Keep `old-data` until you have signed in and looked.** It is the database as `alpha.5` left it, and as sensitive as the database. The `from-unknown` database copy in `/backups` holds the same. Delete `old-data` and `upgraded-in-use` when you no longer want them.
 
-**To go back to `alpha.5`,** go to the directory with the `alpha.5` files and its own `.env`, with the old setting names: `alpha.5` does not know `AFLOAT_FOUNDING_DISABLED`, so with the new `.env` it would open founding. Put the full path of `old-data` in the first line. **This deletes the database volume,** and what was entered on the new version with it, a Backup passphrase included. A copy of it stays in `replaced`:
+## To go back to `alpha.5`
+
+Go to the directory with the `alpha.5` files and its own `.env`, with the old setting names: `alpha.5` does not know `AFLOAT_FOUNDING_DISABLED`, so with the new `.env` it would open founding. Put the full path of `old-data` in the first line. **This deletes the database volume,** and what was entered on the new version with it, a Backup passphrase included. A copy of it stays in `replaced`:
 
 ```sh
 OLD_DATA=/full/path/to/old-data

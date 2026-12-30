@@ -117,7 +117,7 @@ func newRestoreFixture(t *testing.T) restoreFixture {
 		CookieSecure: true, FirstBackoff: time.Second, MaxBackoff: time.Minute,
 	})
 	f.svc = backup.NewService(backup.Deps{
-		Querier: f.tdb.Queries, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
+		Querier: f.tdb.Queries, Check: f.tdb.QuickCheck, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
 		Beginner: switchedBeginner{testutil.HookBeginner{Inner: f.tdb.Pool, Raw: f.tdb.DB, Tx: testutil.HookTx{
 			Before: func(_ txguard.Tx, query string, _ []any) {
 				if strings.Contains(query, testutil.Marker("RestoreWipePockets")) {

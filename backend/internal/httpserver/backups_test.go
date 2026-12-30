@@ -85,7 +85,7 @@ func newBackupsFixtureWith(t *testing.T, opts ...backup.HandlerOption) backupsFi
 		CookieSecure: true, FirstBackoff: time.Second, MaxBackoff: time.Minute,
 	})
 	f.svc = backup.NewService(backup.Deps{
-		Querier: tdb.Queries, Beginner: tdb.Pool, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
+		Querier: tdb.Queries, Beginner: tdb.Pool, Check: tdb.QuickCheck, Dir: f.dir, Now: func() time.Time { return backupsNow }, AppVersion: "test",
 		OffsiteDir: f.offsite, OffsiteDial: f.s3.Dial,
 	})
 	startScheduler(t, f.svc)

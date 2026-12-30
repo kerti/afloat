@@ -120,11 +120,11 @@ func TestSendNowRefusalsAndItsAnswers(t *testing.T) {
 	if args := argsOf(t, rec); args["reason"] != "rcpt" || len(args) != 1 {
 		t.Errorf("args = %v, want reason rcpt", args)
 	}
-	f.mailIs(t, `{"backup_alerts":true,"backups_by_mail":"off","last_failure":{"at":"2026-12-19T03:04:05.678Z","code":"rcpt"}}`)
+	f.mailIs(t, `{"backup_alerts":true,"backups_by_mail":"off","last_failure":{"at":"2026-12-19T03:04:05Z","code":"rcpt"}}`)
 
 	m.fail = ""
 	rec = f.sendNow(sendBody)
-	want := `{"attached":true,"backup_alerts":true,"backups_by_mail":"off","last_mailed_at":"2026-12-19T03:04:05.678Z"}`
+	want := `{"attached":true,"backup_alerts":true,"backups_by_mail":"off","last_mailed_at":"2026-12-19T03:04:05Z"}`
 	var got, expected map[string]any
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 		t.Fatalf("send = %d %s", rec.Code, rec.Body.String())

@@ -2035,8 +2035,8 @@ export interface paths {
          *     `POST /auth/local/change-password` does. Validation
          *     runs in this order: the body's shape, then the password, then the handle.
          *     A handle that is unknown, expired (15 minutes), replaced by a later
-         *     inspect, or another Member's is one `404 BACKUP_HANDLE_GONE`: inspect
-         *     again.
+         *     inspect, or another Member's is one `410 BACKUP_HANDLE_GONE`, the same
+         *     answer for each, so it does not say which: inspect again.
          *
          *     The server first writes a **pre-restore** Backup of the current state,
          *     local only, then in one write transaction re-checks that the rows have
@@ -2131,7 +2131,7 @@ export interface paths {
          *     be undone. When it cannot, for whatever reason (`name` is not the current
          *     `undo`'s, the Household never restored, its rows have changed since, the pre-restore Backup is no
          *     longer on the server, or a write landed while the undo was starting), the
-         *     answer is one code, `409 RESTORE_UNDO_UNAVAILABLE`, and nothing is
+         *     answer is one code, `410 RESTORE_UNDO_UNAVAILABLE`, and nothing is
          *     changed. The way back is then to restore the pre-restore Backup from the
          *     list. `409 BACKUP_RETRY` is left for an undo that still can be done and
          *     was not, which changed nothing.
@@ -2139,7 +2139,7 @@ export interface paths {
          *     **The caller must be a Member in the pre-restore Backup**, by the rule
          *     of `POST /restore`: a User who joined after it was taken is `422
          *     BACKUP_RESTORER_NOT_MEMBER`, with nothing changed and nothing written,
-         *     and the `undo` stays for the others. It comes after `409
+         *     and the `undo` stays for the others. It comes after `410
          *     RESTORE_UNDO_UNAVAILABLE`, so the order is the body's shape, the
          *     password, the session, whether the Restore can still be undone, then
          *     this.
@@ -3863,7 +3863,7 @@ export interface components {
             code: string;
             /**
              * Format: date-time
-             * @description When it failed, an instant in UTC.
+             * @description When it failed, UTC, to the whole second.
              */
             at: string;
         };
@@ -3882,7 +3882,7 @@ export interface components {
             backups_by_mail: components["schemas"]["BackupsByMail"];
             /**
              * Format: date-time
-             * @description When a Backup was last mailed to the caller, an instant in UTC.
+             * @description When a Backup was last mailed to the caller, UTC, to the whole second.
              *     Omitted when none has been, or after a change of the
              *     account email or of the Household's Backup passphrase cleared it.
              */
@@ -3898,7 +3898,7 @@ export interface components {
             backups_by_mail: components["schemas"]["BackupsByMail"];
             /**
              * Format: date-time
-             * @description When a Backup was last mailed to the caller, an instant in UTC.
+             * @description When a Backup was last mailed to the caller, UTC, to the whole second.
              */
             last_mailed_at?: string;
             last_failure?: components["schemas"]["MailFailure"];
@@ -4274,8 +4274,8 @@ export interface components {
          *     `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
          *     `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
          *     Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
-         *     (`404`, no `args`) is a Restore handle that no longer works.
-         *     `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+         *     (`410`, no `args`) is a Restore handle that no longer works.
+         *     `RESTORE_UNDO_UNAVAILABLE` (`410`, no `args`) is an undo of a last
          *     Restore that cannot be undone from there, for whatever reason; it
          *     changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
          *     server could not write to its backup directory, which may be full or
@@ -4379,8 +4379,6 @@ export interface components {
          *     and an already-joined id alike. A Backup's `name` answers it for an
          *     unknown name and another Household's alike, and an object the
          *     off-site storage does not hold answers it too.
-         *     `BACKUP_HANDLE_GONE` is the one other code on a `404`: a Restore's
-         *     staging handle that is unknown, expired, replaced or another Member's.
          *     A path that matches no route is a bare `404` with no body, not this.
          */
         NotFound: {
@@ -4410,9 +4408,7 @@ export interface components {
          *     another Household's row holds (no `args`). `BACKUP_EMAIL_TAKEN`: it holds
          *     an email a different live User holds. `BACKUP_RETRY`: a write landed
          *     while the Restore was starting, or its deadline passed, and nothing was
-         *     changed. `RESTORE_UNDO_UNAVAILABLE`: an undo of the last Restore that can
-         *     no longer be made, or never could; nothing was changed (no `args`).
-         *     `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
+         *     changed. `BACKUP_OFFSITE_NOT_SET`: the Household has no off-site storage.
          *     `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
          *     settings, or a set or a clear of the Backup passphrase, that finds the
          *     settings file unreadable, which is never written over (no `args`).
@@ -4436,6 +4432,21 @@ export interface components {
          *     Send a Backup now, when the settings file that holds the passphrase cannot be read.
          */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description What the request names is ended or no longer there, and nothing was
+         *     changed (no `args`). `BACKUP_HANDLE_GONE`: a Restore's staging handle
+         *     that is unknown, expired, replaced by a later inspect or another
+         *     Member's, one answer for each. `RESTORE_UNDO_UNAVAILABLE`: an undo of
+         *     the last Restore that can no longer be made, or never could.
+         */
+        Gone: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6020,8 +6031,8 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
             422: components["responses"]["UnprocessableBackup"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
@@ -6060,6 +6071,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
             422: components["responses"]["UnprocessableBackup"];
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];

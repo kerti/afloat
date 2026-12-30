@@ -514,7 +514,7 @@
       - sql: SELECT backup_alerts FROM mail_settings WHERE user_id = '0192f0a0-0000-7000-8000-0000000000b1'
         rows: [{backup_alerts: 0}]
 
-- name: "mail settings - the marks are read back as the last-mailed instant and the last failure"
+- name: "mail settings - the marks are read back as the last-mailed instant and the last failure, in whole seconds"
   issue: "378"
   profile: mail-enabled
   given:
@@ -525,8 +525,31 @@
     path: /me/mail
   expect:
     status: 200
-    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-20T01:02:03.456Z", last_failure: {code: dial, at: "2026-12-21T04:05:06.789Z"}}
+    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-20T01:02:03Z", last_failure: {code: dial, at: "2026-12-21T04:05:06Z"}}
     cookies: {}
+    rows:
+      - sql: SELECT last_mailed_at, last_failure_at FROM mail_settings
+        rows: [{last_mailed_at: "2026-12-20T01:02:03.456Z", last_failure_at: "2026-12-21T04:05:06.789Z"}]
+
+- name: "mail settings - a write answers the marks in whole seconds and leaves them stored as they were"
+  issue: "434"
+  profile: mail-enabled
+  given:
+    - *login
+    - sql: INSERT INTO mail_settings (user_id, household_id, last_mailed_hash12, last_mailed_at, last_failure_code, last_failure_at) VALUES ('0192f0a0-0000-7000-8000-0000000000a1', '0192f0a0-0000-7000-8000-000000000001', '0123456789ab', '2026-12-20T01:02:03.456Z', 'dial', '2026-12-21T04:05:06.789Z')
+  request:
+    method: PUT
+    path: /me/mail
+    headers:
+      Content-Type: application/json
+    body: '{"backup_alerts":false,"backups_by_mail":"off"}'
+  expect:
+    status: 200
+    body_json: {backup_alerts: false, backups_by_mail: off, last_mailed_at: "2026-12-20T01:02:03Z", last_failure: {code: dial, at: "2026-12-21T04:05:06Z"}}
+    cookies: {}
+    rows:
+      - sql: SELECT last_mailed_at, last_failure_at FROM mail_settings
+        rows: [{last_mailed_at: "2026-12-20T01:02:03.456Z", last_failure_at: "2026-12-21T04:05:06.789Z"}]
 
 - name: "mail settings - GET with no session is refused"
   issue: "378"
@@ -895,7 +918,7 @@
     body: '{"current_password":"conformance-correct-horse"}'
   expect:
     status: 200
-    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-19T03:04:05.678Z", attached: true}
+    body_json: {backup_alerts: true, backups_by_mail: off, last_mailed_at: "2026-12-19T03:04:05Z", attached: true}
     cookies: {}
     rows:
       - sql: SELECT backup_alerts, backups_by_mail, length(last_mailed_hash12) AS hash, last_mailed_at, last_failure_code FROM mail_settings

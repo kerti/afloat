@@ -1578,8 +1578,8 @@ type Error struct {
 	// `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
 	// `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 	// Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
-	// (`404`, no `args`) is a Restore handle that no longer works.
-	// `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+	// (`410`, no `args`) is a Restore handle that no longer works.
+	// `RESTORE_UNDO_UNAVAILABLE` (`410`, no `args`) is an undo of a last
 	// Restore that cannot be undone from there, for whatever reason; it
 	// changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
 	// server could not write to its backup directory, which may be full or
@@ -1683,8 +1683,8 @@ type Error struct {
 // `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
 // `BACKUP_EMAIL_TAKEN` and `BACKUP_RETRY` (`409`, no `args`) are a
 // Restore's refusals, and each changes nothing. `BACKUP_HANDLE_GONE`
-// (`404`, no `args`) is a Restore handle that no longer works.
-// `RESTORE_UNDO_UNAVAILABLE` (`409`, no `args`) is an undo of a last
+// (`410`, no `args`) is a Restore handle that no longer works.
+// `RESTORE_UNDO_UNAVAILABLE` (`410`, no `args`) is an undo of a last
 // Restore that cannot be undone from there, for whatever reason; it
 // changes nothing. `BACKUP_WRITE_FAILED` (`500`, no `args`) is a file the
 // server could not write to its backup directory, which may be full or
@@ -2005,7 +2005,7 @@ type Locale string
 // MailFailure The caller's last failed mail and when. Cleared by the next success, and
 // by a change of the account email.
 type MailFailure struct {
-	// At When it failed, an instant in UTC.
+	// At When it failed, UTC, to the whole second.
 	At time.Time `json:"at"`
 
 	// Code Why it failed, one word of the server's own and never the relay's
@@ -2042,7 +2042,7 @@ type MailSettings struct {
 	// by a change of the account email.
 	LastFailure *MailFailure `json:"last_failure,omitempty"`
 
-	// LastMailedAt When a Backup was last mailed to the caller, an instant in UTC.
+	// LastMailedAt When a Backup was last mailed to the caller, UTC, to the whole second.
 	// Omitted when none has been, or after a change of the
 	// account email or of the Household's Backup passphrase cleared it.
 	LastMailedAt *time.Time `json:"last_mailed_at,omitempty"`
@@ -2761,7 +2761,7 @@ type SendNowResult struct {
 	// by a change of the account email.
 	LastFailure *MailFailure `json:"last_failure,omitempty"`
 
-	// LastMailedAt When a Backup was last mailed to the caller, an instant in UTC.
+	// LastMailedAt When a Backup was last mailed to the caller, UTC, to the whole second.
 	LastMailedAt *time.Time `json:"last_mailed_at,omitempty"`
 }
 
@@ -3196,6 +3196,13 @@ type Conflict = Error
 // deliberately no `message` field: shipping English beside the code invites
 // copy drift between the two.
 type Forbidden = Error
+
+// Gone The one error envelope the API emits (PRD N7), identical in shape
+// to Balances ADR-0027. It carries **codes, not messages** — the frontend
+// looks `code` up in its i18n catalogue and interpolates `args`. There is
+// deliberately no `message` field: shipping English beside the code invites
+// copy drift between the two.
+type Gone = Error
 
 // InternalError The one error envelope the API emits (PRD N7), identical in shape
 // to Balances ADR-0027. It carries **codes, not messages** — the frontend
@@ -5371,6 +5378,8 @@ type BadRequestJSONResponse Error
 type ConflictJSONResponse Error
 
 type ForbiddenJSONResponse Error
+
+type GoneJSONResponse Error
 
 type InternalErrorJSONResponse Error
 
@@ -9597,20 +9606,6 @@ func (response RestoreBackup403JSONResponse) VisitRestoreBackupResponse(w http.R
 	return err
 }
 
-type RestoreBackup404JSONResponse struct{ NotFoundJSONResponse }
-
-func (response RestoreBackup404JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(404)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type RestoreBackup409JSONResponse struct{ ConflictJSONResponse }
 
 func (response RestoreBackup409JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
@@ -9621,6 +9616,20 @@ func (response RestoreBackup409JSONResponse) VisitRestoreBackupResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreBackup410JSONResponse struct{ GoneJSONResponse }
+
+func (response RestoreBackup410JSONResponse) VisitRestoreBackupResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.GoneJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10134,6 +10143,20 @@ func (response UndoRestore409JSONResponse) VisitUndoRestoreResponse(w http.Respo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UndoRestore410JSONResponse struct{ GoneJSONResponse }
+
+func (response UndoRestore410JSONResponse) VisitUndoRestoreResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.GoneJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(410)
 	_, err := buf.WriteTo(w)
 	return err
 }

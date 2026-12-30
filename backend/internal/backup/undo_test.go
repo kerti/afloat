@@ -1090,9 +1090,9 @@ func TestUndoRestoreAnswers(t *testing.T) {
 
 	f.change(f.hid)
 	resp := undo(verified)
-	conflict, ok := resp.(api.UndoRestore409JSONResponse)
-	if !ok || conflict.Code != api.RESTOREUNDOUNAVAILABLE || conflict.Args != nil {
-		t.Errorf("undo after a change = %T %+v, want 409 RESTORE_UNDO_UNAVAILABLE", resp, resp)
+	gone, ok := resp.(api.UndoRestore410JSONResponse)
+	if !ok || gone.Code != api.RESTOREUNDOUNAVAILABLE || gone.Args != nil {
+		t.Errorf("undo after a change = %T %+v, want 410 RESTORE_UNDO_UNAVAILABLE", resp, resp)
 	}
 	if l := list(); l.Undo != nil {
 		t.Errorf("list still offers %+v", l.Undo)

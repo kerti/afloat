@@ -403,7 +403,7 @@
       - sql: SELECT (SELECT count(*) FROM pockets) AS pockets, (SELECT count(*) FROM expenses) AS expenses
         rows: [{pockets: 0, expenses: 0}]
 
-- name: offsite pick - an object of an older generation is 422 BACKUP_WRONG_PASSPHRASE with the stored passphrase
+- name: offsite pick - an object of an older generation is 422 BACKUP_PASSPHRASE_REQUIRED with the stored passphrase
   issue: "328"
   given:
     - *login
@@ -418,10 +418,10 @@
     body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030000-manual-fv1-5442e2f68287.json.gz"}'
   expect:
     status: 422
-    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    body_json: {code: BACKUP_PASSPHRASE_REQUIRED}
     cookies: {}
 
-- name: offsite pick - a passphrase that does not open it is 422 BACKUP_WRONG_PASSPHRASE too
+- name: offsite pick - a typed passphrase that does not open it is 422 BACKUP_WRONG_PASSPHRASE
   issue: "328"
   given:
     - *login
@@ -610,7 +610,7 @@
     body_json: {code: BACKUP_WRONG_PASSPHRASE}
     cookies: {}
 
-- name: restore - an uploaded age file with no passphrase part is 422 BACKUP_WRONG_PASSPHRASE
+- name: restore - an uploaded age file with no passphrase part is 422 BACKUP_PASSPHRASE_REQUIRED
   issue: "328"
   given: *restore-signed-in
   request:
@@ -621,7 +621,7 @@
     body_file: backup/upload-age-no-passphrase.bin
   expect:
     status: 422
-    body_json: {code: BACKUP_WRONG_PASSPHRASE}
+    body_json: {code: BACKUP_PASSPHRASE_REQUIRED}
     cookies: {}
 
 # A passphrase part over 1024 characters is the JSON pick's refusal (ruled 23 Dec

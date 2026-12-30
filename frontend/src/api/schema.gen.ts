@@ -1866,11 +1866,13 @@ export interface paths {
          *     is for `POST /restore/inspect/offsite`, whether or not the file is
          *     encrypted. An `.age` file asking for a scrypt work factor above 17, such
          *     as one made with `age -p`, is `422 BACKUP_WORK_FACTOR_TOO_HIGH` (decrypt it with `age -d`
-         *     first); a wrong or missing passphrase is `422 BACKUP_WRONG_PASSPHRASE`,
-         *     reported apart from a damaged file; and nothing reaches the decoder until
-         *     the stream has ended cleanly. A request whose `Content-Type` is not
-         *     `multipart/form-data` with a boundary is `400 INVALID_JSON_BODY`, the
-         *     code for a body that did not decode at all.
+         *     first); an `.age` file sent with no passphrase part, or an empty one, is
+         *     `422 BACKUP_PASSPHRASE_REQUIRED`, and a passphrase that does not open it
+         *     is `422 BACKUP_WRONG_PASSPHRASE`, each reported apart from a damaged
+         *     file; and nothing reaches the decoder until the stream has ended cleanly.
+         *     A request whose `Content-Type` is not `multipart/form-data` with a
+         *     boundary is `400 INVALID_JSON_BODY`, the code for a body that did not
+         *     decode at all.
          *
          *     **Limits (a transfer route, `x-afloat-transfer: upload`).** The body is
          *     capped at 32 MiB, the whole multipart body, framing included (a
@@ -1958,10 +1960,11 @@ export interface paths {
          *     generation present.
          *
          *     The stored passphrase is tried first. An object written under an earlier
-         *     passphrase is `422 BACKUP_WRONG_PASSPHRASE`, and the caller sends the
+         *     passphrase is `422 BACKUP_PASSPHRASE_REQUIRED`, and the caller sends the
          *     passphrase of that time as `passphrase`, used once and never stored, in a
-         *     body and never in a URL or a log. The scrypt work-factor cap of 17
-         *     applies as it does to an upload.
+         *     body and never in a URL or a log; one that does not open the object is
+         *     `422 BACKUP_WRONG_PASSPHRASE`. The scrypt work-factor cap of 17 applies
+         *     as it does to an upload.
          *
          *     **Limits (a transfer route, `x-afloat-transfer: fetch`).** The request is
          *     the ordinary 1 MiB, but the server fetches the object from the
@@ -4266,9 +4269,13 @@ export interface components {
          *     loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
          *     an undo of one, of a Backup that does not hold the signed-in User as a
          *     Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
-         *     first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
-         *     (`422`, no `args`; the second is an `.age` file asking for a scrypt work
-         *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+         *     first. `BACKUP_PASSPHRASE_REQUIRED` (`422`, no `args`) is an encrypted
+         *     file that needs a passphrase the caller has not typed: none, or an empty
+         *     one, came with an upload, or the stored one does not open the off-site
+         *     object. `BACKUP_WRONG_PASSPHRASE` (`422`, no `args`) is a typed
+         *     passphrase that does not open the file. `BACKUP_WORK_FACTOR_TOO_HIGH`
+         *     (`422`, no `args`) is an `.age` file asking for a scrypt work factor
+         *     above 17, which `age -d` decrypts. `BACKUP_TOO_LARGE` (`413`, or `422`
          *     for Take now on a Household over the writer's caps)
          *     carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
          *     `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
@@ -4311,7 +4318,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_WRITE_FAILED" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_WRITE_FAILED" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_PASSPHRASE_REQUIRED" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4518,8 +4525,10 @@ export interface components {
          *     holds a User this instance lacks, which only the operator's
          *     `afloat restore` can load), `BACKUP_RESTORER_NOT_MEMBER` (it does not
          *     hold the signed-in User in its `users`, or holds them soft-deleted),
-         *     `BACKUP_WRONG_PASSPHRASE` (an `.age` file the
-         *     passphrase does not open, or none was given) and
+         *     `BACKUP_PASSPHRASE_REQUIRED` (an encrypted file
+         *     with no passphrase given, or an off-site object the stored one does not
+         *     open and none was typed), `BACKUP_WRONG_PASSPHRASE` (a typed passphrase
+         *     does not open the file) and
          *     `BACKUP_WORK_FACTOR_TOO_HIGH` (an `.age` file asking for a scrypt work
          *     factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` is here
          *     too, with `args.limit` and `args.max`, for a stored Backup that is over a

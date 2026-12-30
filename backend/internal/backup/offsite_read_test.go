@@ -531,8 +531,8 @@ func TestATruncatedStreamAndAFlippedByteAreDamagedAndNothingReachesTheDecoder(t 
 			if !errors.Is(err, ErrDamaged) || !errors.Is(err, ErrUnreadable) {
 				t.Fatalf("err = %v, want ErrDamaged, an ErrUnreadable", err)
 			}
-			if errors.Is(err, ErrWrongPassphrase) {
-				t.Errorf("damage was reported as a wrong passphrase")
+			if errors.Is(err, ErrWrongPassphrase) || errors.Is(err, ErrPassphraseRequired) {
+				t.Errorf("damage was reported as a passphrase refusal: %v", err)
 			}
 			if spy.Load() != 0 {
 				t.Errorf("the decoder was reached %d times by a stream that did not end cleanly", spy.Load())
@@ -557,11 +557,17 @@ func TestAWrongPassphraseIsNotDamageAndAnOlderGenerationAsksForItsOwn(t *testing
 	spy := f.spy()
 
 	_, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), nil)
-	if !errors.Is(err, ErrWrongPassphrase) {
-		t.Fatalf("the stored passphrase on an older generation's object = %v, want ErrWrongPassphrase", err)
+	if !errors.Is(err, ErrPassphraseRequired) || errors.Is(err, ErrWrongPassphrase) {
+		t.Fatalf("the stored passphrase on an older generation's object = %v, want ErrPassphraseRequired", err)
 	}
 	if errors.Is(err, ErrUnreadable) || errors.Is(err, ErrDamaged) {
-		t.Errorf("a wrong passphrase was reported as damage: %v", err)
+		t.Errorf("a passphrase refusal was reported as damage: %v", err)
+	}
+	// The route refuses an empty typed passphrase before this; asked anyway,
+	// nothing was typed.
+	empty := ""
+	if _, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), &empty); !errors.Is(err, ErrPassphraseRequired) {
+		t.Errorf("an empty passphrase = %v, want ErrPassphraseRequired", err)
 	}
 	wrong := strayPassphrase
 	if _, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), &wrong); !errors.Is(err, ErrWrongPassphrase) {
@@ -583,7 +589,7 @@ func TestAWrongPassphraseIsNotDamageAndAnOlderGenerationAsksForItsOwn(t *testing
 		t.Errorf("a passphrase the Member typed for one pick is in the settings file")
 	}
 	// And the next pick, without it, asks again.
-	if _, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), nil); !errors.Is(err, ErrWrongPassphrase) {
+	if _, err := f.svc.InspectOffsite(context.Background(), f.who(), e.FileName(), nil); !errors.Is(err, ErrPassphraseRequired) {
 		t.Errorf("the pick after = %v, want it to ask for the passphrase again", err)
 	}
 }
@@ -726,9 +732,15 @@ func TestAnUploadedAgeFileIsToldByItsFirstBytesAndOpenedWithItsPassphrase(t *tes
 	if _, err := f.svc.InspectUploadWith(context.Background(), f.who(), bytes.NewReader(plain), olderPassphrase); err != nil {
 		t.Errorf("a plain upload with a passphrase = %v, want it ignored", err)
 	}
-	for name, pass := range map[string]string{"none": "", "wrong": strayPassphrase} {
-		if _, err := f.svc.InspectUploadWith(context.Background(), f.who(), bytes.NewReader(encrypted), pass); !errors.Is(err, ErrWrongPassphrase) {
-			t.Errorf("%s passphrase = %v, want ErrWrongPassphrase", name, err)
+	for name, tc := range map[string]struct {
+		pass string
+		want error
+	}{
+		"no":    {"", ErrPassphraseRequired},
+		"wrong": {strayPassphrase, ErrWrongPassphrase},
+	} {
+		if _, err := f.svc.InspectUploadWith(context.Background(), f.who(), bytes.NewReader(encrypted), tc.pass); !errors.Is(err, tc.want) {
+			t.Errorf("%s passphrase = %v, want %v", name, err, tc.want)
 		}
 	}
 	if _, err := f.svc.InspectUploadWith(context.Background(), f.who(), bytes.NewReader(encrypted[:len(encrypted)-40]), olderPassphrase); !errors.Is(err, ErrDamaged) {
@@ -767,7 +779,7 @@ func TestADecryptedFileIsMadeWithTheGoldenVectorAndOnlyInTheGivenDirectory(t *te
 		want error
 	}{
 		"wrong passphrase": {bytes.NewReader(readTestdata(t, "golden-wf17.age")), strayPassphrase, ErrWrongPassphrase},
-		"no passphrase":    {bytes.NewReader(readTestdata(t, "golden-wf17.age")), "", ErrWrongPassphrase},
+		"no passphrase":    {bytes.NewReader(readTestdata(t, "golden-wf17.age")), "", ErrPassphraseRequired},
 		"work factor 18":   {bytes.NewReader(readTestdata(t, "cli-default-wf18.age")), "golden vector passphrase", ErrWorkFactor},
 	} {
 		if _, err := DecryptToFile(context.Background(), dir, "decrypted-*", tc.src, tc.pass); !errors.Is(err, tc.want) {

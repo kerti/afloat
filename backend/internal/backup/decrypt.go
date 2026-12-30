@@ -33,10 +33,16 @@ func IsEncrypted(head []byte) bool { return bytes.HasPrefix(head, []byte(ageMagi
 const EncryptedHeadLen = len(ageMagic)
 
 var (
+	// ErrPassphraseRequired is BACKUP_PASSPHRASE_REQUIRED: there is no typed
+	// passphrase to open the file with. None was given, or the Household's stored
+	// one, tried on its behalf, does not open an off-site object. It does not wrap
+	// ErrWrongPassphrase: the two are different answers.
+	ErrPassphraseRequired = errors.New("backup: the encrypted file needs a passphrase")
+
 	// ErrWrongPassphrase is BACKUP_WRONG_PASSPHRASE: a well-formed age file the
-	// passphrase does not open, or none was given. A file whose header was altered
-	// looks the same, which the format cannot tell apart; a file whose body was cut
-	// or changed is ErrDamaged, because the passphrase did open it.
+	// passphrase does not open. A file whose header was altered looks the same,
+	// which the format cannot tell apart; a file whose body was cut or changed is
+	// ErrDamaged, because the passphrase did open it.
 	ErrWrongPassphrase = errors.New("backup: the passphrase does not open the encrypted file")
 
 	// ErrWorkFactor is BACKUP_WORK_FACTOR_TOO_HIGH: the file asks for more scrypt
@@ -58,18 +64,19 @@ var (
 //
 // The returned path exists only when the whole stream was read and every chunk of
 // it authenticated; on any error nothing is left behind. The caller owns the file
-// from then on. The errors it answers are ErrWrongPassphrase, ErrWorkFactor,
-// ErrDamaged, *TooLargeError (the upload cap), *SourceError (the bytes src gave
-// failed, not the file), the context's own error, or ErrWriteFailed (the volume
-// failed). None carries the passphrase.
+// from then on. The errors it answers are ErrPassphraseRequired (an empty
+// passphrase), ErrWrongPassphrase, ErrWorkFactor, ErrDamaged, *TooLargeError (the
+// upload cap), *SourceError (the bytes src gave failed, not the file), the
+// context's own error, or ErrWriteFailed (the volume failed). None carries the
+// passphrase.
 //
 // It takes the process's one scrypt slot while the key is derived, so a second
 // call waits for the first, bounded by ctx.
 func DecryptToFile(ctx context.Context, dir, pattern string, src io.Reader, passphrase string) (path string, err error) {
 	if passphrase == "" {
-		// None was given: the same answer as a wrong one, without a file made or a
-		// scrypt slot taken (age refuses an empty passphrase before it reads).
-		return "", ErrWrongPassphrase
+		// None was given: refused without a file made or a scrypt slot taken (age
+		// refuses an empty passphrase before it reads).
+		return "", ErrPassphraseRequired
 	}
 	f, err := os.CreateTemp(dir, pattern)
 	if err != nil {

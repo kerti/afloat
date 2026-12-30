@@ -66,9 +66,9 @@ type Inspected struct {
 
 // InspectUpload stages the Backup src carries and judges it, leaving the
 // Household untouched. src is read to its end or the upload cap, whichever is
-// first. A file that begins as an age file is an encrypted one and is opened with
-// no passphrase (BACKUP_WRONG_PASSPHRASE); InspectUploadWith is the one that has
-// one.
+// first. A file that begins as an age file is an encrypted one and there is no
+// passphrase to open it with (BACKUP_PASSPHRASE_REQUIRED); InspectUploadWith is
+// the one that has one.
 func (s *Service) InspectUpload(ctx context.Context, who Who, src io.Reader) (Inspected, error) {
 	return s.InspectUploadWith(ctx, who, src, "")
 }

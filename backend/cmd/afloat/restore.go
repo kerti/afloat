@@ -298,7 +298,8 @@ func readBackupFile(ctx context.Context, env restoreEnv, backupDir, path string)
 func describeDecryptRefusal(err error) error {
 	var tooLarge *backup.TooLargeError
 	var source *backup.SourceError
-	if errors.Is(err, backup.ErrWrongPassphrase) || errors.Is(err, backup.ErrWorkFactor) || errors.Is(err, backup.ErrDamaged) ||
+	if errors.Is(err, backup.ErrPassphraseRequired) || errors.Is(err, backup.ErrWrongPassphrase) ||
+		errors.Is(err, backup.ErrWorkFactor) || errors.Is(err, backup.ErrDamaged) ||
 		errors.As(err, &tooLarge) || errors.As(err, &source) {
 		return describeLoadRefusal(err)
 	}
@@ -370,7 +371,9 @@ func describeLoadRefusal(err error) error {
 	switch {
 	case errors.As(err, &source):
 		return fmt.Errorf("cannot read the file: %w", innermost(source.Err))
-	case errors.Is(err, backup.ErrWrongPassphrase):
+	case errors.Is(err, backup.ErrPassphraseRequired), errors.Is(err, backup.ErrWrongPassphrase):
+		// askPassphrase lets no empty one through, so the command has no words
+		// of its own for a passphrase that is wanting.
 		return errors.New("the passphrase does not open the encrypted file")
 	case errors.Is(err, backup.ErrWorkFactor):
 		return errors.New("the encrypted file asks for more memory than Afloat will spend to open it (it was probably made with `age -p`); " +

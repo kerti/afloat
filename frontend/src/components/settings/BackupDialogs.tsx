@@ -41,9 +41,9 @@ import { useBackupWords } from "@/lib/useBackupWords";
 // A Backup's row opened: what it is, then [Download | Restore]. `error` is a
 // refusal of the inspect, which waits for its answer with the dialog open. A
 // Backup that only the destination holds has no Download (a download is a file
-// on this server), and asks for a passphrase when it was written under an
-// earlier one, or when the one we tried did not open it: sent once, kept in
-// this dialog's state and nowhere else, gone when it closes.
+// on this server), and asks for a passphrase when the stored one does not open
+// it: sent once, kept in this dialog's state and nowhere else, gone when it
+// closes.
 export function BackupDialog({
   me,
   backup,
@@ -67,16 +67,18 @@ export function BackupDialog({
   const words = useBackupWords();
   const [passphrase, setPassphrase] = useState("");
   const offsiteOnly = backup.location === "offsite";
+  const required = error?.code === "BACKUP_PASSPHRASE_REQUIRED";
   const wrong = error?.code === "BACKUP_WRONG_PASSPHRASE";
   // Uruni's rule (ADR 0007, T2): the stored passphrase is tried first, whatever
   // the generation, and the field appears only once it is refused. Editing
   // clears the refusal; the field it revealed must stay while they type.
   const [refused, setRefused] = useState(false);
-  if (wrong && !refused) setRefused(true);
+  if ((required || wrong) && !refused) setRefused(true);
   const askPassphrase = offsiteOnly && refused;
-  // A refusal of the stored one is explained by the hint, not a "that passphrase" error.
-  const fieldError = askPassphrase && wrong && passphrase !== "" ? errorMessage(t, error) : null;
-  const formError = error && !(askPassphrase && wrong) ? inspectErrorMessage(t, error) : null;
+  // With the field there, its hint says a passphrase is required.
+  const fieldError = askPassphrase && wrong ? errorMessage(t, error) : null;
+  const formError =
+    error && !(askPassphrase && (required || wrong)) ? inspectErrorMessage(t, error) : null;
   return (
     // Not dismissible while the inspect is in flight.
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>

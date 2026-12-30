@@ -830,9 +830,10 @@ which the maintainer wants generic off-site behaviour to match; Settings > Backu
 - **Restore from the destination** tries the stored passphrase first. A Backup it does not open
   asks for its own passphrase in the same dialog, once refused, with the hint that it was uploaded
   under an earlier one; the field stays for retries and no "that passphrase" error shows until one
-  is typed (Uruni's flow, U3).
+  is typed (Uruni's flow, U3). The code says which it is: `BACKUP_PASSPHRASE_REQUIRED` asks for
+  one, `BACKUP_WRONG_PASSPHRASE` refuses the typed one (#365).
 - **An encrypted `.age` file** opens its own passphrase dialog at `?unlock=file` before inspect; a
-  plain file refused for want of a passphrase opens it too. The passphrase is sent in the same
+  plain file refused with `BACKUP_PASSPHRASE_REQUIRED` opens it too. The passphrase is sent in the same
   upload and kept nowhere.
 - **The secret-carrying requests** (save, remove, both inspects) run even while the browser reports
   offline (`networkMode: "always"`), so no paused request holds a secret (U4).

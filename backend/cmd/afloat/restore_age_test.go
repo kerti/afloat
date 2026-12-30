@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kerti/afloat/backend/internal/backup"
 	"github.com/kerti/afloat/backend/internal/config"
 	"github.com/kerti/afloat/backend/internal/offsite"
 )
@@ -233,6 +234,16 @@ func TestAnEncryptedFileIsToldByItsBytesAndNotItsName(t *testing.T) {
 	cfg2, _ := tg2.configWithStaging(t)
 	if got := runRestoreCmd(t, cfg2, []string{plainAsAge}, bothPasswords(), nil, nil); got.code != 0 {
 		t.Fatalf("a plain file named .age: exit %d, stderr %q", got.code, got.stderr)
+	}
+}
+
+// The command refuses an empty passphrase line itself, so the decryption never
+// asks for one; were it to, the operator still reads words and not a wrapped
+// internal error.
+func TestAPassphraseTheDecryptionFindsWantingIsSaidAsAWrongOneIs(t *testing.T) {
+	want := describeDecryptRefusal(backup.ErrWrongPassphrase).Error()
+	if got := describeDecryptRefusal(backup.ErrPassphraseRequired).Error(); got != want {
+		t.Errorf("describeDecryptRefusal = %q, want %q", got, want)
 	}
 }
 

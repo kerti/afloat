@@ -227,7 +227,7 @@ export function BackupsSection({ me }: { me: Me }) {
         if (mounted.current) restore.open(FILE);
       })
       .catch((err: ApiError) => {
-        if (err.code === "BACKUP_WRONG_PASSPHRASE") askPassphrase(file);
+        if (err.code === "BACKUP_PASSPHRASE_REQUIRED") askPassphrase(file);
         else toastError(inspectErrorMessage(t, err));
       });
   }

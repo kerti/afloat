@@ -199,6 +199,7 @@
     "BACKUP_WRITE_FAILED_inspect": "Afloat tidak dapat membuka cadangan itu karena server tidak dapat menyimpannya. Tidak ada yang diubah. Pengelola server perlu memeriksa ruang penyimpanannya.",
     "BACKUP_HANDLE_GONE": "Cadangan itu tidak lagi siap dipulihkan. Pilih lagi.",
     "RESTORE_UNDO_UNAVAILABLE": "Pemulihan terakhir tidak dapat dibatalkan lagi dari sini. Untuk kembali, pulihkan cadangan berjenis Sebelum pemulihan.",
+    "BACKUP_PASSPHRASE_REQUIRED": "Cadangan ini terenkripsi. Masukkan frasa sandinya.",
     "BACKUP_WRONG_PASSPHRASE": "Frasa sandi itu tidak membuka cadangan ini.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "Perlindungan frasa sandi cadangan itu terlalu berat untuk dibuka Afloat. Dekripsi dulu, lalu unggah.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat tidak dapat menjangkau cadangan di luar server Anda. Periksa pengaturannya lalu coba lagi.",

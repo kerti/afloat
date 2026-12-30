@@ -353,8 +353,8 @@ and each **changes nothing**. No code carries a row's content or another Househo
 | `BACKUP_ID_CLASH` | 409 | An id held by another Household's row. No arguments. |
 | `BACKUP_EMAIL_TAKEN` | 409 | An email held by a different live User. |
 
-The rest (`BACKUP_RETRY`, `BACKUP_HANDLE_GONE`, `BACKUP_WRONG_PASSPHRASE`, `BACKUP_WORK_FACTOR_TOO_HIGH`,
-`BACKUP_OFFSITE_*`) are about a Restore's steps and the off-site step, not the file; the contract states
+The rest (`BACKUP_RETRY`, `BACKUP_HANDLE_GONE`, `BACKUP_PASSPHRASE_REQUIRED`, `BACKUP_WRONG_PASSPHRASE`,
+`BACKUP_WORK_FACTOR_TOO_HIGH`, `BACKUP_OFFSITE_*`) are about a Restore's steps and the off-site step, not the file; the contract states
 them.
 
 ## Worked check

@@ -1585,8 +1585,9 @@ type Error struct {
 	// server could not write to its backup directory, which may be full or
 	// read-only: the Backup of Take a Backup now, the pre-restore Backup of a
 	// Restore or of its undo, or the temporary file that an inspect or an undo
-	// reads the Backup from. Nothing was changed. Any other failure of the server's is
-	// `INTERNAL`.
+	// reads the Backup from. It is also a Backup of Take a Backup now that was
+	// not written because the database is damaged. Nothing was changed. Any
+	// other failure of the server's is `INTERNAL`.
 	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 	// no `args`; the second is a save or a removal that finds the Household's
 	// settings file unreadable) and
@@ -1689,8 +1690,9 @@ type Error struct {
 // server could not write to its backup directory, which may be full or
 // read-only: the Backup of Take a Backup now, the pre-restore Backup of a
 // Restore or of its undo, or the temporary file that an inspect or an undo
-// reads the Backup from. Nothing was changed. Any other failure of the server's is
-// `INTERNAL`.
+// reads the Backup from. It is also a Backup of Take a Backup now that was
+// not written because the database is damaged. Nothing was changed. Any
+// other failure of the server's is `INTERNAL`.
 // `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
 // no `args`; the second is a save or a removal that finds the Household's
 // settings file unreadable) and

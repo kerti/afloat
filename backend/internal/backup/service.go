@@ -16,6 +16,8 @@ import (
 	"github.com/kerti/afloat/backend/internal/sqlite"
 )
 
+var errNoCheck = errors.New("backup: no integrity check is set, so no Backup is written")
+
 // ScheduledWindow is how old the newest scheduled Backup must be, less
 // WindowTolerance, before another is written (ADR 0007, D5; ADR 0009, M24). It
 // runs on scheduled Backups only: a manual one does not reset it, so the seven
@@ -31,6 +33,10 @@ type Deps struct {
 	// Dir is AFLOAT_BACKUP_DIR, which must exist and be writable (CheckWritableDir).
 	Dir string
 	Now func() time.Time
+	// Check is sqlite.QuickCheck over the database Querier and Beginner reach,
+	// run before a scheduled or manual Backup is written (#427). With none, no
+	// such Backup is written.
+	Check func(context.Context) error
 	// AppVersion is what the binary says it is. Informational: it is in the file
 	// and in no hash.
 	AppVersion string
@@ -55,6 +61,7 @@ type Service struct {
 	tx      Beginner
 	store   *Store
 	now     func() time.Time
+	check   func(context.Context) error
 	version string
 
 	mu    sync.Mutex
@@ -87,9 +94,13 @@ func NewService(d Deps) *Service {
 	if now == nil {
 		now = time.Now
 	}
+	check := d.Check
+	if check == nil {
+		check = func(context.Context) error { return errNoCheck }
+	}
 	store := NewStore(d.Dir)
 	s := &Service{
-		q: d.Querier, tx: d.Beginner, store: store, now: now, version: d.AppVersion,
+		q: d.Querier, tx: d.Beginner, store: store, now: now, check: check, version: d.AppVersion,
 		locks:   map[uuid.UUID]*sync.Mutex{},
 		stager:  newStager(d.Dir, now),
 		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Querier: d.Querier, Now: now, Dial: d.OffsiteDial}),
@@ -189,6 +200,10 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 
 	rows, err := ReadRows(ctx, s.tx, householdID)
 	if err != nil {
+		// Damage the read itself runs into is the check's finding, met earlier.
+		if sqlite.IsDamage(err) {
+			err = fmt.Errorf("%w: %w: %w", ErrWriteFailed, sqlite.ErrIntegrity, err)
+		}
 		return Entry{}, false, err
 	}
 	// From here on no connection is held: serialising, hashing, compressing and
@@ -204,6 +219,15 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 	hash12 := hash[:12]
 	if newest, ok := Newest(entries, now); ok && newest.Name.Hash12 == hash12 {
 		return newest, false, nil
+	}
+	// Only a Backup that will be written pays for the check. It takes the one
+	// connection, which the read above has let go of. A damaged database is
+	// refused: its Backup would take a retention slot from a sound one.
+	if err := s.check(ctx); err != nil {
+		if errors.Is(err, sqlite.ErrIntegrity) {
+			err = fmt.Errorf("%w: %w", ErrWriteFailed, err)
+		}
+		return Entry{}, false, fmt.Errorf("backup: not writing a %s Backup: %w", kind, err)
 	}
 
 	return s.publish(householdID, kind, now, sections, hash12)

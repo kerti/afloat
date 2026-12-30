@@ -47,7 +47,7 @@ func TestWithNothingSetABackupLeavesTheServerAtTheProductionWorkFactor(t *testin
 	f := newFixture(t)
 	// NewService as serve calls it, with nothing put in after.
 	f.svc = NewService(Deps{
-		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
+		Querier: f.tdb.Queries, Beginner: f.tdb.Pool, Check: f.tdb.QuickCheck, Dir: f.dir, Now: f.clock.Now, AppVersion: "test",
 		OffsiteDir: f.offsiteDir, OffsiteDial: f.s3.Dial,
 	})
 	if !sameFunc(f.svc.offsite.encrypt, offsite.Encrypt) {

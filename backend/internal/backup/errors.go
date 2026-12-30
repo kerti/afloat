@@ -50,7 +50,8 @@ var (
 	// ErrWriteFailed is BACKUP_WRITE_FAILED: a file could not be written to the
 	// backup directory (full, read-only), the Backup itself or a Restore's staging
 	// file (#418, ruled 28 Dec 2026). It wraps the volume's own error, for the log.
-	// A read of the database that fails is never one.
+	// A Backup not written because the database is damaged is one too (#427, ruled
+	// 29 Dec 2026), and wraps sqlite.ErrIntegrity; no other failed read is.
 	ErrWriteFailed = errors.New("backup: the file could not be written")
 
 	// ErrNotFound is a name that selects nothing among the Household's own

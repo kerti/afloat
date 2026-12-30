@@ -1944,7 +1944,8 @@ settings (`docs/agents/dev.md`, "Cutting a release").
 ### 14.5 The operator stack
 
 The operator's files are `docker-compose.yml`, `Caddyfile`, `selfhost.env.example` (the template of the
-variables the compose file reads) and `SELF-HOSTING.md` at the repository root. An operator takes
+variables the compose file reads) and `SELF-HOSTING.md` at the repository root, with its chapters in
+`docs/self-hosting/`. An operator takes
 them from the release they pin, not from `main`, which may be ahead of the image.
 
 - **`docker-compose.yml` is pull-based**: the published image of §14.4, never `build:`, pinned by the
@@ -1999,7 +2000,12 @@ them from the release they pin, not from `main`, which may be ahead of the image
 - **There is no development compose** (slice 5): a developer's database is a file at `AFLOAT_DATABASE_PATH` and
   `make db-reset` removes it. A bare `docker compose up` in a checkout therefore reads the operator file
   and fails fast, naming the missing variable.
-- **`SELF-HOSTING.md` is a maintained artefact**: first run, configuration, upgrading and rolling back
+- **`SELF-HOSTING.md` is the quick start and the contents; the guide is one file a chapter in `docs/self-hosting/`**
+  (the maintainer's ruling, 30 Dec 2026). The root file stays, because messages from published releases name it
+  and a section of it: its contents list every section a message names. Chapter files carry no number. A chapter
+  gives the steps first and the reason after, each procedure is in one place, and measurements and accounts of
+  test runs stay out unless an operator acts on them.
+- **The guide is a maintained artefact**: first run, configuration, upgrading and rolling back
   under §14.2 (**an upgrade from `v0.1.0-alpha.1` is a new install**: that alpha stored its data in PostgreSQL
   and nothing carries it across, ADR 0006 R0b), getting back in (`afloat reset-password`), backing up by ADR 0006 R4's recipe (stop the app, copy the database file
   and its `-wal` and `-shm` out of the volume, start it; it says in so many words that **a copy of a running

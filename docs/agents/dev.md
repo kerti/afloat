@@ -164,6 +164,8 @@ Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes 
 1. `main` is green, on the commit you mean to tag. The release reads the checks once and does not
    wait, so a check still running is a failed release. Tag a commit whose checks completed: a later push
    to `main` cancels an earlier commit's runs, and a cancelled check fails `verify` too.
+   If `00001_baseline.sql` changed after 30 Dec 2026, *From `v0.1.0-alpha.5`* in `SELF-HOSTING.md` is out of
+   date: it holds a copy of the `mail_settings` table. Correct it and rehearse it, or remove it.
 2. Tag and push: `git tag vX.Y.Z-alpha.N <commit> && git push origin vX.Y.Z-alpha.N`. The guard accepts
    `vX.Y.Z`, or `vX.Y.Z-alpha.N`, `-beta.N`, `-rc.N`; anything else (a stray `vtest`) publishes nothing.
 3. Wait for the run (`.github/workflows/release.yml`). `verify` refuses a commit that is not on `main` or

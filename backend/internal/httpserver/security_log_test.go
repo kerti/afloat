@@ -281,7 +281,7 @@ func gatedRequests() []gatedRequest {
 			return out
 		}
 	}
-	stub := with(map[string]any{"name": stubBackupName})
+	stub := with(map[string]any{"name": anyBackupName})
 	return []gatedRequest{
 		{"download", http.MethodPost, "/backups/download", "backup_download_refused", stub},
 		{"restore", http.MethodPost, "/restore", "restore_confirm_refused", with(map[string]any{"handle": uuid.Nil.String()})},
@@ -357,10 +357,10 @@ func TestAnActionThatDidNotTakeEffectLogsNoSecurityLine(t *testing.T) {
 		}, put("/offsite", offsiteBody(nil)), http.StatusBadGateway},
 		{"the same save again", saved, put("/offsite", offsiteBody(nil)), http.StatusOK},
 		{"removing none", nothing, post("/offsite/remove", password), http.StatusNoContent},
-		{"a download of no Backup", nothing, post("/backups/download", `{"name":"`+stubBackupName+`","current_password":"`+backupsPassword+`"}`), http.StatusNotFound},
-		{"a download with no password", nothing, post("/backups/download", `{"name":"`+stubBackupName+`"}`), http.StatusBadRequest},
+		{"a download of no Backup", nothing, post("/backups/download", `{"name":"`+anyBackupName+`","current_password":"`+backupsPassword+`"}`), http.StatusNotFound},
+		{"a download with no password", nothing, post("/backups/download", `{"name":"`+anyBackupName+`"}`), http.StatusBadRequest},
 		{"a restore of a handle that is gone", nothing, post("/restore", `{"handle":"`+uuid.Nil.String()+`","current_password":"`+backupsPassword+`"}`), http.StatusGone},
-		{"an undo that is not offered", nothing, post("/restore/undo", `{"name":"`+stubBackupName+`","current_password":"`+backupsPassword+`"}`), http.StatusGone},
+		{"an undo that is not offered", nothing, post("/restore/undo", `{"name":"`+anyBackupName+`","current_password":"`+backupsPassword+`"}`), http.StatusGone},
 		{"mail on with no password", passphrase, put("/me/mail", mailBody(true, "daily", "")), http.StatusBadRequest},
 		{"mail on with no passphrase", nothing, put("/me/mail", mailBody(true, "daily", backupsPassword)), http.StatusConflict},
 		{"daily to weekly", mailOn, put("/me/mail", mailBody(true, "weekly", "")), http.StatusOK},

@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 COPY LICENSE ./
 COPY scripts/third-party-notices.sh ./scripts/
 COPY --from=web /THIRD-PARTY-NOTICES.frontend /tmp/
-RUN mkdir /licenses && cp LICENSE /licenses/LICENSE \
+RUN --mount=type=cache,target=/go/pkg/mod mkdir /licenses && cp LICENSE /licenses/LICENSE \
  && { cat /tmp/THIRD-PARTY-NOTICES.frontend; \
       GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 scripts/third-party-notices.sh go backend; \
     } > /licenses/THIRD-PARTY-NOTICES

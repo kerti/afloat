@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { canonicalMoney, roundMoney } from "@/lib/money";
 import { clampName } from "@/lib/codePoints";
 import { toastError, toastPlain, toastSaved } from "@/lib/plainToast";
+import { useRereadWhenClosed } from "@/lib/useRereadWhenClosed";
 
 type FieldKey = "name" | "allocation";
 
@@ -105,6 +106,8 @@ export function CategoryEditDialog({
   const [pending, setPending] = useState(false);
   const [err, setErr] = useState<ApiError | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const readWhenClosed = useRereadWhenClosed(true, [categoriesKey, budgetKey, dashboardKey]);
 
   const nameChanged = !past && name.trim() !== category.category_display_name;
   const bucketChanged = !past && bucket !== category.bucket;
@@ -200,6 +203,7 @@ export function CategoryEditDialog({
         toastError(errorMessage(t, failure));
         close();
       } else {
+        readWhenClosed(failure);
         setErr(failure);
       }
     } finally {

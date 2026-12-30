@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import type { components } from "@/api/schema.gen";
 import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsureTake, type How } from "@/test/lost";
 import { backupFileMaxBytes } from "@/lib/backups";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
@@ -1657,5 +1658,78 @@ describe("Undo last Restore", () => {
     }
     expect(enGB.backups.restoreBody).toContain("so you can undo this.");
     expect(idID.backups.restoreBody).toContain("jadi Anda dapat membatalkannya.");
+  });
+});
+
+describe("a lost answer on Take a Backup now (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const take = () => screen.findByRole("button", { name: b.take });
+
+  it("says it may or may not have been taken at its limit, not before, and reads again", async () => {
+    const w = world();
+    use(w);
+    server.use(lostRoute("post", "/api/backups", "limit"));
+    renderApp("/settings/backups");
+
+    await press(await take(), "limit", 100_000);
+    expect(screen.getByRole("button", { name: b.taking })).toBeDisabled();
+    expect(toastMock.error).not.toHaveBeenCalled();
+    const reads = w.reads;
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(unsureTake["en-GB"]);
+    expect(await take()).toBeEnabled();
+    await waitFor(() => expect(w.reads).toBeGreaterThan(reads));
+  });
+
+  it.each([
+    ["dropped", enGB.errors.NETWORK],
+    ["proxy", enGB.errors.UNKNOWN],
+  ] as [How, string][])("keeps today's words when %s", async (how, words) => {
+    use(world());
+    server.use(lostRoute("post", "/api/backups", how));
+    renderApp("/settings/backups");
+
+    await press(await take(), how, 0);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(words);
+  });
+});
+
+describe("a Restore or undo given up at its limit (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["restore", "undo"] as const)("says the outcome of a %s is not known", async (op) => {
+    use(
+      world({
+        undo: {
+          name: preRestore.name,
+          taken_at: preRestore.taken_at,
+          restored_at: "2026-12-15T10:00:05Z",
+        },
+      }),
+    );
+    server.use(lostRoute("post", op === "restore" ? "/api/restore" : "/api/restore/undo", "limit"));
+    const user = userEvent.setup();
+    renderApp("/settings/backups");
+
+    let submit: HTMLElement;
+    if (op === "restore") {
+      const restoreDialog = await openRestore(user);
+      await user.type(within(restoreDialog).getByLabelText(b.password), "correct-horse");
+      submit = within(restoreDialog).getByRole("button", { name: b.restore });
+    } else {
+      await user.click(await screen.findByRole("button", { name: b.undo }));
+      const undoDialog = await screen.findByRole("dialog", { name: b.undo });
+      await user.type(within(undoDialog).getByLabelText(b.password), "correct-horse");
+      submit = within(undoDialog).getByRole("button", { name: b.undoSubmit });
+    }
+    await press(submit, "limit", 120_000);
+
+    const words = op === "restore" ? b.restoreUnknown : b.undoUnknown;
+    expect(await screen.findByText(words)).toBeVisible();
   });
 });

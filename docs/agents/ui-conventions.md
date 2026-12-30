@@ -1199,6 +1199,32 @@ role table follows Uruni `docs/Design-System.md` § Typography.)
   `mutate`'s per-call `onSuccess`: TanStack drops per-call callbacks once the component unmounts.
 - **Offline / update banners** share one slot. Offline says so honestly and is never shown as "no
   results". An update banner offers Reload and never reloads by itself. (Uruni, Balances.)
+- **A write has a time limit, and a read has none** (as Uruni's web client; #435; ruled 28 Dec 2026,
+  the texts and the 120 s list 30 Dec 2026). It is set in one place, `request` in `api/client.ts`:
+  - **20 s** for a write.
+  - **120 s** for Take a Backup now, every upload and inspect, a Restore and its undo, a download,
+    the off-site connection test, and the saves that may first list a slow bucket or wait behind one
+    that does (the Backup passphrase's set, change and clear; off-site save and remove).
+  - **15 minutes** for Send a Backup now, longer than the server allows itself.
+  - A download's limit is on the wait for the answer: a file still arriving is never cut off.
+- **A lost answer is never called a failure** (the limit passed, the connection dropped, or an
+  answer that is not Afloat's own error). Giving up does not stop the server. What the person reads
+  (#425; the texts are in the locale files):
+  - The Backup passphrase, off-site save and remove, and the mail settings: "so this change may or
+    may not have gone through. Check before you try again." (`errors.TIMEOUT`).
+  - Send a Backup now: the mail may or may not have been sent; check the inbox
+    (`mail.send.unknown`).
+  - Take a Backup now, **at its limit only**: the Backup may or may not have been taken; it's safe
+    to try again (`backups.takeUnknown`). A dropped connection keeps the `NETWORK` copy.
+  - Restore and Undo last Restore: their own texts (§ Settings > Backups).
+  - **Every other write, at its limit:** `errors.TIMEOUT`. A dropped connection keeps the message it
+    has. Sign-in, a look-up, an inspect, a download and the connection test change nothing, so they
+    keep the `NETWORK` copy at their limit too.
+- **After a lost answer the screen reads again what the write could have changed**, so "check" needs
+  no reload (`meta.changes` on the mutation). Where the answer is shown in a dialog that goes with
+  its record (a delete, a Put back), the read waits for the dialog to close
+  (`lib/useRereadWhenClosed.ts`). While Afloat can't be reached the reads are only marked stale, so
+  no error state replaces the form that is saying so.
 
 ## States
 

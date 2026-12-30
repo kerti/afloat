@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { ApiError, OffsiteSettings, SaveOffsiteRequest } from "@/api/client";
-import { errorMessage } from "@/api/errors";
+import { errorMessage, unsureErrorMessage } from "@/api/errors";
 import { useRemoveOffsiteSettings, useSaveOffsiteSettings } from "@/api/queries";
 import { CheckboxRow } from "@/components/CheckboxRow";
 import { Field, Form } from "@/components/Form";
@@ -201,7 +201,8 @@ export function OffsiteSetupDialog({
     err && (passwordCodes.has(err.code) || serverOn === "current_password")
       ? errorMessage(t, err)
       : null;
-  const formMessage = err && !passwordMessage && serverOn === null ? errorMessage(t, err) : null;
+  const formMessage =
+    err && !passwordMessage && serverOn === null ? unsureErrorMessage(t, err) : null;
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
@@ -378,7 +379,7 @@ export function OffsiteRemoveDialog({
   const [password, setPassword] = useState("");
   const err = remove.error;
   const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
-  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+  const formMessage = err && !fieldMessage ? unsureErrorMessage(t, err) : null;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();

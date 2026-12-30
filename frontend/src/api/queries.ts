@@ -110,7 +110,7 @@ import {
   type UserList,
   type UpdatePocketRequest,
 } from "./client";
-import { clearSession, meKey, replacesSession, sessionBeingReplaced } from "./queryClient";
+import { changes, clearSession, meKey, replacesSession, sessionBeingReplaced } from "./queryClient";
 
 export { meKey };
 
@@ -219,6 +219,7 @@ export function useInvitationLookup(token: string | null, enabled: boolean) {
 export function useJoin() {
   const qc = useQueryClient();
   return useMutation<void, ApiError, LocalJoinRequest>({
+    meta: changes(meKey),
     mutationFn: localJoin,
     // The variables hold the token and the password: nothing keeps them past
     // the page.
@@ -248,7 +249,7 @@ export function useCommitChoice() {
   const qc = useQueryClient();
   return useMutation<void, ApiError, OnboardingChoiceRequest>({
     mutationFn: commitOnboardingChoice,
-    meta: { handshake: true },
+    meta: { handshake: true, ...changes(meKey) },
     // The commit answers 204 with a session cookie and no body; /me is the
     // follow-up, as after a login. Invalidated, not just refetched: the probe
     // on /onboarding has long since cached "signed out".
@@ -259,6 +260,7 @@ export function useCommitChoice() {
 export function useUpdateHousehold() {
   const qc = useQueryClient();
   return useMutation<Household, ApiError, UpdateHouseholdRequest>({
+    meta: changes(meKey, dashboardKey),
     mutationFn: updateHousehold,
     // /me carries the Household and is the one read path: invalidate, don't
     // patch the cache by hand. Its period_start_day and allowance_mode move the
@@ -275,6 +277,7 @@ export function useUpdateHousehold() {
 export function useUpdateMe() {
   const qc = useQueryClient();
   return useMutation<Me, ApiError, UpdateMeRequest>({
+    meta: changes(meKey, dashboardKey),
     mutationFn: updateMe,
     onSuccess: () =>
       Promise.all([qc.invalidateQueries({ queryKey: meKey }), invalidateDashboard(qc)]),
@@ -284,6 +287,7 @@ export function useUpdateMe() {
 export function useChangeEmail() {
   const qc = useQueryClient();
   return useMutation<Me, ApiError, ChangeEmailRequest>({
+    meta: changes(meKey, myMailKey),
     mutationFn: changeEmail,
     // A changed address clears the caller's last-mailed and last-failure marks
     // (ADR 0009, L5), so the mail settings are read again.
@@ -310,6 +314,7 @@ export function useChangePassword() {
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation<void, ApiError>({
+    meta: changes(meKey),
     mutationFn: logout,
     onSuccess: () => clearSession(qc),
   });
@@ -339,6 +344,7 @@ export function useInvitations() {
 export function useCreateInvitation() {
   const qc = useQueryClient();
   return useMutation<InvitationCreated, ApiError, CreateInvitationRequest>({
+    meta: changes(invitationsKey),
     mutationFn: createInvitation,
     gcTime: 0,
     onSuccess: () => qc.invalidateQueries({ queryKey: invitationsKey }),
@@ -369,6 +375,7 @@ export function usePockets() {
 export function useCreatePocket() {
   const qc = useQueryClient();
   return useMutation<Pocket, ApiError, CreatePocketRequest>({
+    meta: changes(pocketsKey, dashboardKey),
     mutationFn: createPocket,
     onSuccess: () =>
       Promise.all([qc.invalidateQueries({ queryKey: pocketsKey }), invalidateDashboard(qc)]),
@@ -382,6 +389,7 @@ export function useUpdatePocket() {
   const refetch = () =>
     Promise.all([qc.invalidateQueries({ queryKey: pocketsKey }), invalidateDashboard(qc)]);
   return useMutation<Pocket, ApiError, { id: string; body: UpdatePocketRequest }>({
+    meta: changes(pocketsKey, dashboardKey),
     mutationFn: ({ id, body }) => updatePocket(id, body),
     onSuccess: refetch,
     onError: (err) => {
@@ -426,6 +434,7 @@ export function useBudget(period: string | null = null) {
 export function useUpdateBudget(period: string | null = null) {
   const qc = useQueryClient();
   return useMutation<Budget, ApiError, UpdateBudgetRequest>({
+    meta: changes(budgetKey, dashboardKey),
     mutationFn: (body) => updateBudget(body, period ?? undefined),
     onSuccess: () =>
       Promise.all([qc.invalidateQueries({ queryKey: budgetKey }), invalidateDashboard(qc)]),
@@ -443,6 +452,7 @@ export function useCategories() {
 export function useCreateCategory() {
   const qc = useQueryClient();
   return useMutation<Category, ApiError, CreateCategoryRequest>({
+    meta: changes(categoriesKey, budgetKey, dashboardKey),
     mutationFn: createCategory,
     onSuccess: () =>
       Promise.all([
@@ -464,6 +474,7 @@ export function useUpdateCategory() {
       invalidateDashboard(qc),
     ]);
   return useMutation<Category, ApiError, { id: string; body: UpdateCategoryRequest }>({
+    meta: changes(categoriesKey, budgetKey, dashboardKey),
     mutationFn: ({ id, body }) => updateCategory(id, body),
     onSuccess: refetch,
     onError: (err) => {
@@ -542,6 +553,7 @@ export function useExpense(id: string) {
 export function useUpdateExpense() {
   const qc = useQueryClient();
   return useMutation<Expense, ApiError, { id: string; body: UpdateExpenseRequest }>({
+    meta: changes(expensesKey, pocketsKey, dashboardKey),
     mutationFn: ({ id, body }) => updateExpense(id, body),
     onSuccess: () =>
       Promise.all([
@@ -557,6 +569,7 @@ export function useUpdateExpense() {
 export function useCreateExpense() {
   const qc = useQueryClient();
   return useMutation<Expense, ApiError, CreateExpenseRequest>({
+    meta: changes(expensesKey, pocketsKey, dashboardKey),
     mutationFn: createExpense,
     onSuccess: () =>
       Promise.all([
@@ -570,7 +583,7 @@ export function useCreateExpense() {
 // Deleting and putting back an Expense move the live list, its uncategorised count,
 // the Recycle Bin and the default Pocket, so all are invalidated (expensesKey
 // covers the lists and the bin). A NOT_FOUND means the lists are stale.
-function useExpenseMove<V>(fn: (v: V) => Promise<unknown>) {
+function useExpenseMove<V>(fn: (v: V) => Promise<unknown>, meta?: ReturnType<typeof changes>) {
   const qc = useQueryClient();
   const refetch = () =>
     Promise.all([
@@ -580,6 +593,7 @@ function useExpenseMove<V>(fn: (v: V) => Promise<unknown>) {
     ]);
   return useMutation<unknown, ApiError, V>({
     mutationFn: fn,
+    meta,
     // Not awaited: the caller closes its dialog or leaves its screen on the
     // answer, before the refetched list drops the row under it.
     onSuccess: () => void refetch(),
@@ -590,7 +604,7 @@ function useExpenseMove<V>(fn: (v: V) => Promise<unknown>) {
 }
 
 export function useDeleteExpense() {
-  return useExpenseMove<string>(deleteExpense);
+  return useExpenseMove<string>(deleteExpense, changes(expensesKey, pocketsKey, dashboardKey));
 }
 
 export function usePutBackExpense() {
@@ -609,6 +623,7 @@ export function useBackups() {
 export function useTakeBackup() {
   const qc = useQueryClient();
   return useMutation<{ backup: Backup; created: boolean }, ApiError>({
+    meta: changes(backupsKey, offsiteKey),
     mutationFn: takeBackup,
     // The press is now pending off-site: the status is read again to show it.
     onSuccess: () =>
@@ -723,6 +738,7 @@ function invalidateOffsite(qc: QueryClient) {
 export function useSaveOffsiteSettings() {
   const qc = useQueryClient();
   return useMutation<OffsiteSettings, ApiError, SaveOffsiteRequest>({
+    meta: changes(offsiteKey, backupsKey),
     mutationFn: saveOffsiteSettings,
     gcTime: 0,
     networkMode: "always",
@@ -750,6 +766,7 @@ export function useMyMailSettings(enabled: boolean) {
 export function useSetMyMailSettings() {
   const qc = useQueryClient();
   return useMutation<MailSettings, ApiError, SetMailSettingsRequest>({
+    meta: changes(myMailKey),
     mutationFn: setMyMailSettings,
     gcTime: 0,
     networkMode: "always",
@@ -764,6 +781,7 @@ export function useSetMyMailSettings() {
 export function useSendMyBackupNow() {
   const qc = useQueryClient();
   return useMutation<SendNowResult, ApiError, CurrentPasswordRequest>({
+    meta: changes(myMailKey),
     mutationFn: sendMyBackupNow,
     gcTime: 0,
     networkMode: "always",
@@ -800,6 +818,7 @@ export function useBackupPassphrase() {
 export function useSetBackupPassphrase() {
   const qc = useQueryClient();
   return useMutation<BackupPassphrase, ApiError, { passphrase: string; password: string }>({
+    meta: changes(backupPassphraseKey, offsiteKey, backupsKey, myMailKey),
     mutationFn: ({ passphrase, password }) => setBackupPassphrase(passphrase, password),
     gcTime: 0,
     networkMode: "always",
@@ -815,6 +834,7 @@ export function useSetBackupPassphrase() {
 export function useClearBackupPassphrase() {
   const qc = useQueryClient();
   return useMutation<void, ApiError, string>({
+    meta: changes(backupPassphraseKey),
     mutationFn: clearBackupPassphrase,
     gcTime: 0,
     networkMode: "always",
@@ -825,6 +845,7 @@ export function useClearBackupPassphrase() {
 export function useRemoveOffsiteSettings() {
   const qc = useQueryClient();
   return useMutation<void, ApiError, string>({
+    meta: changes(offsiteKey, backupsKey),
     mutationFn: removeOffsiteSettings,
     gcTime: 0,
     networkMode: "always",

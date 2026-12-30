@@ -87,7 +87,7 @@ func (h *Handlers) recordLoginFailure(ctx context.Context, key string, now time.
 	defer func() { _ = tx.Rollback() }()
 	q := db.New(tx)
 
-	retention := loginRetentionMultiple * h.maxBackoff
+	retention := loginRetention(key, h.maxBackoff)
 	at := sqlite.NewInstant(now)
 	prev, err := q.GetLoginAttempt(ctx, key)
 	if errors.Is(err, sql.ErrNoRows) {

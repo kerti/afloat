@@ -33,14 +33,31 @@ type backoffFixture struct {
 		RegisterKeys []string `json:"register_keys"`
 	} `json:"keys"`
 	Retention struct {
-		Multiple int `json:"multiple"`
-		Cases    []struct {
-			Name                     string `json:"name"`
-			FailuresBefore           int    `json:"failures_before"`
-			SecondsSinceBackoffEnded int    `json:"seconds_since_backoff_ended"`
-			FailuresAfter            int    `json:"failures_after"`
-		} `json:"cases"`
+		Multiple        int             `json:"multiple"`
+		Cases           []retentionCase `json:"cases"`
+		CurrentPassword struct {
+			Minimum string          `json:"minimum"`
+			Cases   []retentionCase `json:"cases"`
+		} `json:"current_password"`
 	} `json:"retention"`
+}
+
+type retentionCase struct {
+	Name                     string `json:"name"`
+	FailuresBefore           int    `json:"failures_before"`
+	SecondsSinceBackoffEnded int    `json:"seconds_since_backoff_ended"`
+	FailuresAfter            int    `json:"failures_after"`
+}
+
+// currentPasswordRetention is how long a current-password: key is kept at the
+// fixture's parameters.
+func (fx backoffFixture) currentPasswordRetention(t *testing.T, maxBackoff time.Duration) time.Duration {
+	t.Helper()
+	minimum, err := time.ParseDuration(fx.Retention.CurrentPassword.Minimum)
+	if err != nil {
+		t.Fatalf("fixture retention.current_password.minimum: %v", err)
+	}
+	return max(minimum, time.Duration(fx.Retention.Multiple)*maxBackoff)
 }
 
 func loadBackoffFixture(t *testing.T) (backoffFixture, time.Duration, time.Duration) {
@@ -53,7 +70,7 @@ func loadBackoffFixture(t *testing.T) (backoffFixture, time.Duration, time.Durat
 	if err := json.Unmarshal(raw, &fx); err != nil {
 		t.Fatalf("parse fixture: %v", err)
 	}
-	if len(fx.Curve) == 0 || len(fx.Keys) == 0 || len(fx.Retention.Cases) == 0 || fx.Retention.Multiple < 1 {
+	if len(fx.Curve) == 0 || len(fx.Keys) == 0 || len(fx.Retention.Cases) == 0 || len(fx.Retention.CurrentPassword.Cases) == 0 || fx.Retention.Multiple < 1 {
 		t.Fatal("fixture has an empty list: a fixture that asserts nothing looks like coverage")
 	}
 	first, err := time.ParseDuration(fx.Parameters.FirstBackoff)
@@ -132,38 +149,54 @@ func TestBackoffCurveMatchesTheSharedFixture(t *testing.T) {
 }
 
 // The retention is a constant in auth and a number in the fixture: they must be
-// one. A key whose backoff ended just inside it keeps counting, and one whose
-// ended just past it is failure 1 again, the curve's first row (#110).
+// one. A key whose backoff ended just inside its kind's retention keeps
+// counting, and one whose ended just past it is failure 1 again, the curve's
+// first row (#110, #448).
 func TestBackoffRetentionMatchesTheSharedFixture(t *testing.T) {
 	fx, _, maxBackoff := loadBackoffFixture(t)
 	if got := auth.LoginRetentionMultipleForTest(); got != fx.Retention.Multiple {
 		t.Fatalf("auth retains for %d x AFLOAT_LOGIN_MAX_BACKOFF, the fixture pins %d", got, fx.Retention.Multiple)
 	}
-	retention := time.Duration(fx.Retention.Multiple) * maxBackoff
 
-	for _, c := range fx.Retention.Cases {
-		t.Run(c.Name, func(t *testing.T) {
-			past := time.Duration(c.SecondsSinceBackoffEnded)*time.Second > retention
-			if past != (c.FailuresAfter == 1) {
-				t.Fatalf("the fixture contradicts itself: %ds after the backoff ended with a %s retention, restarting=%v",
-					c.SecondsSinceBackoffEnded, retention, c.FailuresAfter == 1)
-			}
-			h := newHarness(t, func() time.Time { return fixedNow })
-			ended := fixedNow.Add(-time.Duration(c.SecondsSinceBackoffEnded) * time.Second)
-			// Every key kind, because the rule is the table's, not a key's.
-			for _, key := range []string{"email:a@example.com", "ip:203.0.113.7", "register-ip:203.0.113.7", "current-password:00000000-0000-0000-0000-000000000001"} {
-				if _, err := h.tdb.Pool.Exec(context.Background(), `
-					INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES (?1, ?2, ?3, ?3)`,
-					key, c.FailuresBefore, ended); err != nil {
-					t.Fatalf("seed %s: %v", key, err)
+	for _, kind := range []struct {
+		keys      []string
+		retention time.Duration
+		cases     []retentionCase
+	}{
+		{
+			keys:      []string{"email:a@example.com", "ip:203.0.113.7", "register-ip:203.0.113.7"},
+			retention: time.Duration(fx.Retention.Multiple) * maxBackoff,
+			cases:     fx.Retention.Cases,
+		},
+		{
+			keys:      []string{"current-password:00000000-0000-0000-0000-000000000001"},
+			retention: fx.currentPasswordRetention(t, maxBackoff),
+			cases:     fx.Retention.CurrentPassword.Cases,
+		},
+	} {
+		for _, c := range kind.cases {
+			t.Run(c.Name, func(t *testing.T) {
+				past := time.Duration(c.SecondsSinceBackoffEnded)*time.Second > kind.retention
+				if past != (c.FailuresAfter == 1) {
+					t.Fatalf("the fixture contradicts itself: %ds after the backoff ended with a %s retention, restarting=%v",
+						c.SecondsSinceBackoffEnded, kind.retention, c.FailuresAfter == 1)
 				}
-				fx.recordFailure(t, h, key, fixedNow)
-				failures, window := h.rowOf(t, key)
-				if want := fx.curveWindow(t, c.FailuresAfter); failures != c.FailuresAfter || window != want {
-					t.Errorf("%s: count %d, window %gs; want count %d, window %gs", key, failures, window, c.FailuresAfter, want)
+				h := newHarness(t, func() time.Time { return fixedNow })
+				ended := fixedNow.Add(-time.Duration(c.SecondsSinceBackoffEnded) * time.Second)
+				for _, key := range kind.keys {
+					if _, err := h.tdb.Pool.Exec(context.Background(), `
+						INSERT INTO login_attempts (key, failure_count, backoff_until, updated_at) VALUES (?1, ?2, ?3, ?3)`,
+						key, c.FailuresBefore, ended); err != nil {
+						t.Fatalf("seed %s: %v", key, err)
+					}
+					fx.recordFailure(t, h, key, fixedNow)
+					failures, window := h.rowOf(t, key)
+					if want := fx.curveWindow(t, c.FailuresAfter); failures != c.FailuresAfter || window != want {
+						t.Errorf("%s: count %d, window %gs; want count %d, window %gs", key, failures, window, c.FailuresAfter, want)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }
 

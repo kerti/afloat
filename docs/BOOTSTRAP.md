@@ -847,7 +847,9 @@ before the permit passes on, on a context detached from the request (§5.1.1's r
 not login's keys, and the reasons are the point: `email:<address>` would let a stolen session throttle
 the owner's sign-in, and the owner's own typos here would throttle sign-in on every device. Keyed on the
 User it needs no address, so it has no `ip:` component, adds at most one `login_attempts` row per User,
-and decays like every other key (§5.1.1). A User with no credential row is answered as a wrong current password, verified
+and it decays, but **only after a day without a wrong try** (#448, ruled 30 Dec 2026; §5.1.1), longer than
+the other keys, so that a stolen session cannot pause until the count is forgotten and start again at the
+first window. A User with no credential row is answered as a wrong current password, verified
 against the dummy hash at the same cost, as login's dormant User is. *Ahead of the code (#243, D2;
 `docs/adr/go/0007`):* the same check will also gate a **Restore**, a **download of a Backup** and **any
 change to a Household's off-site settings**, with the same refusal and backoff; whether the three share this
@@ -1008,20 +1010,29 @@ the design is what it is.
   `register-ip:` key, and one `ip:` key for login. The address is now the client `AFLOAT_TRUSTED_PROXIES` names
   (§5.1, §12), the canonical `netip.Addr.String()` of it, so every spelling of one address is one key.
   Login shared the problem but a successful login clears its keys; registration never did.
-- **A count decays.** Every failure-write deletes the `login_attempts` rows whose backoff ended more than
-  **twice `AFLOAT_LOGIN_MAX_BACKOFF`** ago, **for every key kind** (`ip:`, `email:`, `register-ip:`,
-  `current-password:`), in a bounded batch (a plain `DELETE`: nothing else can hold those rows), after the
-  failure is recorded and the Argon2 permit is given back, so a delete never lengthens the permit's window. It
+- **A count decays.** Every failure-write deletes the `login_attempts` rows whose backoff ended longer ago
+  than their kind is retained: **twice `AFLOAT_LOGIN_MAX_BACKOFF`** for `ip:`, `email:` and `register-ip:`,
+  and **a day** for `current-password:` (or twice the maximum where that is longer, so it is never forgotten
+  sooner than the others; #448, ruled 30 Dec 2026). The sweep takes one cutoff for each and applies both
+  inside its selection, so rows it must keep never fill the batch. It deletes in a bounded batch (a plain
+  `DELETE`: nothing else can hold those rows), after the failure is recorded and the Argon2 permit is given
+  back, so a delete never lengthens the permit's window. It
   is opportunistic on the write path: there is no scheduler (PRD Q-09). The key being written is **not left
   to that delete**: `recordLoginFailure` restarts the count at 1 itself (`nextFailure`) when the existing
-  row's backoff ended more than the retention ago, in the transaction that writes it. The multiple, 2, is a fixed constant in `auth`
-  (`loginRetentionMultiple`), not a §12 variable. The gap is measured from when the backoff **ended**, so
-  at the cap it is up to about 15 minutes after the last failure (5 for the window, 10 for the
-  retention). A row with no `backoff_until` (none is written today) restarts by `updated_at` on the same
-  rule when its own key is written; the sweep looks only at `backoff_until`, which the partial index
-  serves.
+  row's backoff ended more than its kind's retention ago, in the transaction that writes it. The multiple, 2,
+  and the day are fixed constants in `auth` (`loginRetentionMultiple`, `currentPasswordRetention`), not §12
+  variables. The gap is measured from when the backoff **ended**, so at the default cap the shorter one is up
+  to about 15 minutes after the last failure (5 for the window, 10 for the retention), and the current
+  password's a day and 5 minutes. A row with no `backoff_until` (none is written today) restarts by
+  `updated_at` on the same rule when its own key is written; the sweep looks only at `backoff_until`, which
+  the partial index serves.
   **"Consecutive failures"**, in `contract/testdata/login_backoff.json` and in this section, means
-  failures with **no quiet gap of that length between them**. Without it, after about ten lifetime
+  failures with **no quiet gap of the key's retention between them**. **Why the current password's is
+  longer:** with ten minutes, someone holding a copied session could pause and restart at a one-second wait,
+  about 830 tries a day at the default limits; with a day the five-minute cap holds it to about 290. The
+  other keys keep the shorter one because anyone can type another person's address at sign-in, and a day's
+  memory there would let one wrong try by a stranger make the owner wait five minutes instead of one second.
+  Without any decay, after about ten lifetime
   registrations through one address every registration was followed by a `AFLOAT_LOGIN_MAX_BACKOFF` window, and
   one party registering every five minutes could keep registration closed to everyone else on that key,
   the instance's own operator included. Now a visitor who stays away for the retention starts

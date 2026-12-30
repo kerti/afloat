@@ -14,10 +14,13 @@
     "An IPv4 address is its canonical string; an IPv6 address is keyed by its /64, spelled `<prefix>/64`, so",
     "every address in one /64 is one key and every spelling of one address is the same key; an IPv4-mapped",
     "IPv6 address is its IPv4.",
-    "`retention`: how long after a key's backoff ended its count is forgotten, as `multiple` times",
-    "`parameters.max_backoff`. A failure-write also deletes every row (any key kind) past it. Each case records a",
-    "failure on a key that has `failures_before` and whose backoff ended `seconds_since_backoff_ended` ago, and",
-    "expects the key to be at `failures_after`, with that row's window from `curve`.",
+    "`retention`: how long after a key's backoff ended its count is forgotten. For `email:`, `ip:` and",
+    "`register-ip:` it is `multiple` times `parameters.max_backoff`; for `current-password:` it is `minimum`, or",
+    "`multiple` times `parameters.max_backoff` where that is longer (#448). A failure-write also deletes every row",
+    "past its own kind's retention. Each case records a failure on a key that has `failures_before` and whose",
+    "backoff ended `seconds_since_backoff_ended` ago, and expects the key to be at `failures_after`, with that",
+    "row's window from `curve`. `retention.cases` are the other three kinds', `retention.current_password.cases`",
+    "are `current-password:`'s.",
     "The suite reads this file and keeps no copy of the numbers."
   ],
   "parameters": {
@@ -266,6 +269,41 @@
         "seconds_since_backoff_ended": 599,
         "failures_after": 12
       }
-    ]
+    ],
+    "current_password": {
+      "minimum": "24h",
+      "cases": [
+        {
+          "name": "11 minutes after the backoff ended, past what the other keys keep: the count continues",
+          "failures_before": 5,
+          "seconds_since_backoff_ended": 660,
+          "failures_after": 6
+        },
+        {
+          "name": "backoff ended just inside a day: the count continues",
+          "failures_before": 5,
+          "seconds_since_backoff_ended": 86399,
+          "failures_after": 6
+        },
+        {
+          "name": "backoff ended just past a day: failure 1 again",
+          "failures_before": 5,
+          "seconds_since_backoff_ended": 86401,
+          "failures_after": 1
+        },
+        {
+          "name": "a capped count just inside a day: still counting",
+          "failures_before": 11,
+          "seconds_since_backoff_ended": 86399,
+          "failures_after": 12
+        },
+        {
+          "name": "a capped count just past a day: failure 1 again",
+          "failures_before": 1000,
+          "seconds_since_backoff_ended": 86401,
+          "failures_after": 1
+        }
+      ]
+    }
   }
 }

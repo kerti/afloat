@@ -26,8 +26,9 @@ import (
 //   - an ip: component would add nothing: the guesser is already inside a
 //     session, and the User is the thing being guarded.
 //
-// It adds at most one login_attempts row per User, success clears it, and like
-// every key it is forgotten after a quiet gap (loginRetentionMultiple).
+// It adds at most one login_attempts row per User and success clears it. Short
+// of that it is forgotten only after a day without a wrong try
+// (currentPasswordRetention, #448).
 func currentPasswordKeys(userID uuid.UUID) []string {
 	return []string{CurrentPasswordKey(userID)}
 }
@@ -36,8 +37,12 @@ func currentPasswordKeys(userID uuid.UUID) []string {
 // that `afloat reset-password` clears exactly the key these operations write,
 // and a change of its format moves both.
 func CurrentPasswordKey(userID uuid.UUID) string {
-	return "current-password:" + userID.String()
+	return currentPasswordKeyPrefix + userID.String()
 }
+
+// currentPasswordKeyPrefix is what tells this kind's rows from the others', for
+// the retention (loginRetention) and the sweep.
+const currentPasswordKeyPrefix = "current-password:"
 
 type refusalKind int
 

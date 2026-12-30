@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -7,6 +7,7 @@ import { onlineManager } from "@tanstack/react-query";
 import type { components } from "@/api/schema.gen";
 import { alice, defaultHandlers, envelope, server } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure, type How } from "@/test/lost";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
 import { i18n } from "@/i18n";
@@ -345,5 +346,66 @@ describe("the Backup passphrase part of the Backups page", () => {
 
     expect(await main().findByText(idID.backupPassphrase.notSet)).toBeVisible();
     expect(main().getByRole("button", { name: idID.backupPassphrase.set })).toBeVisible();
+  });
+});
+
+describe("a lost answer on the Backup passphrase (#425, #435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const ops = {
+    set: { method: "put", path: "/api/backups/passphrase", was: false },
+    change: { method: "put", path: "/api/backups/passphrase", was: true },
+    clear: { method: "post", path: "/api/backups/passphrase/clear", was: true },
+  } as const;
+  const cases = (Object.keys(ops) as (keyof typeof ops)[]).flatMap((op) =>
+    (["dropped", "proxy", "limit"] as How[]).map((how) => [op, how] as const),
+  );
+
+  // Fills the dialog of `op` and hands back its submit button.
+  async function ready(u: ReturnType<typeof userEvent.setup>, op: keyof typeof ops) {
+    const d = await open(u, { set: bp.set, change: bp.change, clear: bp.clear }[op]);
+    if (op !== "clear") {
+      await u.type(d.getByLabelText(f.passphrase, { exact: true }), PASSPHRASE);
+      await u.type(d.getByLabelText(f.passphraseAgain), PASSPHRASE);
+    }
+    await u.type(d.getByLabelText(enGB.backups.password), PASSWORD);
+    return d.getByRole("button", { name: op === "clear" ? bp.clearForm.submit : f.save });
+  }
+
+  it.each(cases)("says a %s is not known after %s, and reads it again", async (op, how) => {
+    const { method, path, was } = ops[op];
+    const w = world({ passphrase: { set: was, key_generation: was ? 1 : 0 } });
+    use(w);
+    server.use(lostRoute(method, path, how));
+    const u = user();
+    renderApp("/settings/backups");
+
+    const submit = await ready(u, op);
+    // What Afloat holds once the lost write has gone through.
+    w.passphrase = { set: op !== "clear", key_generation: 2 };
+    await press(submit, how, 120_000);
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText(unsure["en-GB"])).toBeVisible();
+    expect(screen.queryByText(enGB.errors.NETWORK)).toBeNull();
+    expect(await screen.findByText(op === "clear" ? bp.notSet : bp.isSet)).toBeInTheDocument();
+    expect(dialog.getByText(unsure["en-GB"])).toBeVisible();
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("says it in id-ID", async () => {
+    use(world(), { ...alice, locale: "id-ID" });
+    server.use(lostRoute("put", "/api/backups/passphrase", "dropped"));
+    const u = user();
+    renderApp("/settings/backups");
+
+    const id = idID.backupPassphrase;
+    const d = await open(u, id.set);
+    await u.type(d.getByLabelText(id.form.passphrase, { exact: true }), PASSPHRASE);
+    await u.type(d.getByLabelText(id.form.passphraseAgain), PASSPHRASE);
+    await u.type(d.getByLabelText(idID.backups.password), PASSWORD);
+    await u.click(d.getByRole("button", { name: id.form.save }));
+
+    expect(await d.findByText(unsure["id-ID"])).toBeVisible();
   });
 });

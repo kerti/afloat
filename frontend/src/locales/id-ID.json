@@ -175,6 +175,7 @@
     "INVITATION_NO_LONGER_VALID": "Undangan ini sudah tidak berlaku. Minta orang yang mengundang Anda untuk mengirim undangan baru.",
     "LAST_POCKET": "Rumah tangga Anda perlu setidaknya satu kantong yang aktif, jadi kantong ini tidak dapat dihapus atau dinonaktifkan.",
     "NETWORK": "Tidak dapat menghubungi Afloat. Periksa koneksi Anda lalu coba lagi.",
+    "TIMEOUT": "Jawaban dari Afloat tidak sampai, jadi belum pasti perubahannya sudah tersimpan. Periksa dulu sebelum mencoba lagi.",
     "UNKNOWN": "Terjadi kesalahan. Coba beberapa saat lagi.",
     "EMAIL_TAKEN": "Sudah ada akun dengan email itu. Silakan masuk.",
     "WEAK_PASSWORD": {
@@ -540,6 +541,7 @@
     "taking": "Mencadangkan…",
     "taken": "Cadangan dibuat.",
     "nothingNew": "Tidak ada yang baru sejak cadangan terakhir, jadi tidak ada cadangan yang dibuat.",
+    "takeUnknown": "Jawaban dari Afloat tidak sampai, jadi belum pasti cadangannya sudah dibuat. Anda bisa mencoba lagi dengan aman.",
     "restoreFromFile": "Pulihkan dari berkas",
     "checking": "Memeriksa…",
     "fileTooLarge": "Berkas itu terlalu besar untuk menjadi cadangan.",
@@ -779,7 +781,8 @@
       "submit": "Kirim",
       "submitting": "Mengirim…",
       "done": "Cadangan terkirim.",
-      "doneNotAttached": "Email terkirim, tetapi cadangan terlalu besar untuk dilampirkan."
+      "doneNotAttached": "Email terkirim, tetapi cadangan terlalu besar untuk dilampirkan.",
+      "unknown": "Jawaban dari Afloat tidak sampai, jadi belum pasti emailnya sudah terkirim. Periksa kotak masuk Anda sebelum mencoba lagi."
     }
   }
 }

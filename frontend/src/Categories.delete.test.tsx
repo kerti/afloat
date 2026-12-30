@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { alice, defaultHandlers, emptyBudget, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press } from "@/test/lost";
 import { UNDO_TOAST_MS } from "@/lib/undoToast";
 import { dashboardKey } from "@/api/queries";
 import enGB from "@/locales/en-GB.json";
@@ -253,5 +254,31 @@ describe("deleting a Category", () => {
     expect(view.param("edit")).toBe("category:a");
     release();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
+describe("a lost answer on a Category's Delete (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the dialog and its words, and reads the list when it closes", async () => {
+    const state = setup();
+    server.use(...defaultHandlers(state));
+    server.use(lostRoute("delete", "/api/categories/:id", "dropped"));
+    const user = userEvent.setup();
+    renderApp("/budget");
+
+    const dialog = await openEdit(user, "Rent");
+    state.categories = [cat("b", "Groceries", "daily")];
+    await press(within(dialog).getByRole("button", { name: c.delete }), "dropped", 0);
+
+    expect(await within(dialog).findByText(enGB.errors.NETWORK)).toBeVisible();
+    await act(() => new Promise<void>((r) => setTimeout(r, 50)));
+    expect(within(dialog).getByText(enGB.errors.NETWORK)).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Edit Rent,/ })).not.toBeInTheDocument(),
+    );
   });
 });

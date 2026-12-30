@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -7,6 +7,7 @@ import { onlineManager } from "@tanstack/react-query";
 import type { components } from "@/api/schema.gen";
 import { alice, defaultHandlers, envelope, server } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure, type How } from "@/test/lost";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
 import { i18n } from "@/i18n";
@@ -1981,5 +1982,65 @@ describe("every code these routes answer has copy", () => {
     expect(keys(idID.settings.index.offsite).sort()).toEqual(
       keys(enGB.settings.index.offsite).sort(),
     );
+  });
+});
+
+describe("a lost answer on the off-site settings (#425, #435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const hows: How[] = ["dropped", "proxy", "limit"];
+
+  it.each(hows)("says a save is not known after %s, and reads the settings again", async (how) => {
+    const w = world();
+    use(w);
+    server.use(lostRoute("put", "/api/offsite", how));
+    const u = user();
+    renderApp("/settings/offsite");
+
+    const dialog = await openSetup(u);
+    await fillSetup(u, dialog);
+    w.settings = configured;
+    w.state = "set";
+    await press(within(dialog).getByRole("button", { name: f.save }), how, 120_000);
+
+    expect(await within(dialog).findByText(unsure["en-GB"])).toBeVisible();
+    expect(screen.queryByText(enGB.errors.NETWORK)).toBeNull();
+    expect(await screen.findByText(configured.bucket_name!)).toBeInTheDocument();
+    expect(within(dialog).getByText(unsure["en-GB"])).toBeVisible();
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it.each(hows)(
+    "says a removal is not known after %s, and reads the settings again",
+    async (how) => {
+      const w = world({ settings: configured, state: "set" });
+      use(w);
+      server.use(lostRoute("post", "/api/offsite/remove", how));
+      const u = user();
+      renderApp("/settings/offsite");
+
+      await u.click(await screen.findByRole("button", { name: o.remove }));
+      const dialog = within(await screen.findByRole("dialog", { name: o.removeForm.title }));
+      await u.type(dialog.getByLabelText(b.password), SECRETS.password);
+      w.settings = notSet;
+      w.state = "not_set";
+      await press(dialog.getByRole("button", { name: o.removeForm.submit }), how, 120_000);
+
+      expect(await dialog.findByText(unsure["en-GB"])).toBeVisible();
+      expect(await screen.findByText(o.notSet)).toBeInTheDocument();
+      expect(dialog.getByText(unsure["en-GB"])).toBeVisible();
+      expect(toastMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves a connection test with the plain connection message at its limit", async () => {
+    use(world({ settings: configured, state: "set" }));
+    server.use(lostRoute("post", "/api/offsite/test", "limit"));
+    renderApp("/settings/offsite");
+
+    await press(await screen.findByRole("button", { name: o.test.button }), "limit", 120_000);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.NETWORK);
   });
 });

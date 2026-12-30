@@ -841,8 +841,9 @@ password, change email) verify the current password, and the holder of a stolen 
 can guess at it from inside a session, so a wrong one is `403 INVALID_CURRENT_PASSWORD` and arms a
 window under the key **`current-password:<user id>`** in `login_attempts`. **One key for both
 operations**, so the two routes cannot double the guesses; login's curve (`AFLOAT_LOGIN_FIRST_BACKOFF`,
-doubling, `AFLOAT_LOGIN_MAX_BACKOFF`); read before queueing and again under the Argon2 permit, and recorded
-before the permit passes on, on a context detached from the request (§5.1.1's register discipline);
+doubling, `AFLOAT_LOGIN_MAX_BACKOFF`); **one try at a time per User** (#448), so tries sent together get one
+guess per window and not one per permit; read before queueing and again under the Argon2 permit, and recorded
+before the User's turn and the permit pass on, on a context detached from the request (§5.1.1's register discipline);
 **cleared on success**. A request inside the window is `429 TOO_MANY_ATTEMPTS` with `Retry-After`. It is
 not login's keys, and the reasons are the point: `email:<address>` would let a stolen session throttle
 the owner's sign-in, and the owner's own typos here would throttle sign-in on every device. Keyed on the
@@ -1029,7 +1030,8 @@ the design is what it is.
   **"Consecutive failures"**, in `contract/testdata/login_backoff.json` and in this section, means
   failures with **no quiet gap of the key's retention between them**. **Why the current password's is
   longer:** with ten minutes, someone holding a copied session could pause and restart at a one-second wait,
-  about 830 tries a day at the default limits; with a day the five-minute cap holds it to about 290. The
+  about 830 tries a day at the default limits; with a day the five-minute cap holds **this check** to about 290.
+  Sign-in, where the same person can try the address `/me` shows, stays at about 830. The
   other keys keep the shorter one because anyone can type another person's address at sign-in, and a day's
   memory there would let one wrong try by a stranger make the owner wait five minutes instead of one second.
   Without any decay, after about ten lifetime
@@ -1051,7 +1053,7 @@ What remains:
 
 - The limiter is per key, so an attacker with many /64s (or many IPv4 addresses) has many keys, as with
   any per-address limiter; the `email:` key bounds one account's guessing whatever they spread across.
-- **Decay raises the rate of a patient guesser on one email**, to about 25 guesses an hour from about 12
+- **Decay raises the rate of a patient guesser on one email**, to about 35 guesses an hour from about 12
   (a long wait at the cap, then a restart from the short windows). Accepted.
 - **A client inside a trusted range can name itself.** Reading `X-Forwarded-For` from the right skips every
   trusted hop, so a peer in `AFLOAT_TRUSTED_PROXIES` that sends `X-Forwarded-For: <forged>, <its own address>`

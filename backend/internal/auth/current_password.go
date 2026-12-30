@@ -65,7 +65,8 @@ type refusal struct {
 
 // passwordProof is a verified current password, and what the caller needs to
 // carry on from it: the Argon2 permit, still held so the new password can be
-// hashed under it, and a context detached from the request.
+// hashed under it, the User's turn, which goes with the permit, and a context
+// detached from the request.
 type passwordProof struct {
 	h *Handlers
 	// ctx is detached from the request's cancellation and bounded by the
@@ -82,7 +83,8 @@ type passwordProof struct {
 	cancel        context.CancelFunc
 }
 
-// release gives the Argon2 permit back. Safe to call more than once.
+// release gives the Argon2 permit and the User's turn back. Safe to call more
+// than once.
 func (p *passwordProof) release() { p.releasePermit() }
 
 // close gives back everything the proof holds, and is deferred by the caller.
@@ -107,12 +109,14 @@ func (p *passwordProof) clear() {
 //     without waiting for a permit;
 //  2. the credential is read. Only sql.ErrNoRows means there is none; any other
 //     failure is an outage, answered 500 with no failure recorded (#23);
-//  3. an Argon2 permit is acquired. The context ending while queued is a 500
-//     and records nothing (#33);
+//  3. the User's turn is taken, and then an Argon2 permit, in that order, so
+//     that one User's queue holds one permit and not all of them. The context
+//     ending while queued for either is a 500 and records nothing (#33);
 //  4. detached from the request (afterPermit), the throttle is read again under
 //     the permit, and the password is verified against the stored hash by the
-//     parameters inside it. A mismatch records the failure before the permit
-//     passes on, so one caller's failure throttles the next in the queue.
+//     parameters inside it. A mismatch records the failure before the turn
+//     passes on, so one caller's failure throttles the next in the queue, and
+//     tries sent together are checked one per window (#448).
 //
 // A User with no credential row is verified against the dummy hash and so
 // answered as a wrong password, at the same cost, as login's.
@@ -141,7 +145,17 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 		return nil, refusal{kind: refusedInternal}
 	}
 
+	handOn, err := h.currentPasswordTurns.take(ctx, userID)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			slog.Warn(op+": client left while waiting for its turn", sqlite.ErrAttr(err))
+		} else {
+			slog.Error(op+": wait for its turn", sqlite.ErrAttr(err))
+		}
+		return nil, refusal{kind: refusedInternal}
+	}
 	if err := acquireArgonPermit(ctx); err != nil {
+		handOn()
 		if errors.Is(err, context.Canceled) {
 			slog.Warn(op+": client left while waiting for an argon2 permit", sqlite.ErrAttr(err))
 		} else {
@@ -149,12 +163,15 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 		}
 		return nil, refusal{kind: refusedInternal}
 	}
-	releasePermit := sync.OnceFunc(releaseArgonPermit)
+	releasePermit := sync.OnceFunc(func() {
+		releaseArgonPermit()
+		handOn()
+	})
 	ctx, cancel := afterPermit(ctx, budget, hasBudget)
 	proof := &passwordProof{h: h, ctx: ctx, hash: stored, keys: keys, releasePermit: releasePermit, cancel: cancel}
 
 	// The clock is read again under the permit, as login's is (login.go): the
-	// wait for it has passed.
+	// waits have passed.
 	wait, err = h.backoffRemaining(ctx, keys, h.now())
 	if err != nil {
 		// Detached, so never a client leaving.

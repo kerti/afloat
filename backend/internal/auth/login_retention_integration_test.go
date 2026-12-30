@@ -206,6 +206,52 @@ func TestCurrentPasswordCountLastsADayAndTheRightPasswordClearsIt(t *testing.T) 
 	}
 }
 
+// Tries sent at the same moment are checked one at a time: the first one's
+// failure is recorded before the next reads the throttle, so a burst gets one
+// guess per window and not one per Argon2 permit (#448).
+func TestABurstOfWrongCurrentPasswordsGetsOneGuessPerWindow(t *testing.T) {
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	h := newHarness(t, func() time.Time { return at })
+	m := h.seedMemberAlone(t, "owner@example.com")
+	const windows, burst = 5, 16
+	for window := range windows {
+		outcomes := make(chan auth.CurrentPasswordOutcome, burst)
+		var wg sync.WaitGroup
+		for range burst {
+			wg.Go(func() {
+				outcomes <- h.auth.VerifyCurrentPassword(context.Background(), "test", m.id, "not the password").Outcome
+			})
+		}
+		wg.Wait()
+		close(outcomes)
+		got := map[auth.CurrentPasswordOutcome]int{}
+		for o := range outcomes {
+			got[o]++
+		}
+		if got[auth.CurrentPasswordWrong] != 1 || got[auth.CurrentPasswordThrottled] != burst-1 {
+			t.Fatalf("window %d: outcomes %v, want one checked and the rest throttled", window, got)
+		}
+		at = at.Add(testMaxBackoff)
+	}
+	if got := h.failureCount(t, currentPasswordKey(m)); got != windows {
+		t.Errorf("count %d, want %d", got, windows)
+	}
+}
+
+// The prefix is tested at the start of the key and nowhere else: an email: key
+// holds text a visitor typed, and must not buy itself a day.
+func TestAKeyThatOnlyContainsThePrefixIsSweptAsItsOwnKind(t *testing.T) {
+	h := newHarness(t, time.Now)
+	const typed = "email:current-password:someone@example.com"
+	h.seedAttempt(t, typed, 3, retentionOf()+time.Minute)
+	if _, is := h.login(ipContext("198.51.100.32"), t, "nobody@example.com", "not the password").(api.LocalLogin401JSONResponse); !is {
+		t.Fatal("want INVALID_CREDENTIALS")
+	}
+	if h.hasAttempt(t, typed) {
+		t.Error("the row was kept as a current-password: one")
+	}
+}
+
 // A registration is a failure-write too, so it sweeps, and register-ip: decays
 // with the rest. The cap is 5 minutes at the default: a count that had not
 // decayed would put the second registration of a returning address at it.

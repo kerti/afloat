@@ -50,3 +50,4 @@ change log.
 | [0007](go/0007-backups.md) | Backups: one Household's JSON file, a scheduler, off-site storage, Restore | `draft` |
 | [0008](go/0008-one-backup-design.md) | One backup design: Afloat adopts Uruni's ADR-057, its variant and the rulings on where they differed | `draft` |
 | [0009](go/0009-backup-alerts-and-backups-by-mail.md) | Backup alerts and backups by mail: SMTP set by the operator, per-Member settings, the Backup passphrase apart from off-site storage | `draft` |
+| [0010](go/0010-prove-backups.md) | A Backup is proven before it is relied on: against the hash in its name, and moved aside when damaged | `draft` |

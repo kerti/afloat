@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -327,9 +328,14 @@ func (s *Service) mailMember(ctx context.Context, job *mailJob, userID uuid.UUID
 	if !job.tried {
 		job.tried = true
 		job.file, job.err = s.prepareMail(ctx, job.target, st)
-		if job.err != nil && ctx.Err() == nil {
+		if job.err != nil && !errors.Is(job.err, errDamaged) && ctx.Err() == nil {
 			logPrepareFailure(hid, job.err)
 		}
+	}
+	// A damaged Backup is nobody's failed mail: the Household's turn is over, and
+	// the next pass mails the fresh one.
+	if errors.Is(job.err, errDamaged) {
+		return false
 	}
 	if job.err != nil {
 		if ctx.Err() != nil {
@@ -465,6 +471,9 @@ func (s *Service) SendNow(ctx context.Context, householdID, userID uuid.UUID) (S
 	preparing, prepared := context.WithTimeout(ctx, sendNowPrepare)
 	defer prepared()
 	file, err := s.prepareMail(preparing, target, st)
+	if errors.Is(err, errDamaged) {
+		return SendNowResult{}, &SendNowFailedError{Reason: MailBackupNotPrepared}
+	}
 	if err != nil {
 		logPrepareFailure(householdID, err)
 		return failed(MailBackupNotPrepared)
@@ -571,15 +580,14 @@ func (p *preparedMail) remove() {
 	}
 }
 
-// prepareMail encrypts a Backup under the Household's passphrase, by the path
-// and the one scrypt slot an upload uses; the slot is free again before
-// anything is sent. A plain Backup is never mailed.
+// prepareMail proves a Backup and encrypts the very bytes it proved under the
+// Household's passphrase, by the path and the one scrypt slot an upload uses;
+// the slot is free again before anything is sent. A plain Backup is never mailed.
 func (s *Service) prepareMail(ctx context.Context, e Entry, st offsite.Settings) (*preparedMail, error) {
-	src, err := s.store.Open(e)
+	src, err := s.store.prove(ctx, e)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = src.Close() }()
 
 	tmp, err := os.CreateTemp(s.store.Dir(), TempPrefix+"mail-*") // created 0600
 	if err != nil {
@@ -590,7 +598,7 @@ func (s *Service) prepareMail(ctx context.Context, e Entry, st offsite.Settings)
 		takenAt: e.Name.TakenAt, passphrase: st.Passphrase,
 	}
 	counted := &countingWriter{w: tmp}
-	err = s.offsite.encrypt(ctx, counted, src, st.Passphrase)
+	err = s.offsite.encrypt(ctx, counted, bytes.NewReader(src.raw), st.Passphrase)
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}

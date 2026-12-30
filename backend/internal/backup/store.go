@@ -19,7 +19,8 @@ import (
 )
 
 // Store is AFLOAT_BACKUP_DIR: the Backups on the volume, listed from their names
-// alone. It never opens a file to list one (ADR 0007, Q7), and a request's name
+// alone. It never opens a file to list one (ADR 0007, Q7; what opens one is a
+// proof, prove.go), and a request's name
 // never reaches a path: the only paths it joins are names it read out of the
 // directory itself.
 type Store struct {
@@ -32,6 +33,12 @@ type Store struct {
 	// writeRecordFile writes a record; nil is ReplaceFileAtomic. A test makes it
 	// fail.
 	writeRecordFile func(dir, name string, fill func(w io.Writer) error) error
+
+	proofs proofs
+	// openToProve opens a Backup to be proven and renameAside moves a damaged one;
+	// nil is os.Open and os.Rename. A test counts or fails them.
+	openToProve func(path string) (*os.File, error)
+	renameAside func(from, to string) error
 }
 
 // NewStore is the store over dir, which must exist.
@@ -60,6 +67,7 @@ func (s *Store) List(householdID uuid.UUID) ([]Entry, error) {
 		return nil, fmt.Errorf("backup: list %s: %w", s.dir, err)
 	}
 	entries := make([]Entry, 0, len(des))
+	present := map[string]bool{}
 	for _, de := range des {
 		name, ok := ParseName(de.Name())
 		if !ok || name.HouseholdID != householdID {
@@ -77,8 +85,14 @@ func (s *Store) List(householdID uuid.UUID) ([]Entry, error) {
 		if !info.Mode().IsRegular() {
 			continue
 		}
+		present[de.Name()] = true
+		// Damaged and not movable: not a Backup, so not counted or sent either.
+		if s.proofs.isCondemned(de.Name(), stampOf(info)) {
+			continue
+		}
 		entries = append(entries, Entry{Name: name, Size: info.Size()})
 	}
+	s.proofs.keep(householdID, present)
 	slices.SortFunc(entries, func(a, b Entry) int {
 		if c := b.Name.TakenAt.Compare(a.Name.TakenAt); c != 0 {
 			return c

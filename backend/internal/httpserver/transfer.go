@@ -19,8 +19,9 @@ import (
 	"github.com/kerti/afloat/backend/internal/httperr"
 )
 
-// The transfer routes: the operations that move a Backup or restore one, which
-// can break four limits every other route lives under (#321, G8, docs/adr/go/0007-backups.md):
+// The transfer routes: the operations that move a Backup, restore one or wait
+// for one to be written, which can break four limits every other route lives
+// under (#321, G8, #433, docs/adr/go/0007-backups.md):
 // the 1 MiB body cap, AFLOAT_HTTP_READ_TIMEOUT, AFLOAT_HTTP_WRITE_TIMEOUT with the handler
 // Timeout at the same value, and the validator's habit of reading a body whole.
 //
@@ -57,6 +58,10 @@ const (
 	// the password check, the pre-restore Backup and a transaction of up to
 	// backup.RestoreDeadline all run while it waits.
 	transferRestore transferKind = "restore"
+	// transferPress is Take a Backup now: the request waits for the scheduler to
+	// visit the Household, which may be behind a Restore or a slow disk, so it
+	// is bounded by backup.PressHandlerBound and no other route is.
+	transferPress transferKind = "press"
 )
 
 // routeLimits is what one transfer route is held to, in the units the standard
@@ -71,7 +76,9 @@ type routeLimits struct {
 	refuseOversizeAtOnce bool
 	// readDeadline and writeDeadline move the connection's own deadlines, which
 	// http.Server sets from AFLOAT_HTTP_READ_TIMEOUT and AFLOAT_HTTP_WRITE_TIMEOUT; zero
-	// leaves them.
+	// leaves them. Only an upload needs its read deadline moved: net/http drops
+	// the server's once a body is read to its end, or at once when there is
+	// none, so it cuts no other route's wait short.
 	readDeadline, writeDeadline time.Duration
 	// handlerBound cuts the handler off, as the ordinary Timeout does at
 	// AFLOAT_HTTP_WRITE_TIMEOUT.
@@ -99,6 +106,9 @@ func limitsFor(kind transferKind) routeLimits {
 		// The write deadline is the contract's number and not the handler's
 		// bound plus a grace: the answer must be written within it.
 		l.writeDeadline = backup.DownloadWriteDeadline
+	case transferPress:
+		l.handlerBound = backup.PressHandlerBound
+		l.writeDeadline = l.handlerBound + writeGrace
 	case transferFetch, transferSend, transferRestore:
 	}
 	return l
@@ -130,7 +140,7 @@ func transferOperationsOf(spec *openapi3.T) (map[string]transferKind, error) {
 			}
 			kind, _ := raw.(string)
 			switch k := transferKind(kind); k {
-			case transferUpload, transferDownload, transferFetch, transferSend, transferRestore:
+			case transferUpload, transferDownload, transferFetch, transferSend, transferRestore, transferPress:
 				ops[method+" "+path] = k
 			default:
 				return nil, fmt.Errorf("%s %s: unknown %s %q", method, path, transferExtension, kind)
@@ -144,9 +154,10 @@ func transferOperationsOf(spec *openapi3.T) (map[string]transferKind, error) {
 // carries them (under the base path), which the ordinary body cap and handler
 // Timeout step aside for: their own are applied per operation, inside, once the
 // session is known. Keyed on the method as well as the path, so another
-// operation on the same path (none today) keeps the ordinary limits, as
-// transferKindOf holds only the marked one to the transfer's. It runs before
-// the router has matched anything, as disabledLocalAuth404's gate does.
+// operation on the same path (GET /backups, beside the press) keeps the
+// ordinary limits, as transferKindOf holds only the marked one to the
+// transfer's. It runs before the router has matched anything, as
+// disabledLocalAuth404's gate does.
 var transferRoutes = sync.OnceValue(func() map[string]struct{} {
 	routes := map[string]struct{}{}
 	for key := range transferOperations() {
@@ -194,6 +205,7 @@ func transferLimitsMiddleware() func(http.Handler) http.Handler {
 			transferFetch:    withTransferLimits(transferFetch, next),
 			transferSend:     withTransferLimits(transferSend, next),
 			transferRestore:  withTransferLimits(transferRestore, next),
+			transferPress:    withTransferLimits(transferPress, next),
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if kind, ok := transferKindOf(r); ok {

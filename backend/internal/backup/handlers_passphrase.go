@@ -56,7 +56,7 @@ func (h *Handlers) SetBackupPassphrase(ctx context.Context, request api.SetBacku
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "set the Backup passphrase", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "set the Backup passphrase", "backup_passphrase_change_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -74,7 +74,9 @@ func (h *Handlers) SetBackupPassphrase(ctx context.Context, request api.SetBacku
 		return setPassphraseInternal(), nil
 	}
 
-	st, err := h.svc.Offsite().SetPassphrase(ctx, user.HouseholdID, body.Passphrase)
+	st, err := h.svc.Offsite().SetPassphrase(ctx, user.HouseholdID, body.Passphrase, func() {
+		auth.SecurityEvent(ctx, slog.LevelInfo, "backup_passphrase_changed")
+	})
 	var field *offsite.FieldError
 	switch {
 	case errors.As(err, &field):
@@ -118,7 +120,7 @@ func (h *Handlers) ClearBackupPassphrase(ctx context.Context, request api.ClearB
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "clear the Backup passphrase", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "clear the Backup passphrase", "backup_passphrase_change_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -136,7 +138,9 @@ func (h *Handlers) ClearBackupPassphrase(ctx context.Context, request api.ClearB
 		return clearPassphraseInternal(), nil
 	}
 
-	err := h.svc.Offsite().ClearPassphrase(ctx, user.HouseholdID, h.mailEnabled)
+	err := h.svc.Offsite().ClearPassphrase(ctx, user.HouseholdID, h.mailEnabled, func() {
+		auth.SecurityEvent(ctx, slog.LevelInfo, "backup_passphrase_cleared")
+	})
 	switch {
 	case errors.Is(err, ErrOffsiteNeedsAttention):
 		slog.Warn("backup: a clear of the Backup passphrase found the settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))

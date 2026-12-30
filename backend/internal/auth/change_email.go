@@ -43,7 +43,7 @@ func (h *Handlers) ChangeLocalEmail(ctx context.Context, request api.ChangeLocal
 	}
 	email := NormalizeEmail(body.Email)
 
-	proof, refused := h.proveCurrentPassword(ctx, "change email", user.ID, body.CurrentPassword)
+	proof, refused := h.proveCurrentPassword(ctx, "change email", "email_change_refused", user.ID, body.CurrentPassword)
 	switch refused.kind {
 	case refusedThrottled:
 		retryAfter := refused.retryAfter

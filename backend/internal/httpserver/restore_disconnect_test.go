@@ -202,8 +202,8 @@ type leavingVerifier struct {
 	leave context.CancelFunc
 }
 
-func (v leavingVerifier) VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) auth.CurrentPasswordResult {
-	result := v.inner.VerifyCurrentPassword(ctx, op, userID, password)
+func (v leavingVerifier) VerifyCurrentPassword(ctx context.Context, op, refusedEvent string, userID uuid.UUID, password string) auth.CurrentPasswordResult {
+	result := v.inner.VerifyCurrentPassword(ctx, op, refusedEvent, userID, password)
 	v.leave()
 	return result
 }

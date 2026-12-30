@@ -27,6 +27,15 @@ type PassphraseState struct {
 	KeyGeneration int
 }
 
+// changed runs what a caller asked to have run once its write has taken effect.
+// A call that refuses, fails or finds nothing to write runs nothing, which its
+// answer alone does not tell apart from a write.
+func changed(onChange []func()) {
+	for _, f := range onChange {
+		f()
+	}
+}
+
 func passphraseState(s offsite.Settings) PassphraseState {
 	return PassphraseState{Set: s.Passphrase != "", KeyGeneration: s.KeyGeneration}
 }
@@ -56,7 +65,7 @@ func (o *Offsite) Passphrase(householdID uuid.UUID) (PassphraseState, error) {
 // the caller's own context does. The same passphrase changes nothing and writes
 // nothing. Setting one after a clear is a change, since only the current
 // passphrase is stored and objects may exist under the earlier one.
-func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, passphrase string) (PassphraseState, error) {
+func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, passphrase string, onChange ...func()) (PassphraseState, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -118,6 +127,7 @@ func (o *Offsite) SetPassphrase(ctx context.Context, householdID uuid.UUID, pass
 		}
 		slog.Warn("backup: the Backup passphrase was written but not proven durable", "household_id", householdID)
 	}
+	changed(onChange)
 	if next.HasDestination() {
 		o.Kick(householdID)
 	}
@@ -165,7 +175,7 @@ func (o *Offsite) highestForChange(ctx context.Context, householdID uuid.UUID, s
 // 25 Dec 2026 on #378; a Member left on with no passphrase is refused at send
 // time, and reads it as their last failure). It is never one act that clears and
 // removes.
-func (o *Offsite) ClearPassphrase(ctx context.Context, householdID uuid.UUID, mailEnabled bool) error {
+func (o *Offsite) ClearPassphrase(ctx context.Context, householdID uuid.UUID, mailEnabled bool, onChange ...func()) error {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -200,5 +210,6 @@ func (o *Offsite) ClearPassphrase(ctx context.Context, householdID uuid.UUID, ma
 		}
 		slog.Warn("backup: the Backup passphrase was cleared but not proven durable", "household_id", householdID)
 	}
+	changed(onChange)
 	return nil
 }

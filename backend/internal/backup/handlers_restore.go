@@ -268,7 +268,7 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "restore", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "restore", "restore_confirm_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -313,6 +313,8 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		logUnexpected("restore a backup", err)
 		return api.RestoreBackup500JSONResponse{InternalErrorJSONResponse: serverFault(err)}, nil
 	}
+	// The rows are replaced, whether or not anybody is left to read the answer.
+	auth.SecurityEvent(ctx, slog.LevelWarn, "restore_confirmed")
 	return api.RestoreBackup200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
 		Headers: api.RestoreBackup200ResponseHeaders{SetCookie: h.renewedSession(ctx, client, "restore a backup", who)},
@@ -384,7 +386,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "undo restore", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "undo restore", "restore_undo_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -429,6 +431,7 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 		logUnexpected("undo a restore", err)
 		return api.UndoRestore500JSONResponse{InternalErrorJSONResponse: serverFault(err)}, nil
 	}
+	auth.SecurityEvent(ctx, slog.LevelWarn, "restore_undone")
 	return api.UndoRestore200JSONResponse{
 		Body:    api.RestoreResult{PreRestoreBackup: wire(pre)},
 		Headers: api.UndoRestore200ResponseHeaders{SetCookie: h.renewedSession(ctx, client, "undo a restore", who)},

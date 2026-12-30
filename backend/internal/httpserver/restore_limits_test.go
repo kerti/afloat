@@ -273,7 +273,7 @@ func TestARestoreAndAnUndoPastTheirDeadlineAnswerBackupRetry(t *testing.T) {
 // password check, and refuses the password.
 type deadlineSpy struct{ left *time.Duration }
 
-func (s deadlineSpy) VerifyCurrentPassword(ctx context.Context, _ string, _ uuid.UUID, _ string) auth.CurrentPasswordResult {
+func (s deadlineSpy) VerifyCurrentPassword(ctx context.Context, _, _ string, _ uuid.UUID, _ string) auth.CurrentPasswordResult {
 	*s.left = 0
 	if deadline, ok := ctx.Deadline(); ok {
 		*s.left = time.Until(deadline)

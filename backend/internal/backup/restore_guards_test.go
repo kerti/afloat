@@ -239,7 +239,7 @@ func TestARestoreLeavesAnotherPopulatedHouseholdByteIdentical(t *testing.T) {
 
 type fakeVerifier struct{ result auth.CurrentPasswordResult }
 
-func (v fakeVerifier) VerifyCurrentPassword(context.Context, string, uuid.UUID, string) auth.CurrentPasswordResult {
+func (v fakeVerifier) VerifyCurrentPassword(context.Context, string, string, uuid.UUID, string) auth.CurrentPasswordResult {
 	return v.result
 }
 

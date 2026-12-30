@@ -14,7 +14,7 @@ import (
 // ErrIntegrity is returned by QuickCheck when SQLite reports the file damaged.
 var ErrIntegrity = errors.New("sqlite: database integrity check failed")
 
-// quickCheckReportLimit caps how many of SQLite's problem rows reach the error.
+// quickCheckReportLimit caps how many of SQLite's problems reach the error.
 // The first few say what kind of damage it is, and the next step (restore a
 // Backup) is the same however many there are.
 const quickCheckReportLimit = 5
@@ -29,6 +29,8 @@ type RowsQuerier interface {
 // (it skips integrity_check's index-content comparison, which keeps it cheap
 // enough for boot and before every Backup). A healthy file answers one row,
 // "ok"; anything else is a list of problems, returned wrapped in ErrIntegrity.
+// Structural damage comes as one row of many lines, so problems are counted by
+// line. SQLite stops at 100, which makes the count of the rest a minimum.
 func QuickCheck(ctx context.Context, db RowsQuerier) error {
 	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
 	if err != nil {
@@ -38,28 +40,37 @@ func QuickCheck(ctx context.Context, db RowsQuerier) error {
 
 	var problems []string
 	total := 0
+	damaged := false
 	for rows.Next() {
-		var line string
-		if err := rows.Scan(&line); err != nil {
+		var row string
+		if err := rows.Scan(&row); err != nil {
 			return quickCheckError("read", err)
 		}
-		if line == "ok" {
+		if row == "ok" {
 			continue
 		}
-		total++
-		if len(problems) < quickCheckReportLimit {
-			problems = append(problems, line)
+		damaged = true
+		for line := range strings.SplitSeq(row, "\n") {
+			line = strings.TrimSpace(line)
+			// The header names the database, not a problem.
+			if line == "" || strings.HasPrefix(line, "*** in database ") {
+				continue
+			}
+			total++
+			if len(problems) < quickCheckReportLimit {
+				problems = append(problems, line)
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return quickCheckError("read", err)
 	}
-	if total == 0 {
+	if !damaged {
 		return nil
 	}
 	more := ""
 	if total > len(problems) {
-		more = fmt.Sprintf(" and %d more", total-len(problems))
+		more = fmt.Sprintf(" and at least %d more", total-len(problems))
 	}
 	return fmt.Errorf("%w: %s%s", ErrIntegrity, strings.Join(problems, "; "), more)
 }

@@ -57,8 +57,60 @@ func TestQuickCheckReportsTheFirstProblemsAndCountsTheRest(t *testing.T) {
 	if !errors.Is(err, sqlite.ErrIntegrity) {
 		t.Fatalf("QuickCheck = %v, want ErrIntegrity", err)
 	}
-	if got := strings.Count(err.Error(), "CHECK constraint failed"); got != 5 || !strings.HasSuffix(err.Error(), " and 7 more") {
-		t.Errorf("QuickCheck = %q, want 5 problems and 7 more", err)
+	if got := strings.Count(err.Error(), "CHECK constraint failed"); got != 5 || !strings.HasSuffix(err.Error(), " and at least 7 more") {
+		t.Errorf("QuickCheck = %q, want 5 problems and at least 7 more", err)
+	}
+}
+
+// Structural damage over many pages is one row of many lines, not a row each.
+func TestQuickCheckCapsTheLinesOfOneRow(t *testing.T) {
+	d := testutil.NewEmptyDB(t)
+	d.Exec(t, `CREATE TABLE t (b BLOB)`)
+	d.Exec(t, `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 100)
+		INSERT INTO t SELECT zeroblob(3000) FROM c`)
+	var root, pageSize, pages int64
+	for query, dest := range map[string]*int64{
+		`SELECT rootpage FROM sqlite_schema WHERE name = 't'`: &root,
+		`PRAGMA page_size`:  &pageSize,
+		`PRAGMA page_count`: &pages,
+	} {
+		if err := d.DB.QueryRowContext(deadline(t), query).Scan(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.Exec(t, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err := d.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(d.Path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every page after the table's root, which stays sound and points at them.
+	for page := root + 1; page <= pages; page++ {
+		if _, err := f.WriteAt([]byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, (page-1)*pageSize); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := sqlite.Open(deadline(t), d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = damaged.Close() })
+
+	err = sqlite.QuickCheck(deadline(t), damaged)
+	if !errors.Is(err, sqlite.ErrIntegrity) {
+		t.Fatalf("QuickCheck = %v, want ErrIntegrity", err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "\n") || strings.Contains(msg, "***") {
+		t.Errorf("QuickCheck = %q, want one line without SQLite's header", msg)
+	}
+	if got := strings.Count(msg, "; "); got != 4 || !strings.Contains(msg, " and at least ") {
+		t.Errorf("QuickCheck = %q, want 5 problems and a count of the rest", msg)
 	}
 }
 

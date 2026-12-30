@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Hooks for the auth_test integration tests. A _test.go file, so they are
@@ -95,6 +97,11 @@ func LoginRetentionMultipleForTest() int {
 	return loginRetentionMultiple
 }
 
+// LoginRetentionForTest reports how long key is retained at maxBackoff.
+func LoginRetentionForTest(key string, maxBackoff time.Duration) time.Duration {
+	return loginRetention(key, maxBackoff)
+}
+
 // RecordLoginFailureForTest records one failure on key at now, through the
 // transaction the login path uses, and reports what it returned.
 func (h *Handlers) RecordLoginFailureForTest(ctx context.Context, key string, now time.Time) error {
@@ -104,4 +111,15 @@ func (h *Handlers) RecordLoginFailureForTest(ctx context.Context, key string, no
 // LoginSweepBatchForTest reports how many rows one sweep may delete.
 func LoginSweepBatchForTest() int {
 	return loginSweepBatch
+}
+
+// CurrentPasswordCallersForTest counts the callers that have or wait for the
+// User's turn at the current-password check.
+func (h *Handlers) CurrentPasswordCallersForTest(user uuid.UUID) int {
+	h.currentPasswordTurns.mu.Lock()
+	defer h.currentPasswordTurns.mu.Unlock()
+	if mine, ok := h.currentPasswordTurns.of[user]; ok {
+		return mine.callers
+	}
+	return 0
 }

@@ -138,12 +138,17 @@ SET failure_count = sqlc.arg(failure_count),
     updated_at    = sqlc.arg(now)
 WHERE key = sqlc.arg(key);
 
--- The sweep: deletes the rows whose backoff ended before `cutoff`, which is
--- the caller's now less the retention, for every key kind (ip:, email:,
--- register-ip:, current-password:), so the table does not grow for the life of
--- the instance and register's count decays (BOOTSTRAP.md section 5.1.1, #110). It runs
--- on the write path, after a failure is recorded and the Argon2 permit is given
--- back (PRD Q-09: no scheduler).
+-- The sweep: deletes the rows whose backoff ended longer ago than their kind is
+-- retained, so the table does not grow for the life of the instance and
+-- register's count decays (BOOTSTRAP.md section 5.1.1, #110). There are two
+-- cutoffs, each the caller's now less a retention: `current_password_cutoff` for
+-- the keys starting with `current_password_prefix`, `cutoff` for every other
+-- kind (ip:, email:, register-ip:). `current_password_cutoff` is never the later
+-- of the two (#448), so `cutoff` alone bounds the index range and the other test
+-- only spares rows. It is applied inside the selection, never to a batch already
+-- taken: spared rows would otherwise fill the batch and a stale row behind them
+-- would never be reached. It runs on the write path, after a failure is recorded
+-- and the Argon2 permit is given back (PRD Q-09: no scheduler).
 -- Bounded: at most `batch` rows, so one request never holds the one writer for
 -- long. A plain DELETE: nothing else can hold those rows. Every row written has
 -- a backoff_until, so the predicate is served by the partial index
@@ -153,6 +158,8 @@ DELETE FROM login_attempts
 WHERE key IN (
     SELECT la.key FROM login_attempts la
     WHERE la.backoff_until < sqlc.arg(cutoff)
+      AND (la.backoff_until < sqlc.arg(current_password_cutoff)
+           OR instr(la.key, CAST(sqlc.arg(current_password_prefix) AS TEXT)) <> 1)
     ORDER BY la.key
     LIMIT sqlc.arg(batch)
 );

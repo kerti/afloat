@@ -10,6 +10,7 @@ import { toastError, toastSaved } from "@/lib/plainToast";
 export function useChoice<T extends string | number>(
   stored: T,
   write: (v: T) => Promise<unknown>,
+  message: typeof errorMessage = errorMessage,
 ): [T, (v: T) => void] {
   const { t } = useTranslation();
   // `settled`: the write succeeded, and the choice holds until the refetched
@@ -39,7 +40,7 @@ export function useChoice<T extends string | number>(
       .catch((err: unknown) => {
         if (seq !== latest.current) return;
         const e = err instanceof ApiError ? err : new ApiError(0, "UNKNOWN");
-        toastError(errorMessage(t, e));
+        toastError(message(t, e));
         setPending(null);
       });
   }

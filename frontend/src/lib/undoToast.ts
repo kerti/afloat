@@ -2,8 +2,10 @@ import type { CSSProperties } from "react";
 import { toast } from "sonner";
 import type { QueryClient } from "@tanstack/react-query";
 import { i18n } from "@/i18n";
-import { ApiError } from "@/api/client";
+import { ApiError, isLostAnswer } from "@/api/client";
 import { errorMessage } from "@/api/errors";
+import { budgetKey, dashboardKey, pocketsKey } from "@/api/queries";
+import { rereadAfterLost } from "@/api/queryClient";
 import { toastError } from "@/lib/plainToast";
 import { tapToDismiss } from "@/lib/tapToDismiss";
 
@@ -41,6 +43,9 @@ export function toastUndoable({ message, undo, qc, invalidate }: Options) {
       .catch((err: unknown) => {
         const e = err instanceof ApiError ? err : new ApiError(0, "UNKNOWN");
         toastError(errorMessage(i18n.t.bind(i18n), e));
+        // What the row is shown in, its figures included, may have moved.
+        if (isLostAnswer(err))
+          void rereadAfterLost(qc, [invalidate, pocketsKey, budgetKey, dashboardKey]);
         // NOT_FOUND means the list is stale.
         if (e.code === "NOT_FOUND") void qc.invalidateQueries({ queryKey: invalidate });
       });

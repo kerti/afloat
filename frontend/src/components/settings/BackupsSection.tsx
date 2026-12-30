@@ -165,7 +165,10 @@ export function BackupsSection({ me }: { me: Me }) {
     take
       .mutateAsync()
       .then((r) => toastPlain(t(r.created ? "backups.taken" : "backups.nothingNew")))
-      .catch((e: ApiError) => toastError(errorMessage(t, e)));
+      // Its own words at the limit: pressing again is safe (#435).
+      .catch((e: ApiError) =>
+        toastError(e.code === "TIMEOUT" ? t("backups.takeUnknown") : errorMessage(t, e)),
+      );
   }
 
   // Restore from a Backup in the list: inspect first, with the row's dialog open.

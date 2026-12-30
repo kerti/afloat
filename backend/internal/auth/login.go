@@ -251,14 +251,36 @@ func (h *Handlers) backoffRemaining(ctx context.Context, keys []string, now time
 	return max(until.Time.Sub(now), 0), nil
 }
 
-// loginRetentionMultiple is how many LOGIN_MAX_BACKOFFs a key's backoff must
-// have been over for before its row is forgotten (BOOTSTRAP.md §5.1.1, #110):
-// a failure after that gap is failure 1 again, and a sweep may delete the row.
-// Two, so a caller who waits out the longest window and then returns within one
-// more of them is still counted, and one who stays away for longer is not. A
-// fixed constant, not a §12 variable; contract/testdata/login_backoff.json pins
-// it, and a change to it changes that fixture in the same commit.
+// loginRetentionMultiple is how many LOGIN_MAX_BACKOFFs the backoff of an
+// email:, ip: or register-ip: key must have been over for before its row is
+// forgotten (BOOTSTRAP.md §5.1.1, #110): a failure after that gap is failure 1
+// again, and a sweep may delete the row. Two, so a caller who waits out the
+// longest window and then returns within one more of them is still counted, and
+// one who stays away for longer is not. A fixed constant, not a §12 variable;
+// contract/testdata/login_backoff.json pins it, and a change to it changes that
+// fixture in the same commit.
 const loginRetentionMultiple = 2
+
+// currentPasswordRetention is the same gap for a current-password: key, a fixed
+// constant pinned by the same fixture (#448). With the shorter one, whoever
+// holds a copied session could pause until the count was forgotten and start
+// again at the first window, several times the tries a day the cap allows. The
+// other keys keep the shorter one because anyone can type another person's
+// address at sign-in: a day's memory there would let a stranger's wrong try
+// lengthen the owner's next wait. This check needs a signed-in session.
+const currentPasswordRetention = 24 * time.Hour
+
+// loginRetention is how long key's backoff must have been over for the count
+// and the sweep to forget it. Where LOGIN_MAX_BACKOFF is set so high that the
+// other keys are kept longer than a day, a current-password: key is kept as long
+// as they are: it is never forgotten sooner.
+func loginRetention(key string, maxBackoff time.Duration) time.Duration {
+	retention := loginRetentionMultiple * maxBackoff
+	if strings.HasPrefix(key, currentPasswordKeyPrefix) {
+		return max(currentPasswordRetention, retention)
+	}
+	return retention
+}
 
 // loginSweepBatch bounds one sweep (queries/auth.sql, SweepLoginAttempts). A
 // backlog drains across failures, a few at a time, instead of one request
@@ -285,13 +307,16 @@ func (h *Handlers) recordFailure(ctx context.Context, keys []string, now time.Ti
 }
 
 // sweepLoginAttempts deletes the rows, of any key kind, whose backoff ended
-// more than the retention before now (BOOTSTRAP.md §5.1.1, #110). Opportunistic
-// on the write path, after a failure was recorded and the Argon2 permit
-// released.
+// more than their kind's retention before now (BOOTSTRAP.md §5.1.1, #110).
+// Opportunistic on the write path, after a failure was recorded and the Argon2
+// permit released.
 func (h *Handlers) sweepLoginAttempts(ctx context.Context, now time.Time) {
 	if _, err := h.q.SweepLoginAttempts(ctx, db.SweepLoginAttemptsParams{
-		Cutoff: sqlite.Instant{Time: now.Add(-loginRetentionMultiple * h.maxBackoff), Valid: true},
-		Batch:  loginSweepBatch,
+		// "" is a key of no particular kind: every kind but current-password:.
+		Cutoff:                sqlite.Instant{Time: now.Add(-loginRetention("", h.maxBackoff)), Valid: true},
+		CurrentPasswordCutoff: sqlite.Instant{Time: now.Add(-loginRetention(currentPasswordKeyPrefix, h.maxBackoff)), Valid: true},
+		CurrentPasswordPrefix: currentPasswordKeyPrefix,
+		Batch:                 loginSweepBatch,
 	}); err != nil {
 		// A stale row left behind costs nothing but space, and the next failure
 		// sweeps again.

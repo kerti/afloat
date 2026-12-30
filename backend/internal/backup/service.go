@@ -33,6 +33,10 @@ type Deps struct {
 	// Dir is AFLOAT_BACKUP_DIR, which must exist and be writable (CheckWritableDir).
 	Dir string
 	Now func() time.Time
+	// After arms the timer that deletes a staged file when its time is up, and
+	// returns what stops it; nil is time.AfterFunc. A test hands the timers of its
+	// own clock.
+	After func(d time.Duration, f func()) (stop func())
 	// Check is sqlite.QuickCheck over the database Querier and Beginner reach,
 	// run before a scheduled or manual Backup is written (#427). With none, no
 	// such Backup is written.
@@ -81,8 +85,11 @@ type Service struct {
 	// switch that turns the hash re-check off for the red proof that shows what it
 	// is for.
 	afterPreRestore func()
-	skipRecheck     bool
-	afterCommit     func()
+	// afterClaim runs once a Restore has its staged file, before it waits for
+	// the Household's lock.
+	afterClaim  func()
+	skipRecheck bool
+	afterCommit func()
 	// decode is the decoder a staged file is read with; nil is Decode. A test
 	// puts a spy here to show that nothing reaches it from a stream that did not
 	// end cleanly.
@@ -102,7 +109,7 @@ func NewService(d Deps) *Service {
 	s := &Service{
 		q: d.Querier, tx: d.Beginner, store: store, now: now, check: check, version: d.AppVersion,
 		locks:   map[uuid.UUID]*sync.Mutex{},
-		stager:  newStager(d.Dir, now),
+		stager:  newStager(d.Dir, now, d.After),
 		offsite: NewOffsite(OffsiteDeps{Dir: d.OffsiteDir, Store: store, Querier: d.Querier, Now: now, Dial: d.OffsiteDial}),
 		mail:    newMailing(),
 		presses: newPresses(),
@@ -110,6 +117,10 @@ func NewService(d Deps) *Service {
 	s.offsite.alerts = s
 	return s
 }
+
+// CloseStaging ends the expiry timers and deletes what is staged, for shutdown.
+// Nothing is staged after it.
+func (s *Service) CloseStaging() { s.stager.close() }
 
 // Offsite is the Household's off-site layer: the settings, the status the list
 // reads, and the uploader `serve` runs beside the scheduler.

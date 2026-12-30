@@ -1861,7 +1861,8 @@ export interface paths {
          *     validates it, and answers the **preview** and a **staging handle** that
          *     `POST /restore` takes. It changes nothing in the Household. A second
          *     inspect by the same Member replaces their staging file (one per Member),
-         *     and a handle expires after 15 minutes.
+         *     and a handle expires after 10 minutes, when its staged file is deleted,
+         *     with no further request needed.
          *
          *     **The request is `multipart/form-data`, streamed.** Two parts, in this
          *     order: `passphrase` (optional), then `file`. The passphrase part comes
@@ -1936,7 +1937,7 @@ export interface paths {
          *     mistaken Restore is undone). `name` only selects among the Household's own
          *     listed Backups, by exact match; an unknown name and another Household's
          *     are one `404 NOT_FOUND`. Its answer, its staging handle (one per Member,
-         *     15 minutes) and its refusals are the upload's, bar the ones that belong to
+         *     10 minutes) and its refusals are the upload's, bar the ones that belong to
          *     an upload (the body cap, the passphrase). It changes nothing in the
          *     Household and needs no password, which `POST /restore` asks.
          *
@@ -2046,7 +2047,7 @@ export interface paths {
          *     **The current password is required**, checked and throttled as
          *     `POST /auth/local/change-password` does. Validation
          *     runs in this order: the body's shape, then the password, then the handle.
-         *     A handle that is unknown, expired (15 minutes), replaced by a later
+         *     A handle that is unknown, expired (10 minutes), replaced by a later
          *     inspect, or another Member's is one `410 BACKUP_HANDLE_GONE`, the same
          *     answer for each, so it does not say which: inspect again.
          *
@@ -4012,7 +4013,7 @@ export interface components {
             handle: string;
             /**
              * Format: date-time
-             * @description When the handle stops working, 15 minutes after the inspect.
+             * @description When the handle stops working, 10 minutes after the inspect.
              */
             expires_at: string;
             /**

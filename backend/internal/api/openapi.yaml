@@ -75,8 +75,9 @@ info:
     backup_file_max_bytes: 33488896
     # Rows in one table of a file.
     rows_max_per_table: 200000
-    # How long a staging handle lives. 15 minutes.
-    staging_expiry_seconds: 900
+    # How long a staging handle and its staged file live. 10 minutes (ruled
+    # 28 Dec 2026, #429).
+    staging_expiry_seconds: 600
     # The Restore transaction's ceiling. 1 minute: raised from 10 seconds by the
     # maintainer on 27 Dec 2026, and changing it comes back to the maintainer.
     restore_deadline_seconds: 60
@@ -2615,7 +2616,8 @@ paths:
         validates it, and answers the **preview** and a **staging handle** that
         `POST /restore` takes. It changes nothing in the Household. A second
         inspect by the same Member replaces their staging file (one per Member),
-        and a handle expires after 15 minutes.
+        and a handle expires after 10 minutes, when its staged file is deleted,
+        with no further request needed.
 
         **The request is `multipart/form-data`, streamed.** Two parts, in this
         order: `passphrase` (optional), then `file`. The passphrase part comes
@@ -2716,7 +2718,7 @@ paths:
         mistaken Restore is undone). `name` only selects among the Household's own
         listed Backups, by exact match; an unknown name and another Household's
         are one `404 NOT_FOUND`. Its answer, its staging handle (one per Member,
-        15 minutes) and its refusals are the upload's, bar the ones that belong to
+        10 minutes) and its refusals are the upload's, bar the ones that belong to
         an upload (the body cap, the passphrase). It changes nothing in the
         Household and needs no password, which `POST /restore` asks.
 
@@ -2861,7 +2863,7 @@ paths:
         **The current password is required**, checked and throttled as
         `POST /auth/local/change-password` does. Validation
         runs in this order: the body's shape, then the password, then the handle.
-        A handle that is unknown, expired (15 minutes), replaced by a later
+        A handle that is unknown, expired (10 minutes), replaced by a later
         inspect, or another Member's is one `410 BACKUP_HANDLE_GONE`, the same
         answer for each, so it does not say which: inspect again.
 
@@ -5665,7 +5667,7 @@ components:
         expires_at:
           type: string
           format: date-time
-          description: When the handle stops working, 15 minutes after the inspect.
+          description: When the handle stops working, 10 minutes after the inspect.
         taken_at:
           type: string
           format: date-time

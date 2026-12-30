@@ -122,7 +122,7 @@ func (s *Service) inspect(ctx context.Context, who Who, path string, stored *Nam
 	if stored != nil {
 		hash12 = stored.Hash12
 	}
-	file, err := s.judge(path, who.Household, hash12)
+	file, err := s.judgeStaged(path, who.Household, hash12)
 	if err != nil {
 		s.stager.remove(path)
 		return Inspected{}, err
@@ -167,21 +167,26 @@ func (s *Service) inspect(ctx context.Context, who Who, path string, stored *Nam
 	return Inspected{Handle: handle, ExpiresAt: expiresAt, TakenAt: takenAt, Preview: preview}, nil
 }
 
-// judge reads the staged file and holds it to everything a file is held to
-// before any row of the instance is looked at: decode, the Household it names,
-// its totals, its rows, and, for a stored Backup, that its name's hash is its
-// rows'. The Household is the session's, never the file's.
-func (s *Service) judge(path string, household uuid.UUID, hash12 string) (*File, error) {
+// judgeStaged is judge of the file at path.
+func (s *Service) judgeStaged(path string, household uuid.UUID, hash12 string) (*File, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("backup: open the staged file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	return s.judge(f, household, hash12)
+}
+
+// judge reads the staged file and holds it to everything a file is held to
+// before any row of the instance is looked at: decode, the Household it names,
+// its totals, its rows, and, for a stored Backup, that its name's hash is its
+// rows'. The Household is the session's, never the file's.
+func (s *Service) judge(src io.Reader, household uuid.UUID, hash12 string) (*File, error) {
 	decode := s.decode
 	if decode == nil {
 		decode = Decode
 	}
-	file, err := decode(f)
+	file, err := decode(src)
 	if err != nil {
 		return nil, err
 	}
@@ -276,20 +281,27 @@ func liveMemberIDs(users []User) []string {
 // cannot interleave with the pre-restore Backup, and two Restores of one
 // Household take turns.
 func (s *Service) Restore(ctx context.Context, who Who, handle string) (Entry, error) {
-	st, err := s.stager.lookup(who.Member, who.Household, handle)
+	st, staged, err := s.stager.claim(who.Member, who.Household, handle)
 	if err != nil {
 		return Entry{}, err
+	}
+	if staged != nil {
+		defer func() { _ = staged.Close() }()
+	}
+	if s.afterClaim != nil {
+		s.afterClaim()
 	}
 	defer s.lock(who.Household)()
 	if err := sessionStillThere(ctx, s.q, who); err != nil {
 		return Entry{}, err
 	}
 
-	file, load, err := s.judgeAndPrepare(st.path, who.Household, "")
+	if staged == nil || !s.stager.current(who.Member, st) {
+		return Entry{}, ErrHandleGone
+	}
+
+	file, load, err := s.judgeAndPrepare(staged, who.Household, "")
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return Entry{}, ErrHandleGone
-		}
 		return Entry{}, err
 	}
 	rows, err := ReadRows(ctx, s.tx, who.Household)
@@ -319,8 +331,8 @@ func displayName(users []db.User, id uuid.UUID) string {
 // judgeAndPrepare is the file work of a Restore, done before the lock of the
 // database is taken: the staged file judged, and its rows as the statements take
 // them.
-func (s *Service) judgeAndPrepare(path string, household uuid.UUID, hash12 string) (*File, loadSet, error) {
-	file, err := s.judge(path, household, hash12)
+func (s *Service) judgeAndPrepare(src io.Reader, household uuid.UUID, hash12 string) (*File, loadSet, error) {
+	file, err := s.judge(src, household, hash12)
 	if err != nil {
 		return nil, loadSet{}, err
 	}

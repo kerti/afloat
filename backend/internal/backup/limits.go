@@ -60,8 +60,9 @@ var (
 	RowsMaxPerTable = 200_000
 
 	// StagingExpiry is how long a staged Backup waits for its Restore: one per
-	// Member, a second inspect replacing it.
-	StagingExpiry = 15 * time.Minute
+	// Member, a second inspect replacing it, and the file deleted when the time
+	// is up.
+	StagingExpiry = 10 * time.Minute
 
 	// RestoreDeadline is the ceiling on a Restore's write transaction: past it
 	// the Restore rolls back and asks to be retried, rather than hold up every
@@ -71,6 +72,10 @@ var (
 	// Changing it goes back to the maintainer.
 	RestoreDeadline = 60 * time.Second
 )
+
+// removeRetry is how long after a staged file could not be deleted it is tried
+// again.
+const removeRetry = time.Minute
 
 // The two numbers of #389 (ruled 26 Dec 2026). They are constants, and not in
 // the contract's x-afloat-backup-limits: the operations' own text states them.

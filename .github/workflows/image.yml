@@ -192,6 +192,10 @@ jobs:
           tags: afloat-ci:test
           build-args: VERSION=ci-0.0.0
           cache-from: type=gha,scope=image-amd64
+      # On some runners something already holds 443 and Caddy cannot start; its
+      # error does not say what. This and the listing on failure do.
+      - name: Ports in use before the stack starts
+        run: sudo ss -lntup
       - name: Stack comes up healthy
         run: docker compose -f docker-compose.yml up -d --wait
       - name: Health through Caddy, HSTS, and the http redirect
@@ -229,6 +233,12 @@ jobs:
           echo "$keys"
           ! grep -qx 'ip:1.2.3.4' <<<"$keys" || { echo "the forged address became the key"; exit 1; }
           grep -q '^ip:' <<<"$keys" || { echo "no ip: row was written"; exit 1; }
+      - name: Ports in use on failure
+        if: failure()
+        run: |
+          sudo ss -lntup
+          # Every state, not only listening.
+          sudo ss -tanp 'sport = :80 or sport = :443'
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f docker-compose.yml logs --tail=50

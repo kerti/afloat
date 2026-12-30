@@ -339,7 +339,7 @@
     body_json_at:
       handle: "<re:[A-Za-z0-9_-]{20,128}>"
       taken_at: "2026-12-19T03:00:00Z"
-      expires_at: "<re:2026-12-19T03:19:05(\\.000)?Z>"
+      expires_at: "<re:2026-12-19T03:14:05(\\.000)?Z>"
       rows.pockets: {leave: 0, come_back: 1, changed: 0}
       rows.categories: {leave: 0, come_back: 1, changed: 0}
       rows.budgets: {leave: 0, come_back: 1, changed: 0}

@@ -312,7 +312,7 @@ func TestThePreviewCountsLeaveComeBackAndChanged(t *testing.T) {
 		t.Errorf("taken_at = %s, want the Backup's own %s", in.TakenAt, testNow)
 	}
 	if !in.ExpiresAt.Equal(testNow.Add(StagingExpiry)) {
-		t.Errorf("expires_at = %s, want 15 minutes on", in.ExpiresAt)
+		t.Errorf("expires_at = %s, want 10 minutes on", in.ExpiresAt)
 	}
 }
 
@@ -914,7 +914,7 @@ func TestOnlyTheNewestThreePreRestoreBackupsAreKept(t *testing.T) {
 
 // ---- the staging handle -----------------------------------------------------
 
-// A handle is the Member's, for 15 minutes, and one at a time: a second inspect
+// A handle is the Member's, for 10 minutes, and one at a time: a second inspect
 // replaces the first, and a handle that is another's, expired or unknown is one
 // answer.
 func TestTheStagingHandle(t *testing.T) {
@@ -955,7 +955,7 @@ func TestTheStagingHandle(t *testing.T) {
 		t.Errorf("an unknown handle: %v, want ErrHandleGone", err)
 	}
 
-	// Fifteen minutes less a nanosecond, it works; at fifteen it is gone, and so
+	// Ten minutes less a nanosecond, it works; at ten it is gone, and so
 	// is its file.
 	f.clock.Advance(StagingExpiry - time.Nanosecond)
 	if _, err := f.svc.lookup(f.who(), second.Handle); err != nil {
@@ -971,7 +971,11 @@ func TestTheStagingHandle(t *testing.T) {
 }
 
 func (s *Service) lookup(who Who, handle string) (*staging, error) {
-	return s.stager.lookup(who.Member, who.Household, handle)
+	st, f, err := s.stager.claim(who.Member, who.Household, handle)
+	if f != nil {
+		_ = f.Close()
+	}
+	return st, err
 }
 
 // A used handle is consumed with its file, and a refused or retried Restore
@@ -1572,7 +1576,7 @@ func TestAnInspectAnswersItsExpiryInUTC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `"expires_at":"2026-12-23T03:18:44Z"`; !strings.Contains(string(raw), want) {
+	if want := `"expires_at":"2026-12-23T03:13:44Z"`; !strings.Contains(string(raw), want) {
 		t.Errorf("answer = %s, want %s", raw, want)
 	}
 }

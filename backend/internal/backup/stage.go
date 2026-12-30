@@ -47,19 +47,42 @@ type stagedFrom struct {
 	source  alertSource
 }
 
-// Stager holds the staged Backups. The staging files are on the volume and the
-// index of them is in memory: a restart loses the index and the boot sweep loses
-// the files, which is what "expires" means for a handle that outlived its server.
-type Stager struct {
-	dir string
-	now func() time.Time
+// errStagingClosed is an inspect that shutdown did not wait for.
+var errStagingClosed = errors.New("backup: the server is stopping, nothing is staged")
 
-	mu     sync.Mutex
+// Stager holds the staged Backups. The staging files are on the volume and the
+// index of them is in memory. A file is deleted by its own timer when its time is
+// up, whoever asks or not, and by close at shutdown; what a crash leaves, the
+// boot sweep takes.
+type Stager struct {
+	dir   string
+	now   func() time.Time
+	after func(time.Duration, func()) (stop func())
+
+	mu sync.Mutex
+	// staged keeps a Member's entry when its file expires, until a later inspect
+	// or a Restore takes it: a Restore accepted in time tells by it that its
+	// stage was neither replaced nor used (current).
 	staged map[uuid.UUID]*staging
+	// timers is by path, the one timer a staging file has, so that no stage's
+	// timer can reach another's file.
+	timers map[string]func()
+	closed bool
 }
 
-func newStager(dir string, now func() time.Time) *Stager {
-	return &Stager{dir: dir, now: now, staged: map[uuid.UUID]*staging{}}
+func newStager(dir string, now func() time.Time, after func(time.Duration, func()) func()) *Stager {
+	if after == nil {
+		after = afterFunc
+	}
+	return &Stager{
+		dir: dir, now: now, after: after,
+		staged: map[uuid.UUID]*staging{}, timers: map[string]func(){},
+	}
+}
+
+func afterFunc(d time.Duration, f func()) func() {
+	t := time.AfterFunc(d, f)
+	return func() { t.Stop() }
 }
 
 // create writes src to a new staging file and returns its path. At most limit
@@ -138,8 +161,51 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 
 // remove deletes a staging file that did not become a handle.
 func (s *Stager) remove(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeLocked(path)
+}
+
+// removeLocked deletes a staging file and ends its timer. A delete that fails is
+// tried again after removeRetry, until it succeeds or the server stops.
+func (s *Stager) removeLocked(path string) {
+	if stop, ok := s.timers[path]; ok {
+		stop()
+		delete(s.timers, path)
+	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		slog.Warn("backup: remove a staging file", sqlite.ErrAttr(err))
+		s.armLocked(path, removeRetry)
+	}
+}
+
+// armLocked deletes path after d, unless something deletes it first.
+func (s *Stager) armLocked(path string, d time.Duration) {
+	if s.closed {
+		return
+	}
+	s.timers[path] = s.after(d, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.closed {
+			s.removeLocked(path)
+		}
+	})
+}
+
+// close ends every timer and deletes what is staged: the index dies with the
+// process, so no file is of any use after it. A Restore still running has its
+// file open and loses nothing.
+func (s *Stager) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	for _, st := range s.staged {
+		s.removeLocked(st.path)
+	}
+	// What is left is a file whose delete had failed: one more try.
+	for path := range s.timers {
+		s.removeLocked(path)
 	}
 }
 
@@ -152,51 +218,77 @@ func (s *Stager) register(member, household uuid.UUID, path string, from stagedF
 		return "", time.Time{}, fmt.Errorf("backup: mint a handle: %w", err)
 	}
 	handle = base64.RawURLEncoding.EncodeToString(raw)
-	now := s.now()
-	expiresAt = now.Add(StagingExpiry)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return "", time.Time{}, errStagingClosed
+	}
+	now := s.now()
+	// Round(0) drops the monotonic reading, which stands still while a machine
+	// sleeps: the handle stops at the instant the answer says.
+	expiresAt = now.Add(StagingExpiry).Round(0)
 	s.reapLocked(now)
 	if old, ok := s.staged[member]; ok {
-		s.remove(old.path)
+		s.removeLocked(old.path)
 	}
 	s.staged[member] = &staging{handle: handle, path: path, household: household, expiresAt: expiresAt, from: from}
+	s.armLocked(path, StagingExpiry)
 	return handle, expiresAt, nil
 }
 
-// reapLocked removes every staged file past its expiry, whoever's.
+// reapLocked deletes every staged file past its expiry, whoever's: the timers do
+// it on time, and this catches one that is late.
 func (s *Stager) reapLocked(now time.Time) {
-	for member, st := range s.staged {
+	for _, st := range s.staged {
 		if !now.Before(st.expiresAt) {
-			s.remove(st.path)
-			delete(s.staged, member)
+			s.removeLocked(st.path)
 		}
 	}
 }
 
-// lookup finds the Member's staged file if the handle is theirs and live. An
-// expired one is removed on the way. It does not consume it: a Restore that is
-// refused or told to retry leaves the file for the next try, and only a Restore
-// that committed drops it.
-func (s *Stager) lookup(member, household uuid.UUID, handle string) (*staging, error) {
+// claim finds the Member's staged file if the handle is theirs and live, and
+// opens it for a Restore under the index's lock: whatever deletes the file
+// afterwards takes nothing from the reader, so a Restore gets all of it or the
+// Member gets ErrHandleGone. f is nil when there is no file to open, which the
+// caller answers in its own turn. It does not consume the stage: a Restore that
+// is refused or told to retry leaves the file for the next try, and only a
+// Restore that committed drops it.
+func (s *Stager) claim(member, household uuid.UUID, handle string) (st *staging, f *os.File, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	s.reapLocked(now)
 	st, ok := s.staged[member]
-	if !ok || st.household != household || subtle.ConstantTimeCompare([]byte(st.handle), []byte(handle)) != 1 {
-		return nil, ErrHandleGone
+	if !ok || !now.Before(st.expiresAt) || st.household != household ||
+		subtle.ConstantTimeCompare([]byte(st.handle), []byte(handle)) != 1 {
+		return nil, nil, ErrHandleGone
 	}
-	return st, nil
+	f, err = os.Open(st.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return st, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("backup: open the staged file: %w", err)
+	}
+	return st, f, nil
+}
+
+// current reports whether the stage has been neither replaced by a later inspect
+// nor used by a Restore since it was claimed. Its expiry does not count: the
+// claim was in time.
+func (s *Stager) current(member uuid.UUID, st *staging) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.staged[member] == st
 }
 
 // drop removes the Member's staged file, if it is still the one given.
 func (s *Stager) drop(member uuid.UUID, st *staging) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cur, ok := s.staged[member]; ok && cur == st {
-		s.remove(st.path)
+	if s.staged[member] == st {
+		s.removeLocked(st.path)
 		delete(s.staged, member)
 	}
 }

@@ -3,8 +3,10 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"slices"
 	"time"
 
@@ -182,7 +184,12 @@ func (s *Service) UndoRestore(ctx context.Context, who Who, name string) (Entry,
 		return Entry{}, err
 	}
 	defer s.stager.remove(path)
-	file, load, err := s.judgeAndPrepare(path, householdID, entry.Name.Hash12)
+	staged, err := os.Open(path)
+	if err != nil {
+		return Entry{}, fmt.Errorf("backup: open the staged file: %w", err)
+	}
+	defer func() { _ = staged.Close() }()
+	file, load, err := s.judgeAndPrepare(staged, householdID, entry.Name.Hash12)
 	if err != nil {
 		return Entry{}, err
 	}

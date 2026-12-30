@@ -3,8 +3,9 @@ import {
   QueryCache,
   QueryClient,
   type QueryClientConfig,
+  type QueryKey,
 } from "@tanstack/react-query";
-import { ApiError } from "./client";
+import { ApiError, getMe, isLostAnswer } from "./client";
 import { browserLocale, changeLocale } from "@/i18n";
 
 export const meKey = ["me"] as const;
@@ -31,6 +32,22 @@ export async function dropHouseholdCache(qc: QueryClient): Promise<void> {
   await qc.resetQueries({ predicate: (q) => q.queryKey[0] !== meKey[0] });
   await qc.invalidateQueries({ queryKey: meKey });
 }
+
+// A write whose answer was lost may have gone through, so what it could have
+// changed is read again (#425, #435). A read that fails puts a screen's error
+// state over the form that is saying so, so Afloat is asked for first; while it
+// cannot be reached the reads are only marked stale.
+export async function rereadAfterLost(qc: QueryClient, keys: readonly QueryKey[]): Promise<void> {
+  const reachable = await getMe().then(
+    () => true,
+    (err: unknown) => !isLostAnswer(err),
+  );
+  const refetchType = reachable ? "active" : "none";
+  await Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey, refetchType })));
+}
+
+// A mutation names in `meta.changes` what it could have changed.
+export const changes = (...keys: QueryKey[]) => ({ changes: keys });
 
 // A Restore and its undo end the old session and set a new one (#406), so while
 // one is pending another request, sent with the old cookie, can answer 401. That
@@ -88,6 +105,9 @@ export function createQueryClient(config: QueryClientConfig = {}): QueryClient {
     }),
     mutationCache: new MutationCache({
       onError: (err, _vars, _ctx, mutation) => {
+        const keys = mutation.meta?.changes as QueryKey[] | undefined;
+        // Not awaited: the form must not stay pending for these reads.
+        if (keys && isLostAnswer(err)) void rereadAfterLost(client, keys);
         if (!sessionEnded(err, mutation.meta)) return;
         // A Restore's own 401 is the answer to it (it is still pending here),
         // not a neighbour's.

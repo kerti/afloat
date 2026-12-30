@@ -29,8 +29,53 @@ var testNow = time.Date(2026, 12, 19, 3, 0, 0, 123*int(time.Millisecond), time.U
 // clock is the injected clock, stepped by the test (ADR 0006 R2): nothing in the
 // code under test reads the system's.
 type clock struct {
-	mu sync.Mutex
-	t  time.Time
+	mu     sync.Mutex
+	t      time.Time
+	timers []*testTimer
+}
+
+// testTimer is a timer on the test's clock. It fires from Advance, and never
+// from Set, which is how a test makes a timer late.
+type testTimer struct {
+	at            time.Time
+	f             func()
+	stopped, done bool
+}
+
+func (c *clock) AfterFunc(d time.Duration, f func()) func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &testTimer{at: c.t.Add(d), f: f}
+	c.timers = append(c.timers, t)
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		t.stopped = true
+	}
+}
+
+// pending is how many timers are armed: neither fired nor stopped.
+func (c *clock) pending() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, t := range c.timers {
+		if !t.stopped && !t.done {
+			n++
+		}
+	}
+	return n
+}
+
+// fireEvery runs every callback ever armed, stopped ones too: a timer that had
+// already fired when it was stopped.
+func (c *clock) fireEvery() {
+	c.mu.Lock()
+	timers := slices.Clone(c.timers)
+	c.mu.Unlock()
+	for _, t := range timers {
+		t.f()
+	}
 }
 
 func (c *clock) Now() time.Time {
@@ -45,7 +90,23 @@ func (c *clock) Set(t time.Time) {
 	c.t = t
 }
 
-func (c *clock) Advance(d time.Duration) { c.Set(c.Now().Add(d)) }
+// Advance moves the clock and fires the timers then due, on the caller's
+// goroutine and outside the clock's lock.
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	var due []func()
+	for _, t := range c.timers {
+		if !t.stopped && !t.done && !t.at.After(c.t) {
+			t.done = true
+			due = append(due, t.f)
+		}
+	}
+	c.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
+}
 
 type fixture struct {
 	t     *testing.T
@@ -88,6 +149,9 @@ func (f *fixture) service(version string) *Service {
 func (f *fixture) newService(d Deps) *Service {
 	if d.Check == nil {
 		d.Check = f.tdb.QuickCheck
+	}
+	if d.After == nil {
+		d.After = f.clock.AfterFunc
 	}
 	svc := NewService(d)
 	svc.offsite.encrypt = cheapscrypt.Encrypt

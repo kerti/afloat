@@ -29,7 +29,8 @@ Standard library since 1.21. Structured output, levels, handlers, and nothing to
 line containing an Expense description is telemetry that happens to be written to disk. Logs carry
 request method, path, status, duration and error codes — never bodies, never amounts, never the
 session token. Error paths log the internal cause; the response carries only a code
-(`BOOTSTRAP.md` §4).
+(`BOOTSTRAP.md` §4). The security log lines of ADR 0007 (#426) also carry the Household's and the
+Member's ids and the caller's address, and nothing a Member typed.
 
 ## Validation: `go-playground/validator/v10`
 

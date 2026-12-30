@@ -112,13 +112,13 @@ func TestAPreRestoreBackupIsReusedOnlyForTheSameFullDigest(t *testing.T) {
 	hash := f.hash(f.hid)
 
 	// A different state: not reused.
-	if _, ok := f.svc.newestPreRestoreHolding(f.hid, hash); ok {
+	if _, ok, _ := f.svc.newestPreRestoreHolding(context.Background(), f.hid, hash); ok {
 		t.Fatal("a pre-restore Backup of the state before the Restore was taken for the state after it")
 	}
 	// The same twelve digits and a different rest: not reused.
 	pre = f.preRestores()
 	forged := pre[0].Name.Hash12 + strings.Repeat("0", 52)
-	if _, ok := f.svc.newestPreRestoreHolding(f.hid, forged); ok {
+	if _, ok, _ := f.svc.newestPreRestoreHolding(context.Background(), f.hid, forged); ok {
 		t.Error("a name's twelve digits stood for the whole digest")
 	}
 	// The exact state it holds: reused.
@@ -127,7 +127,7 @@ func TestAPreRestoreBackupIsReusedOnlyForTheSameFullDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := f.svc.newestPreRestoreHolding(f.hid, full); !ok || got.FileName() != pre[0].FileName() {
+	if got, ok, _ := f.svc.newestPreRestoreHolding(context.Background(), f.hid, full); !ok || got.FileName() != pre[0].FileName() {
 		t.Errorf("the newest pre-restore Backup is not reused for the state it holds: %v, %v", got.FileName(), ok)
 	}
 }

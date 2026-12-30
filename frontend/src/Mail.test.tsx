@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import type { components } from "@/api/schema.gen";
 import { alice, defaultHandlers, envelope, server } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure, unsureSend, type How } from "@/test/lost";
 import { createQueryClient } from "@/api/queryClient";
 import { selectPick } from "@/test/pickers";
 import enGB from "@/locales/en-GB.json";
@@ -716,5 +717,119 @@ describe("the Mail page", () => {
       Object.keys(m.failure.reason).sort(),
     );
     expect(idID.errors.MAIL_NOT_ENABLED).toBeTruthy();
+  });
+});
+
+describe("a lost answer on the mail settings (#425, #435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const hows: How[] = ["dropped", "proxy", "limit"];
+
+  it.each(hows)(
+    "says a change of the alerts is not known after %s, and reads again",
+    async (how) => {
+      const w = world();
+      use(w);
+      server.use(lostRoute("put", "/api/me/mail", how));
+      renderApp("/settings/mail");
+
+      const box = await alerts();
+      // What Afloat holds once the lost write has gone through.
+      w.mail = { ...w.mail, backup_alerts: false };
+      await press(box, how, 20_000);
+
+      await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+      expect(toastMock.error.mock.calls[0]![0]).toBe(unsure["en-GB"]);
+      await waitFor(async () => expect(await alerts()).not.toBeChecked());
+    },
+  );
+
+  it("says a change of the frequency is not known, and reads again", async () => {
+    const w = world({ mail: { backup_alerts: true, backups_by_mail: "daily" } });
+    use(w);
+    server.use(lostRoute("put", "/api/me/mail", "dropped"));
+    const u = user();
+    renderApp("/settings/mail");
+
+    const trigger = await mode();
+    w.mail = { ...w.mail, backups_by_mail: "weekly" };
+    await selectPick(u, trigger, m.mode.weekly);
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(unsure["en-GB"]);
+    await waitFor(async () => expect(await mode()).toHaveTextContent(m.mode.weekly));
+  });
+
+  it.each(hows)("says a turn-on is not known after %s, with the dialog still up", async (how) => {
+    const w = world();
+    use(w);
+    server.use(lostRoute("put", "/api/me/mail", how));
+    const u = user();
+    renderApp("/settings/mail?mail=daily");
+
+    const dialog = within(await screen.findByRole("dialog", { name: m.turnOn.title }));
+    await u.type(dialog.getByLabelText(enGB.backups.password), PASSWORD);
+    w.mail = { ...w.mail, backups_by_mail: "daily" };
+    const gets = w.gets;
+    await press(dialog.getByRole("button", { name: m.turnOn.submit }), how, 20_000);
+
+    expect(await dialog.findByText(unsure["en-GB"])).toBeVisible();
+    await waitFor(() => expect(w.gets).toBeGreaterThan(gets));
+    expect(dialog.getByText(unsure["en-GB"])).toBeVisible();
+  });
+
+  it.each(hows)("says a send is not known after %s, and reads the marks again", async (how) => {
+    const w = world();
+    use(w);
+    server.use(lostRoute("post", "/api/me/mail/send-now", how));
+    const u = user();
+    renderApp("/settings/mail?mail=now");
+
+    const dialog = within(await screen.findByRole("dialog", { name: m.send.title }));
+    await u.type(dialog.getByLabelText(enGB.backups.password), PASSWORD);
+    w.mail = { ...w.mail, last_mailed_at: "2026-12-26T02:00:00.000Z" };
+    await press(dialog.getByRole("button", { name: m.send.submit }), how, 15 * 60_000);
+
+    expect(await dialog.findByText(unsureSend["en-GB"])).toBeVisible();
+    expect(screen.queryByText(unsure["en-GB"])).toBeNull();
+    expect(await screen.findByText(/^Last mailed to you/)).toBeInTheDocument();
+  });
+
+  it("is still waiting for a send after 6 minutes, longer than the server takes", async () => {
+    use(world());
+    server.use(lostRoute("post", "/api/me/mail/send-now", "limit"));
+    const u = user();
+    renderApp("/settings/mail?mail=now");
+
+    const dialog = within(await screen.findByRole("dialog", { name: m.send.title }));
+    await u.type(dialog.getByLabelText(enGB.backups.password), PASSWORD);
+    await press(dialog.getByRole("button", { name: m.send.submit }), "limit", 6 * 60_000);
+
+    expect(dialog.getByRole("button", { name: m.send.submitting })).toBeDisabled();
+    expect(screen.queryByText(unsureSend["en-GB"])).toBeNull();
+  });
+
+  // A read that fails would swap the page for its error state, dialog and all.
+  it("keeps the dialog and its words while Afloat stays out of reach", async () => {
+    const w = world();
+    use(w);
+    const u = user();
+    const view = renderApp("/settings/mail?mail=daily");
+
+    const dialog = within(await screen.findByRole("dialog", { name: m.turnOn.title }));
+    await u.type(dialog.getByLabelText(enGB.backups.password), PASSWORD);
+    server.use(
+      lostRoute("put", "/api/me/mail", "dropped"),
+      lostRoute("put", "/api/me", "dropped"),
+      http.get("/api/me", () => HttpResponse.error()),
+      http.get("/api/me/mail", () => HttpResponse.error()),
+    );
+    await u.click(dialog.getByRole("button", { name: m.turnOn.submit }));
+
+    expect(await dialog.findByText(unsure["en-GB"])).toBeVisible();
+    // The stored settings are only marked stale, to be read on a later visit.
+    await waitFor(() => expect(view.client.getQueryState(["my-mail"])?.isInvalidated).toBe(true));
+    expect(view.client.getQueryState(["my-mail"])?.status).toBe("success");
+    expect(dialog.getByText(unsure["en-GB"])).toBeVisible();
   });
 });

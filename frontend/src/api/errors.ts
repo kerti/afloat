@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { ApiError, OffsiteCategory } from "./client";
+import { isLostAnswer, type ApiError, type OffsiteCategory } from "./client";
 
 // Uruni's ten categories, `other` among them: each has its words in
 // `offsite.category`, and `other` and anything unknown read as the general
@@ -89,6 +89,13 @@ export function errorMessage(t: TFunction, err: ApiError): string {
     default:
       return t(`errors.${err.code}`);
   }
+}
+
+// The same for a write a person has to check before making it again (the Backup
+// passphrase, off-site storage, the mail settings): however its answer was lost,
+// it is not known to have failed (#425).
+export function unsureErrorMessage(t: TFunction, err: ApiError): string {
+  return isLostAnswer(err) ? t("errors.TIMEOUT") : errorMessage(t, err);
 }
 
 // The same for a file being opened to look at before a Restore: a write the

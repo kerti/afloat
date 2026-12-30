@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
-import type { ApiError, BackupsByMail, Me } from "@/api/client";
-import { errorMessage, mailFailureReason } from "@/api/errors";
+import { isLostAnswer, type ApiError, type BackupsByMail, type Me } from "@/api/client";
+import { errorMessage, mailFailureReason, unsureErrorMessage } from "@/api/errors";
 import {
   useBackupPassphrase,
   useMyMailSettings,
@@ -68,11 +68,15 @@ export function MailSection({ me }: { me: Me }) {
   // shown here is never an unconfirmed turn-on, which goes through the dialog.
   const latestAlerts = useRef(storedAlerts);
   const latestMode = useRef(storedMode);
-  const [alerts, chooseAlerts] = useChoice<"on" | "off">(storedAlerts ? "on" : "off", (v) =>
-    save.mutateAsync({ backup_alerts: v === "on", backups_by_mail: latestMode.current }),
+  const [alerts, chooseAlerts] = useChoice<"on" | "off">(
+    storedAlerts ? "on" : "off",
+    (v) => save.mutateAsync({ backup_alerts: v === "on", backups_by_mail: latestMode.current }),
+    unsureErrorMessage,
   );
-  const [shown, chooseMode] = useChoice<BackupsByMail>(storedMode, (v) =>
-    save.mutateAsync({ backup_alerts: latestAlerts.current, backups_by_mail: v }),
+  const [shown, chooseMode] = useChoice<BackupsByMail>(
+    storedMode,
+    (v) => save.mutateAsync({ backup_alerts: latestAlerts.current, backups_by_mail: v }),
+    unsureErrorMessage,
   );
   useEffect(() => {
     latestAlerts.current = alerts === "on";
@@ -226,7 +230,7 @@ function TurnOnDialog({
   const [password, setPassword] = useState("");
   const err: ApiError | null = save.error;
   const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
-  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+  const formMessage = err && !fieldMessage ? unsureErrorMessage(t, err) : null;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -295,7 +299,12 @@ function SendNowDialog({
   const [password, setPassword] = useState("");
   const err: ApiError | null = send.error;
   const fieldMessage = err && passwordCodes.has(err.code) ? errorMessage(t, err) : null;
-  const formMessage = err && !fieldMessage ? errorMessage(t, err) : null;
+  const formMessage =
+    err && !fieldMessage
+      ? isLostAnswer(err)
+        ? t("mail.send.unknown")
+        : errorMessage(t, err)
+      : null;
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();

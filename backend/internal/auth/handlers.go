@@ -30,6 +30,10 @@ type Handlers struct {
 	firstBackoff time.Duration
 	maxBackoff   time.Duration
 
+	// currentPasswordTurns has a User's current-password tries checked one at a
+	// time, so that sending many at once gains a guesser nothing.
+	currentPasswordTurns turns
+
 	// trusted is AFLOAT_TRUSTED_PROXIES (BOOTSTRAP.md §12): the proxies whose
 	// X-Forwarded-For names the client. The zero value trusts nothing.
 	trusted clientip.Trusted

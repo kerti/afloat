@@ -72,12 +72,13 @@ export type OnboardingChoiceRequest = components["schemas"]["OnboardingChoiceReq
 const base = "/api";
 
 // What a failed call means to the UI. `code` is the contract's ErrorCode, or
-// one of two the client mints itself: NETWORK when no answer arrived (PRD
-// N14: a write must fail visibly, never silently) and UNKNOWN when one arrived
-// without the envelope. The frontend owns every string (CLAUDE.md rule 7).
+// one of three the client mints itself: NETWORK when no answer arrived (PRD
+// N14: a write must fail visibly, never silently), TIMEOUT when a write was
+// given up at its time limit, and UNKNOWN when an answer arrived without the
+// envelope. The frontend owns every string (CLAUDE.md rule 7).
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: ErrorCode | "NETWORK" | "UNKNOWN";
+  readonly code: ErrorCode | "NETWORK" | "TIMEOUT" | "UNKNOWN";
   readonly args: Record<string, unknown>;
   readonly retryAfterSeconds?: number;
 
@@ -157,7 +158,10 @@ const knownCodes: ReadonlySet<string> = new Set(errorCodes);
 // gone through. An error page of a proxy's, or a 200 whose body was cut off, says
 // no more than silence does.
 export const isLostAnswer = (err: unknown) =>
-  !(err instanceof ApiError) || err.code === "NETWORK" || err.code === "UNKNOWN";
+  !(err instanceof ApiError) ||
+  err.code === "NETWORK" ||
+  err.code === "TIMEOUT" ||
+  err.code === "UNKNOWN";
 
 async function toApiError(res: Response): Promise<ApiError> {
   const retryAfter = Number.parseInt(res.headers.get("Retry-After") ?? "", 10);
@@ -173,15 +177,58 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, "UNKNOWN", {}, retryAfterSeconds);
 }
 
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let res: Response;
+// How long a write waits for its answer before the client gives up, as Uruni's
+// web client has it (#435). A read has no limit. Giving up does not stop the
+// server, so it says the outcome is not known, never that the write failed.
+const writeLimitMs = 20_000;
+// An upload, an inspect, a Restore or its undo, and what may first list a slow
+// bucket or wait behind a save that does.
+const longLimitMs = 120_000;
+// Longer than the server allows itself for a send (about five and a half
+// minutes, SELF-HOSTING.md).
+const sendLimitMs = 15 * 60_000;
+
+type RequestOptions = RequestInit & {
+  limitMs?: number;
+  // Sign-in, a look-up or an inspect: nothing is changed by it, so giving up
+  // reads as a lost connection.
+  changesNothing?: boolean;
+  // The answer is a file: the limit is on the wait for it, never on a file
+  // that is still arriving.
+  file?: boolean;
+};
+
+export async function request(
+  path: string,
+  { limitMs = writeLimitMs, changesNothing, file, ...init }: RequestOptions = {},
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const limit = method === "GET" || method === "HEAD" ? undefined : new AbortController();
+  let expired = false;
+  const timer =
+    limit &&
+    setTimeout(() => {
+      expired = true;
+      limit.abort();
+    }, limitMs);
   try {
-    res = await fetch(base + path, { credentials: "same-origin", ...init });
-  } catch {
-    throw new ApiError(0, "NETWORK");
+    let signal = init.signal;
+    if (limit) signal = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
+    let res = await fetch(base + path, { credentials: "same-origin", ...init, signal });
+    // A write's answer is in only once its body is, so the body is read while
+    // the limit still runs.
+    if (limit && !(file && res.ok)) {
+      const body = await res.arrayBuffer();
+      res = new Response(body.byteLength > 0 ? body : null, res);
+    }
+    if (!res.ok) throw await toApiError(res);
+    return res;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(0, expired && !changesNothing ? "TIMEOUT" : "NETWORK");
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) throw await toApiError(res);
-  return res;
 }
 
 export async function getMe(): Promise<Me> {
@@ -195,6 +242,7 @@ export async function getAuthMethods(): Promise<AuthMethods> {
 export async function localLogin(body: LocalLoginRequest): Promise<void> {
   await request("/auth/local/login", {
     method: "POST",
+    changesNothing: true,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -216,6 +264,7 @@ export async function lookupInvitation(body: InvitationLookupRequest): Promise<I
   return (
     await request("/invitations/lookup", {
       method: "POST",
+      changesNothing: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })
@@ -514,7 +563,7 @@ export async function listBackups(): Promise<BackupList> {
 // Take a Backup now. 201 is a new Backup; 200 carries the newest one and says
 // nothing is new (O6), so the status is part of the answer.
 export async function takeBackup(): Promise<{ backup: Backup; created: boolean }> {
-  const res = await request("/backups", { method: "POST" });
+  const res = await request("/backups", { method: "POST", limitMs: longLimitMs });
   return { backup: (await res.json()) as Backup, created: res.status === 201 };
 }
 
@@ -524,6 +573,9 @@ export async function takeBackup(): Promise<{ backup: Backup; created: boolean }
 export async function downloadBackup(name: string, currentPassword: string): Promise<Blob> {
   const res = await request("/backups/download", {
     method: "POST",
+    limitMs: longLimitMs,
+    changesNothing: true,
+    file: true,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, current_password: currentPassword }),
   });
@@ -534,6 +586,8 @@ export async function inspectStoredBackup(name: string): Promise<RestorePreview>
   return (
     await request("/restore/inspect/stored", {
       method: "POST",
+      limitMs: longLimitMs,
+      changesNothing: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
     })
@@ -552,7 +606,12 @@ export async function inspectUploadedBackup(
   if (passphrase) form.append("passphrase", passphrase);
   form.append("file", file);
   return (
-    await request("/restore/inspect/upload", { method: "POST", body: form })
+    await request("/restore/inspect/upload", {
+      method: "POST",
+      limitMs: longLimitMs,
+      changesNothing: true,
+      body: form,
+    })
   ).json() as Promise<RestorePreview>;
 }
 
@@ -566,6 +625,8 @@ export async function inspectOffsiteBackup(
   return (
     await request("/restore/inspect/offsite", {
       method: "POST",
+      limitMs: longLimitMs,
+      changesNothing: true,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(passphrase ? { name, passphrase } : { name }),
     })
@@ -583,6 +644,7 @@ export async function saveOffsiteSettings(body: SaveOffsiteRequest): Promise<Off
   return (
     await request("/offsite", {
       method: "PUT",
+      limitMs: longLimitMs,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })
@@ -603,6 +665,7 @@ export async function setBackupPassphrase(
   return (
     await request("/backups/passphrase", {
       method: "PUT",
+      limitMs: longLimitMs,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ passphrase, current_password: currentPassword }),
     })
@@ -627,11 +690,12 @@ export async function setMyMailSettings(body: SetMailSettingsRequest): Promise<M
   ).json() as Promise<MailSettings>;
 }
 
-// Waits for the send, which can take minutes: no timeout of the client's own.
+// Waits for the send, which can take minutes.
 export async function sendMyBackupNow(body: CurrentPasswordRequest): Promise<SendNowResult> {
   return (
     await request("/me/mail/send-now", {
       method: "POST",
+      limitMs: sendLimitMs,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     })
@@ -641,6 +705,7 @@ export async function sendMyBackupNow(body: CurrentPasswordRequest): Promise<Sen
 export async function clearBackupPassphrase(currentPassword: string): Promise<void> {
   await request("/backups/passphrase/clear", {
     method: "POST",
+    limitMs: longLimitMs,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ current_password: currentPassword }),
   });
@@ -649,6 +714,7 @@ export async function clearBackupPassphrase(currentPassword: string): Promise<vo
 export async function removeOffsiteSettings(currentPassword: string): Promise<void> {
   await request("/offsite/remove", {
     method: "POST",
+    limitMs: longLimitMs,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ current_password: currentPassword }),
   });
@@ -656,7 +722,9 @@ export async function removeOffsiteSettings(currentPassword: string): Promise<vo
 
 // Put, get and list against the saved settings, each answered as a category.
 export async function testOffsiteSettings(): Promise<OffsiteTestResult> {
-  return (await request("/offsite/test", { method: "POST" })).json() as Promise<OffsiteTestResult>;
+  return (
+    await request("/offsite/test", { method: "POST", limitMs: longLimitMs, changesNothing: true })
+  ).json() as Promise<OffsiteTestResult>;
 }
 
 // The uploader's state, memory-only on the server (GET /offsite/status).
@@ -675,6 +743,7 @@ export async function restoreBackup(
   return (
     await request("/restore", {
       method: "POST",
+      limitMs: longLimitMs,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ handle, current_password: currentPassword }),
     })
@@ -687,6 +756,7 @@ export async function undoRestore(name: string, currentPassword: string): Promis
   return (
     await request("/restore/undo", {
       method: "POST",
+      limitMs: longLimitMs,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, current_password: currentPassword }),
     })

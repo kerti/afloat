@@ -32,6 +32,7 @@ import { clampName } from "@/lib/codePoints";
 import { toastError, toastPlain, toastSaved } from "@/lib/plainToast";
 import { toastUndoable } from "@/lib/undoToast";
 import { useDialogParam } from "@/lib/useDialogParam";
+import { useRereadWhenClosed } from "@/lib/useRereadWhenClosed";
 import { uuidv7 } from "@/lib/uuid";
 
 const EDIT_PREFIX = "pocket:";
@@ -95,6 +96,8 @@ function PocketForm({
   const formMessage =
     err && !fieldErr ? errorMessage(t, err) : actionErr ? errorMessage(t, actionErr) : null;
 
+  const readWhenClosed = useRereadWhenClosed(true, [pocketsKey, dashboardKey]);
+
   // A Pocket that is already gone leaves no form to hold the message: a toast
   // and a close, as for a Category. Anything else, a refusal included, stays
   // in the dialog.
@@ -106,6 +109,7 @@ function PocketForm({
         toastError(errorMessage(t, e));
         close();
       } else {
+        readWhenClosed(e);
         setActionErr(e);
       }
     });

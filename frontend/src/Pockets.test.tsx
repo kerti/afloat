@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure, type How } from "@/test/lost";
 import enGB from "@/locales/en-GB.json";
 import idID from "@/locales/id-ID.json";
 
@@ -513,5 +514,31 @@ describe("session and locale", () => {
     server.use(...defaultHandlers());
     renderApp("/settings/pockets");
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+});
+
+// Every other write: the limit says the outcome is not known, a dropped
+// connection keeps the plain message, and either way the list is read again.
+describe("a lost answer on a Pocket write (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["limit", unsure["en-GB"]],
+    ["dropped", enGB.errors.NETWORK],
+  ] as [How, string][])("says so after %s, and shows what did go through", async (how, words) => {
+    const state = signedIn({ pockets: [] });
+    server.use(...defaultHandlers(state));
+    server.use(lostRoute("post", "/api/pockets", how));
+    const user = userEvent.setup();
+    renderApp("/settings/pockets");
+
+    const dialog = await openCreate(user);
+    await user.type(within(dialog).getByLabelText(enGB.fields.pocketDisplayName), "Cash");
+    state.pockets = [pocket("a", "Cash")];
+    await press(submit(), how, 20_000);
+
+    expect(await within(dialog).findByText(words)).toBeVisible();
+    expect(await screen.findByLabelText("Edit Cash")).toBeInTheDocument();
+    expect(within(dialog).getByText(words)).toBeVisible();
   });
 });

@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, type Expense, type Me } from "@/api/client";
-import { useCategories, useExpenses, usePockets, usePutBackExpense } from "@/api/queries";
+import {
+  dashboardKey,
+  expensesKey,
+  pocketsKey,
+  useCategories,
+  useExpenses,
+  usePockets,
+  usePutBackExpense,
+} from "@/api/queries";
 import { errorMessage } from "@/api/errors";
 import { BackLink } from "@/components/BackLink";
 import { DetailActions } from "@/components/DetailActions";
@@ -16,6 +24,7 @@ import { toastError, toastPlain } from "@/lib/plainToast";
 import { routes } from "@/lib/routes";
 import { useDayHeading } from "@/lib/useDayHeading";
 import { useDialogParam } from "@/lib/useDialogParam";
+import { useRereadWhenClosed } from "@/lib/useRereadWhenClosed";
 
 const VIEW_PARAM = "expense";
 
@@ -35,6 +44,12 @@ export function RecycleBinPage({ me }: { me: Me }) {
 
   const items = bin.data?.pages.flatMap((page) => page.items) ?? [];
   const open = view.value !== null ? items.find((e) => e.id === view.value) : undefined;
+
+  const readWhenClosed = useRereadWhenClosed(open !== undefined, [
+    expensesKey,
+    pocketsKey,
+    dashboardKey,
+  ]);
 
   // A link to an Expense that is not in the bin (put back meanwhile, or never
   // there) clears the parameter once the whole bin is known.
@@ -98,6 +113,7 @@ export function RecycleBinPage({ me }: { me: Me }) {
         toastError(errorMessage(t, apiErr));
         view.close();
       } else {
+        readWhenClosed(err);
         setActionErr(apiErr);
       }
       return;

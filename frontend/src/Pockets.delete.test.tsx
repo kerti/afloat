@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure } from "@/test/lost";
 import { UNDO_TOAST_MS } from "@/lib/undoToast";
 import enGB from "@/locales/en-GB.json";
 
@@ -25,6 +26,7 @@ async function noLateToast() {
   expect(toastMock).toHaveBeenCalledTimes(1);
 }
 const p = enGB.pockets;
+const noRead = () => act(() => new Promise<void>((r) => setTimeout(r, 50)));
 const action = (call: number) =>
   (toastMock.mock.calls[call]![1]!.action as unknown as { onClick: () => void }).onClick();
 
@@ -326,5 +328,47 @@ describe("the last active Pocket (LAST_POCKET)", () => {
     // Dismissable again once the answer is in.
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
+describe("a lost answer on a Pocket's Delete or Undo (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the dialog and its words, and reads the list when it closes", async () => {
+    const state = signedIn({ pockets: [pocket("a", "Cash"), pocket("b", "OVO")] });
+    server.use(...defaultHandlers(state));
+    server.use(lostRoute("delete", "/api/pockets/:id", "limit"));
+    const user = userEvent.setup();
+    renderApp("/settings/pockets");
+
+    const dialog = await openEdit(user, "OVO");
+    state.pockets = [pocket("a", "Cash")];
+    await press(within(dialog).getByRole("button", { name: p.delete }), "limit", 20_000);
+
+    expect(await within(dialog).findByText(unsure["en-GB"])).toBeVisible();
+    await noRead();
+    expect(within(dialog).getByText(unsure["en-GB"])).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+
+    await waitFor(() => expect(screen.queryByLabelText("Edit OVO")).not.toBeInTheDocument());
+    expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("reads the list again after a lost Undo", async () => {
+    const state = signedIn({ pockets: [pocket("a", "Cash")] });
+    server.use(...defaultHandlers(state));
+    const user = userEvent.setup();
+    renderApp("/settings/pockets");
+
+    const dialog = await openEdit(user, "Cash");
+    await user.click(within(dialog).getByRole("button", { name: p.delete }));
+    await screen.findByText(p.empty);
+    server.use(lostRoute("post", "/api/pockets/:id/put-back", "dropped"));
+    state.pockets = [pocket("a", "Cash")];
+    action(0);
+
+    expect(await screen.findByLabelText("Edit Cash")).toBeInTheDocument();
+    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.NETWORK);
   });
 });

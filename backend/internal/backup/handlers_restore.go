@@ -71,9 +71,9 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 	case errors.Is(err, ErrRetry):
 		return code(http.StatusConflict, api.BACKUPRETRY), true
 	case errors.Is(err, ErrUndoUnavailable):
-		return code(http.StatusConflict, api.RESTOREUNDOUNAVAILABLE), true
+		return code(http.StatusGone, api.RESTOREUNDOUNAVAILABLE), true
 	case errors.Is(err, ErrHandleGone):
-		return code(http.StatusNotFound, api.BACKUPHANDLEGONE), true
+		return code(http.StatusGone, api.BACKUPHANDLEGONE), true
 	case errors.Is(err, ErrNotFound):
 		return code(http.StatusNotFound, api.NOTFOUND), true
 	}
@@ -300,10 +300,10 @@ func (h *Handlers) RestoreBackup(ctx context.Context, request api.RestoreBackupR
 		switch {
 		case ok && f.status == http.StatusUnauthorized:
 			return api.RestoreBackup401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(f.body)}, nil
-		case ok && f.status == http.StatusNotFound:
-			return api.RestoreBackup404JSONResponse{NotFoundJSONResponse: api.NotFoundJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusConflict:
 			return api.RestoreBackup409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(f.body)}, nil
+		case ok && f.status == http.StatusGone:
+			return api.RestoreBackup410JSONResponse{GoneJSONResponse: api.GoneJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusUnprocessableEntity:
 			return api.RestoreBackup422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
 		}
@@ -418,6 +418,8 @@ func (h *Handlers) UndoRestore(ctx context.Context, request api.UndoRestoreReque
 			return api.UndoRestore401JSONResponse{UnauthorizedJSONResponse: api.UnauthorizedJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusConflict:
 			return api.UndoRestore409JSONResponse{ConflictJSONResponse: api.ConflictJSONResponse(f.body)}, nil
+		case ok && f.status == http.StatusGone:
+			return api.UndoRestore410JSONResponse{GoneJSONResponse: api.GoneJSONResponse(f.body)}, nil
 		case ok && f.status == http.StatusUnprocessableEntity:
 			return api.UndoRestore422JSONResponse{UnprocessableBackupJSONResponse: api.UnprocessableBackupJSONResponse(f.body)}, nil
 		}

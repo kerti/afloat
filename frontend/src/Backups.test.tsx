@@ -1012,7 +1012,7 @@ describe("a file that cannot be saved", () => {
 
 describe("a handle that is gone", () => {
   it("closes the Restore back to the row with the copy as the one toast, and a typed link does not reopen it", async () => {
-    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 404 } }));
+    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 410 } }));
     const user = userEvent.setup();
     const view = renderApp("/settings/backups");
     await openRestore(user);
@@ -1032,7 +1032,7 @@ describe("a handle that is gone", () => {
   });
 
   it("closes a file Restore back to the list", async () => {
-    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 404 } }));
+    use(world({ restoreAnswer: { code: "BACKUP_HANDLE_GONE", status: 410 } }));
     const user = userEvent.setup();
     const view = renderApp("/settings/backups");
     await screen.findByRole("button", { name: b.restoreFromFile });
@@ -1349,7 +1349,7 @@ describe("the session across a Restore", () => {
     await typeAndRestoreNoWait(user);
     await within(dialog).findByText(b.restoreUnknown);
 
-    w.restoreAnswer = { code: "BACKUP_HANDLE_GONE", status: 404 };
+    w.restoreAnswer = { code: "BACKUP_HANDLE_GONE", status: 410 };
     await user.click(within(dialog).getByRole("button", { name: b.restore }));
 
     await waitFor(() => expect(view.client.getQueryData(["pockets"])).toBeUndefined());
@@ -1562,7 +1562,7 @@ describe("Undo last Restore", () => {
   );
 
   it.each([
-    ["RESTORE_UNDO_UNAVAILABLE", 409],
+    ["RESTORE_UNDO_UNAVAILABLE", 410],
     ["BACKUP_RESTORER_NOT_MEMBER", 422],
   ] as const)("closes, reads the list again and toasts on %s", async (code, status) => {
     const w = world({ undo: offer });

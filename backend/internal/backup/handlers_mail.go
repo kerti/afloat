@@ -18,11 +18,11 @@ import (
 func mailWire(m MailSettings) api.MailSettings {
 	out := api.MailSettings{BackupAlerts: m.BackupAlerts, BackupsByMail: api.BackupsByMail(m.BackupsByMail)}
 	if !m.LastMailedAt.IsZero() {
-		at := m.LastMailedAt
+		at := wireInstant(m.LastMailedAt)
 		out.LastMailedAt = &at
 	}
 	if m.LastFailure != nil {
-		out.LastFailure = &api.MailFailure{Code: m.LastFailure.Code, At: m.LastFailure.At}
+		out.LastFailure = &api.MailFailure{Code: m.LastFailure.Code, At: wireInstant(m.LastFailure.At)}
 	}
 	return out
 }

@@ -779,7 +779,7 @@
     body_json: {code: INVALID_CURRENT_PASSWORD}
     cookies: {}
 
-- name: restore - a confirm with a handle nobody holds is 404 BACKUP_HANDLE_GONE
+- name: restore - a confirm with a handle nobody holds is 410 BACKUP_HANDLE_GONE
   issue: "324"
   given: *restore-signed-in
   request:
@@ -789,7 +789,7 @@
       Content-Type: application/json
     body: '{"handle":"a-handle-nobody-was-given","current_password":"conformance-correct-horse"}'
   expect:
-    status: 404
+    status: 410
     body_json: {code: BACKUP_HANDLE_GONE}
     cookies: {}
 
@@ -930,7 +930,7 @@
       Content-Type: application/json
     body: '{"handle":"{{handle}}","current_password":"conformance-correct-horse"}'
   expect:
-    status: 404
+    status: 410
     body_json: {code: BACKUP_HANDLE_GONE}
     cookies: {}
 
@@ -1042,7 +1042,7 @@
       args.field: current_password
     cookies: {}
 
-- name: restore undo - when nothing was ever restored is 409 RESTORE_UNDO_UNAVAILABLE
+- name: restore undo - when nothing was ever restored is 410 RESTORE_UNDO_UNAVAILABLE
   issue: "374"
   given: *restore-signed-in
   request:
@@ -1052,7 +1052,7 @@
       Content-Type: application/json
     body: '{"name":"afloat-0192f0a0-0000-7000-8000-000000000001-20261219-030405-pre-restore-fv1-0123456789ab.json.gz","current_password":"conformance-correct-horse"}'
   expect:
-    status: 409
+    status: 410
     body_json: {code: RESTORE_UNDO_UNAVAILABLE}
     cookies: {}
 
@@ -1195,7 +1195,7 @@
       - sql: SELECT count(*) AS n FROM sessions
         rows: [{n: 1}]
 
-- name: restore undo - after the rows have changed is 409 RESTORE_UNDO_UNAVAILABLE and changes nothing
+- name: restore undo - after the rows have changed is 410 RESTORE_UNDO_UNAVAILABLE and changes nothing
   issue: "374"
   given:
     - request:
@@ -1229,7 +1229,7 @@
       Content-Type: application/json
     body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
   expect:
-    status: 409
+    status: 410
     body_json: {code: RESTORE_UNDO_UNAVAILABLE}
     cookies: {}
     rows:
@@ -1274,7 +1274,7 @@
       - sql: SELECT count(*) AS n FROM login_attempts
         rows: [{n: 0}]
 
-- name: restore undo - the same request again is 409 and leaves the undone rows and the undo's own offer
+- name: restore undo - the same request again is 410 and leaves the undone rows and the undo's own offer
   issue: "374"
   given:
     - request:
@@ -1315,7 +1315,7 @@
       Content-Type: application/json
     body: '{"name":"{{undo}}","current_password":"conformance-correct-horse"}'
   expect:
-    status: 409
+    status: 410
     body_json: {code: RESTORE_UNDO_UNAVAILABLE}
     cookies: {}
     rows:

@@ -192,12 +192,26 @@ jobs:
           tags: afloat-ci:test
           build-args: VERSION=ci-0.0.0
           cache-from: type=gha,scope=image-amd64
-      # On some runners something already holds 443 and Caddy cannot start; its
-      # error does not say what. This and the listing on failure do.
+      # Docker's error does not say what holds a port. This and the listing on
+      # failure do.
       - name: Ports in use before the stack starts
         run: sudo ss -lntup
+      # Some runners have a proxy of their own on 127.0.0.2:443, so publishing on
+      # every address fails there. The stack here is published on 127.0.0.1 alone;
+      # the steps above check docker-compose.yml as it ships.
+      - name: Publish on 127.0.0.1 only
+        run: |
+          cat > /tmp/loopback.yml <<'EOF'
+          services:
+            caddy:
+              ports: !override
+                - "127.0.0.1:80:80"
+                - "127.0.0.1:443:443"
+                - "127.0.0.1:443:443/udp"
+          EOF
+          echo "COMPOSE_FILE=$PWD/docker-compose.yml:/tmp/loopback.yml" >> "$GITHUB_ENV"
       - name: Stack comes up healthy
-        run: docker compose -f docker-compose.yml up -d --wait
+        run: docker compose up -d --wait
       - name: Health through Caddy, HSTS, and the http redirect
         run: |
           curl -fsSk --retry 5 --retry-connrefused --retry-all-errors -D /tmp/h.headers https://localhost/api/health | jq -e '.status == "ok"'
@@ -226,9 +240,9 @@ jobs:
           [ "$code" != 403 ] || { echo "login without Sec-Fetch-Site was refused by the cross-site guard"; exit 1; }
           # The image has no sqlite3: stop the app so the copy of its file is whole,
           # read the copy on the runner, start it again.
-          docker compose -f docker-compose.yml stop app
-          docker compose -f docker-compose.yml cp app:/data/. /tmp/stack-data
-          docker compose -f docker-compose.yml start app
+          docker compose stop app
+          docker compose cp app:/data/. /tmp/stack-data
+          docker compose start app
           keys=$(sqlite3 /tmp/stack-data/afloat.db 'select key from login_attempts')
           echo "$keys"
           ! grep -qx 'ip:1.2.3.4' <<<"$keys" || { echo "the forged address became the key"; exit 1; }
@@ -241,10 +255,10 @@ jobs:
           sudo ss -tanp 'sport = :80 or sport = :443'
       - name: Stack logs on failure
         if: failure()
-        run: docker compose -f docker-compose.yml logs --tail=50
+        run: docker compose logs --tail=50
       - name: Clean up
         if: always()
-        run: docker compose -f docker-compose.yml down -v
+        run: docker compose down -v
 
   # No QEMU: the Dockerfile cross-compiles on the build platform and its only
   # target-platform stage is COPY, so this checks exactly that claim.

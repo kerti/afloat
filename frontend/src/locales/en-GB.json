@@ -177,6 +177,7 @@
     "INVITATION_NO_LONGER_VALID": "This invitation is no longer valid. Ask the person who invited you for a new one.",
     "LAST_POCKET": "Your Household needs at least one active Pocket, so this one can't be deleted or deactivated.",
     "NETWORK": "Can't reach Afloat. Check your connection and try again.",
+    "TIMEOUT": "Afloat's answer never arrived, so this change may or may not have gone through. Check before you try again.",
     "UNKNOWN": "Something went wrong. Try again in a moment.",
     "EMAIL_TAKEN": "An account with that email already exists. Sign in instead.",
     "WEAK_PASSWORD": {
@@ -546,6 +547,7 @@
     "take": "Take a Backup now",
     "taking": "Taking a Backup…",
     "taken": "Took a Backup.",
+    "takeUnknown": "Afloat's answer never arrived, so the Backup may or may not have been taken. It's safe to try again.",
     "nothingNew": "Nothing is new since your last Backup, so none was taken.",
     "restoreFromFile": "Restore from a file",
     "checking": "Checking…",
@@ -786,6 +788,7 @@
       "submit": "Send",
       "submitting": "Sending…",
       "done": "Sent a Backup.",
+      "unknown": "Afloat's answer never arrived, so the mail may or may not have been sent. Check your inbox before you try again.",
       "doneNotAttached": "Sent the mail, but the Backup was too large to attach."
     }
   }

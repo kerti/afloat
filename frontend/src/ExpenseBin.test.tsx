@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
 import { alice, defaultHandlers, envelope, server, type State } from "@/test/server";
 import { renderApp } from "@/test/render";
+import { lostRoute, press, unsure } from "@/test/lost";
 import { UNDO_TOAST_MS } from "@/lib/undoToast";
 import { dashboardKey } from "@/api/queries";
 import { PLAIN_TOAST_MS } from "@/lib/plainToast";
@@ -403,5 +404,35 @@ describe("the Recycle Bin", () => {
     await user.click(await main().findByRole("button", { name: "Lihat Makan, Rp25.000" }));
     const dialog = await screen.findByRole("dialog", { name: idID.expenses.binDialogTitle });
     expect(within(dialog).getByRole("button", { name: idID.expenses.putBack })).toBeInTheDocument();
+  });
+});
+
+describe("a lost answer on Put back (#435)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("keeps the dialog and its words, and reads the bin when it closes", async () => {
+    const state = signedIn({
+      expenses: [],
+      deletedExpenses: [
+        { ...expense("b1", { description: "Lunch" }), deleted_at: "2026-11-25T05:00:00Z" },
+      ],
+    });
+    server.use(...defaultHandlers(state));
+    server.use(lostRoute("post", "/api/expenses/:id/put-back", "limit"));
+    const user = userEvent.setup();
+    renderApp("/expenses/recycle-bin");
+
+    await user.click(await screen.findByRole("button", { name: "View Lunch, Rp25,000" }));
+    const dialog = await screen.findByRole("dialog", { name: e.binDialogTitle });
+    state.deletedExpenses = [];
+    await press(within(dialog).getByRole("button", { name: e.putBack }), "limit", 20_000);
+
+    expect(await within(dialog).findByText(unsure["en-GB"])).toBeVisible();
+    await act(() => new Promise<void>((r) => setTimeout(r, 50)));
+    expect(within(dialog).getByText(unsure["en-GB"])).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: enGB.dialog.close }));
+
+    expect(await screen.findByText(e.binEmpty)).toBeInTheDocument();
   });
 });

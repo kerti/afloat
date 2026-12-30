@@ -783,7 +783,8 @@ which the maintainer wants generic off-site behaviour to match; Settings > Backu
   "Use path-style addresses" checkbox with its hint, Access key, Secret key, then Your password. The
   passphrase is not in this form: it is the Household's Backup passphrase, set apart (§ Settings >
   Backups, Backup passphrase; #377). **"Bucket name" is the one
-  place S3's word appears**, with a muted line saying S3 calls it a bucket; the read-only list says
+  place S3's word appears**, with a muted line saying S3 calls it a bucket (but for the `id-ID`
+  key-number refusal, "Bucket itu …", ruled 28 Dec 2026, #432); the read-only list says
   "Storage name". A saved secret starts blank with the hint "One is saved. Leave this blank to keep
   it." and the placeholder **"Saved"** ("Sudah tersimpan"), as Uruni's; blank keeps it.
   Access and secret keys, endpoint, bucket and region are trimmed before sending. Keys are

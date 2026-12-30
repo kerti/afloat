@@ -159,6 +159,33 @@ describe("the Mail page", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
+  it("shows an error with Retry, and no choice, when the settings cannot be read (#431)", async () => {
+    const w = world({
+      mail: { backup_alerts: true, backups_by_mail: "daily" },
+      readAnswer: { code: "INTERNAL", status: 500 },
+    });
+    use(w);
+    renderApp("/settings/mail");
+
+    expect(await screen.findByText(enGB.errors.INTERNAL)).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByText(m.off)).toBeNull();
+
+    w.readAnswer = undefined;
+    await user().click(screen.getByRole("button", { name: enGB.app.retry }));
+    expect(await mode()).toHaveTextContent(m.mode.daily);
+  });
+
+  it("shows an error, never that mail is off, when /me cannot be read (#431)", async () => {
+    use(world());
+    server.use(http.get("/api/me", () => fail({ code: "INTERNAL", status: 500 })));
+    renderApp("/settings/mail");
+
+    expect(await screen.findByText(enGB.errors.INTERNAL)).toBeVisible();
+    expect(screen.queryByText(m.off)).toBeNull();
+  });
+
   it("shows the stored choices, and the address mail goes to", async () => {
     use(world({ mail: { backup_alerts: false, backups_by_mail: "weekly" } }));
     renderApp("/settings/mail");
@@ -199,10 +226,12 @@ describe("the Mail page", () => {
     );
   });
 
-  it("says what the alerts cover and what always goes to every Member", async () => {
+  it("says what the alerts cover, what goes to every Member and what only to the one it was for", async () => {
     use(world());
     renderApp("/settings/mail");
-    expect(await screen.findByText(m.alerts.hint)).toBeVisible();
+    const hint = await screen.findByText(m.alerts.hint);
+    expect(hint).toHaveTextContent("An alert about a Restore always goes to every Member.");
+    expect(hint).toHaveTextContent("too large to mail goes only to the Member it was for.");
   });
 
   describe("Backups by mail", () => {

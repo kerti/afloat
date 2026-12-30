@@ -736,7 +736,7 @@
     "off": "Mail isn't set up on this server, so there is nothing to choose here.",
     "alerts": {
       "label": "Backup alerts",
-      "hint": "Mails you when a Backup can't reach off-site storage, and again once it can. This covers only those two. Alerts about a Restore, or a Backup that is too large, always go to every Member."
+      "hint": "Mails you when a Backup can't reach off-site storage, and again once it can. This covers only those two. An alert about a Restore always goes to every Member. A notice that a Backup is too large to mail goes only to the Member it was for."
     },
     "mode": {
       "label": "Backups by mail",

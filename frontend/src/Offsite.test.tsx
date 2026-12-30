@@ -1941,10 +1941,11 @@ describe("every code these routes answer has copy", () => {
     }
   });
 
-  it("keeps the bucket word to the one field's label and its muted line, in both languages", () => {
-    for (const [catalogue, word] of [
-      [enGB, /bucket/i],
-      [idID, /bucket/i],
+  it("keeps the bucket word to the one field's label and its muted line, and one id-ID refusal", () => {
+    for (const [catalogue, word, also] of [
+      [enGB, /bucket/i, []],
+      // Ruled with this word on 28 Dec 2026 (#432).
+      [idID, /bucket/i, ["errors.BACKUP_OFFSITE_GENERATION_TOO_HIGH"]],
     ] as const) {
       const offending: string[] = [];
       const walk = (value: unknown, path: string) => {
@@ -1964,6 +1965,7 @@ describe("every code these routes answer has copy", () => {
           "offsite.form.bucket",
           "offsite.form.bucketHint",
           "fieldNames.bucket_name",
+          ...also,
         ].sort(),
       );
     }

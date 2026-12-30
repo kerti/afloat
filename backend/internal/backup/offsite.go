@@ -257,6 +257,14 @@ func (o *Offsite) Settings(householdID uuid.UUID) (offsite.Settings, error) {
 	return s, nil
 }
 
+// NeedsAttention is ErrOffsiteNeedsAttention's condition for the instance and no
+// Household: the settings file is there and cannot be used. It reads that file
+// and nothing else, so GET /health may call it on every probe.
+func (o *Offsite) NeedsAttention() bool {
+	_, err := offsite.LoadAll(o.settings.Dir())
+	return err != nil
+}
+
 // Status is what the list says of one Household's off-site storage. Until the
 // uploader has listed the destination in this process, nothing is claimed.
 func (o *Offsite) Status(householdID uuid.UUID) OffsiteStatus {

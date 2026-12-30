@@ -286,6 +286,7 @@ You set these in `.env`, next to `docker-compose.yml`:
 | `AFLOAT_SMTP_HOST`, `AFLOAT_SMTP_PORT`, `AFLOAT_SMTP_USERNAME`, `AFLOAT_SMTP_PASSWORD`, `AFLOAT_EMAIL_FROM_ADDRESS` | no | Mail. Off until `AFLOAT_SMTP_HOST` is set, and then the port and the sender are required. See [Mail](#mail). |
 | `AFLOAT_MAIL_MAX_ATTACHMENT_MB`, `AFLOAT_MAIL_SEND_NOW_GAP_MINUTES` | no | Mail's two limits. Defaults `20` and `10`. See [Mail](#mail). |
 | `AFLOAT_FOUNDING_DISABLED` | no | Defaults to `false`. Set it to `true` once you have founded your Household: registration and founding are then refused (`403 FOUNDING_DISABLED`) and the only way to a new account is an Invitation. It never stops sign-in or joining by an Invitation. |
+| `AFLOAT_SCHEDULE_MINUTE` | no | The minute of every hour (UTC) at which the app runs its Backups, uploads and the like. The compose file already passes it with its default, `20`; set it in `.env` to change it. A value that is not a whole number from 0 to 59 refuses boot. If you run several instances on one box, give each its own minute, at least 5 minutes apart, so their passes do not meet in memory. |
 
 The compose file fixes the rest, deliberately:
 
@@ -294,7 +295,7 @@ The compose file fixes the rest, deliberately:
 - **`AFLOAT_LOG_FORMAT=json`.** One JSON object per line on standard output, read with `docker compose logs`. A request line carries the method, path, status, duration and a request id, and no client address.
 - **`PORT=16730`, never published.** Only Caddy, on the `web` network, can reach the app.
 - **`AFLOAT_BACKUP_DIR`** (from `v0.1.0`), left at its default, `/backups`: the `backups` volume, owned by the app's user (uid 65532) like `/data`. A directory the app cannot write refuses boot.
-- **`AFLOAT_SCHEDULE_MINUTE`**, left at its default, `20`: the minute of every hour (UTC) at which the app runs its Backups, uploads and the like. A value that is not a whole number from 0 to 59 refuses boot. If you run several instances on one box, give each its own minute, at least 5 minutes apart, so their passes do not meet in memory.
+- **`stop_grace_period: 30s`.** Shutdown takes up to `AFLOAT_SHUTDOWN_TIMEOUT` (default `10s`) for the requests in flight, then a fixed 10 s for the background jobs. `stop_grace_period` must exceed `AFLOAT_SHUTDOWN_TIMEOUT` + 10 s, with margin, so if you raise the timeout, raise the grace period too.
 - **`AFLOAT_DATABASE_PATH`**, left at its default, `/data/afloat.db`. `/data` is the one named volume, `afloat-selfhost_data`; the image makes it owned by the app's user (uid 65532), and a new volume copies that. There is no database server and no database password.
 - **Hardening.** The app runs with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and `no-new-privileges`; Caddy drops every capability except `NET_BIND_SERVICE`. Each service rotates its own log (10 MB, 3 files) and restarts with `unless-stopped`. The app's own image has no shell.
 - **HSTS** is set by Caddy (`Strict-Transport-Security: max-age=31536000`), without `includeSubDomains` or `preload`, because the domain may serve other things Afloat knows nothing about.
@@ -415,7 +416,7 @@ local     afloat-selfhost_data
 
 - **Take a Backup now.** It is kept like a scheduled one (the newest 3), and it is uploaded to off-site storage at once when the Household has set that up (the page then shows that an upload is waiting, and what the run found when it ends). It does not restart the 24 hours. If nothing has changed since the newest Backup, it writes no new file and says so.
 - **Download** one, **upload** one and **restore** one, from an upload (a plain Backup, or an off-site object ending in `.age`, with its passphrase typed in the same form), from the list (a Backup the app wrote, the one written before an earlier restore included) or from off-site storage. A download and a restore ask for the Member's password. Before a restore runs it shows the Backup's date and, for each kind of row, how many would go and how many would come back; then it writes a Backup of the state it is about to replace (kept, on this server only), so a mistaken restore is undone by restoring that one. **A restore signs out everyone else in the Household, and the other devices of the Member who restores**, who stays signed in on the one they used. Once confirmed it runs to the end, even if the page is closed or the connection drops. A restore changes only the Household of the Member who asks. It refuses a Backup of another Household, and one that holds a Member this instance has never had (`afloat restore`, below, is for that). It also refuses one that leaves out the Member restoring it, who joined after it was taken: a Member who was there then can restore it.
-- **See where each Backup lives**, "on this server" or "off-site too", and one plain line, "Last Backup", with the time. The app does not remind anyone and has no alarm. Nothing about Backups appears on `/api/health`.
+- **See where each Backup lives**, "on this server" or "off-site too", and one plain line, "Last Backup", with the time. The app does not remind anyone and has no alarm. The one thing about Backups on `/api/health` is `offsite: needs_attention`, for the whole instance, when the off-site settings file cannot be used ([Checking what runs](#checking-what-runs)): no Household is named and no Backup time is shown.
 
 **A Backup holds sensitive data.** It has every Expense and every Member's name and email address (never a password or a hash). Keep a downloaded one as you keep the database. And **a Backup on the `backups` volume is on the same disk as the database and dies with it**, which is what off-site storage is for.
 
@@ -826,6 +827,8 @@ curl https://example.com/api/health
 ```
 
 `/api/health` is unauthenticated, so the last one works from anywhere and needs no shell on the server. Its `version` is the release tag the image was built from. The examples from here on were captured on `v0.1.0-alpha.1`, the release published when this guide was written: use your own tag.
+
+**For a monitor:** `status` says whether the app can serve (`503` and `degraded` when it cannot reach its database). The answer also carries `"offsite":"needs_attention"` while the [off-site settings](#off-site-storage) file is there and cannot be used, which turns off-site storage and Backups by mail off for every Household until you fix it (the Backup passphrase lives in the same file). It changes neither `status` nor the HTTP status, so alert on the field itself. It is absent when the file is good or there is none. It does not report a failing upload.
 
 **The image digest** is what the tag pointed at when you pulled it. The release page's *Image* block lists the digest of the tag; this prints yours, and they must match:
 

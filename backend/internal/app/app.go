@@ -159,6 +159,8 @@ func NewHandlerWith(cfg config.Config, sqlDB *sql.DB, backups *backup.Service) h
 			LocalEnabled:     cfg.AuthLocalEnabled,
 			GoogleEnabled:    cfg.AuthGoogleEnabled,
 			FoundingDisabled: cfg.FoundingDisabled,
+
+			OffsiteNeedsAttention: backups.Offsite().NeedsAttention,
 		}),
 		// The same variable NewHTTPServer derives the write deadline from: one
 		// bound on how long a handler may run, not a second literal that could

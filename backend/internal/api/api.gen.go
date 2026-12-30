@@ -295,6 +295,21 @@ func (e ErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for HealthOffsite.
+const (
+	HealthOffsiteNeedsAttention HealthOffsite = "needs_attention"
+)
+
+// Valid indicates whether the value is a known member of the HealthOffsite enum.
+func (e HealthOffsite) Valid() bool {
+	switch e {
+	case HealthOffsiteNeedsAttention:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	Degraded HealthStatus = "degraded"
@@ -1784,13 +1799,26 @@ type ExpenseList struct {
 
 // Health defines model for Health.
 type Health struct {
-	Status HealthStatus `json:"status"`
+	// Offsite Present when the instance's off-site settings file is there but
+	// cannot be used, which turns off-site storage and Backups by mail off
+	// for every Household until someone looks. Absent (never null) when there is no settings file or
+	// the file is good. It is instance-wide and names no Household; there
+	// is no per-Household field or time on this route.
+	Offsite *HealthOffsite `json:"offsite,omitempty"`
+	Status  HealthStatus   `json:"status"`
 
 	// Version Build identifier of the running instance.
 	//
 	// Example: 0.1.0-a1b2c3d
 	Version *string `json:"version,omitempty"`
 }
+
+// HealthOffsite Present when the instance's off-site settings file is there but
+// cannot be used, which turns off-site storage and Backups by mail off
+// for every Household until someone looks. Absent (never null) when there is no settings file or
+// the file is good. It is instance-wide and names no Household; there
+// is no per-Household field or time on this route.
+type HealthOffsite string
 
 // HealthStatus defines model for Health.Status.
 type HealthStatus string

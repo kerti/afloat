@@ -12,11 +12,13 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // SMTPConfig configures an SMTPMailer. In development it points at Mailpit (no
@@ -52,6 +54,10 @@ type SMTPMailer struct {
 	// display-name From keeps that form in the From: header but must be reduced
 	// to the bare address here, or the relay answers 501 (Balances #192).
 	envelope string
+	// from is the From: header and domain the right-hand side of a Message-ID.
+	from, domain string
+	// now dates a message; a test replaces it.
+	now func() time.Time
 	// idle and overall are SendIdleTimeout and SendTimeout; a test shortens them.
 	// Without them a hung relay (a dead peer, one that accepts the connection and
 	// never answers) would block the caller for ever, since neither the dial nor
@@ -96,7 +102,11 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 		return nil, errors.New("smtp: from address is not an email address")
 	}
 	var d net.Dialer
-	return &SMTPMailer{cfg: cfg, envelope: addr.Address, idle: SendIdleTimeout, overall: SendTimeout, dial: d.DialContext}, nil
+	return &SMTPMailer{
+		cfg: cfg, envelope: addr.Address,
+		from: fromHeader(cfg.From, addr), domain: addr.Address[strings.LastIndexByte(addr.Address, '@')+1:],
+		now: time.Now, idle: SendIdleTimeout, overall: SendTimeout, dial: d.DialContext,
+	}, nil
 }
 
 // Send is smtp.SendMail's sequence (dial, EHLO, opportunistic STARTTLS, AUTH,
@@ -109,7 +119,7 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return err
 	}
-	wire, err := buildMessage(m.cfg.From, rcpt, msg)
+	wire, err := m.buildMessage(rcpt, msg)
 	if err != nil {
 		return &SendError{CodeInvalidMessage}
 	}
@@ -290,7 +300,11 @@ func (m wireMessage) writeTo(w io.Writer) (Code, error) {
 // multipart/alternative, the text and the HTML; with attachments that
 // alternative is the first part of a multipart/mixed, and each attachment one of
 // its other parts.
-func buildMessage(from string, to *mail.Address, msg Message) (wireMessage, error) {
+func (m *SMTPMailer) buildMessage(to *mail.Address, msg Message) (wireMessage, error) {
+	id, err := randomToken()
+	if err != nil {
+		return wireMessage{}, err
+	}
 	alternative, err := randomBoundary()
 	if err != nil {
 		return wireMessage{}, err
@@ -319,8 +333,10 @@ func buildMessage(from string, to *mail.Address, msg Message) (wireMessage, erro
 		outer = `multipart/mixed; boundary="` + mixed + `"`
 	}
 	headers := []string{
-		"From: " + from,
+		"From: " + m.from,
 		"To: " + toHeader(to),
+		"Date: " + m.now().UTC().Format(time.RFC1123Z),
+		"Message-ID: <" + id + "@" + m.domain + ">",
 		// Q-encoded when it is not ASCII, unchanged when it is.
 		"Subject: " + mime.QEncoding.Encode("utf-8", msg.Subject),
 		"MIME-Version: 1.0",
@@ -338,10 +354,14 @@ func buildMessage(from string, to *mail.Address, msg Message) (wireMessage, erro
 	// Plain first and HTML last: the last alternative a client can show is the
 	// one it prefers.
 	if msg.Text != "" {
-		writePart(&buf, alternative, "text/plain; charset=utf-8", msg.Text)
+		if err := writePart(&buf, alternative, "text/plain; charset=utf-8", msg.Text); err != nil {
+			return wireMessage{}, err
+		}
 	}
 	if msg.HTML != "" {
-		writePart(&buf, alternative, "text/html; charset=utf-8", msg.HTML)
+		if err := writePart(&buf, alternative, "text/html; charset=utf-8", msg.HTML); err != nil {
+			return wireMessage{}, err
+		}
 	}
 	buf.WriteString("--")
 	buf.WriteString(alternative)
@@ -359,13 +379,24 @@ func toHeader(to *mail.Address) string {
 	return to.String()
 }
 
-func writePart(buf *bytes.Buffer, boundary, contentType, body string) {
+// fromHeader is the configured From as the operator wrote it, unless it is not
+// ASCII: a header takes no raw 8-bit bytes, so it is encoded as a recipient is.
+func fromHeader(configured string, addr *mail.Address) string {
+	for i := 0; i < len(configured); i++ {
+		if configured[i] >= utf8.RuneSelf {
+			return toHeader(addr)
+		}
+	}
+	return configured
+}
+
+func writePart(buf *bytes.Buffer, boundary, contentType, body string) error {
 	buf.WriteString("--")
 	buf.WriteString(boundary)
 	buf.WriteString("\r\n")
 	buf.WriteString("Content-Type: ")
 	buf.WriteString(contentType)
-	buf.WriteString("\r\n\r\n")
+	buf.WriteString("\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 	// Normalised first, so a body that already has CRLF does not gain a second CR.
 	// A lone CR becomes a line break too: textproto's dot writer stuffs a dot only
 	// after LF, so "\r.\r" would reach the relay unstuffed, and a relay that takes
@@ -374,16 +405,28 @@ func writePart(buf *bytes.Buffer, boundary, contentType, body string) {
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	body = strings.ReplaceAll(body, "\r", "\n")
 	body = strings.ReplaceAll(body, "\n", "\r\n")
-	buf.WriteString(body)
+	qp := quotedprintable.NewWriter(buf)
+	if _, err := qp.Write([]byte(body)); err != nil {
+		return err
+	}
+	if err := qp.Close(); err != nil {
+		return err
+	}
 	buf.WriteString("\r\n")
+	return nil
 }
 
 func hasLineBreak(s string) bool { return strings.ContainsAny(s, "\r\n") }
 
 func randomBoundary() (string, error) {
+	token, err := randomToken()
+	return "afloat-" + token, err
+}
+
+func randomToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "afloat-" + base64.RawURLEncoding.EncodeToString(b), nil
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }

@@ -721,6 +721,10 @@ paths:
         and is `502 SEND_NOW_FAILED` (`backup_not_prepared`, not recorded), and
         one cleared meanwhile is `409 SEND_NOW_NEEDS_PASSPHRASE`.
 
+        A Backup found damaged as it is prepared is moved aside (ADR 0010) and is
+        `502 SEND_NOW_FAILED` (`backup_not_prepared`, not recorded); the next
+        scheduled pass writes a fresh one.
+
         A failed send is recorded as the caller's last failure; a refusal is not.
 
         **Limits (a transfer route, `x-afloat-transfer: send`).** The request is

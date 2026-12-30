@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -802,6 +803,10 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 		fail("", err)
 		return
 	}
+	// A damaged Backup is no failure of the destination, and no proof that it
+	// takes uploads again either: such a run leaves the failure and its streak as
+	// they were.
+	skippedDamaged := false
 	for _, e := range entries {
 		if interrupted() {
 			return
@@ -817,6 +822,9 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			continue // retention took it between the listing and the open
+		case errors.Is(err, errDamaged):
+			skippedDamaged = true
+			continue
 		case err != nil:
 			fail(e.FileName(), err)
 			return
@@ -851,6 +859,9 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 			switch {
 			case errors.Is(err, ErrNotFound):
 				// Retention took it from this server meanwhile: nothing to put.
+			case errors.Is(err, errDamaged):
+				// The destination's copy stays as it is.
+				skippedDamaged = true
 			case err != nil:
 				fail(target.FileName(), err)
 				return
@@ -859,10 +870,12 @@ func (o *Offsite) runHousehold(ctx context.Context, id uuid.UUID, listOnly bool)
 			}
 		}
 	}
-	update(func(d *destination) {
-		d.failure = nil
-		o.streaks.succeeded(id, o.now())
-	})
+	if !skippedDamaged || res.uploaded > 0 {
+		update(func(d *destination) {
+			d.failure = nil
+			o.streaks.succeeded(id, o.now())
+		})
+	}
 	res.clean = true
 	if res.uploaded > 0 {
 		slog.Info("backup: off-site run finished", "household_id", id, "uploaded", res.uploaded)
@@ -969,17 +982,16 @@ func (n *newestHeld) consider(name Name, now time.Time) {
 	n.have, n.name = true, name
 }
 
-// upload encrypts one Backup into a 0600 temp file in the Backup directory (not
-// /tmp, a tmpfs in the compose stack, which is memory), hashing as it writes,
-// because the payload hash and the length must be known before the first byte is
+// upload proves one Backup and encrypts the very bytes it proved into a 0600 temp
+// file in the Backup directory (not /tmp, a tmpfs in the compose stack, which is
+// memory), hashing as it writes, because the payload hash and the length must be known before the first byte is
 // sent and age's output differs on every run. It PUTs that file and removes it on
 // every path; the boot sweep covers a crash.
 func (o *Offsite) upload(ctx context.Context, client offsite.Store, e Entry, s offsite.Settings) error {
-	src, err := o.store.Open(e)
+	src, err := o.store.prove(ctx, e)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = src.Close() }()
 
 	tmp, err := os.CreateTemp(o.store.Dir(), TempPrefix+"offsite-*") // created 0600
 	if err != nil {
@@ -992,7 +1004,7 @@ func (o *Offsite) upload(ctx context.Context, client offsite.Store, e Entry, s o
 
 	sum := sha256.New()
 	counted := &countingWriter{w: io.MultiWriter(tmp, sum)}
-	if err := o.encrypt(ctx, counted, src, s.Passphrase); err != nil {
+	if err := o.encrypt(ctx, counted, bytes.NewReader(src.raw), s.Passphrase); err != nil {
 		return err
 	}
 	return client.Put(ctx, ObjectKey(e.Name, s.KeyGeneration), tmp, counted.n, hex.EncodeToString(sum.Sum(nil)))

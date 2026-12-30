@@ -14,7 +14,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const goodPassphrase = "correct horse battery"
@@ -258,6 +260,46 @@ func TestLoadOfADirectoryWhereTheFileShouldBeIsAnError(t *testing.T) {
 	}
 	if _, err := loadOne(dir); err == nil {
 		t.Error("LoadSettings succeeded on a directory")
+	}
+}
+
+// A named pipe with no writer blocks a plain open for good (review of #436).
+func TestLoadOfANamedPipeIsRefusedAndDoesNotWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pipe func(dir string) string
+	}{
+		{"under the file's name", func(dir string) string { return filepath.Join(dir, SettingsFileName) }},
+		{"behind a symlink", func(dir string) string { return filepath.Join(dir, "pipe") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := settingsDir(t)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			file, pipe := filepath.Join(dir, SettingsFileName), tc.pipe(dir)
+			if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if pipe != file {
+				if err := os.Symlink(pipe, file); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := LoadAll(dir)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, ErrInvalidSettings) {
+					t.Errorf("LoadAll = %v, want ErrInvalidSettings", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("LoadAll is still waiting on the pipe")
+			}
+		})
 	}
 }
 

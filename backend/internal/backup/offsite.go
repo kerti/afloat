@@ -175,6 +175,9 @@ type Offsite struct {
 	// registered its cancel, which is where a Remove or a Save must find it.
 	afterRegister func(householdID uuid.UUID)
 
+	// attention is NeedsAttention's last answer.
+	attention attentionVerdict
+
 	mu      sync.Mutex
 	dests   map[uuid.UUID]*destination
 	running map[uuid.UUID]context.CancelFunc
@@ -258,11 +261,37 @@ func (o *Offsite) Settings(householdID uuid.UUID) (offsite.Settings, error) {
 }
 
 // NeedsAttention is ErrOffsiteNeedsAttention's condition for the instance and no
-// Household: the settings file is there and cannot be used. It reads that file
-// and nothing else, so GET /health may call it on every probe.
+// Household: the settings file is there, or cannot be checked, and cannot be
+// used. GET /health calls it on every probe with nobody signed in, so the file
+// is read at most once per attentionFor, by one caller while the others wait.
 func (o *Offsite) NeedsAttention() bool {
-	_, err := offsite.LoadAll(o.settings.Dir())
-	return err != nil
+	v := &o.attention
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.readAt.IsZero() || time.Since(v.readAt) >= attentionFor {
+		_, err := offsite.LoadAll(o.settings.Dir())
+		v.needed, v.readAt = err != nil, time.Now()
+	}
+	return v.needed
+}
+
+// ForgetAttention drops NeedsAttention's kept answer, as a restart does. The
+// conformance suite calls it, which changes the file under a running server.
+func (o *Offsite) ForgetAttention() {
+	o.attention.mu.Lock()
+	defer o.attention.mu.Unlock()
+	o.attention.readAt = time.Time{}
+}
+
+// attentionFor is how long NeedsAttention's answer is kept.
+const attentionFor = 5 * time.Second
+
+// attentionVerdict is a kept answer. readAt is the real clock's and not the
+// application's: it measures an age, on the monotonic reading, and names no date.
+type attentionVerdict struct {
+	mu     sync.Mutex
+	needed bool
+	readAt time.Time
 }
 
 // Status is what the list says of one Household's off-site storage. Until the

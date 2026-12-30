@@ -1797,10 +1797,11 @@ type ExpenseList struct {
 
 // Health defines model for Health.
 type Health struct {
-	// Offsite Present when the instance's off-site settings file is there but
-	// cannot be used, which turns off-site storage and Backups by mail off
-	// for every Household until someone looks. Absent (never null) when there is no settings file or
-	// the file is good. It is instance-wide and names no Household; there
+	// Offsite Present when the instance's off-site settings file is there, or
+	// cannot be checked, and cannot be used, which turns off-site storage
+	// and Backups by mail off for every Household until someone looks.
+	// Absent (never null) when there is no settings file or the file is
+	// good. A change of the file can take a few seconds to show. It is instance-wide and names no Household; there
 	// is no per-Household field or time on this route.
 	Offsite *HealthOffsite `json:"offsite,omitempty"`
 	Status  HealthStatus   `json:"status"`
@@ -1811,10 +1812,11 @@ type Health struct {
 	Version *string `json:"version,omitempty"`
 }
 
-// HealthOffsite Present when the instance's off-site settings file is there but
-// cannot be used, which turns off-site storage and Backups by mail off
-// for every Household until someone looks. Absent (never null) when there is no settings file or
-// the file is good. It is instance-wide and names no Household; there
+// HealthOffsite Present when the instance's off-site settings file is there, or
+// cannot be checked, and cannot be used, which turns off-site storage
+// and Backups by mail off for every Household until someone looks.
+// Absent (never null) when there is no settings file or the file is
+// good. A change of the file can take a few seconds to show. It is instance-wide and names no Household; there
 // is no per-Household field or time on this route.
 type HealthOffsite string
 

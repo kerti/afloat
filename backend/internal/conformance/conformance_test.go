@@ -197,6 +197,7 @@ func startServers(ctx context.Context, t *testing.T) (map[string]server, *confor
 		drain := func(ctx context.Context) {
 			backups.Offsite().Kick(seedHousehold)
 			backups.Offsite().Pass(ctx)
+			backups.Offsite().ForgetAttention()
 			configureMail()
 		}
 		hs := app.NewHTTPServer(cfg, app.NewHandlerWith(cfg, sqlDB, backups))

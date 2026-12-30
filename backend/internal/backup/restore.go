@@ -357,7 +357,10 @@ func (s *Service) restoreOver(ctx context.Context, who Who, file *File, load loa
 	if err != nil {
 		return Entry{}, err
 	}
-	pre, reused := s.newestPreRestoreHolding(household, hash)
+	pre, reused, err := s.newestPreRestoreHolding(ctx, household, hash)
+	if err != nil {
+		return Entry{}, err
+	}
 	if !reused {
 		if pre, _, err = s.publish(household, KindPreRestore, s.now(), sections, hash[:12]); err != nil {
 			return Entry{}, err
@@ -447,14 +450,16 @@ func (ls loadSet) loaded(settings db.Household) Rows {
 
 // newestPreRestoreHolding is the Household's newest pre-restore Backup when it
 // already holds exactly the live rows (the whole 64-digit hash, not the name's
-// 12). A Restore that was refused or asked to retry has changed nothing, so the
-// next try needs no second copy of the same state: written each time, the copies
-// of a refused Restore would push out, at three kept, the one that undoes an
-// earlier successful Restore.
-func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Entry, bool) {
+// 12), proven by reading it whole: a damaged one is moved aside and a new one
+// written. A Restore that was refused or asked to retry has changed nothing, so
+// the next try needs no second copy of the same state: written each time, the
+// copies of a refused Restore would push out, at three kept, the one that undoes
+// an earlier successful Restore. The error is ctx's own, so that a request that
+// ended writes nothing.
+func (s *Service) newestPreRestoreHolding(ctx context.Context, household uuid.UUID, hash string) (Entry, bool, error) {
 	entries, err := s.List(household)
 	if err != nil {
-		return Entry{}, false
+		return Entry{}, false, nil
 	}
 	now := s.now()
 	for _, e := range entries {
@@ -463,24 +468,18 @@ func (s *Service) newestPreRestoreHolding(household uuid.UUID, hash string) (Ent
 			continue
 		}
 		if e.Name.Hash12 != hash[:len(e.Name.Hash12)] {
-			return Entry{}, false
+			break
 		}
-		f, err := s.store.Open(e)
-		if err != nil {
-			return Entry{}, false
+		held, err := s.store.prove(ctx, e)
+		if ended := ctx.Err(); ended != nil {
+			return Entry{}, false, ended
 		}
-		defer func() { _ = f.Close() }()
-		held, err := Decode(f)
-		if err != nil || held.HouseholdID != household.String() {
-			return Entry{}, false
+		if err != nil || held.hash != hash {
+			break
 		}
-		got, err := held.ChangeHash()
-		if err != nil || got != hash {
-			return Entry{}, false
-		}
-		return e, true
+		return e, true, nil
 	}
-	return Entry{}, false
+	return Entry{}, false, nil
 }
 
 // replace is the transaction: BEGIN IMMEDIATE, re-check, wipe, reload, prove,

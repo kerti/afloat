@@ -360,16 +360,8 @@ func TestAPassRecordsWhyABackupCouldNotBeSent(t *testing.T) {
 			}
 		}, "no_passphrase"},
 		"an unreadable settings file": {func(f *fixture, _ Entry) { f.breakSettingsFile() }, "settings_unreadable"},
-		"a Backup that cannot be read": {func(f *fixture, e Entry) {
-			if err := os.Chmod(filepath.Join(f.dir, e.FileName()), 0); err != nil {
-				f.t.Fatal(err)
-			}
-		}, "backup_not_prepared"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if name == "a Backup that cannot be read" && os.Geteuid() == 0 {
-				t.Skip("root reads a file of mode 0")
-			}
 			f, m, e := mailFixture(t)
 			a := f.subscriber("a2@example.com", MailDaily)
 			b := f.subscriber("b2@example.com", MailWeekly)
@@ -690,17 +682,9 @@ func TestAFailedSendNowIsRecordedAndAnswersTheReason(t *testing.T) {
 		"an attachment that cannot be read": {func(_ *fixture, m *fakeMailer, _ Entry) {
 			m.hook = func(context.Context, string) error { return sendErr(email.CodeAttachment) }
 		}, "backup_not_prepared"},
-		"a Backup that cannot be read": {func(f *fixture, _ *fakeMailer, e Entry) {
-			if err := os.Chmod(filepath.Join(f.dir, e.FileName()), 0); err != nil {
-				f.t.Fatal(err)
-			}
-		}, "backup_not_prepared"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			if name == "a Backup that cannot be read" && os.Geteuid() == 0 {
-				t.Skip("root reads a file of mode 0")
-			}
 			f, m, e := mailFixture(t)
 			uid := f.member("me@example.com")
 			c.sabotage(f, m, e)

@@ -29,14 +29,20 @@ var (
 	// written. It replaces AFLOAT_HTTP_WRITE_TIMEOUT on that route alone.
 	DownloadWriteDeadline = 5 * time.Minute
 
-	// TransferHandlerBound is how long the handler of a transfer route may run:
-	// a deadline and a minute to work in. It replaces the handler Timeout
-	// (AFLOAT_HTTP_WRITE_TIMEOUT) on those routes alone. The Restore and its
-	// undo are among them: the password check and the pre-restore Backup run
-	// before RestoreDeadline starts, and the whole request has to outlast both.
-	// It also bounds their work once it outlives its client
-	// (outlivingTheClient).
+	// TransferHandlerBound is how long the handler of a transfer route may run,
+	// the press apart (PressHandlerBound): a deadline and a minute to work in.
+	// It replaces the handler Timeout (AFLOAT_HTTP_WRITE_TIMEOUT) on those
+	// routes alone. The Restore and its undo are among them: the password check
+	// and the pre-restore Backup run before RestoreDeadline starts, and the
+	// whole request has to outlast both. It also bounds their work once it
+	// outlives its client (outlivingTheClient).
 	TransferHandlerBound = 6 * time.Minute
+
+	// PressHandlerBound is how long the handler of Take a Backup now may wait for
+	// its visit, as Uruni's press may (#433, ruled 28 Dec 2026). It replaces the
+	// handler Timeout (AFLOAT_HTTP_WRITE_TIMEOUT) on that route alone. It bounds
+	// the wait and never the visit, which has no deadline.
+	PressHandlerBound = 15 * time.Minute
 
 	// ExpandedMaxBytes is what a file may expand to, counted from the bytes
 	// actually read and never from a header the file declares for itself.

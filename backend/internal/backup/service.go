@@ -193,19 +193,40 @@ func (s *Service) scheduledStep(ctx context.Context, householdID uuid.UUID) (ent
 
 // backUp is the one step both callers make, under the Household's lock.
 //
-// The window is looked at first when it applies, because it is a question of
-// names and costs no read of the Household: the outcome is the same as asking
-// whether anything changed first, since a Backup is written only when both
-// answers say so.
+// The window is looked at first when it applies, because it costs no read of the
+// Household: the outcome is the same as asking whether anything changed first,
+// since a Backup is written only when both answers say so.
+//
+// A Backup is proven before it is the reason to write nothing. One found damaged,
+// here or, for a scheduled pass, by an upload or a mail since the last Backup, is
+// replaced by this run whatever the window and the other Backups say.
 func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, windowed bool) (Entry, bool, error) {
 	now := s.now()
 	entries, err := s.store.List(householdID)
 	if err != nil {
 		return Entry{}, false, err
 	}
-	if windowed {
+	damaged := windowed && s.store.proofs.owes(householdID)
+	// stands is whether e is reason enough to write nothing.
+	stands := func(e Entry) (bool, error) {
+		switch err := s.store.stands(ctx, e); {
+		case errors.Is(err, errDamaged):
+			damaged = true
+			return false, nil
+		case errors.Is(err, ErrNotFound):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		return true, nil
+	}
+	if windowed && !damaged {
 		if last, ok := holdsWindow(entries, now); ok {
-			return last, false, nil
+			if held, err := stands(last); err != nil {
+				return Entry{}, false, err
+			} else if held {
+				return last, false, nil
+			}
 		}
 	}
 
@@ -228,8 +249,12 @@ func (s *Service) backUp(ctx context.Context, householdID uuid.UUID, kind Kind, 
 		return Entry{}, false, err
 	}
 	hash12 := hash[:12]
-	if newest, ok := Newest(entries, now); ok && newest.Name.Hash12 == hash12 {
-		return newest, false, nil
+	if newest, ok := Newest(entries, now); ok && !damaged && newest.Name.Hash12 == hash12 {
+		if held, err := stands(newest); err != nil {
+			return Entry{}, false, err
+		} else if held {
+			return newest, false, nil
+		}
 	}
 	// Only a Backup that will be written pays for the check. It takes the one
 	// connection, which the read above has let go of. A damaged database is
@@ -277,6 +302,9 @@ func (s *Service) publish(householdID uuid.UUID, kind Kind, now time.Time, secti
 		return Entry{}, false, fmt.Errorf("%w: %w", ErrWriteFailed, err)
 	}
 	entry = Entry{Name: name, Size: int64(len(zipped))}
+	if kind != KindPreRestore {
+		s.store.proofs.paid(householdID)
+	}
 	// Applied after the new file is in place, to names the app wrote. A failure
 	// leaves old files behind, which is the safe direction: the Backup is made,
 	// and the failure is a line in the log and not a failed request.

@@ -146,7 +146,7 @@ func TestAFuturePreRestoreBackupDoesNotHideAnEqualOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := f.svc.newestPreRestoreHolding(f.hid, held); !ok || got.FileName() != left[1].FileName() {
+	if got, ok, _ := f.svc.newestPreRestoreHolding(context.Background(), f.hid, held); !ok || got.FileName() != left[1].FileName() {
 		t.Error("the future pre-restore Backup hid the equal one behind it")
 	}
 }

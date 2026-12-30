@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/kerti/afloat/backend/internal/auth"
 	"github.com/kerti/afloat/backend/internal/httperr"
 )
 
@@ -244,8 +245,6 @@ const requestIDHeader = "X-Request-Id"
 // maxRequestIDLength caps an honoured inbound id, after sanitising.
 const maxRequestIDLength = 64
 
-type requestIDKey struct{}
-
 // requestID replaces chi's middleware.RequestID, which echoes an inbound id
 // unfiltered — the header is attacker-controlled in a self-hosted deployment
 // with nothing in front, and it lands in every log line — and mints ids of
@@ -261,7 +260,7 @@ func requestID(next http.Handler) http.Handler {
 			id = newRequestID()
 		}
 		w.Header().Set(requestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+		next.ServeHTTP(w, r.WithContext(auth.WithRequestID(r.Context(), id)))
 	})
 }
 
@@ -282,10 +281,9 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func requestIDFrom(ctx context.Context) string {
-	id, _ := ctx.Value(requestIDKey{}).(string)
-	return id
-}
+// requestIDFrom is auth's accessor: auth holds the id so that its security log
+// lines can carry it, and it cannot import this package.
+func requestIDFrom(ctx context.Context) string { return auth.RequestIDFrom(ctx) }
 
 // securityHeaders writes the fixed set BOOTSTRAP.md §5.2 pins (issue #26).
 // The values never

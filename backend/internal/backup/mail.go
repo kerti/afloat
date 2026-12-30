@@ -131,7 +131,7 @@ func turnsOn(from, to MailMode) bool { return from == MailOff && to != MailOff }
 // under the Household's passphrase lock, so a clear of the passphrase, which
 // asks whether anyone has Backups by mail on, and a turn-on cannot both pass
 // their checks and leave Backups by mail on with no passphrase.
-func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.UUID, in MailInput, passwordVerified bool) (MailSettings, error) {
+func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.UUID, in MailInput, passwordVerified bool, onTurnOn ...func()) (MailSettings, error) {
 	if !in.BackupsByMail.valid() {
 		return MailSettings{}, fmt.Errorf("backup: %q is no mail mode", in.BackupsByMail)
 	}
@@ -159,7 +159,8 @@ func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.
 	if err != nil {
 		return MailSettings{}, err
 	}
-	if turnsOn(cur.BackupsByMail, in.BackupsByMail) {
+	turningOn := turnsOn(cur.BackupsByMail, in.BackupsByMail)
+	if turningOn {
 		if !passwordVerified {
 			return MailSettings{}, ErrMailPasswordRequired
 		}
@@ -178,6 +179,9 @@ func (s *Service) SetMailSettings(ctx context.Context, householdID, userID uuid.
 	}
 	if err := tx.Commit(); err != nil {
 		return MailSettings{}, fmt.Errorf("backup: commit mail settings: %w", err)
+	}
+	if turningOn {
+		changed(onTurnOn)
 	}
 	return mailSettingsFrom(row)
 }

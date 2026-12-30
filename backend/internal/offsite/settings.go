@@ -39,9 +39,9 @@ const (
 	dirMode  fs.FileMode = 0o700
 	fileMode fs.FileMode = 0o600
 
-	// maxSettingsBytes bounds what Load reads: an entry is a handful of short
-	// strings (a few KiB at the contract's own caps), so a file of this size holds
-	// more Households than an instance has and anything larger is not ours.
+	// maxSettingsBytes bounds what Load reads and what a save may write: an entry
+	// is a handful of short strings (a few KiB at the contract's own caps), so a
+	// file of this size holds more Households than an instance is meant to have.
 	maxSettingsBytes = 4 << 20
 )
 
@@ -49,6 +49,10 @@ const (
 // the new file is in place under its final name and only the directory fsync
 // failed, so durability across a power loss is unproven. The save took effect.
 var ErrNotDurable = errors.New("offsite: the settings were written but not proven durable")
+
+// ErrSettingsTooLarge is a save whose file would be larger than Load reads.
+// Nothing was written: the old file is in place and still readable.
+var ErrSettingsTooLarge = errors.New("offsite: the settings would be larger than a read accepts")
 
 // tempPattern is os.CreateTemp's pattern for the write; SweepTemps removes what it
 // makes.
@@ -339,6 +343,11 @@ func saveSettings(ops fileOps, dir string, entries Entries) error {
 		return fmt.Errorf("offsite: encoding the settings: %w", err)
 	}
 	data = append(data, '\n')
+	// A larger file would be refused by every later read, for every Household, and
+	// by every later save, which reads it first (#444).
+	if len(data) > maxSettingsBytes {
+		return ErrSettingsTooLarge
+	}
 
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return fmt.Errorf("offsite: creating %s: %w", dir, err)

@@ -89,6 +89,11 @@ func (h *Handlers) SetBackupPassphrase(ctx context.Context, request api.SetBacku
 		return api.SetBackupPassphrase409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSUNREADABLE},
 		}, nil
+	case errors.Is(err, offsite.ErrSettingsTooLarge):
+		slog.Warn("backup: a set of the Backup passphrase was refused, the settings file has no room for it", "household_id", user.HouseholdID)
+		return api.SetBackupPassphrase409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSFULL},
+		}, nil
 	case err != nil:
 		slog.Error("set the Backup passphrase", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
 		return setPassphraseInternal(), nil

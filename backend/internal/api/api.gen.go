@@ -144,6 +144,7 @@ const (
 	BACKUPIDCLASH                   ErrorCode = "BACKUP_ID_CLASH"
 	BACKUPOFFSITEGENERATIONTOOHIGH  ErrorCode = "BACKUP_OFFSITE_GENERATION_TOO_HIGH"
 	BACKUPOFFSITENOTSET             ErrorCode = "BACKUP_OFFSITE_NOT_SET"
+	BACKUPOFFSITESETTINGSFULL       ErrorCode = "BACKUP_OFFSITE_SETTINGS_FULL"
 	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
 	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
 	BACKUPPASSPHRASENOTSET          ErrorCode = "BACKUP_PASSPHRASE_NOT_SET"
@@ -204,6 +205,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPOFFSITEGENERATIONTOOHIGH:
 		return true
 	case BACKUPOFFSITENOTSET:
+		return true
+	case BACKUPOFFSITESETTINGSFULL:
 		return true
 	case BACKUPOFFSITESETTINGSUNREADABLE:
 		return true
@@ -1595,10 +1598,12 @@ type Error struct {
 	// reads the Backup from. It is also a Backup of Take a Backup now that was
 	// not written because the database is damaged. Nothing was changed. Any
 	// other failure of the server's is `INTERNAL`.
-	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
-	// no `args`; the second is a save or a removal that finds the Household's
-	// settings file unreadable) and
-	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+	// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` are
+	// `409` with no `args`; the second is a save or a removal that finds the
+	// Household's settings file unreadable.
+	// `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
+	// storage or a set of the Backup passphrase that file has no room for.
+	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
 	// of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
 	// (`409`, no `args`) is a save of off-site storage whose destination holds
 	// objects under a key generation above what a save may choose.
@@ -1704,10 +1709,12 @@ type Error struct {
 // reads the Backup from. It is also a Backup of Take a Backup now that was
 // not written because the database is damaged. Nothing was changed. Any
 // other failure of the server's is `INTERNAL`.
-// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
-// no `args`; the second is a save or a removal that finds the Household's
-// settings file unreadable) and
-// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+// `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` are
+// `409` with no `args`; the second is a save or a removal that finds the
+// Household's settings file unreadable.
+// `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
+// storage or a set of the Backup passphrase that file has no room for.
+// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
 // of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
 // (`409`, no `args`) is a save of off-site storage whose destination holds
 // objects under a key generation above what a save may choose.

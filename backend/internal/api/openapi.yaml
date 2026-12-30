@@ -3102,6 +3102,11 @@ paths:
         never written over, and the operator must repair it on the server. It is
         looked at after the password and before the settings are judged.
 
+        **When the settings file has no room for the entry** (it holds every
+        Household's, and a read refuses one over 4 MiB) a save is
+        `409 BACKUP_OFFSITE_SETTINGS_FULL` (no `args`) and the file is left as it
+        was. It is the last thing looked at, after the listing.
+
         Saving checks shape and makes no network call except one listing of the
         destination, on a first save, after a removal, or when the endpoint or the
         bucket changes, to choose the key generation: it becomes the larger of
@@ -3378,7 +3383,8 @@ paths:
 
         **When the settings file cannot be read** it is
         `409 BACKUP_OFFSITE_SETTINGS_UNREADABLE` and nothing is written, as for
-        `PUT /offsite`.
+        `PUT /offsite`. When it has no room for the entry it is
+        `409 BACKUP_OFFSITE_SETTINGS_FULL`, and the passphrase is as it was.
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`, before the
         password is looked at.
@@ -6084,10 +6090,12 @@ components:
         reads the Backup from. It is also a Backup of Take a Backup now that was
         not written because the database is damaged. Nothing was changed. Any
         other failure of the server's is `INTERNAL`.
-        `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` (`409`,
-        no `args`; the second is a save or a removal that finds the Household's
-        settings file unreadable) and
-        `BACKUP_OFFSITE_UNREACHABLE` (`502`) carry, the second, `{reason}`: one
+        `BACKUP_OFFSITE_NOT_SET` and `BACKUP_OFFSITE_SETTINGS_UNREADABLE` are
+        `409` with no `args`; the second is a save or a removal that finds the
+        Household's settings file unreadable.
+        `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
+        storage or a set of the Backup passphrase that file has no room for.
+        `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
         of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
         (`409`, no `args`) is a save of off-site storage whose destination holds
         objects under a key generation above what a save may choose.
@@ -6148,6 +6156,7 @@ components:
         - BACKUP_OFFSITE_UNREACHABLE
         - BACKUP_OFFSITE_NOT_SET
         - BACKUP_OFFSITE_SETTINGS_UNREADABLE
+        - BACKUP_OFFSITE_SETTINGS_FULL
         - BACKUP_OFFSITE_GENERATION_TOO_HIGH
         - BACKUP_PASSPHRASE_NOT_SET
         - BACKUP_PASSPHRASE_USED_BY_OFFSITE
@@ -6245,6 +6254,9 @@ components:
         `BACKUP_OFFSITE_SETTINGS_UNREADABLE`: a save or a removal of off-site
         settings, or a set or a clear of the Backup passphrase, that finds the
         settings file unreadable, which is never written over (no `args`).
+        `BACKUP_OFFSITE_SETTINGS_FULL`: a save of off-site storage, or a set of
+        the Backup passphrase, that would make the settings file larger than a
+        read accepts; the file was not changed (no `args`).
         `BACKUP_OFFSITE_GENERATION_TOO_HIGH`: a save of off-site storage whose
         destination holds objects that would push the key generation above
         1,000,000; nothing was changed (no `args`).

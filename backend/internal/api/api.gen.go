@@ -2587,7 +2587,7 @@ type PocketList struct {
 // RestorePreview What a Restore would change, and the handle that runs it. It informs and
 // gates nothing.
 type RestorePreview struct {
-	// ExpiresAt When the handle stops working, 15 minutes after the inspect.
+	// ExpiresAt When the handle stops working, 10 minutes after the inspect.
 	ExpiresAt time.Time `json:"expires_at"`
 
 	// Handle An opaque staging handle that `POST /restore` takes. Held per Member:

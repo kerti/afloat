@@ -223,12 +223,12 @@ func TestTheWholeRestoreOnTheLargestHouseholdTheCapAllows(t *testing.T) {
 	t.Logf("inspect (stage, decode, judge, read live rows, compare): %s", time.Since(began).Round(time.Millisecond))
 
 	// The same steps the confirm repeats, each timed alone.
-	st, err := f.svc.stager.lookup(f.who().Member, f.hid, in.Handle)
+	st, err := f.svc.lookup(f.who(), in.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
 	began = time.Now()
-	file, err := f.svc.judge(st.path, f.hid, "")
+	file, err := f.svc.judgeStaged(st.path, f.hid, "")
 	if err != nil {
 		t.Fatal(err)
 	}

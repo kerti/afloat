@@ -192,6 +192,9 @@ func run() error {
 		stopSched()
 		// The drain is over, finished or out of time: no press can follow.
 		close(drained)
+		// A staged file is of no use to the next process, and a decrypted one
+		// should not wait on disk for its boot sweep.
+		backups.CloseStaging()
 		budget, cancel := context.WithTimeout(context.Background(), backgroundStopBudget)
 		defer cancel()
 		// Alerts in flight, waited for before the database closes. A request

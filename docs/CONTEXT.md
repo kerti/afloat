@@ -461,10 +461,10 @@ JSON. Blank means not yet in the UI.
 | Off-site storage | cadangan di luar server | proposed 17 Dec 2026 (#243); used on the off-site page and Settings row (#329), approved 23 Dec 2026 |
 | The ten off-site failure categories | as Uruni's, lower-case mid-sentence (e.g. "akses ditolak; periksa kunci akses dan kunci rahasia") | `offsite.category` (#329), approved 23 Dec 2026 |
 | Sending to off-site storage… | mengirim cadangan ke luar server… | the press line (#329), approved 23 Dec 2026; Uruni's words, as are the press results |
-| The last upload to off-site storage, at <time>, didn't go through | unggahan terakhir ke penyimpanan luar server, pada <time>, tidak berhasil | the failure line (#329), approved 23 Dec 2026 |
+| The last upload to off-site storage, at <time>, didn't go through | unggahan terakhir ke cadangan di luar server, pada <time>, tidak berhasil | the failure line (#329), approved 23 Dec 2026; the off-site term as ruled 28 Dec 2026 (#432) |
 | Passphrase | frasa sandi | off-site page and the encrypted-file form (#329), approved 23 Dec 2026; already the word in the passphrase error copy |
 | Storage address (the S3 endpoint, as a user reads it) | alamat penyimpanan | off-site page (#329), approved 23 Dec 2026 |
-| Bucket name (the S3 field; the one place the word appears) | nama bucket | off-site setup form (#329), approved 23 Dec 2026; "bucket" is kept as S3's own word, with a muted line saying so; the read-only list says "Storage name" (id "Nama penyimpanan") |
+| Bucket name (the S3 field; the one place the word appears, but for the `id-ID` key-number refusal, ruled 28 Dec 2026, #432) | nama bucket | off-site setup form (#329), approved 23 Dec 2026; "bucket" is kept as S3's own word, with a muted line saying so; the read-only list says "Storage name" (id "Nama penyimpanan") |
 | Region | wilayah | off-site setup form (#329), approved 23 Dec 2026 |
 | Path-style addresses | alamat gaya path | off-site setup form (#329), approved 23 Dec 2026; "path" is borrowed as it stands |
 | Access key / Secret key | kunci akses / kunci rahasia | off-site setup form (#329), approved 23 Dec 2026 |
@@ -886,6 +886,7 @@ the day it is read.
 - **"Bucket"** is the Daily and Commitment buckets. Where the word would mean S3's container for **off-site
   storage**, say off-site storage. **The one exception** is the S3 wire field `bucket_name` on the off-site
   settings (`contract/openapi.yaml`), kept because it is the S3 standard name (ruled 18 Dec 2026, #321); it
-  is a field name only, and the domain word and every user-facing string stay "off-site storage".
+  is a field name only, and the domain word and every user-facing string stay "off-site storage", but for the
+  form's own label and the `id-ID` key-number refusal (ruled 28 Dec 2026, #432).
 - **"Day"** is ambiguous because of `day_starts_at`. Resolved: **Period Day** in code; UI copy says
   "today" and the offset is invisible unless the user changes it.

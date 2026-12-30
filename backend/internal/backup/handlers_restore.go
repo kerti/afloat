@@ -49,6 +49,8 @@ func failureOf(err error, tooLargeStatus int) (failure, bool) {
 		return failure{http.StatusRequestEntityTooLarge, api.Error{Code: api.BACKUPTOOLARGE, Args: &args}}, true
 	case errors.As(err, &source):
 		return code(http.StatusBadRequest, api.INVALIDJSONBODY), true
+	case errors.Is(err, ErrPassphraseRequired):
+		return code(http.StatusUnprocessableEntity, api.BACKUPPASSPHRASEREQUIRED), true
 	case errors.Is(err, ErrWrongPassphrase):
 		return code(http.StatusUnprocessableEntity, api.BACKUPWRONGPASSPHRASE), true
 	case errors.Is(err, ErrWorkFactor):

@@ -523,6 +523,7 @@ const refusals = [
   "BACKUP_RETRY",
   "BACKUP_WRITE_FAILED",
   "BACKUP_HANDLE_GONE",
+  "BACKUP_PASSPHRASE_REQUIRED",
   "BACKUP_WRONG_PASSPHRASE",
   "BACKUP_WORK_FACTOR_TOO_HIGH",
 ] as const satisfies ErrorCode[];
@@ -794,20 +795,20 @@ describe("Restore from a file", () => {
 
   // A refusal for want of a passphrase is not a toast: it opens the passphrase
   // form for the file (Offsite.test.tsx).
-  it.each(refusals.filter((c) => c !== "BACKUP_WRONG_PASSPHRASE"))(
-    "an upload refused with %s is an error toast with its copy",
-    async (code) => {
-      use(world({ inspect: { code, status: 422 } }));
-      renderApp("/settings/backups");
-      await screen.findByRole("button", { name: b.restoreFromFile });
+  // An upload sent with no passphrase is never told that one is wrong.
+  it.each(
+    refusals.filter((c) => c !== "BACKUP_PASSPHRASE_REQUIRED" && c !== "BACKUP_WRONG_PASSPHRASE"),
+  )("an upload refused with %s is an error toast with its copy", async (code) => {
+    use(world({ inspect: { code, status: 422 } }));
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
 
-      pick(gz());
+    pick(gz());
 
-      await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-      expect(toastMock.error.mock.calls[0]![0]).toBe(inspectCopy(code));
-      expect(screen.queryByRole("dialog")).toBeNull();
-    },
-  );
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+    expect(toastMock.error.mock.calls[0]![0]).toBe(inspectCopy(code));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 
   it("drops a link to a file Restore with nothing staged", async () => {
     use(world());

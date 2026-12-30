@@ -147,6 +147,7 @@ const (
 	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
 	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
 	BACKUPPASSPHRASENOTSET          ErrorCode = "BACKUP_PASSPHRASE_NOT_SET"
+	BACKUPPASSPHRASEREQUIRED        ErrorCode = "BACKUP_PASSPHRASE_REQUIRED"
 	BACKUPPASSPHRASEUSEDBYMAIL      ErrorCode = "BACKUP_PASSPHRASE_USED_BY_MAIL"
 	BACKUPPASSPHRASEUSEDBYOFFSITE   ErrorCode = "BACKUP_PASSPHRASE_USED_BY_OFFSITE"
 	BACKUPRESTORERNOTMEMBER         ErrorCode = "BACKUP_RESTORER_NOT_MEMBER"
@@ -209,6 +210,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPOFFSITEUNREACHABLE:
 		return true
 	case BACKUPPASSPHRASENOTSET:
+		return true
+	case BACKUPPASSPHRASEREQUIRED:
 		return true
 	case BACKUPPASSPHRASEUSEDBYMAIL:
 		return true
@@ -1570,9 +1573,13 @@ type Error struct {
 	// loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
 	// an undo of one, of a Backup that does not hold the signed-in User as a
 	// Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
-	// first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
-	// (`422`, no `args`; the second is an `.age` file asking for a scrypt work
-	// factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+	// first. `BACKUP_PASSPHRASE_REQUIRED` (`422`, no `args`) is an encrypted
+	// file that needs a passphrase the caller has not typed: none, or an empty
+	// one, came with an upload, or the stored one does not open the off-site
+	// object. `BACKUP_WRONG_PASSPHRASE` (`422`, no `args`) is a typed
+	// passphrase that does not open the file. `BACKUP_WORK_FACTOR_TOO_HIGH`
+	// (`422`, no `args`) is an `.age` file asking for a scrypt work factor
+	// above 17, which `age -d` decrypts. `BACKUP_TOO_LARGE` (`413`, or `422`
 	// for Take now on a Household over the writer's caps)
 	// carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
 	// `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,
@@ -1675,9 +1682,13 @@ type Error struct {
 // loads). `BACKUP_RESTORER_NOT_MEMBER` (`422`, no `args`) is a Restore, or
 // an undo of one, of a Backup that does not hold the signed-in User as a
 // Member who is not soft-deleted; `BACKUP_UNKNOWN_MEMBER` is checked
-// first. `BACKUP_WRONG_PASSPHRASE` and `BACKUP_WORK_FACTOR_TOO_HIGH`
-// (`422`, no `args`; the second is an `.age` file asking for a scrypt work
-// factor above 17, which `age -d` decrypts). `BACKUP_TOO_LARGE` (`413`, or `422`
+// first. `BACKUP_PASSPHRASE_REQUIRED` (`422`, no `args`) is an encrypted
+// file that needs a passphrase the caller has not typed: none, or an empty
+// one, came with an upload, or the stored one does not open the off-site
+// object. `BACKUP_WRONG_PASSPHRASE` (`422`, no `args`) is a typed
+// passphrase that does not open the file. `BACKUP_WORK_FACTOR_TOO_HIGH`
+// (`422`, no `args`) is an `.age` file asking for a scrypt work factor
+// above 17, which `age -d` decrypts. `BACKUP_TOO_LARGE` (`413`, or `422`
 // for Take now on a Household over the writer's caps)
 // carries `{limit, max}`: `limit` is `upload_bytes`, `expanded_bytes` or
 // `rows`, and `max` the cap in force, an integer. `BACKUP_ID_CLASH`,

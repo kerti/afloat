@@ -197,7 +197,7 @@ func (o *Offsite) Fetch(ctx context.Context, householdID uuid.UUID, requested st
 // the ciphertext and on the plaintext, and nothing reaches the decoder until the
 // stream has ended cleanly. The stored passphrase is tried unless the Member
 // gave one, which is used once and kept nowhere (an object of an earlier key
-// generation asks for it).
+// generation asks for it, with ErrPassphraseRequired).
 func (s *Service) InspectOffsite(ctx context.Context, who Who, requested string, passphrase *string) (Inspected, error) {
 	body, stored, err := s.offsite.Fetch(ctx, who.Household, requested)
 	if err != nil {
@@ -215,6 +215,11 @@ func (s *Service) InspectOffsite(ctx context.Context, who Who, requested string,
 		var source *SourceError
 		if errors.As(err, &source) {
 			return Inspected{}, remoteFailure(ctx, "read for a restore", who.Household, requested, source.Err)
+		}
+		// The stored one was tried for a Member who typed none, so to them it is
+		// not wrong: theirs is still to be asked for.
+		if passphrase == nil && errors.Is(err, ErrWrongPassphrase) {
+			return Inspected{}, ErrPassphraseRequired
 		}
 		return Inspected{}, err
 	}

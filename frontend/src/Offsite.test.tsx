@@ -1537,7 +1537,7 @@ describe("Restore from off-site storage", () => {
     const earlier = remote("20261213-020000", "manual", "2026-12-13T02:00:00Z", false);
     const w = offsiteWorld([earlier], {
       inspectAnswer: (n) =>
-        n === 1 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined,
+        n <= 2 ? { code: "BACKUP_PASSPHRASE_REQUIRED", status: 422 } : undefined,
     });
     use(w);
     const u = user();
@@ -1551,11 +1551,18 @@ describe("Restore from off-site storage", () => {
     expect(field).toHaveAttribute("autocomplete", "off");
     // Nothing was typed, so the hint explains and no "that passphrase" error is claimed.
     expect(field).toHaveAccessibleDescription(b.passphraseOlder);
+    // Pressed again with the field still empty: the same, and nothing is added.
+    await u.click(row.getByRole("button", { name: b.restore }));
+    await waitFor(() => expect(w.inspected).toHaveLength(2));
+    await waitFor(() => expect(row.getByRole("button", { name: b.restore })).toBeEnabled());
+    expect(row.getByLabelText(b.passphrase)).toHaveAccessibleDescription(b.passphraseOlder);
+    expect(row.queryByRole("alert")).toBeNull();
     await u.type(field, "the old passphrase one");
     await u.click(row.getByRole("button", { name: b.restore }));
 
     await screen.findByRole("dialog", { name: b.restoreTitle });
     expect(w.inspected).toEqual([
+      { name: earlier.name },
       { name: earlier.name },
       { name: earlier.name, passphrase: "the old passphrase one" },
     ]);
@@ -1566,7 +1573,10 @@ describe("Restore from off-site storage", () => {
   it("says a passphrase that does not open it under the field, and lets it be retyped", async () => {
     const earlier = remote("20261213-020000", "manual", "2026-12-13T02:00:00Z", false);
     const w = offsiteWorld([earlier], {
-      inspectAnswer: (n) => (n <= 2 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined),
+      inspectAnswer: (n) => {
+        if (n === 1) return { code: "BACKUP_PASSPHRASE_REQUIRED", status: 422 };
+        return n === 2 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined;
+      },
     });
     use(w);
     const u = user();
@@ -1596,7 +1606,7 @@ describe("Restore from off-site storage", () => {
   it("asks for a passphrase after a refusal even where the stored one looked current", async () => {
     const w = offsiteWorld([old], {
       inspectAnswer: (n) =>
-        n === 1 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined,
+        n === 1 ? { code: "BACKUP_PASSPHRASE_REQUIRED", status: 422 } : undefined,
     });
     use(w);
     const u = user();
@@ -1778,6 +1788,25 @@ describe("Restore from an encrypted file", () => {
     expect(w.uploads.map((x) => x.passphrase)).toEqual(["wrong one here", "right one here"]);
   });
 
+  // The form sends no empty passphrase, so the server has no reason to answer
+  // this here; if it does, the person is still told.
+  it("says in the form that a passphrase is needed, not that the typed one is wrong", async () => {
+    use(world({ uploadAnswer: () => ({ code: "BACKUP_PASSPHRASE_REQUIRED", status: 422 }) }));
+    const u = user();
+    renderApp("/settings/backups");
+    await screen.findByRole("button", { name: b.restoreFromFile });
+
+    pick(age());
+    const dialog = within(await screen.findByRole("dialog", { name: b.unlockTitle }));
+    await u.type(dialog.getByLabelText(b.passphrase), "whatever passphrase");
+    await u.click(dialog.getByRole("button", { name: b.unlockSubmit }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "This Backup is encrypted. Enter its passphrase.",
+    );
+    expect(dialog.getByLabelText(b.passphrase)).not.toHaveAttribute("aria-invalid");
+  });
+
   it("says a file asking too much of the passphrase's protection in the form, above the footer", async () => {
     use(world({ uploadAnswer: () => ({ code: "BACKUP_WORK_FACTOR_TOO_HIGH", status: 422 }) }));
     const u = user();
@@ -1798,7 +1827,8 @@ describe("Restore from an encrypted file", () => {
 
   it("opens the same form when a file under another name turns out to be encrypted", async () => {
     const w = world({
-      uploadAnswer: (n) => (n === 1 ? { code: "BACKUP_WRONG_PASSPHRASE", status: 422 } : undefined),
+      uploadAnswer: (n) =>
+        n === 1 ? { code: "BACKUP_PASSPHRASE_REQUIRED", status: 422 } : undefined,
     });
     use(w);
     const u = user();
@@ -1862,6 +1892,7 @@ describe("every code these routes answer has copy", () => {
     "BACKUP_TOTALS_MISMATCH",
     "BACKUP_UNKNOWN_MEMBER",
     "BACKUP_RESTORER_NOT_MEMBER",
+    "BACKUP_PASSPHRASE_REQUIRED",
     "BACKUP_WRONG_PASSPHRASE",
     "BACKUP_WORK_FACTOR_TOO_HIGH",
     "BACKUP_OFFSITE_UNREACHABLE",

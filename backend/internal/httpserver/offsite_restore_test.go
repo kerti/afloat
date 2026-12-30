@@ -357,10 +357,19 @@ func TestAPickOfAnOlderGenerationAsksForItsPassphraseAndTheOneGivenIsNotKept(t *
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("the stored passphrase on an older object = %d (%s)", rec.Code, rec.Body.String())
 	}
-	assertEnvelope(t, rec, "BACKUP_WRONG_PASSPHRASE")
+	assertEnvelope(t, rec, "BACKUP_PASSPHRASE_REQUIRED")
 	wrong := wrongPassphrase
 	if rec := f.inspectOffsite(taken.Name, &wrong); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a wrong passphrase = %d (%s)", rec.Code, rec.Body.String())
+	} else {
+		assertEnvelope(t, rec, "BACKUP_WRONG_PASSPHRASE")
+	}
+	// An empty one is the validator's (minLength 1), and never reaches the file.
+	empty := ""
+	if rec := f.inspectOffsite(taken.Name, &empty); rec.Code != http.StatusBadRequest {
+		t.Errorf("an empty passphrase = %d (%s)", rec.Code, rec.Body.String())
+	} else {
+		assertEnvelope(t, rec, "VALIDATION")
 	}
 	given := olderPassphrase
 	if rec := f.inspectOffsite(taken.Name, &given); rec.Code != http.StatusOK {
@@ -432,7 +441,7 @@ func TestAnAgeUploadIsOpenedWithItsPassphraseAndRefusedForEachWayItCannotBe(t *t
 	}
 	f.tdb.CreatePocket(t, f.mine, "Added since")
 	good := sealedBy(t, plain, olderPassphrase)
-	older, wrong, golden := olderPassphrase, wrongPassphrase, "golden vector passphrase"
+	older, wrong, empty, golden := olderPassphrase, wrongPassphrase, "", "golden vector passphrase"
 
 	for _, tc := range []struct {
 		name       string
@@ -444,7 +453,8 @@ func TestAnAgeUploadIsOpenedWithItsPassphraseAndRefusedForEachWayItCannotBe(t *t
 		{"the right passphrase", &older, good, http.StatusOK, ""},
 		{"a plain file ignores one", &older, plain, http.StatusOK, ""},
 		{"a wrong passphrase", &wrong, good, http.StatusUnprocessableEntity, "BACKUP_WRONG_PASSPHRASE"},
-		{"no passphrase part", nil, good, http.StatusUnprocessableEntity, "BACKUP_WRONG_PASSPHRASE"},
+		{"no passphrase part", nil, good, http.StatusUnprocessableEntity, "BACKUP_PASSPHRASE_REQUIRED"},
+		{"an empty passphrase part", &empty, good, http.StatusUnprocessableEntity, "BACKUP_PASSPHRASE_REQUIRED"},
 		{"work factor 18, which age -p makes", &golden, testdata(t, "cli-default-wf18.age"), http.StatusUnprocessableEntity, "BACKUP_WORK_FACTOR_TOO_HIGH"},
 		{"a truncated stream", &older, good[:len(good)-40], http.StatusUnprocessableEntity, "BACKUP_UNREADABLE"},
 		{"a flipped byte", &older, func() []byte { b := bytes.Clone(good); b[len(b)-30] ^= 1; return b }(), http.StatusUnprocessableEntity, "BACKUP_UNREADABLE"},

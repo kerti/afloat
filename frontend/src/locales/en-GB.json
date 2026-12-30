@@ -201,6 +201,7 @@
     "BACKUP_WRITE_FAILED_inspect": "Afloat couldn't open that Backup because the server couldn't store it. Nothing was changed. Whoever runs the server needs to check its storage.",
     "BACKUP_HANDLE_GONE": "That Backup is no longer ready to restore. Choose it again.",
     "RESTORE_UNDO_UNAVAILABLE": "The last Restore can't be undone from here any more. To go back, restore the Backup marked Before a Restore.",
+    "BACKUP_PASSPHRASE_REQUIRED": "This Backup is encrypted. Enter its passphrase.",
     "BACKUP_WRONG_PASSPHRASE": "That passphrase doesn't open this Backup.",
     "BACKUP_WORK_FACTOR_TOO_HIGH": "That Backup's passphrase protection is too heavy for Afloat to open. Decrypt it first, then upload it.",
     "BACKUP_OFFSITE_UNREACHABLE": "Afloat couldn't reach your off-site storage. Check its settings and try again.",

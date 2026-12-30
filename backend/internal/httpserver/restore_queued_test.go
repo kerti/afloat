@@ -26,9 +26,9 @@ type heldPassword struct {
 	arrived, release chan struct{}
 }
 
-func (p heldPassword) VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) auth.CurrentPasswordResult {
+func (p heldPassword) VerifyCurrentPassword(ctx context.Context, op, refusedEvent string, userID uuid.UUID, password string) auth.CurrentPasswordResult {
 	if userID != p.who {
-		return p.inner.VerifyCurrentPassword(ctx, op, userID, password)
+		return p.inner.VerifyCurrentPassword(ctx, op, refusedEvent, userID, password)
 	}
 	close(p.arrived)
 	<-p.release

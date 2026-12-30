@@ -23,6 +23,20 @@ func UserFromContext(ctx context.Context) (db.User, bool) {
 	return user, ok
 }
 
+type requestIDKey struct{}
+
+// WithRequestID attaches the id the request line carries, which httpserver
+// chooses, so that a line a handler logs can be joined to it.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, requestIDKey{}, id)
+}
+
+// RequestIDFrom is the request's id, empty outside a request.
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 type sessionUnresolvedKey struct{}
 
 // withSessionUnresolved marks a request whose session cookie could not be

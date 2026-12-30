@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/kerti/afloat/backend/internal/sqlite"
 
@@ -121,8 +122,13 @@ func (p *passwordProof) clear() {
 // A User with no credential row is verified against the dummy hash and so
 // answered as a wrong password, at the same cost, as login's.
 //
+// A refusal of the password, checked and wrong or not checked inside the window,
+// is one SecurityEvent named refusedEvent, written here so that no operation can
+// ask for the password and leave its refusals unlogged. A request is refused at
+// most once, so this adds no more than a line to each request line.
+//
 // On a nil proof, refusal says why. On success the caller must close the proof.
-func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) (*passwordProof, refusal) {
+func (h *Handlers) proveCurrentPassword(ctx context.Context, op, refusedEvent string, userID uuid.UUID, password string) (*passwordProof, refusal) {
 	keys := currentPasswordKeys(userID)
 	budget, hasBudget := handlerBudget(ctx)
 
@@ -132,7 +138,7 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 		return nil, refusal{kind: refusedInternal}
 	}
 	if wait > 0 {
-		return nil, refusal{kind: refusedThrottled, retryAfter: retryAfterSeconds(wait)}
+		return nil, throttled(ctx, refusedEvent, wait)
 	}
 
 	stored := dummyHash
@@ -181,7 +187,7 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 	}
 	if wait > 0 {
 		proof.close()
-		return nil, refusal{kind: refusedThrottled, retryAfter: retryAfterSeconds(wait)}
+		return nil, throttled(ctx, refusedEvent, wait)
 	}
 	if !verifyHoldingPermit(password, stored) {
 		// Read after the hash, so the window starts when the failure is known.
@@ -192,9 +198,16 @@ func (h *Handlers) proveCurrentPassword(ctx context.Context, op string, userID u
 		proof.release()
 		h.sweepLoginAttempts(ctx, now)
 		proof.close()
+		SecurityEvent(ctx, slog.LevelWarn, refusedEvent, "reason", "wrong_password")
 		return nil, refusal{kind: refusedWrong}
 	}
 	return proof, refusal{}
+}
+
+// throttled is the refusal of a try inside the backoff window, and its line.
+func throttled(ctx context.Context, refusedEvent string, wait time.Duration) refusal {
+	SecurityEvent(ctx, slog.LevelWarn, refusedEvent, "reason", "waiting")
+	return refusal{kind: refusedThrottled, retryAfter: retryAfterSeconds(wait)}
 }
 
 // CurrentPasswordOutcome is what VerifyCurrentPassword found.
@@ -228,10 +241,11 @@ type CurrentPasswordResult struct {
 // an off-site change cannot multiply the guesses a stolen session gets (ADR
 // 0007, O9). The password is checked before the caller opens anything.
 //
-// op names the caller in the log. The Argon2 permit is given back before it
-// returns, so a caller never holds it while it works.
-func (h *Handlers) VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) CurrentPasswordResult {
-	proof, refused := h.proveCurrentPassword(ctx, op, userID, password)
+// op names the caller in the error log and refusedEvent in the security log. The
+// Argon2 permit is given back before it returns, so a caller never holds it while
+// it works.
+func (h *Handlers) VerifyCurrentPassword(ctx context.Context, op, refusedEvent string, userID uuid.UUID, password string) CurrentPasswordResult {
+	proof, refused := h.proveCurrentPassword(ctx, op, refusedEvent, userID, password)
 	switch refused.kind {
 	case refusedThrottled:
 		return CurrentPasswordResult{Outcome: CurrentPasswordThrottled, RetryAfter: refused.retryAfter}

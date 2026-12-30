@@ -69,7 +69,7 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "change off-site settings", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "change off-site settings", "offsite_change_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -90,7 +90,7 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 	saved, err := h.svc.Offsite().Save(ctx, user.HouseholdID, SaveInput{
 		Endpoint: body.Endpoint, Bucket: body.BucketName, Region: body.Region, PathStyle: body.PathStyle,
 		AccessKey: body.AccessKeyId, SecretKey: body.SecretAccessKey,
-	})
+	}, func() { auth.SecurityEvent(ctx, slog.LevelInfo, "offsite_changed") })
 	var field *offsite.FieldError
 	var unreachable *UnreachableError
 	switch {
@@ -161,7 +161,7 @@ func (h *Handlers) RemoveOffsiteSettings(ctx context.Context, request api.Remove
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "remove off-site settings", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "remove off-site settings", "offsite_change_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -179,7 +179,9 @@ func (h *Handlers) RemoveOffsiteSettings(ctx context.Context, request api.Remove
 		return removeInternal(), nil
 	}
 
-	err := h.svc.Offsite().Remove(user.HouseholdID)
+	err := h.svc.Offsite().Remove(user.HouseholdID, func() {
+		auth.SecurityEvent(ctx, slog.LevelInfo, "offsite_removed")
+	})
 	if errors.Is(err, ErrOffsiteNeedsAttention) {
 		slog.Warn("backup: a removal found the off-site settings file unusable", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
 		return api.RemoveOffsiteSettings409JSONResponse{

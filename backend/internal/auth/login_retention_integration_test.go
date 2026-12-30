@@ -178,7 +178,7 @@ func TestCurrentPasswordCountLastsADayAndTheRightPasswordClearsIt(t *testing.T) 
 	key := currentPasswordKey(m)
 	verify := func(password string, want auth.CurrentPasswordOutcome) {
 		t.Helper()
-		if got := h.auth.VerifyCurrentPassword(context.Background(), "test", m.id, password); got.Outcome != want {
+		if got := h.auth.VerifyCurrentPassword(context.Background(), "test", "test_refused", m.id, password); got.Outcome != want {
 			t.Fatalf("outcome %v, want %v", got.Outcome, want)
 		}
 	}
@@ -219,7 +219,7 @@ func TestABurstOfWrongCurrentPasswordsGetsOneGuessPerWindow(t *testing.T) {
 		var wg sync.WaitGroup
 		for range burst {
 			wg.Go(func() {
-				outcomes <- h.auth.VerifyCurrentPassword(context.Background(), "test", m.id, "not the password").Outcome
+				outcomes <- h.auth.VerifyCurrentPassword(context.Background(), "test", "test_refused", m.id, "not the password").Outcome
 			})
 		}
 		wg.Wait()

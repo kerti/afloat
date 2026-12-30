@@ -880,7 +880,7 @@ func TestAPressLeavesItsSendTheWholeOfTheMailersTime(t *testing.T) {
 // passwordOK takes every password.
 type passwordOK struct{}
 
-func (passwordOK) VerifyCurrentPassword(context.Context, string, uuid.UUID, string) auth.CurrentPasswordResult {
+func (passwordOK) VerifyCurrentPassword(context.Context, string, string, uuid.UUID, string) auth.CurrentPasswordResult {
 	return auth.CurrentPasswordResult{Outcome: auth.CurrentPasswordVerified}
 }
 

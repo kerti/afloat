@@ -10,6 +10,7 @@
 #   AFLOAT_TAG          the release to run, e.g. v0.1.0
 #   AFLOAT_IMAGE        optional, defaults to ghcr.io/kerti/afloat
 #   AFLOAT_FOUNDING_DISABLED   optional, defaults to false (BOOTSTRAP.md §12)
+#   AFLOAT_SCHEDULE_MINUTE     optional, defaults to 20 (BOOTSTRAP.md §12)
 #   AFLOAT_SMTP_HOST, AFLOAT_SMTP_PORT, AFLOAT_SMTP_USERNAME, AFLOAT_SMTP_PASSWORD,
 #   AFLOAT_EMAIL_FROM_ADDRESS, AFLOAT_MAIL_MAX_ATTACHMENT_MB,
 #   AFLOAT_MAIL_SEND_NOW_GAP_MINUTES
@@ -30,8 +31,11 @@ services:
     image: ${AFLOAT_IMAGE:-ghcr.io/kerti/afloat}:${AFLOAT_TAG:?set AFLOAT_TAG to the release you pin}
     restart: unless-stopped
     logging: *logging
-    # Longer than AFLOAT_SHUTDOWN_TIMEOUT (10s), so Docker's SIGKILL never cuts a drain.
-    stop_grace_period: 20s
+    # Shutdown has two phases: the HTTP drain, up to AFLOAT_SHUTDOWN_TIMEOUT
+    # (default 10s), then a fixed 10s for the scheduler, uploader, mailer and
+    # alerts. At most 20s, so 10s of margin before Docker's SIGKILL, which can
+    # lose an Alert. Raising the timeout means raising this too.
+    stop_grace_period: 30s
     read_only: true
     tmpfs:
       - /tmp
@@ -56,6 +60,7 @@ services:
       # The old name never reaches the app from .env (only interpolation reads
       # it), so the app's own refusal cannot see it: refuse it here (#337).
       AFLOAT_FOUNDING_DISABLED: ${AFLOAT_FOUNDING_DISABLED:-${FOUNDING_DISABLED:+${AFLOAT_RENAMED:?FOUNDING_DISABLED is now AFLOAT_FOUNDING_DISABLED - rename it in .env}}false}
+      AFLOAT_SCHEDULE_MINUTE: ${AFLOAT_SCHEDULE_MINUTE:-20}
       # Mail (ADR 0009): off while AFLOAT_SMTP_HOST is empty. An empty value is the
       # app's own default for every one of these, so unset in .env is unset here.
       AFLOAT_SMTP_HOST: ${AFLOAT_SMTP_HOST:-}

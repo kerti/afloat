@@ -185,13 +185,13 @@ func run() error {
 		stopSched()
 		// The drain is over, finished or out of time: no press can follow.
 		close(drained)
-		budget, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		budget, cancel := context.WithTimeout(context.Background(), backgroundStopBudget)
 		defer cancel()
 		// Alerts in flight, waited for before the database closes. A request
 		// starts them, and those are over, and so does the uploader, so no more
 		// are taken only once it has stopped.
 		alertsDone := closeAfter(uploadDone, backups.CloseAlerts)
-		awaitStopped(budget, slog.Default(), cfg.ShutdownTimeout,
+		awaitStopped(budget, slog.Default(), backgroundStopBudget,
 			stopper{"backup scheduler", schedDone}, stopper{"off-site uploader", uploadDone}, stopper{"mail sender", mailDone},
 			stopper{"alert mail sender", alertsDone})
 	}()
@@ -254,6 +254,12 @@ func closeAfter(first <-chan struct{}, stop func() <-chan struct{}) <-chan struc
 	}()
 	return done
 }
+
+// backgroundStopBudget is what the background jobs get once the request drain
+// is over, fixed and apart from AFLOAT_SHUTDOWN_TIMEOUT as Uruni's scheduler
+// budget is (#430), so a stop takes at most that timeout plus this, and the
+// compose file's grace period can be stated against it.
+const backgroundStopBudget = 10 * time.Second
 
 // awaitStopped waits for each goroutine in turn until the budget runs out, and
 // names those still running then. One already stopped is never named, even when

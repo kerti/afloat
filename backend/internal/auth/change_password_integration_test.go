@@ -449,10 +449,12 @@ func TestChangePasswordConcurrentSubmissionsExactlyOneWins(t *testing.T) {
 }
 
 // The throttle is read again under the permit, and a failure is recorded before
-// the permit passes on: two wrong guesses queued together are not both checked.
-// Both pass the first read, before either is recorded, and queue; the permit is
-// then handed to them one at a time. The first is checked and recorded, and the
-// second reads the throttle under the permit and is answered 429 unchecked.
+// the User's turn passes on: two wrong guesses sent together are not both
+// checked, however many permits are free. Both pass the first read, before either
+// is recorded; one has the turn and queues for a permit, and the other waits for
+// the turn, so one User's burst never fills the permit queue. The first is checked
+// and recorded, and the second reads the throttle again and is answered 429
+// unchecked.
 func TestChangePasswordAFailureThrottlesTheCallerQueuedBehindIt(t *testing.T) {
 	h := newHarness(t, time.Now)
 	m := h.seedMemberAlone(t, "a@example.com")
@@ -466,9 +468,16 @@ func TestChangePasswordAFailureThrottlesTheCallerQueuedBehindIt(t *testing.T) {
 	for range 2 {
 		go func() { answers <- h.changePassword(ctx, t, "wrong", newPassword) }()
 	}
-	waitForArgonQueue(t, 2)
-	auth.GiveBackArgonPermitsForTest(1)
-	held--
+	deadline := time.Now().Add(10 * time.Second)
+	for h.auth.CurrentPasswordCallersForTest(m.id) != 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d callers in the User's turn, want 2", h.auth.CurrentPasswordCallersForTest(m.id))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	waitForArgonQueue(t, 1)
+	auth.GiveBackArgonPermitsForTest(held)
+	held = 0
 
 	var forbidden, throttled int
 	for range 2 {
@@ -486,5 +495,32 @@ func TestChangePasswordAFailureThrottlesTheCallerQueuedBehindIt(t *testing.T) {
 	}
 	if n := h.failureCount(t, currentPasswordKey(m)); n != 1 {
 		t.Errorf("failures = %d, want 1", n)
+	}
+}
+
+// The turn is one User's own: two Users' tries still queue for a permit together,
+// and neither one's failure throttles the other.
+func TestChangePasswordTwoUsersDoNotWaitForEachOther(t *testing.T) {
+	h := newHarness(t, time.Now)
+	first := h.seedMemberAlone(t, "a@example.com")
+	second := h.seedMemberAlone(t, "b@example.com")
+
+	held := int(auth.ArgonConcurrencyCapForTest())
+	auth.TakeArgonPermitsForTest(held)
+	defer func() { auth.GiveBackArgonPermitsForTest(held) }()
+
+	answers := make(chan api.ChangeLocalPasswordResponseObject, 2)
+	for _, m := range []member{first, second} {
+		ctx := h.ctx(t, m, "198.51.100.1")
+		go func() { answers <- h.changePassword(ctx, t, "wrong", newPassword) }()
+	}
+	waitForArgonQueue(t, 2)
+	auth.GiveBackArgonPermitsForTest(held)
+	held = 0
+
+	for range 2 {
+		if r, is := (<-answers).(api.ChangeLocalPassword403JSONResponse); !is {
+			t.Errorf("answer = %#v, want 403: one User's try held up the other's", r)
+		}
 	}
 }

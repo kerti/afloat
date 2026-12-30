@@ -2545,10 +2545,11 @@ export interface components {
              */
             version?: string;
             /**
-             * @description Present when the instance's off-site settings file is there but
-             *     cannot be used, which turns off-site storage and Backups by mail off
-             *     for every Household until someone looks. Absent (never null) when there is no settings file or
-             *     the file is good. It is instance-wide and names no Household; there
+             * @description Present when the instance's off-site settings file is there, or
+             *     cannot be checked, and cannot be used, which turns off-site storage
+             *     and Backups by mail off for every Household until someone looks.
+             *     Absent (never null) when there is no settings file or the file is
+             *     good. A change of the file can take a few seconds to show. It is instance-wide and names no Household; there
              *     is no per-Household field or time on this route.
              * @enum {string}
              */

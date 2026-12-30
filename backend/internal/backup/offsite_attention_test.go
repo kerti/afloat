@@ -49,3 +49,38 @@ func TestNeedsAttention(t *testing.T) {
 		})
 	}
 }
+
+// Probes need no sign-in, so they must not each read the file (review of #436).
+func TestNeedsAttentionKeepsItsAnswerForAWhile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, offsite.SettingsFileName)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// As if the last read were long enough ago.
+	age := func(o *Offsite) { o.attention.readAt = o.attention.readAt.Add(-attentionFor) }
+
+	o := NewOffsite(OffsiteDeps{Dir: dir})
+	if o.NeedsAttention() {
+		t.Fatal("with no file = true, want false")
+	}
+	write("not json")
+	if o.NeedsAttention() {
+		t.Error("the file was read again at once")
+	}
+	age(o)
+	if !o.NeedsAttention() {
+		t.Error("a broken file was not seen once the answer was old")
+	}
+	write(`{"households":{}}`)
+	if !o.NeedsAttention() {
+		t.Error("the file was read again at once after the repair")
+	}
+	age(o)
+	if o.NeedsAttention() {
+		t.Error("the repair was not seen once the answer was old")
+	}
+}

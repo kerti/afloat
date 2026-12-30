@@ -260,7 +260,9 @@ func LoadAll(dir string) (Entries, error) {
 		// Never a path relative to the working directory.
 		return nil, errors.New("offsite: no settings directory")
 	}
-	f, err := os.Open(filepath.Join(dir, SettingsFileName)) //nolint:gosec // dir is derived from AFLOAT_DATABASE_PATH, the file name is fixed
+	// Without O_NONBLOCK, opening a named pipe under the file's name waits for a
+	// writer that never comes, and nothing can interrupt it.
+	f, err := os.OpenFile(filepath.Join(dir, SettingsFileName), os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // dir is derived from AFLOAT_DATABASE_PATH, the file name is fixed
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Entries{}, nil
@@ -268,6 +270,13 @@ func LoadAll(dir string) (Entries, error) {
 		return nil, fmt.Errorf("offsite: reading the settings file: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("offsite: reading the settings file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: not a regular file", ErrInvalidSettings)
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("offsite: reading the settings file: %w", err)

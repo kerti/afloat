@@ -349,7 +349,7 @@ type SaveInput struct {
 // never changes here. A listing that would push N past MaxKeyGeneration refuses
 // the save (ErrOffsiteGenerationTooHigh, #389, K1) before anything is stored or
 // the uploader is touched.
-func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput) (offsite.Settings, error) {
+func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput, onChange ...func()) (offsite.Settings, error) {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -401,6 +401,10 @@ func (o *Offsite) Save(ctx context.Context, householdID uuid.UUID, in SaveInput)
 		// The file is in place; only its durability across a power loss is unproven.
 		slog.Warn("backup: the off-site settings were written but not proven durable", "household_id", householdID)
 	}
+	// The same settings saved again are written and change nothing.
+	if next != stored {
+		changed(onChange)
+	}
 	o.Kick(householdID)
 	return next, nil
 }
@@ -442,7 +446,7 @@ func keep(given *string, stored string) string {
 // later under the same passphrase keeps N unless its listing finds objects at it
 // or above (M15). Nothing at the destination is touched. Removing what is not set
 // changes nothing.
-func (o *Offsite) Remove(householdID uuid.UUID) error {
+func (o *Offsite) Remove(householdID uuid.UUID, onChange ...func()) error {
 	defer o.lock(householdID)()
 	stored, err := o.Settings(householdID)
 	if err != nil {
@@ -468,6 +472,7 @@ func (o *Offsite) Remove(householdID uuid.UUID) error {
 		}
 		slog.Warn("backup: the off-site settings were removed but not proven durable", "household_id", householdID)
 	}
+	changed(onChange)
 	return nil
 }
 

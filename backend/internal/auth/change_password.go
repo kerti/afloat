@@ -62,7 +62,7 @@ func (h *Handlers) ChangeLocalPassword(ctx context.Context, request api.ChangeLo
 		}, nil
 	}
 
-	proof, refused := h.proveCurrentPassword(ctx, "change password", user.ID, body.CurrentPassword)
+	proof, refused := h.proveCurrentPassword(ctx, "change password", "password_change_refused", user.ID, body.CurrentPassword)
 	switch refused.kind {
 	case refusedThrottled:
 		retryAfter := refused.retryAfter

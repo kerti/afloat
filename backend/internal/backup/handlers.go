@@ -18,7 +18,7 @@ import (
 // one function and one backoff key for every operation that asks for the
 // password, so the routes cannot multiply the guesses (ADR 0007, O9).
 type PasswordVerifier interface {
-	VerifyCurrentPassword(ctx context.Context, op string, userID uuid.UUID, password string) auth.CurrentPasswordResult
+	VerifyCurrentPassword(ctx context.Context, op, refusedEvent string, userID uuid.UUID, password string) auth.CurrentPasswordResult
 }
 
 // SessionRenewer replaces the session a Restore was asked with
@@ -147,7 +147,7 @@ func (h *Handlers) DownloadBackup(ctx context.Context, request api.DownloadBacku
 		}, nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "download backup", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "download backup", "backup_download_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		retryAfter := result.RetryAfter
@@ -181,6 +181,10 @@ func (h *Handlers) DownloadBackup(ctx context.Context, request api.DownloadBacku
 		slog.Error("download a backup: stat", sqlite.ErrAttr(err))
 		return downloadInternal(), nil
 	}
+	// Logged as the download starts, not once it has been sent: a transfer that
+	// breaks part-way has already handed over what it sent, and nothing tells the
+	// server how much of it arrived. The name holds ids, a time and a hash.
+	auth.SecurityEvent(ctx, slog.LevelInfo, "backup_downloaded", "name", entry.FileName())
 	// The name is the app's own, matched against the pattern the contract
 	// declares: nothing in it needs quoting.
 	disposition := `attachment; filename="` + entry.FileName() + `"`

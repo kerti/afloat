@@ -87,7 +87,7 @@ func (h *Handlers) SetMyMailSettings(ctx context.Context, request api.SetMyMailS
 		if body.CurrentPassword == nil || *body.CurrentPassword == "" {
 			return mailPasswordRequired(), nil
 		}
-		result := h.password.VerifyCurrentPassword(ctx, "turn on Backups by mail", user.ID, *body.CurrentPassword)
+		result := h.password.VerifyCurrentPassword(ctx, "turn on Backups by mail", "backups_by_mail_change_refused", user.ID, *body.CurrentPassword)
 		switch result.Outcome {
 		case auth.CurrentPasswordThrottled:
 			retryAfter := result.RetryAfter
@@ -107,7 +107,9 @@ func (h *Handlers) SetMyMailSettings(ctx context.Context, request api.SetMyMailS
 		verified = true
 	}
 
-	m, err := h.svc.SetMailSettings(ctx, user.HouseholdID, user.ID, in, verified)
+	m, err := h.svc.SetMailSettings(ctx, user.HouseholdID, user.ID, in, verified, func() {
+		auth.SecurityEvent(ctx, slog.LevelInfo, "backups_by_mail_turned_on", "mode", string(in.BackupsByMail))
+	})
 	switch {
 	case errors.Is(err, ErrMailPasswordRequired):
 		// The mode changed under the request between the question and the write.
@@ -163,7 +165,7 @@ func (h *Handlers) SendMyBackupNow(ctx context.Context, request api.SendMyBackup
 		return sendNowConflict(api.MAILNOTENABLED), nil
 	}
 
-	result := h.password.VerifyCurrentPassword(ctx, "send a Backup now", user.ID, body.CurrentPassword)
+	result := h.password.VerifyCurrentPassword(ctx, "send a Backup now", "send_now_refused", user.ID, body.CurrentPassword)
 	switch result.Outcome {
 	case auth.CurrentPasswordThrottled:
 		return sendNowLater(api.TOOMANYATTEMPTS, result.RetryAfter), nil

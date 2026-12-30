@@ -294,7 +294,7 @@ func TestOnlyTheRestoreAndItsUndoOutliveTheOrdinaryHandlerBound(t *testing.T) {
 		bound      time.Duration
 	}{
 		{"/restore", `{"handle":"h","current_password":"x"}`, backup.TransferHandlerBound},
-		{"/restore/undo", `{"name":"` + stubBackupName + `","current_password":"x"}`, backup.TransferHandlerBound},
+		{"/restore/undo", `{"name":"` + anyBackupName + `","current_password":"x"}`, backup.TransferHandlerBound},
 		{"/offsite/remove", `{"current_password":"x"}`, ordinary},
 		{"/backups/passphrase/clear", `{"current_password":"x"}`, ordinary},
 	} {

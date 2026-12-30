@@ -453,8 +453,8 @@ JSON. Blank means not yet in the UI.
 | `expected_monthly_income` (as a user reads it: **Expected monthly income**) | penghasilan bulanan yang diharapkan | Budget (#130 PR 5), provisional (R16) |
 | Recycle Bin | tempat sampah | Recycle Bin (#140 PR 5), provisional |
 | Put back | kembalikan | Recycle Bin (renamed from Restore / pulihkan, 17 Dec 2026, #243 Q11) |
-| Backup | cadangan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional |
-| Restore (a Backup) | pulihkan | Backups page (#326), proposed 17 Dec 2026 (#243), provisional; the word the Recycle Bin's undo gave up (#243 Q11) |
+| Backup | cadangan | Backups page (#326), approved 30 Dec 2026 |
+| Restore (a Backup) | pulihkan | Backups page (#326), approved 30 Dec 2026; the word the Recycle Bin's undo gave up (#243 Q11) |
 | Take a Backup now | cadangkan sekarang | Backups page (#326), approved 23 Dec 2026; Uruni's word; the progress form is "mencadangkan" |
 | Send a Backup now | kirim cadangan sekarang | Mail page (#380), approved 26 Dec 2026 |
 | Restore from a file | pulihkan dari berkas | Backups page (#326), approved 23 Dec 2026 |

@@ -170,7 +170,7 @@ func testdata(t *testing.T, name string) []byte {
 func TestTheOffsiteReadsNeedASessionAndTheWriteGuard(t *testing.T) {
 	f := newBackupsFixture(t)
 	name := "afloat-" + f.mine.String() + "-20261218-030405-manual-fv1-3f2a9c01d4be.json.gz"
-	for id, r := range map[string]stubRequest{
+	for id, r := range map[string]backupRequest{
 		"list":    {http.MethodGet, "/offsite/backups", "", ""},
 		"inspect": {http.MethodPost, "/restore/inspect/offsite", "application/json", `{"name":"` + name + `"}`},
 	} {

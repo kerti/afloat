@@ -35,8 +35,7 @@ info:
     Household's Backups (the list, take one now, download, and inspect then
     Restore one from an upload, the server or off-site storage) and its off-site
     storage settings (docs/adr/go/0007-backups.md; the file's own format is
-    contract/backup-format.md). The Backup surface is in the contract before it
-    is built: an operation that answers `501` is not built yet. The remaining
+    contract/backup-format.md). The remaining
     domain resources land in step 9 and are deliberately absent here.
   license:
     name: AGPL-3.0-only
@@ -6360,9 +6359,3 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
-    NotImplemented:
-      description: |
-        **Temporary.** The operation is in the contract before it is built, so
-        that no later slice edits the contract for it (#321). Until its slice
-        lands it answers a bare `501`: no body, no code. The slice that builds it
-        deletes this response from it, and #330's tests assert that none remain.

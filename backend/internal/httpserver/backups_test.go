@@ -271,7 +271,7 @@ func TestEveryBackupRouteNeedsASessionAndTheWritingOnesTheSameOrigin(t *testing.
 	for name, r := range map[string]struct{ method, path, body string }{
 		"list":     {http.MethodGet, "/backups", ""},
 		"take":     {http.MethodPost, "/backups", ""},
-		"download": {http.MethodPost, "/backups/download", `{"name":"` + stubBackupName + `","current_password":"x"}`},
+		"download": {http.MethodPost, "/backups/download", `{"name":"` + anyBackupName + `","current_password":"x"}`},
 	} {
 		t.Run(name+" without a session", func(t *testing.T) {
 			rec := f.send(r.method, r.path, r.body, func(req *http.Request) { req.Header.Del("Cookie") })
@@ -401,7 +401,7 @@ func TestDownloadDoesNotTouchTheDirectoryBeforeThePasswordIsRight(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
 
-	rec := f.download(stubBackupName, "wrong wrong wrong")
+	rec := f.download(anyBackupName, "wrong wrong wrong")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403: the directory was read before the password was checked (%s)", rec.Code, rec.Body.String())
 	}
@@ -411,7 +411,7 @@ func TestDownloadDoesNotTouchTheDirectoryBeforeThePasswordIsRight(t *testing.T) 
 // change meets, so the routes cannot double the guesses (O9).
 func TestTheDownloadSharesTheCurrentPasswordBackoffWithAPasswordChange(t *testing.T) {
 	f := newBackupsFixture(t)
-	if rec := f.download(stubBackupName, "wrong wrong wrong"); rec.Code != http.StatusForbidden {
+	if rec := f.download(anyBackupName, "wrong wrong wrong"); rec.Code != http.StatusForbidden {
 		t.Fatalf("setup: download with a wrong password = %d", rec.Code)
 	}
 	rec := f.send(http.MethodPost, "/auth/local/change-password",
@@ -467,9 +467,9 @@ func TestDownloadRefusesABodyThatIsNotTheDeclaredShape(t *testing.T) {
 	f := newBackupsFixture(t)
 	for name, body := range map[string]string{
 		"no body":             "",
-		"no password":         `{"name":"` + stubBackupName + `"}`,
-		"an empty password":   `{"name":"` + stubBackupName + `","current_password":""}`,
-		"an extra property":   `{"name":"` + stubBackupName + `","current_password":"x","path":"/etc"}`,
+		"no password":         `{"name":"` + anyBackupName + `"}`,
+		"an empty password":   `{"name":"` + anyBackupName + `","current_password":""}`,
+		"an extra property":   `{"name":"` + anyBackupName + `","current_password":"x","path":"/etc"}`,
 		"a number for a name": `{"name":1,"current_password":"x"}`,
 	} {
 		t.Run(name, func(t *testing.T) {

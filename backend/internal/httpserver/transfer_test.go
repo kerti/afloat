@@ -254,10 +254,10 @@ func uploadWith(f householdFixture, body string, mutate ...func(*http.Request)) 
 // padded to fit.
 func multipartOfSize(t *testing.T, n int) string {
 	t.Helper()
-	head := "--" + stubMultipartBoundary + "\r\n" +
+	head := "--" + backupMultipartBoundary + "\r\n" +
 		"Content-Disposition: form-data; name=\"file\"; filename=\"b.json.gz\"\r\n" +
 		"Content-Type: application/gzip\r\n\r\n"
-	tail := "\r\n--" + stubMultipartBoundary + "--\r\n"
+	tail := "\r\n--" + backupMultipartBoundary + "--\r\n"
 	pad := n - len(head) - len(tail)
 	if pad < 0 {
 		t.Fatalf("a multipart body of %d bytes cannot be made", n)
@@ -362,7 +362,7 @@ func TestTheValidatorDoesNotReadAnUploadsBody(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodPost, basePath+"/restore/inspect/upload", body)
-	req.Header.Set("Content-Type", "multipart/form-data; boundary="+stubMultipartBoundary)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+backupMultipartBoundary)
 	rec := httptest.NewRecorder()
 	// The validator that leaves the body alone, as the upload's route is given.
 	openapiStreamedBodyValidator()(next).ServeHTTP(rec, req)

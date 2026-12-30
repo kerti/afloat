@@ -851,10 +851,10 @@ User it needs no address, so it has no `ip:` component, adds at most one `login_
 and it decays, but **only after a day without a wrong try** (#448, ruled 30 Dec 2026; §5.1.1), longer than
 the other keys, so that a stolen session cannot pause until the count is forgotten and start again at the
 first window. A User with no credential row is answered as a wrong current password, verified
-against the dummy hash at the same cost, as login's dormant User is. *Ahead of the code (#243, D2;
-`docs/adr/go/0007`):* the same check will also gate a **Restore**, a **download of a Backup** and **any
-change to a Household's off-site settings**, with the same refusal and backoff; whether the three share this
-key is the ADR's O9.
+against the dummy hash at the same cost, as login's dormant User is. **The same check, with the same key,
+refusal and backoff, gates the Backup operations (#243, D2 and O9; `docs/adr/go/0007`):** a **Restore** and
+its undo, a **download of a Backup**, and **any change to a Household's off-site settings**, the Backup
+passphrase included; turning Backups by mail on and Send a Backup now use it too (`docs/adr/go/0009`).
 
 **The operator's reset is that recipe from the command line (#118).** `afloat reset-password <email>`, run
 on the instance (`docker compose exec app /afloat reset-password <email>`), is a third subcommand of
@@ -1672,7 +1672,7 @@ conversation from a self-hosted app.
     subcommands, the boot-time schema check, licence notices); the operator `docker-compose.yml` and
     `Caddyfile` (the development compose that was renamed `docker-compose.dev.yml` is gone since slice 5); the release workflow;
     `SELF-HOSTING.md`; and the `afloat reset-password` subcommand (#118, built), which the alphas went
-    without and `v0.1.0` may not; and, ahead of the code, Backup and Restore (#243, `docs/adr/go/0007`:
+    without and `v0.1.0` may not; and Backup and Restore (#243, `docs/adr/go/0007`, built:
     the Backup scheduler, the `/backups` volume, the `afloat restore` subcommand, off-site storage), which
     `v0.1.0` may not go without either. Tagged `v0.1.0-alpha.N`, then `v0.1.0`.
 
@@ -1686,7 +1686,7 @@ After step 10, **held and unscheduled:** the public demo (milestone v0.2.0 "Demo
 > their oracles green on the old engine); (4) the engine swap; (5) conformance, CI, the `Makefile` and
 > the release gate's required-check names; (6) the Dockerfile, the operator compose, `SELF-HOSTING.md`
 > and the demo's notes; (7) converting and verifying an existing pre-release install, which commits
-> nothing. Slices 1 to 6 have landed; slice 7 follows, then the in-app Backup (#243, `docs/adr/go/0007`; it blocks
+> nothing. Slices 1 to 6 have landed; slice 7 follows, then the in-app Backup (#243, `docs/adr/go/0007`, since built; it blocked
 > `v0.1.0`, ruled 17 Dec 2026), then `v0.1.0`. Step 10's
 > slices that are built stay built, and `afloat reset-password` (#118), written against SQLite, is one of them.
 
@@ -1838,8 +1838,8 @@ Tag-driven SemVer, batched: several PRs land on `main`, then one tag cuts a rele
 on another alpha** (Uruni ADR-018), so every minor ships a version an operator can pin without a
 pre-release suffix. Milestone = minor is a convention: the version is the public contract and the
 milestone only a mnemonic. The final tag waited for `afloat reset-password` (#118, built): the alphas
-could ship without a way back in, `v0.1.0` may not. It waits for the in-app Backup and Restore (#243) as
-well (ruled on 17 Dec 2026, Q8, which records no further reason).
+could ship without a way back in, `v0.1.0` may not. It waited for the in-app Backup and Restore (#243,
+since built) as well (ruled on 17 Dec 2026, Q8, which records no further reason).
 
 The version is the **operator's upgrade contract**, what an upgrade costs whoever runs
 `docker compose pull && up -d` (Balances ADR-0033, Uruni ADR-018). From v1.0 a patch is drop-in; a
@@ -1882,8 +1882,8 @@ settings (`docs/agents/dev.md`, "Cutting a release").
 - **Multi-arch, no emulation.** `linux/amd64` and `linux/arm64`. Every build stage runs on the build
   host and Go cross-compiles, which `CGO_ENABLED=0` allows.
 - **Distroless, nonroot, one binary.** The binary embeds the frontend (§8), the migrations (§7) and the
-  IANA zone database (§3), so the image needs nothing else, and **the one thing it writes is the SQLite
-  database under `/data`** (and, beside it, `/data/offsite/settings.json` when a Household sets off-site storage, §12), and the Backups under `/backups` (`AFLOAT_BACKUP_DIR`, §12; `docs/adr/go/0007`), a
+  IANA zone database (§3), so the image needs nothing else, and **what it writes is the SQLite
+  database under `/data`** (and, beside it, `/data/offsite/settings.json` when a Household sets off-site storage, §12) **and the Backups under `/backups`** (`AFLOAT_BACKUP_DIR`, §12; `docs/adr/go/0007`), a
   second directory made the same way and owned by 65532:65532. Distroless has no shell to `mkdir` or `chown`, and a named volume is seeded from
   the image path **with that path's ownership**, so `/data` is made in a build stage and copied in owned by
   65532:65532 (`COPY --chown`): without it the volume is `root:root` and SQLite opens the file read-only. The
@@ -2006,9 +2006,8 @@ them from the release they pin, not from `main`, which may be ahead of the image
   database is not a backup**, that the data directory must be on a local filesystem, and that the image has no
   `sqlite3`), restoring into a fresh stack, what the stack costs in memory and disk as measured and not
   promised, verifying an image, and what a refusal at boot means. **The application's own Backup and Restore
-  (#243, `docs/adr/go/0007`) are in `v0.1.0`** (ruled 17 Dec 2026) and not built yet: until they are,
-  the recipe above is the only backup there is, and `SELF-HOSTING.md` describes the Backups section ahead of the
-  code, as the target. It also tells a Backup apart from the database copy and from a copy of the files made by
+  (#243, `docs/adr/go/0007`) are in `v0.1.0`** (ruled 17 Dec 2026) and built, and `SELF-HOSTING.md`
+  describes them from runs; `v0.1.0-alpha.5` and earlier have only the file-copy recipe. It also tells a Backup apart from the database copy and from a copy of the files made by
   hand. A change to the compose file, its variables or the upgrade rules
   changes it in the same PR, and every command and log line it quotes is copied from a run.
 

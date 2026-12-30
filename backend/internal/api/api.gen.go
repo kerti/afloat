@@ -5396,9 +5396,6 @@ type InternalErrorJSONResponse Error
 
 type NotFoundJSONResponse Error
 
-type NotImplementedResponse struct {
-}
-
 type OnboardingUnauthorizedResponseHeaders struct {
 	SetCookie *string
 }

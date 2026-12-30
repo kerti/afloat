@@ -4573,18 +4573,6 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /**
-         * @description **Temporary.** The operation is in the contract before it is built, so
-         *     that no later slice edits the contract for it (#321). Until its slice
-         *     lands it answers a bare `501`: no body, no code. The slice that builds it
-         *     deletes this response from it, and #330's tests assert that none remain.
-         */
-        NotImplemented: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content?: never;
-        };
     };
     parameters: {
         /**

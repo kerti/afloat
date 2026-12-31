@@ -109,6 +109,11 @@ func (h *Handlers) SaveOffsiteSettings(ctx context.Context, request api.SaveOffs
 		return api.SaveOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSUNREADABLE},
 		}, nil
+	case errors.Is(err, offsite.ErrSettingsTooLarge):
+		slog.Warn("backup: a save of off-site storage was refused, the settings file has no room for it", "household_id", user.HouseholdID)
+		return api.SaveOffsiteSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITESETTINGSFULL},
+		}, nil
 	case errors.Is(err, ErrOffsiteGenerationTooHigh):
 		return api.SaveOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITEGENERATIONTOOHIGH},

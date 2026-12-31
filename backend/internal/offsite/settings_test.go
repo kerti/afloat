@@ -7,6 +7,8 @@
 package offsite
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -690,5 +692,70 @@ func TestAnEntryWithADestinationReadsAsItAlwaysDid(t *testing.T) {
 	got, err := loadOne(dir)
 	if err != nil || got != goodSettings() || !got.HasDestination() {
 		t.Errorf("load = %+v, %v", got, err)
+	}
+}
+
+// filledTo is entries whose file is exactly size bytes, the newline included.
+func filledTo(t *testing.T, size int) Entries {
+	t.Helper()
+	encoded := func(e Entries) int {
+		raw, err := json.Marshal(document{Households: e})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(raw) + 1
+	}
+	const longest = 1024
+	id := func(i int) string { return fmt.Sprintf("00000000-0000-7000-8000-%012x", i) }
+	entry := func(n int) Settings {
+		return Settings{Passphrase: strings.Repeat("a", n), KeyGeneration: 1}
+	}
+	out := Entries{id(0): entry(longest)}
+	one := encoded(out)
+	out[id(1)] = entry(longest)
+	each := encoded(out) - one // an entry and its comma
+	n := (size - one) / each
+	for i := 1; i <= n; i++ {
+		out[id(i)] = entry(longest)
+	}
+	// One more entry takes the file past size; two entries give up the excess.
+	out[id(n+1)] = entry(longest)
+	over := encoded(out) - size
+	first := min(over, longest-12)
+	out[id(0)] = entry(longest - first)
+	out[id(1)] = entry(longest - (over - first))
+	if got := encoded(out); got != size {
+		t.Fatalf("the entries take %d bytes, want %d", got, size)
+	}
+	return out
+}
+
+func TestASaveMayFillTheFileToWhatAReadAcceptsAndNoFurther(t *testing.T) {
+	dir := settingsDir(t)
+	full := filledTo(t, maxSettingsBytes)
+	if err := SaveAll(dir, full); err != nil {
+		t.Fatalf("a save exactly at the limit = %v", err)
+	}
+	if got, err := LoadAll(dir); err != nil || len(got) != len(full) {
+		t.Fatalf("read back %d entries, %v; want %d", len(got), err, len(full))
+	}
+	path := filepath.Join(dir, SettingsFileName)
+	before, err := os.ReadFile(path) //nolint:gosec // the test's own temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SaveAll(dir, filledTo(t, maxSettingsBytes+1)); !errors.Is(err, ErrSettingsTooLarge) {
+		t.Fatalf("a save one byte over = %v, want ErrSettingsTooLarge", err)
+	}
+	after, err := os.ReadFile(path) //nolint:gosec // the test's own temp file
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the refused save changed the file (%v)", err)
+	}
+	if _, err := LoadAll(dir); err != nil {
+		t.Errorf("the file after the refused save = %v, want it readable", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("the directory holds %d entries, want only the settings file", len(left))
 	}
 }

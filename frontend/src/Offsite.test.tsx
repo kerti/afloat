@@ -688,8 +688,14 @@ describe("setting it up", () => {
     },
   );
 
-  it("says the operator must repair the file when it cannot be read", async () => {
-    use(world({ saveAnswer: { code: "BACKUP_OFFSITE_SETTINGS_UNREADABLE", status: 409 } }));
+  it.each([
+    [
+      "the operator must repair the file when it cannot be read",
+      "BACKUP_OFFSITE_SETTINGS_UNREADABLE",
+    ],
+    ["the server has no room when the file is full", "BACKUP_OFFSITE_SETTINGS_FULL"],
+  ] as const)("says %s", async (_, code) => {
+    use(world({ saveAnswer: { code, status: 409 } }));
     const u = user();
     renderApp("/settings/offsite");
 
@@ -697,9 +703,7 @@ describe("setting it up", () => {
     await fillSetup(u, dialog);
     await u.click(within(dialog).getByRole("button", { name: f.save }));
 
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      enGB.errors.BACKUP_OFFSITE_SETTINGS_UNREADABLE,
-    );
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(enGB.errors[code]);
   });
 
   it("says the storage holds a key number too high when the server refuses for it", async () => {
@@ -1899,6 +1903,7 @@ describe("every code these routes answer has copy", () => {
     "BACKUP_OFFSITE_UNREACHABLE",
     "BACKUP_OFFSITE_NOT_SET",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE",
+    "BACKUP_OFFSITE_SETTINGS_FULL",
     "BACKUP_OFFSITE_GENERATION_TOO_HIGH",
     "BACKUP_PASSPHRASE_NOT_SET",
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE",

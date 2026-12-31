@@ -1,6 +1,8 @@
 package httpserver
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -396,4 +398,69 @@ func TestAnEntryWrittenBeforeThePassphraseHadItsOwnPlaceStillReadsAndSaves(t *te
 		t.Errorf("save = %d (%s)", rec.Code, rec.Body.String())
 	}
 	f.passphraseIs(t, wirePassphrase{Set: true, KeyGeneration: 3})
+}
+
+// fillSettingsFile gives other Households entries until the file has no room for
+// another whole entry, keeping what it already holds.
+func (f backupsFixture) fillSettingsFile(t *testing.T) string {
+	t.Helper()
+	const limit = 4 << 20
+	entries, err := offsite.LoadAll(f.offsite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(i, n int) {
+		entries[fmt.Sprintf("00000000-0000-7000-8000-%012x", i)] = offsite.Settings{Passphrase: strings.Repeat("a", n), KeyGeneration: 1}
+	}
+	size := func() int {
+		raw, err := json.Marshal(map[string]any{"households": entries})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(raw) + 1
+	}
+	add(0, 1024)
+	one := size()
+	add(1, 1024)
+	each := size() - one
+	n := (limit - one) / each
+	for i := 1; i <= n; i++ {
+		add(i, 1024)
+	}
+	// Shorter entries take what is left, down to less than the shortest one.
+	for i, room := n+1, limit-size(); room >= each-1024+12; i, room = i+1, limit-size() {
+		add(i, min(1024, room-(each-1024)))
+	}
+	if err := offsite.SaveAll(f.offsite, entries); err != nil {
+		t.Fatal(err)
+	}
+	return f.settingsBytes()
+}
+
+func TestASaveTheSettingsFileHasNoRoomForIsRefusedAndLeavesItAsItWas(t *testing.T) {
+	refused := func(t *testing.T, f backupsFixture, path, body string) {
+		t.Helper()
+		before := f.fillSettingsFile(t)
+		rec := f.send(http.MethodPut, path, body)
+		if rec.Code != http.StatusConflict {
+			t.Fatalf("PUT %s = %d (%s)", path, rec.Code, rec.Body.String())
+		}
+		assertEnvelope(t, rec, "BACKUP_OFFSITE_SETTINGS_FULL")
+		if f.settingsBytes() != before {
+			t.Error("the refused save changed the file")
+		}
+		if rec := f.send(http.MethodGet, "/backups", ""); strings.Contains(rec.Body.String(), "needs_attention") {
+			t.Errorf("off-site is off after a refused save: %s", rec.Body.String())
+		}
+	}
+	t.Run("the Backup passphrase", func(t *testing.T) {
+		f := newBackupsFixture(t)
+		refused(t, f, "/backups/passphrase", passphraseBody(offsitePassphrase, backupsPassword))
+		f.passphraseIs(t, wirePassphrase{})
+	})
+	t.Run("off-site storage", func(t *testing.T) {
+		f := newBackupsFixture(t)
+		f.passphraseSet(t, offsitePassphrase)
+		refused(t, f, "/offsite", offsiteBody(nil))
+	})
 }

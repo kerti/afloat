@@ -105,8 +105,10 @@ Ports — the front door `16730` (Vite in development, the binary in release and
 - [`SELF-HOSTING.md`](SELF-HOSTING.md) — quick start for running Afloat on a Linux server, and the contents of
   the guide in [`docs/self-hosting/`](docs/self-hosting/).
 - [`docs/adr/`](docs/adr/) — backend-specific decisions.
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — scope, and how to make a change.
+- [`SECURITY.md`](SECURITY.md) — reporting a vulnerability.
 - [`CLAUDE.md`](CLAUDE.md) — rules for AI agents working in this repo.
 
 ## License
 
-[AGPL-3.0](LICENSE).
+[AGPL-3.0](LICENSE). The copyright notice is in [`NOTICE`](NOTICE).

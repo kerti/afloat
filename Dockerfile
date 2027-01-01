@@ -38,10 +38,10 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go build -trimpath -ldflags "-s -w" -o /out/afloat ./cmd/afloat
 # Licences of what the binary links, for the platform it is built for. After the
 # Go build, so editing the script or the frontend's notices does not recompile.
-COPY LICENSE ./
+COPY LICENSE NOTICE ./
 COPY scripts/third-party-notices.sh ./scripts/
 COPY --from=web /THIRD-PARTY-NOTICES.frontend /tmp/
-RUN --mount=type=cache,target=/go/pkg/mod mkdir /licenses && cp LICENSE /licenses/LICENSE \
+RUN --mount=type=cache,target=/go/pkg/mod mkdir /licenses && cp LICENSE NOTICE /licenses/ \
  && { cat /tmp/THIRD-PARTY-NOTICES.frontend; \
       GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 scripts/third-party-notices.sh go backend; \
     } > /licenses/THIRD-PARTY-NOTICES

@@ -1929,9 +1929,9 @@ settings (`docs/agents/dev.md`, "Cutting a release").
   line. **A database file the app cannot write is not refused at boot yet** (the maintainer's ruling,
   11 Dec 2026, parked as #263): the check reads, and SQLite opens a read-only file for reading, so such a
   file boots and fails on the first write; `SELF-HOSTING.md`'s Troubleshooting says what that looks like.
-- **Licence notices travel with the binary**, under `/licenses`: the project's own licence and the
-  third-party notices its binary and its bundled frontend owe. `scripts/third-party-notices.sh` writes
-  them during the image build, so they always match it: the Go modules `go list -deps` says the binary
+- **Licence notices travel with the binary**, under `/licenses`: the project's own licence and
+  `NOTICE`, and the third-party notices its binary and its bundled frontend owe.
+  `scripts/third-party-notices.sh` writes the third-party notices during the image build, so they always match it: the Go modules `go list -deps` says the binary
   links, the Go standard library, the frontend's production tree (`npm ls --omit=dev --all`), and an
   addendum for what ships without being a production dependency (the Workbox packages the built files
   name, read from `dist`), Plus Jakarta Sans (OFL 1.1) and the shadcn component code. Nothing is

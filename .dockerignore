@@ -1,5 +1,5 @@
-# The build context carries no secret and no local state. LICENSE, backend/,
-# frontend/, contract/testdata/currency.json and the scripts the build runs
+# The build context carries no secret and no local state. LICENSE, NOTICE,
+# backend/, frontend/, contract/testdata/currency.json and the scripts the build runs
 # stay in.
 .git
 **/node_modules

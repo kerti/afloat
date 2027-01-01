@@ -17,6 +17,7 @@ on:
       - contract/testdata/currency.json
       - scripts/third-party-notices.sh
       - LICENSE
+      - NOTICE
       - docker-compose.yml
       - Caddyfile
       - selfhost.env.example

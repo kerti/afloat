@@ -1,16 +1,58 @@
 # Afloat
 
-A household spending-trajectory app. Set a Monthly Budget, capture Expenses in seconds, and get one
-number on the first screen — **how much is left to spend today** — with a State reading the
-trajectory: **Afloat**, **Drifting** or **Taking on water**.
+**How much is left to spend today?**
 
-It informs; it never enforces. Not a ledger, not a reconciliation system, not a net-worth tracker.
-See [`docs/VISION.md`](docs/VISION.md).
+Set a Monthly Budget, capture Expenses in seconds, and get one number on the first screen.
 
-> **Status:** pre-scaffold. The build follows [`docs/BOOTSTRAP.md`](docs/BOOTSTRAP.md) §11; most of the
-> layout below does not exist yet.
+[Self-hosting](SELF-HOSTING.md) · [Vision](docs/VISION.md) · [The domain model](docs/CONTEXT.md)
 
-## Layout
+[![CI](https://github.com/kerti/afloat/actions/workflows/ci.yml/badge.svg)](https://github.com/kerti/afloat/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/kerti/afloat?include_prereleases&sort=semver&label=release)](https://github.com/kerti/afloat/releases)
+[![codecov](https://codecov.io/gh/kerti/afloat/branch/main/graph/badge.svg)](https://codecov.io/gh/kerti/afloat)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+
+## What it is
+
+You know roughly what you earn and roughly what you have. What you don't know, on any given Tuesday,
+is how much you can safely spend from here to the end of the month. Afloat answers that, with a State
+beside the number:
+
+| State | Meaning |
+|---|---|
+| **Afloat** | Spending is at or near the intended pace. Nothing to do. |
+| **Drifting** | Spending is running faster than the intended pace. Recoverable with mild attention. |
+| **Taking on water** | At this pace, the budget runs out before the period ends. |
+
+**It informs; it never enforces.** No blocked spending, no streaks, no scores, no scolding.
+
+## What you get
+
+- **Fast capture** from a phone. Installable as an app; saving needs a connection.
+- **One shared picture** for the whole Household, with Expenses owned by one person or jointly.
+- **Spending against target**, charted, with Category and Pocket breakdowns.
+- **Commitments kept apart** from daily spending, so rent doesn't distort today's number.
+- **Your own month**: start the Budget Period on the day that suits you.
+- **Backup and Restore**, with optional encrypted off-site storage and Backups by mail.
+- **English and Indonesian** throughout.
+
+## What it is not
+
+Not a ledger, not a reconciliation system, not a net-worth tracker, and no bank sync. For net worth,
+see [Balances](https://github.com/kerti/balances-v2), a separate app.
+
+## Your server, your records
+
+Afloat runs on your own Linux server, with its data in one SQLite file and no telemetry of any kind.
+Start with [SELF-HOSTING.md](SELF-HOSTING.md).
+
+## Status
+
+**Public alpha.** Until v1.0 an upgrade may not keep your data. Use it only with data you are willing
+to enter again.
+
+## Development
+
+### Layout
 
 | Path | What it is |
 |---|---|
@@ -27,7 +69,7 @@ See [`docs/VISION.md`](docs/VISION.md).
   contract's answers; the trajectory fixture proves it computes the right numbers.
 - **Trajectory is computed server-side.** The frontend formats; it derives nothing.
 
-## Getting started
+### Getting started
 
 ```sh
 make setup    # git hooks (pii-guard) + Claude Code hooks + frontend npm ci
@@ -54,7 +96,7 @@ Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), the `sqlite3` 
 Ports — the front door `16730` (Vite in development, the binary in release and in the image), the development Go server `16731`, preview `16734`, on the sibling port grid
 ([ADR-052](https://github.com/kerti/uruni/blob/main/docs/ADR/052-one-port-grid-across-sibling-projects.md); `BOOTSTRAP.md` §1).
 
-## Docs
+### Docs
 
 - [`docs/VISION.md`](docs/VISION.md) — why Afloat exists and what it refuses to be.
 - [`docs/PRD.md`](docs/PRD.md) — scope, requirements, open questions.

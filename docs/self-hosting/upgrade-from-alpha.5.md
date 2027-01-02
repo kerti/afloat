@@ -2,7 +2,7 @@
 
 The release after `alpha.5` adds a table, `mail_settings`, to the database. Nothing adds it for you, so the upgrade ends in a refusal that says `1 difference (missing table mail_settings)`. You can add the table yourself, to a copy. **If the refusal names anything else, stop: these steps are not for you.**
 
-This was tried on 30 Dec 2026 with a database made by the published `alpha.5` image: all data was the same afterwards, and the old passwords worked.
+This was tried on 30 Dec 2026, and again on 2 Jan 2027, with a database made by the published `alpha.5` image: all data was the same afterwards, and the old passwords worked.
 
 **You need** steps 1 to 4 of [Upgrading](upgrade.md#the-steps) done, the settings renamed, and `sqlite3` 3.37 or newer (`sqlite3 --version`).
 

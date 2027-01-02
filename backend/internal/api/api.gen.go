@@ -146,6 +146,7 @@ const (
 	BACKUPOFFSITENOTSET             ErrorCode = "BACKUP_OFFSITE_NOT_SET"
 	BACKUPOFFSITESETTINGSFULL       ErrorCode = "BACKUP_OFFSITE_SETTINGS_FULL"
 	BACKUPOFFSITESETTINGSUNREADABLE ErrorCode = "BACKUP_OFFSITE_SETTINGS_UNREADABLE"
+	BACKUPOFFSITETESTRUNNING        ErrorCode = "BACKUP_OFFSITE_TEST_RUNNING"
 	BACKUPOFFSITEUNREACHABLE        ErrorCode = "BACKUP_OFFSITE_UNREACHABLE"
 	BACKUPPASSPHRASENOTSET          ErrorCode = "BACKUP_PASSPHRASE_NOT_SET"
 	BACKUPPASSPHRASEREQUIRED        ErrorCode = "BACKUP_PASSPHRASE_REQUIRED"
@@ -209,6 +210,8 @@ func (e ErrorCode) Valid() bool {
 	case BACKUPOFFSITESETTINGSFULL:
 		return true
 	case BACKUPOFFSITESETTINGSUNREADABLE:
+		return true
+	case BACKUPOFFSITETESTRUNNING:
 		return true
 	case BACKUPOFFSITEUNREACHABLE:
 		return true
@@ -1603,6 +1606,8 @@ type Error struct {
 	// Household's settings file unreadable.
 	// `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
 	// storage or a set of the Backup passphrase that file has no room for.
+	// `BACKUP_OFFSITE_TEST_RUNNING` (`409`, no `args`) is a connection test
+	// while another of the Household's is running.
 	// `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
 	// of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
 	// (`409`, no `args`) is a save of off-site storage whose destination holds
@@ -1714,6 +1719,8 @@ type Error struct {
 // Household's settings file unreadable.
 // `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
 // storage or a set of the Backup passphrase that file has no room for.
+// `BACKUP_OFFSITE_TEST_RUNNING` (`409`, no `args`) is a connection test
+// while another of the Household's is running.
 // `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
 // of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
 // (`409`, no `args`) is a save of off-site storage whose destination holds

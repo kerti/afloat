@@ -1059,16 +1059,19 @@ describe("Test connection", () => {
     expect(w.tests).toBe(1);
   });
 
-  it("answers a request that failed outright with an error toast, not a category", async () => {
-    use(set({ testAnswer: { code: "BACKUP_OFFSITE_NOT_SET", status: 409 } }));
-    const u = user();
-    renderApp("/settings/offsite");
+  it.each(["BACKUP_OFFSITE_NOT_SET", "BACKUP_OFFSITE_TEST_RUNNING"] as const)(
+    "answers a refused test (%s) with an error toast, not a category",
+    async (code) => {
+      use(set({ testAnswer: { code, status: 409 } }));
+      const u = user();
+      renderApp("/settings/offsite");
 
-    await u.click(await screen.findByRole("button", { name: o.test.button }));
+      await u.click(await screen.findByRole("button", { name: o.test.button }));
 
-    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
-    expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors.BACKUP_OFFSITE_NOT_SET);
-  });
+      await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+      expect(toastMock.error.mock.calls[0]![0]).toBe(enGB.errors[code]);
+    },
+  );
 
   it("forgets the last answer once the settings are changed", async () => {
     use(set());
@@ -1904,6 +1907,7 @@ describe("every code these routes answer has copy", () => {
     "BACKUP_OFFSITE_NOT_SET",
     "BACKUP_OFFSITE_SETTINGS_UNREADABLE",
     "BACKUP_OFFSITE_SETTINGS_FULL",
+    "BACKUP_OFFSITE_TEST_RUNNING",
     "BACKUP_OFFSITE_GENERATION_TOO_HIGH",
     "BACKUP_PASSPHRASE_NOT_SET",
     "BACKUP_PASSPHRASE_USED_BY_OFFSITE",

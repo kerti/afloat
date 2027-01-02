@@ -3218,7 +3218,9 @@ paths:
         is a `200` whose result says which permission failed and in what
         category, so a screen can show all three.
 
-        With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`.
+        With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`. A
+        Household has **one test at a time**: a second one sent while the first
+        is running, by any of its Members, is `409 BACKUP_OFFSITE_TEST_RUNNING`.
 
         **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
 
@@ -6095,6 +6097,8 @@ components:
         Household's settings file unreadable.
         `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
         storage or a set of the Backup passphrase that file has no room for.
+        `BACKUP_OFFSITE_TEST_RUNNING` (`409`, no `args`) is a connection test
+        while another of the Household's is running.
         `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
         of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
         (`409`, no `args`) is a save of off-site storage whose destination holds
@@ -6157,6 +6161,7 @@ components:
         - BACKUP_OFFSITE_NOT_SET
         - BACKUP_OFFSITE_SETTINGS_UNREADABLE
         - BACKUP_OFFSITE_SETTINGS_FULL
+        - BACKUP_OFFSITE_TEST_RUNNING
         - BACKUP_OFFSITE_GENERATION_TOO_HIGH
         - BACKUP_PASSPHRASE_NOT_SET
         - BACKUP_PASSPHRASE_USED_BY_OFFSITE
@@ -6257,6 +6262,8 @@ components:
         `BACKUP_OFFSITE_SETTINGS_FULL`: a save of off-site storage, or a set of
         the Backup passphrase, that would make the settings file larger than a
         read accepts; the file was not changed (no `args`).
+        `BACKUP_OFFSITE_TEST_RUNNING`: a connection test while another of the
+        Household's is running; it was not started (no `args`).
         `BACKUP_OFFSITE_GENERATION_TOO_HIGH`: a save of off-site storage whose
         destination holds objects that would push the key generation above
         1,000,000; nothing was changed (no `args`).

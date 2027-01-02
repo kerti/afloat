@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -338,6 +339,33 @@ func TestTheConnectionTestAnswersACategoryForEachPermission(t *testing.T) {
 	assertNoSecret(t, "the test", rec)
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"get":"other","list":"passed","put":"access_denied"}` {
 		t.Errorf("test with a refused put = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The refusal needs two requests in flight, which a conformance case cannot hold,
+// so its envelope is proved here (#356).
+func TestASecondConnectionTestWhileOneRunsIsRefused(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.saved(t)
+	inPut := make(chan struct{})
+	release := make(chan struct{})
+	f.s3.PutHook = func(context.Context, string) error {
+		close(inPut)
+		<-release
+		return nil
+	}
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- f.send(http.MethodPost, "/offsite/test", "") }()
+	<-inPut
+
+	second := f.send(http.MethodPost, "/offsite/test", "")
+	close(release)
+	if second.Code != http.StatusConflict {
+		t.Errorf("a second test = %d (%s), want 409", second.Code, second.Body.String())
+	}
+	assertEnvelope(t, second, "BACKUP_OFFSITE_TEST_RUNNING")
+	if rec := <-first; rec.Code != http.StatusOK {
+		t.Errorf("the first test = %d (%s)", rec.Code, rec.Body.String())
 	}
 }
 

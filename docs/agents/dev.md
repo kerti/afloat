@@ -181,6 +181,12 @@ Tags are the maintainer's (`BOOTSTRAP.md` §13 item 6, §14.3): no agent pushes 
    public, the visibility toggle is in the package's settings on GitHub.
 6. The draft Release carries `docker-compose.yml`, `Caddyfile` and `selfhost.env.example` (with
    `AFLOAT_TAG=` set to the tag) and notes grouped by PR label (`.github/release.yml`). Write the digest,
-   then publish it. A tag with a suffix is marked pre-release.
+   and above the generated list what an operator must do to upgrade, because PR titles do not say it:
+   - **The database:** whether `00001_baseline.sql` changed since the last release
+     (`git diff <last tag> <tag> -- backend/internal/migrations/00001_baseline.sql`). If it did, say that the
+     app refuses the old database, and link the by-hand step or say that there is none.
+   - **The settings:** every one renamed, removed or newly required.
+
+   Then publish it. A tag with a suffix is marked pre-release.
 7. An operator can check an image came from this workflow at this commit:
    `gh attestation verify oci://ghcr.io/kerti/afloat:<tag> --repo kerti/afloat`.

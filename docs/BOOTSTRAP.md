@@ -108,7 +108,7 @@ afloat/
 Inherited wholesale from Balances-v2 where it exists there, which is most of it.
 
 **Frontend** — React 19, Vite, TypeScript, Tailwind 4, shadcn/Radix, TanStack Query, react-router,
-Recharts, i18next, Vitest, Playwright, MSW. Node 22 (`.nvmrc`). Mobile-first; installable PWA with an
+Recharts, i18next, Vitest, Playwright, MSW. Node 26 (`.nvmrc`). Mobile-first; installable PWA with an
 app-shell service worker (no push in MVP — see §10).
 
 **Recharts is in `package.json`** (3.x, with `react-is` 19 beside it: the hoisted `react-is` of the test

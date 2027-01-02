@@ -91,7 +91,7 @@ start** when it differs from the baseline's. The cost is yours: `make db-reset` 
 edit, and whatever you had loaded into the development database (imported, seeded or entered by hand)
 is re-loaded. See `BOOTSTRAP.md` §7.1.
 
-Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 22 (`.nvmrc`), the `sqlite3` shell for `make test-migrations`, and Docker only for `make image`.
+Toolchain, per `BOOTSTRAP.md` §3: Go 1.27.x, Node 26 (`.nvmrc`), the `sqlite3` shell for `make test-migrations`, and Docker only for `make image`.
 
 Ports — the front door `16730` (Vite in development, the binary in release and in the image), the development Go server `16731`, preview `16734`, on the sibling port grid
 ([ADR-052](https://github.com/kerti/uruni/blob/main/docs/ADR/052-one-port-grid-across-sibling-projects.md); `BOOTSTRAP.md` §1).

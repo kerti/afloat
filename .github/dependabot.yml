@@ -57,7 +57,7 @@ updates:
       interval: weekly
     labels: [dependencies]
     # Node moves only to an LTS line, by hand (maintainer ruling, 5 Dec 2026):
-    # 22 now, a later LTS deliberately, together with .nvmrc. Dependabot would
+    # 26 now, a later LTS deliberately, together with .nvmrc. Dependabot would
     # otherwise offer every major, odd-numbered short-lived ones included.
     ignore:
       - dependency-name: node

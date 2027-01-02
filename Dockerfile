@@ -7,8 +7,8 @@
 # Dockerfile. BOOTSTRAP.md section 14.4.
 
 # 1) Build the React PWA -> frontend/dist, and the frontend's licence notices.
-# node:22-alpine (Node 22, .nvmrc)
-FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS web
+# node:26-alpine (Node 26, .nvmrc)
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 RUN --mount=type=cache,target=/root/.npm cd frontend && npm ci

@@ -1067,3 +1067,56 @@ func TestARemovalOrReplacementAfterARunReadItsSettingsStopsItBeforeItSendsAnythi
 		})
 	}
 }
+
+// ---- the connection test ----
+
+// A Household runs one connection test at a time (#356): a second is refused
+// while the first is in flight, another Household's is not, and the next one runs
+// once the first has ended, a failed one included.
+func TestAHouseholdRunsOneConnectionTestAtATime(t *testing.T) {
+	f := newFixture(t)
+	f.saveOffsite(f.goodSave())
+	other := f.tdb.CreateHousehold(t, "Other")
+	if _, err := f.offsite().SetPassphrase(context.Background(), other, testPassphrase); err != nil {
+		t.Fatalf("setup: SetPassphrase: %v", err)
+	}
+	if _, err := f.offsite().Save(context.Background(), other, f.goodSave()); err != nil {
+		t.Fatalf("setup: Save: %v", err)
+	}
+
+	inPut := make(chan struct{})
+	release := make(chan struct{})
+	mine := offsite.ProbeKey(f.hid.String())
+	f.s3.PutHook = func(_ context.Context, key string) error {
+		if key != mine {
+			return nil
+		}
+		close(inPut)
+		<-release
+		return &offsite.Error{Op: "PutObject", Category: offsite.CategoryCannotConnect}
+	}
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.offsite().Test(context.Background(), f.hid)
+		first <- err
+	}()
+	<-inPut
+
+	_, second := f.offsite().Test(context.Background(), f.hid)
+	check, others := f.offsite().Test(context.Background(), other)
+	close(release)
+	if !errors.Is(second, ErrOffsiteTestRunning) {
+		t.Errorf("a second test while one runs = %v, want ErrOffsiteTestRunning", second)
+	}
+	if others != nil || !check.Passed() {
+		t.Errorf("another Household's test = %+v, %v, want it to pass", check, others)
+	}
+	if err := <-first; err != nil {
+		t.Fatalf("the first test = %v", err)
+	}
+
+	f.s3.PutHook = nil
+	if check, err := f.offsite().Test(context.Background(), f.hid); err != nil || !check.Passed() {
+		t.Errorf("a test after the first ended = %+v, %v, want it to pass", check, err)
+	}
+}

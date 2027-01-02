@@ -224,6 +224,10 @@ func (h *Handlers) TestOffsiteSettings(ctx context.Context, _ api.TestOffsiteSet
 		return api.TestOffsiteSettings409JSONResponse{
 			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITENOTSET},
 		}, nil
+	case errors.Is(err, ErrOffsiteTestRunning):
+		return api.TestOffsiteSettings409JSONResponse{
+			ConflictJSONResponse: api.ConflictJSONResponse{Code: api.BACKUPOFFSITETESTRUNNING},
+		}, nil
 	case err != nil:
 		slog.Error("test the off-site settings", "household_id", user.HouseholdID, sqlite.ErrAttr(err))
 		return api.TestOffsiteSettings500JSONResponse{

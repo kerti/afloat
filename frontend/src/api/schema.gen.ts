@@ -2308,7 +2308,9 @@ export interface paths {
          *     is a `200` whose result says which permission failed and in what
          *     category, so a screen can show all three.
          *
-         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`.
+         *     With no off-site storage set it is `409 BACKUP_OFFSITE_NOT_SET`. A
+         *     Household has **one test at a time**: a second one sent while the first
+         *     is running, by any of its Members, is `409 BACKUP_OFFSITE_TEST_RUNNING`.
          *
          *     **Refused under `AFLOAT_DEMO`:** `403 NOT_AVAILABLE_IN_DEMO`.
          */
@@ -4316,6 +4318,8 @@ export interface components {
          *     Household's settings file unreadable.
          *     `BACKUP_OFFSITE_SETTINGS_FULL` (`409`, no `args`) is a save of off-site
          *     storage or a set of the Backup passphrase that file has no room for.
+         *     `BACKUP_OFFSITE_TEST_RUNNING` (`409`, no `args`) is a connection test
+         *     while another of the Household's is running.
          *     `BACKUP_OFFSITE_UNREACHABLE` (`502`) carries `{reason}`: one
          *     of the ten `OffsiteCategory` values. `BACKUP_OFFSITE_GENERATION_TOO_HIGH`
          *     (`409`, no `args`) is a save of off-site storage whose destination holds
@@ -4340,7 +4344,7 @@ export interface components {
          *     words).
          * @enum {string}
          */
-        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_WRITE_FAILED" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_PASSPHRASE_REQUIRED" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_SETTINGS_FULL" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
+        ErrorCode: "VALIDATION" | "INVALID_JSON_BODY" | "INVALID_CREDENTIALS" | "TOO_MANY_ATTEMPTS" | "UNAUTHORIZED" | "CROSS_SITE_REQUEST_BLOCKED" | "EMAIL_TAKEN" | "WEAK_PASSWORD" | "INVALID_CURRENT_PASSWORD" | "FOUNDING_DISABLED" | "ID_TAKEN" | "NAME_TAKEN" | "CATEGORY_IN_USE" | "POCKET_IN_USE" | "CURRENCY_LOCKED" | "LAST_POCKET" | "INVITATION_NO_LONGER_VALID" | "NOT_FOUND" | "NOT_AVAILABLE_IN_DEMO" | "BACKUP_UNREADABLE" | "BACKUP_FORMAT_TOO_NEW" | "BACKUP_WRONG_HOUSEHOLD" | "BACKUP_TOTALS_MISMATCH" | "BACKUP_TOO_LARGE" | "BACKUP_UNKNOWN_MEMBER" | "BACKUP_RESTORER_NOT_MEMBER" | "BACKUP_ID_CLASH" | "BACKUP_EMAIL_TAKEN" | "BACKUP_RETRY" | "BACKUP_WRITE_FAILED" | "BACKUP_HANDLE_GONE" | "RESTORE_UNDO_UNAVAILABLE" | "BACKUP_PASSPHRASE_REQUIRED" | "BACKUP_WRONG_PASSPHRASE" | "BACKUP_WORK_FACTOR_TOO_HIGH" | "BACKUP_OFFSITE_UNREACHABLE" | "BACKUP_OFFSITE_NOT_SET" | "BACKUP_OFFSITE_SETTINGS_UNREADABLE" | "BACKUP_OFFSITE_SETTINGS_FULL" | "BACKUP_OFFSITE_TEST_RUNNING" | "BACKUP_OFFSITE_GENERATION_TOO_HIGH" | "BACKUP_PASSPHRASE_NOT_SET" | "BACKUP_PASSPHRASE_USED_BY_OFFSITE" | "BACKUP_PASSPHRASE_USED_BY_MAIL" | "MAIL_NOT_ENABLED" | "BACKUPS_BY_MAIL_NEEDS_PASSPHRASE" | "SEND_NOW_NEEDS_PASSPHRASE" | "SEND_NOW_NO_BACKUP" | "SEND_NOW_TOO_SOON" | "SEND_NOW_IN_PROGRESS" | "SEND_NOW_FAILED" | "INTERNAL";
     };
     responses: {
         /**
@@ -4444,6 +4448,8 @@ export interface components {
          *     `BACKUP_OFFSITE_SETTINGS_FULL`: a save of off-site storage, or a set of
          *     the Backup passphrase, that would make the settings file larger than a
          *     read accepts; the file was not changed (no `args`).
+         *     `BACKUP_OFFSITE_TEST_RUNNING`: a connection test while another of the
+         *     Household's is running; it was not started (no `args`).
          *     `BACKUP_OFFSITE_GENERATION_TOO_HIGH`: a save of off-site storage whose
          *     destination holds objects that would push the key generation above
          *     1,000,000; nothing was changed (no `args`).

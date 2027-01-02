@@ -53,6 +53,10 @@ var ErrOffsiteNeedsAttention = errors.New("backup: the off-site settings file ne
 // (a destination; a Backup passphrase alone is not off-site storage).
 var ErrOffsiteNotSet = errors.New("backup: the Household has no off-site storage")
 
+// ErrOffsiteTestRunning is a connection test while another of the same
+// Household's is running.
+var ErrOffsiteTestRunning = errors.New("backup: a connection test is already running for the Household")
+
 // ErrPassphraseNotSet is a save of off-site storage while the Household has no
 // Backup passphrase: there is never a destination without one (#377, R4).
 var ErrPassphraseNotSet = errors.New("backup: the Household has no Backup passphrase")
@@ -184,6 +188,7 @@ type Offsite struct {
 	running map[uuid.UUID]context.CancelFunc
 	locks   map[uuid.UUID]*sync.Mutex
 	pending map[uuid.UUID]struct{}
+	testing map[uuid.UUID]struct{} // the Households whose connection test is running
 	all     bool
 	wake    chan struct{}
 
@@ -218,6 +223,7 @@ func NewOffsite(d OffsiteDeps) *Offsite {
 		running:  map[uuid.UUID]context.CancelFunc{},
 		locks:    map[uuid.UUID]*sync.Mutex{},
 		pending:  map[uuid.UUID]struct{}{},
+		testing:  map[uuid.UUID]struct{}{},
 		presses:  map[uuid.UUID]*press{},
 		runSeq:   map[uuid.UUID]uint64{},
 		wake:     make(chan struct{}, 1),
@@ -477,18 +483,43 @@ func (o *Offsite) Remove(householdID uuid.UUID, onChange ...func()) error {
 }
 
 // Test proves put, get and list against the saved settings and changes nothing
-// but the one probe object. ErrOffsiteNotSet when there are none.
+// but the one probe object. ErrOffsiteNotSet when there are none. A Household has
+// one test at a time, ErrOffsiteTestRunning for a second: each derives two keys
+// in the scrypt slot that uploads and Restores share, so tests sent together
+// would queue ahead of them (#356).
 func (o *Offsite) Test(ctx context.Context, householdID uuid.UUID) (offsite.Check, error) {
 	s, err := o.active(householdID)
 	if err != nil {
 		return offsite.Check{}, err
 	}
+	if !o.beginTest(householdID) {
+		return offsite.Check{}, ErrOffsiteTestRunning
+	}
+	defer o.endTest(householdID)
 	client, err := o.dial(s.Config())
 	if err != nil {
 		failed := offsite.Check{Put: err, List: err, Get: err}
 		return failed, nil
 	}
 	return offsite.CheckConnection(ctx, client, offsite.ProbeKey(householdID.String()), s.Passphrase), nil
+}
+
+// beginTest claims the Household's one connection test, and reports whether it
+// was free.
+func (o *Offsite) beginTest(householdID uuid.UUID) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, busy := o.testing[householdID]; busy {
+		return false
+	}
+	o.testing[householdID] = struct{}{}
+	return true
+}
+
+func (o *Offsite) endTest(householdID uuid.UUID) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.testing, householdID)
 }
 
 // active is the Household's settings when it has some it can use: ErrOffsiteNotSet
